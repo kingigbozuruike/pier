@@ -576,14 +576,17 @@ export async function reopenRfq(actor: Actor, rfqId: string, expected: Expected)
 }
 
 /**
- * Points a draft at another reviewed scope. Delivery terms the buyer left as
- * the old scope had them follow the new scope; terms changed for this supplier stay.
+ * Points a draft at another reviewed scope. The delivery terms are one set: if
+ * the buyer left all of them as the old scope had them, they follow the new
+ * scope; if any was changed for this supplier, all of them stay as saved.
  */
 async function moveToScope(tx: pg.PoolClient, actor: Actor, revisionId: string, scopeId: string): Promise<void> {
-  const follow = (col: string) => `${col} = case when v.${col} is not distinct from o.${col} then n.${col} else v.${col} end`;
+  const terms = ["need_by", "delivery_basis", "delivery_location", "delivery_notes"];
+  const untouched = terms.map((c) => `v.${c} is not distinct from o.${c}`).join(" and ");
   await tx.query(
     `update rfq_revisions v
-        set package_revision_id = n.id, ${["need_by", "delivery_basis", "delivery_location", "delivery_notes"].map(follow).join(", ")},
+        set package_revision_id = n.id,
+            ${terms.map((c) => `${c} = case when ${untouched} then n.${c} else v.${c} end`).join(", ")},
             updated_at = now()
        from package_revisions o, package_revisions n
       where v.org_id = $1 and v.id = $2

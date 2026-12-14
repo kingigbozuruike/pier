@@ -316,8 +316,8 @@ describe("finalise and mark sent", () => {
     await updateRfqScope(avery, draftRfq.id, await exp(draftRfq.id));
     const moved = await getRfqView(avery, draftRfq.id);
     expect(moved.revision.packageRevisionNo).toBe(2);
-    // Terms left as the package had them follow the new scope; the supplier-specific date stays.
-    expect(moved.revision).toMatchObject({ deliveryLocation: "Gate 5, 410 Riverside Dr", needBy: "2027-04-01" });
+    // Ironline's terms were changed for them, so the whole set stays as saved.
+    expect(moved.revision).toMatchObject({ deliveryLocation: "Gate 2, 410 Riverside Dr", needBy: "2027-04-01" });
     expect(moved.lines.map((l) => [l.position, l.included])).toEqual([[2, true], [3, true], [5, true]]);
 
     // A new revision of the sent RFQ is built on the new scope too.
