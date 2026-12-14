@@ -262,40 +262,42 @@ export function ReviewQuoteForm({
   const [state, action, pending] = useActionState(reviewQuoteAction.bind(null, route, quoteId), INITIAL_ACTION_STATE);
   const errors = state.fieldErrors ?? {};
   return (
-    <form action={action} className="space-y-3 px-5 py-4" noValidate>
+    <form action={action} className="space-y-4 p-4 sm:p-5" noValidate>
       <input type="hidden" name="expectedVersion" value={version} />
-      <label className="flex items-start gap-2 text-sm text-fg">
-        <input
-          type="checkbox"
-          name="confirmed"
-          className="mt-0.5 size-4 shrink-0 accent-primary"
-          aria-invalid={errors.confirmed ? true : undefined}
-          aria-describedby={errors.confirmed ? "quote-review-confirmed-error" : undefined}
-        />
-        <span>I checked these values against the supplier&apos;s quote.</span>
-      </label>
-      <ErrorText id="quote-review-confirmed-error">{errors.confirmed}</ErrorText>
-      {hasDiscrepancies ? (
-        <>
-          <label className="flex items-start gap-2 text-sm text-fg">
-            <input
-              type="checkbox"
-              name="discrepanciesAcknowledged"
-              className="mt-0.5 size-4 shrink-0 accent-primary"
-              aria-invalid={errors.discrepanciesAcknowledged ? true : undefined}
-              aria-describedby={errors.discrepanciesAcknowledged ? "quote-review-discrepancies-error" : undefined}
-            />
-            <span>I have seen the differences between the quoted and computed amounts listed above. Both figures are kept.</span>
-          </label>
-          <ErrorText id="quote-review-discrepancies-error">{errors.discrepanciesAcknowledged}</ErrorText>
-        </>
-      ) : null}
+      <div className="space-y-3 rounded-lg border border-divider bg-canvas p-3">
+        <label className="flex cursor-pointer items-start gap-3 text-sm text-fg">
+          <input
+            type="checkbox"
+            name="confirmed"
+            className="mt-0.5 size-4 shrink-0 accent-primary"
+            aria-invalid={errors.confirmed ? true : undefined}
+            aria-describedby={errors.confirmed ? "quote-review-confirmed-error" : undefined}
+          />
+          <span>I checked these values against the supplier&apos;s quote.</span>
+        </label>
+        <ErrorText id="quote-review-confirmed-error">{errors.confirmed}</ErrorText>
+        {hasDiscrepancies ? (
+          <>
+            <label className="flex cursor-pointer items-start gap-3 border-t border-divider pt-3 text-sm text-fg">
+              <input
+                type="checkbox"
+                name="discrepanciesAcknowledged"
+                className="mt-0.5 size-4 shrink-0 accent-primary"
+                aria-invalid={errors.discrepanciesAcknowledged ? true : undefined}
+                aria-describedby={errors.discrepanciesAcknowledged ? "quote-review-discrepancies-error" : undefined}
+              />
+              <span>I have seen the differences between the quoted and computed amounts listed above. Both figures are kept.</span>
+            </label>
+            <ErrorText id="quote-review-discrepancies-error">{errors.discrepanciesAcknowledged}</ErrorText>
+          </>
+        ) : null}
+      </div>
       <p className="text-sm text-muted">
         Marking it reviewed locks this revision and makes it the quote used for comparison
         {replacesRevisionNo ? `, replacing revision ${replacesRevisionNo}, which is kept as superseded` : ""}. It does not accept the quote or
         commit you to buy.
       </p>
-      <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center gap-3 border-t border-divider pt-4">
         <button type="submit" className="btn btn-primary" disabled={pending}>
           {pending ? "Saving…" : "Mark as reviewed"}
         </button>

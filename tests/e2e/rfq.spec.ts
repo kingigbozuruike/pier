@@ -5,8 +5,7 @@ import { expect, test, type Page } from "@playwright/test";
 const DESKTOP = { width: 1440, height: 1000 };
 const MOBILE = { width: 390, height: 844 };
 
-async function checkThemes(page: Page, state: string) {
-  const screenshots = process.env.PIER_RFQ_SCREENSHOTS_DIR;
+async function checkThemes(page: Page, state: string, screenshots = process.env.PIER_RFQ_SCREENSHOTS_DIR) {
   for (const viewport of [DESKTOP, MOBILE]) {
     await page.setViewportSize(viewport);
     for (const theme of ["light", "dark"] as const) {
@@ -165,15 +164,44 @@ test("saves, finalises and records an external RFQ, then keeps replies with the 
   await reply.getByRole("button", { name: "Record reply and enter quote" }).click();
   await expect(page.getByLabel("Pasted text from the supplier")).toContainText("$2.50/LF");
   const quoteUrl = page.url();
+  const quoteScreenshots = process.env.PIER_QUOTE_SCREENSHOTS_DIR;
+  await expect(page.getByRole("button", { name: "Send for review" })).toBeDisabled();
+  await page.getByRole("navigation", { name: "On this quote" }).getByRole("link", { name: "Evidence" }).click();
+  await expect(page).toHaveURL(/#quote-evidence$/);
+  await expect(page.getByLabel("Pasted text from the supplier")).toBeInViewport();
+  await page.getByRole("button", { name: "Start with one row per requested line" }).click();
+  const firstLine = page.getByRole("group", { name: "Line 1", exact: true });
+  await firstLine.getByLabel("Line total stated").fill("3010");
+  await page.getByRole("button", { name: "Save quote" }).click();
+  const price = firstLine.getByLabel("Unit price", { exact: true });
+  await expect(price).toHaveAccessibleDescription("Enter the unit price quoted");
+  await expect(firstLine.getByLabel("Line total stated")).toHaveValue("3010");
+  await page.getByLabel("Unit price", { exact: true }).fill("2.50");
+  await firstLine.getByLabel("Substitution", { exact: true }).selectOption("pending");
+  await page.getByRole("button", { name: "Add a line" }).click();
+  const secondLine = page.getByRole("group", { name: "Line 2", exact: true });
+  await secondLine.getByLabel("Description as quoted").fill("Optional tie wire");
+  await secondLine.getByLabel("Qty", { exact: true }).fill("1");
+  await secondLine.getByLabel("Unit", { exact: true }).fill("EA");
+  await secondLine.getByLabel("Unit price", { exact: true }).fill("10");
+  await secondLine.getByLabel("This line").selectOption("unmatched");
+  await page.getByRole("button", { name: "Save quote" }).click();
+  await expect(page.getByText(/Line 1: the quote states 3010/)).toBeVisible();
+  await checkThemes(page, "quote-entry", quoteScreenshots);
+
+  await page.getByRole("button", { name: "Send for review" }).click();
+  const quoteLines = page.getByRole("region", { name: "Quoted lines" });
+  await expect(quoteLines.getByText("Substitute, not decided")).toBeVisible();
+  await expect(quoteLines.getByText("Not requested")).toBeVisible();
+  await expect(quoteLines.getByRole("cell", { name: "3000.00", exact: true })).toBeVisible();
+  await expect(quoteLines.getByRole("cell", { name: "3010 Differs" })).toBeVisible();
+  await checkThemes(page, "quote-review", quoteScreenshots);
+
   await page.goto("/design-system");
   const appearance = page.getByRole("combobox", { name: "Appearance" });
   await appearance.selectOption("dark");
   await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });
   await page.goto(quoteUrl);
-  await page.getByRole("button", { name: "Start with one row per requested line" }).click();
-  await page.getByLabel("Unit price", { exact: true }).fill("2.50");
-  await page.getByRole("button", { name: "Save quote" }).click();
-  await page.getByRole("button", { name: "Send for review" }).click();
   const review = page.locator("section.card").filter({ has: page.getByRole("heading", { name: "Review", exact: true }) });
   await expect(review).toHaveCSS("background-color", "rgb(24, 33, 38)");
   await expect(page.locator("html")).toHaveCSS("color-scheme", "dark");
@@ -181,6 +209,8 @@ test("saves, finalises and records an external RFQ, then keeps replies with the 
   const markReviewed = review.getByRole("button", { name: "Mark as reviewed" });
   await markReviewed.click();
   await expect(confirmation).toHaveAccessibleDescription("Confirm that you checked the values against the evidence");
+  const discrepancies = review.getByRole("checkbox", { name: /I have seen the differences/ });
+  await expect(discrepancies).toHaveAccessibleDescription("Confirm that you have seen the differences between quoted and computed amounts");
   if (screenshots) {
     await review.screenshot({
       path: join(screenshots, "quote-review-dark.png"),
@@ -188,6 +218,7 @@ test("saves, finalises and records an external RFQ, then keeps replies with the 
     });
   }
   await confirmation.check();
+  await discrepancies.check();
   await markReviewed.click();
   await expect(page.getByText("Reviewed and locked")).toBeVisible();
 
