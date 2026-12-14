@@ -6,6 +6,7 @@ import {
   isBlankRow,
   lineIssues,
   normalizeRow,
+  normalizedLineIssues,
   parseQuantity,
   suggestMapping,
   validateMapping,
@@ -99,8 +100,30 @@ describe("mapping and normalization", () => {
       .map((r) => normalizeRow(r.cells, mapping))
       .map((l, i) => ({ ...l, id: `line-${i + 1}`, position: i + 1 }));
     const lookAlikes = findLookAlikes(lines);
-    expect(lookAlikes.get("line-2")).toEqual([3]);
-    expect(lookAlikes.get("line-3")).toEqual([2]);
+    expect(lookAlikes.get("line-2")).toEqual({ count: 1, positions: [3] });
+    expect(lookAlikes.get("line-3")).toEqual({ count: 1, positions: [2] });
     expect(lookAlikes.size).toBe(2);
+  });
+
+  it("lists only the first few look-alikes of a large group and counts the rest", () => {
+    const lines = Array.from({ length: 5000 }, (_, i) => ({
+      id: `l${i + 1}`,
+      position: i + 1,
+      itemRef: null,
+      description: "Anchor bolt",
+      spec: null,
+      unit: "EA",
+    }));
+    const lookAlikes = findLookAlikes(lines);
+    expect(lookAlikes.get("l1")).toEqual({ count: 4999, positions: [2, 3, 4, 5, 6] });
+    expect(lookAlikes.get("l5000")).toEqual({ count: 4999, positions: [1, 2, 3, 4, 5] });
+  });
+
+  it("keeps a line out of scope when an optional value was too long to import", () => {
+    const mapping = { itemRef: null, description: 0, spec: 1, quantity: 2, unit: 3, notes: null };
+    const line = normalizeRow(["Pipe", "s".repeat(1001), "1", "EA"], mapping);
+    expect(line.spec).toBeNull();
+    expect(normalizedLineIssues(line)).toEqual([expect.stringMatching(/Specification in the file is over 1000 characters/)]);
+    expect(normalizedLineIssues(normalizeRow(["Pipe", "ASTM", "1", "EA"], mapping))).toEqual([]);
   });
 });

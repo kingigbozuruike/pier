@@ -93,7 +93,13 @@ function LineRow({ line, ctx, onEdit }: { line: LineView; ctx: Ctx; onEdit: () =
               </Badge>
             ))}
             {line.lookAlikePositions.length > 0 ? (
-              <Badge tone="warning">Looks the same as line {line.lookAlikePositions.join(", ")}. Both are kept.</Badge>
+              <Badge tone="warning">
+                Looks the same as line {line.lookAlikePositions.join(", ")}
+                {line.lookAlikeCount > line.lookAlikePositions.length
+                  ? ` and ${line.lookAlikeCount - line.lookAlikePositions.length} more`
+                  : ""}
+                . All are kept.
+              </Badge>
             ) : null}
             {line.edited ? <Badge tone="info">Edited</Badge> : null}
           </div>

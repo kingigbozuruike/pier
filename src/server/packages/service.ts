@@ -15,6 +15,7 @@ import {
   findLookAlikes,
   isBlankRow,
   lineIssues,
+  normalizedLineIssues,
   normalizeRow,
   parseQuantity,
   validateMapping,
@@ -65,6 +66,8 @@ export interface LineView {
   issues: string[];
   /** Positions of other lines that look the same. A warning only; nothing is merged. */
   lookAlikePositions: number[];
+  /** How many other lines look the same; can exceed the positions listed. */
+  lookAlikeCount: number;
 }
 
 export interface ImportView {
@@ -185,7 +188,7 @@ export async function getPackageView(actor: Actor, packageId: string, revisionNo
   const { rows: lineRows } = await db.query(
     `select l.id, l.position, l.source_row_number, a.original_filename as source_filename,
             l.item_ref, l.description, l.spec, l.quantity::text as quantity, l.unit, l.notes,
-            l.raw_description, l.raw_quantity, l.raw_unit, l.selected,
+            l.raw_item_ref, l.raw_spec, l.raw_description, l.raw_quantity, l.raw_unit, l.selected,
             exists (select 1 from takeoff_line_edits e
                      where e.org_id = l.org_id and e.takeoff_line_id = l.id and e.field <> 'selected') as edited
        from takeoff_lines l
@@ -210,6 +213,10 @@ export async function getPackageView(actor: Actor, packageId: string, revisionNo
     selected: r.selected as boolean,
     edited: r.edited as boolean,
     issues: lineIssues({
+      itemRef: r.item_ref,
+      spec: r.spec,
+      rawItemRef: r.raw_item_ref,
+      rawSpec: r.raw_spec,
       description: r.description,
       quantity: r.quantity,
       unit: r.unit,
@@ -219,7 +226,11 @@ export async function getPackageView(actor: Actor, packageId: string, revisionNo
     }),
   }));
   const lookAlikes = findLookAlikes(base);
-  const lines: LineView[] = base.map((l) => ({ ...l, lookAlikePositions: lookAlikes.get(l.id) ?? [] }));
+  const lines: LineView[] = base.map((l) => ({
+    ...l,
+    lookAlikePositions: lookAlikes.get(l.id)?.positions ?? [],
+    lookAlikeCount: lookAlikes.get(l.id)?.count ?? 0,
+  }));
 
   const { rows: importRows } = await db.query(
     `select i.id, i.artifact_id, a.original_filename, i.row_count, i.column_mapping is not null as mapped,
@@ -516,14 +527,7 @@ export async function previewMapping(actor: Actor, importId: string, mapping: Co
       rowNumber: r.rowNumber,
       cells: r.cells,
       blank,
-      issues: lineIssues({
-        description: n.description,
-        quantity: n.quantity,
-        unit: n.unit,
-        rawDescription: n.raw.description,
-        rawQuantity: n.raw.quantity,
-        rawUnit: n.raw.unit,
-      }),
+      issues: normalizedLineIssues(n),
     };
   });
   const blank = rows.filter((r) => r.blank).length;
@@ -573,7 +577,7 @@ export async function applyMapping(
     for (const r of raw) {
       if (isBlankRow(r.cells)) continue;
       const n = normalizeRow(r.cells, mapping);
-      const complete = n.description !== null && n.quantity !== null && n.unit !== null;
+      const complete = normalizedLineIssues(n).length === 0;
       if (!complete) needsAttention++;
       payload.push({
         position: ++position,
@@ -648,7 +652,8 @@ const COLUMN: Record<Editable, string> = {
 async function loadLineForUpdate(tx: pg.PoolClient, actor: Actor, revisionId: string, lineId: string) {
   if (!isUuid(lineId)) throw notFound("Line");
   const { rows } = await tx.query(
-    `select id, position, item_ref, description, spec, quantity::text as quantity, unit, notes, selected
+    `select id, position, item_ref, description, spec, quantity::text as quantity, unit, notes, selected,
+            raw_item_ref, raw_spec
        from takeoff_lines where org_id = $1 and package_revision_id = $2 and id = $3 for update`,
     [actor.orgId, revisionId, lineId],
   );
@@ -751,8 +756,11 @@ export async function setLineSelected(
     const draft = await lockDraft(tx, actor, pkg, expectedVersion);
     const line = await loadLineForUpdate(tx, actor, draft.id, lineId);
     if (line.selected === selected) return;
-    if (selected && lineIssues(line).length > 0) {
-      throw invalid(`Line ${line.position} is missing a description, quantity or unit. Fix it before adding it to scope.`);
+    if (
+      selected &&
+      lineIssues({ ...line, itemRef: line.item_ref, rawItemRef: line.raw_item_ref, rawSpec: line.raw_spec }).length > 0
+    ) {
+      throw invalid(`Line ${line.position} still has a problem. Fix it before adding it to scope.`);
     }
     await tx.query(
       `insert into takeoff_line_edits (org_id, takeoff_line_id, field, old_value, new_value, edited_by)

@@ -129,6 +129,10 @@ export function normalizeRow(cells: string[], mapping: ColumnMapping): Normalize
 }
 
 export interface LineValues {
+  itemRef?: string | null;
+  spec?: string | null;
+  rawItemRef?: string | null;
+  rawSpec?: string | null;
   rawDescription?: string | null;
   rawQuantity?: string | null;
   rawUnit?: string | null;
@@ -151,18 +155,43 @@ export function lineIssues(line: LineValues): string[] {
   if (!line.unit) {
     issues.push(tooLong(line.rawUnit, FIELD_MAX.unit) ? "Unit is too long" : "Unit is missing");
   }
+  // An optional value that did not fit was not imported; the line stays out of scope until the buyer enters one.
+  if (!line.itemRef && tooLong(line.rawItemRef, FIELD_MAX.itemRef)) {
+    issues.push(`Item reference in the file is over ${FIELD_MAX.itemRef} characters and was not imported. Enter a shorter one`);
+  }
+  if (!line.spec && tooLong(line.rawSpec, FIELD_MAX.spec)) {
+    issues.push(`Specification in the file is over ${FIELD_MAX.spec} characters and was not imported. Enter a shorter one`);
+  }
   return issues;
 }
 
 const tooLong = (raw: string | null | undefined, max: number) => (raw?.trim().length ?? 0) > max;
 const truncate = (text: string) => (text.length > 40 ? `${text.slice(0, 40)}…` : text);
 
+export const normalizedLineIssues = (n: NormalizedLine): string[] =>
+  lineIssues({
+    ...n,
+    rawItemRef: n.raw.itemRef,
+    rawSpec: n.raw.spec,
+    rawDescription: n.raw.description,
+    rawQuantity: n.raw.quantity,
+    rawUnit: n.raw.unit,
+  });
+
 export const isBlankRow = (cells: string[]) => cells.every((cell) => cell.trim() === "");
 
-/** Lines that look the same get a warning, never a merge. Returns line id -> positions of look-alikes. */
+export const LOOK_ALIKE_SHOWN = 5;
+export interface LookAlikes {
+  /** How many other lines look the same. */
+  count: number;
+  /** Positions of the first few of them; the rest are counted, not listed. */
+  positions: number[];
+}
+
+/** Lines that look the same get a warning, never a merge. Returns line id -> its look-alikes. */
 export function findLookAlikes<T extends { id: string; position: number; description: string | null; spec: string | null; unit: string | null; itemRef: string | null }>(
   lines: T[],
-): Map<string, number[]> {
+): Map<string, LookAlikes> {
   const groups = new Map<string, T[]>();
   for (const line of lines) {
     if (!line.description) continue;
@@ -173,11 +202,15 @@ export function findLookAlikes<T extends { id: string; position: number; descrip
     if (group) group.push(line);
     else groups.set(key, [line]);
   }
-  const out = new Map<string, number[]>();
+  const out = new Map<string, LookAlikes>();
   for (const group of groups.values()) {
     if (group.length < 2) continue;
+    const first = group.slice(0, LOOK_ALIKE_SHOWN + 1);
     for (const line of group) {
-      out.set(line.id, group.filter((other) => other.id !== line.id).map((other) => other.position));
+      out.set(line.id, {
+        count: group.length - 1,
+        positions: first.filter((other) => other.id !== line.id).slice(0, LOOK_ALIKE_SHOWN).map((other) => other.position),
+      });
     }
   }
   return out;
