@@ -1,5 +1,6 @@
+import { ArrowLeftRight } from "lucide-react";
 import Link from "next/link";
-import { Fragment } from "react";
+import { Fragment, type ReactNode } from "react";
 import { Badge, Callout, type Tone } from "@/components/ui";
 import type { CellState, ComparatorInput, ComparisonResult, OfferResult } from "@/server/comparison/comparator";
 import { COMPARISON_LABELS } from "@/server/comparison/service";
@@ -24,16 +25,40 @@ function cellTone(state: CellState): string {
   return state === "not_asked" || state === "missing" ? "bg-canvas" : "bg-warning-fill";
 }
 
+function ComparisonTable({ title, columns, children }: { title: string; columns: number; children: ReactNode }) {
+  return (
+    <section className="@container min-w-0 rounded-lg border border-divider">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-divider px-3 py-2.5">
+        <h3 className="text-sm font-semibold text-fg">{title}</h3>
+        {columns > 1 ? (
+          <span className={`flex items-center gap-1.5 text-xs text-muted ${columns === 2 ? "@min-[31rem]:hidden" : columns === 3 ? "@min-[42rem]:hidden" : ""}`}>
+            <ArrowLeftRight aria-hidden="true" className="size-3.5" /> Scroll to see more
+          </span>
+        ) : null}
+      </div>
+      <div role="region" aria-label={title} tabIndex={0} className="overflow-x-auto rounded-b-lg focus-visible:-outline-offset-2">
+        <table className="w-full text-row">
+          <caption className="sr-only">{title}</caption>
+          {children}
+        </table>
+      </div>
+    </section>
+  );
+}
+
 /** Read-only view of one comparison: summary, one column per supplier, and line coverage. */
 export function ComparisonTables({ packageHref, input, result }: { packageHref: string; input: ComparatorInput; result: ComparisonResult }) {
   const offers = result.offers.map((o) => ({ o, i: input.offers.find((x) => x.rfqId === o.rfqId)! }));
   const quoted = offers.filter(({ o }) => o.state !== "no_quote");
   const s = result.summary;
-  const th = "px-4 py-2 text-left align-top font-medium text-muted";
-  const td = "px-4 py-2 align-top";
+  const th = "px-3 py-2.5 text-left align-top font-semibold text-muted";
+  const td = "px-3 py-2.5 align-top wrap-anywhere";
+  const pinned = "sticky left-0 min-w-28 border-r border-divider sm:min-w-36";
+  const rowHeading = `${th} ${pinned} bg-panel`;
+  const supplierHeading = `${th} min-w-44 wrap-anywhere`;
   return (
-    <div className="space-y-5">
-      <div className="px-5 pt-4">
+    <div className="min-w-0 space-y-4 px-4 py-4">
+      <div className="wrap-anywhere">
         <Callout tone={s.kind === "lowest_cost" || s.kind === "tie" || s.kind === "tradeoff" ? "info" : "warning"} title={SUMMARY_TITLES[s.kind]}>
           <ul className="space-y-1">
             {s.statements.map((line) => (
@@ -45,18 +70,14 @@ export function ComparisonTables({ packageHref, input, result }: { packageHref: 
       </div>
 
       {offers.length === 0 ? (
-        <p className="px-5 pb-4 text-sm text-muted">No RFQ has been marked sent for this package yet.</p>
+        <p className="text-sm text-muted">No RFQ has been marked sent for this package yet.</p>
       ) : (
-        <div className="overflow-x-auto border-t border-divider">
-          <table className="w-full min-w-[44rem] text-sm">
-            <caption className="sr-only">Suppliers side by side</caption>
+        <ComparisonTable title="Suppliers side by side" columns={offers.length}>
             <thead>
-              <tr className="border-b border-divider bg-canvas">
-                <th scope="col" className={`${th} w-44`}>
-                  <span className="sr-only">Measure</span>
-                </th>
+              <tr className="border-b border-divider bg-rail">
+                <th scope="col" className={`${th} ${pinned} w-28 bg-rail sm:w-36`}>Measure</th>
                 {offers.map(({ o, i }) => (
-                  <th key={o.rfqId} scope="col" className={th}>
+                  <th key={o.rfqId} scope="col" className={supplierHeading}>
                     <span className="block font-semibold text-fg">{i.supplierName}</span>
                     <Link href={`${packageHref}/rfqs/${i.rfqId}?rev=${i.rfqRevisionNo}`} className="font-mono text-xs font-normal text-link underline">
                       {i.rfqReference}
@@ -68,7 +89,7 @@ export function ComparisonTables({ packageHref, input, result }: { packageHref: 
             </thead>
             <tbody className="divide-y divide-divider">
               <tr>
-                <th scope="row" className={th}>Status</th>
+                <th scope="row" className={rowHeading}>Status</th>
                 {offers.map(({ o }) => (
                   <td key={o.rfqId} className={td}>
                     <span className="flex flex-wrap gap-1">
@@ -93,8 +114,8 @@ export function ComparisonTables({ packageHref, input, result }: { packageHref: 
                   </td>
                 ))}
               </tr>
-              <tr>
-                <th scope="row" className={th}>Landed total</th>
+              <tr className="bg-canvas">
+                <th scope="row" className={`${td} ${pinned} bg-canvas text-left font-semibold text-fg`}>Landed total</th>
                 {offers.map(({ o }) => (
                   <td key={o.rfqId} className={`${td} num`}>
                     {o.landedTotal ? (
@@ -109,7 +130,7 @@ export function ComparisonTables({ packageHref, input, result }: { packageHref: 
                 ))}
               </tr>
               <tr>
-                <th scope="row" className={th}>Covered lines</th>
+                <th scope="row" className={rowHeading}>Covered lines</th>
                 {offers.map(({ o }) => (
                   <td key={o.rfqId} className={`${td} num`}>
                     {o.coveredSubtotal === null ? "—" : `${o.coveredSubtotal} (${o.cells.filter((c) => c.state === "covered").length} of ${input.requested.length})`}
@@ -118,7 +139,7 @@ export function ComparisonTables({ packageHref, input, result }: { packageHref: 
               </tr>
               {ADJUSTMENTS.map((key) => (
                 <tr key={key}>
-                  <th scope="row" className={th}>{ADJUSTMENT_LABELS[key]}</th>
+                  <th scope="row" className={rowHeading}>{ADJUSTMENT_LABELS[key]}</th>
                   {offers.map(({ o }) => {
                     const a = o.adjustments[key];
                     return (
@@ -138,7 +159,7 @@ export function ComparisonTables({ packageHref, input, result }: { packageHref: 
                 </tr>
               ))}
               <tr>
-                <th scope="row" className={th}>Lead time</th>
+                <th scope="row" className={rowHeading}>Lead time</th>
                 {offers.map(({ o }) => (
                   <td key={o.rfqId} className={td}>
                     {o.state === "no_quote" ? (
@@ -158,13 +179,13 @@ export function ComparisonTables({ packageHref, input, result }: { packageHref: 
                 ))}
               </tr>
               <tr>
-                <th scope="row" className={th}>Valid until</th>
+                <th scope="row" className={rowHeading}>Valid until</th>
                 {offers.map(({ o, i }) => (
                   <td key={o.rfqId} className={td}>{i.quote ? (i.quote.validUntil ?? "Not stated") : "—"}</td>
                 ))}
               </tr>
               <tr>
-                <th scope="row" className={th}>Terms</th>
+                <th scope="row" className={rowHeading}>Terms</th>
                 {offers.map(({ o, i }) => (
                   <td key={o.rfqId} className={`${td} text-fg`}>
                     {i.quote ? (
@@ -180,7 +201,7 @@ export function ComparisonTables({ packageHref, input, result }: { packageHref: 
                 ))}
               </tr>
               <tr>
-                <th scope="row" className={th}>Evidence</th>
+                <th scope="row" className={rowHeading}>Evidence</th>
                 {offers.map(({ o, i }) => (
                   <td key={o.rfqId} className={td}>
                     {i.quote ? (
@@ -200,26 +221,23 @@ export function ComparisonTables({ packageHref, input, result }: { packageHref: 
                 ))}
               </tr>
             </tbody>
-          </table>
-        </div>
+        </ComparisonTable>
       )}
 
       {quoted.length > 0 ? (
-        <div className="overflow-x-auto border-t border-divider">
-          <table className="w-full min-w-[44rem] text-sm">
-            <caption className="px-5 py-3 text-left text-sm font-semibold text-fg">Line coverage</caption>
+        <ComparisonTable title="Line coverage" columns={quoted.length}>
             <thead>
-              <tr className="border-y border-divider bg-canvas">
-                <th scope="col" className={th}>Requested (scope rev {input.scopeRevisionNo})</th>
+              <tr className="border-b border-divider bg-rail">
+                <th scope="col" className={`${th} ${pinned} w-28 bg-rail sm:w-36`}>Requested (scope rev {input.scopeRevisionNo})</th>
                 {quoted.map(({ o, i }) => (
-                  <th key={o.rfqId} scope="col" className={th}>{i.supplierName}</th>
+                  <th key={o.rfqId} scope="col" className={supplierHeading}>{i.supplierName}</th>
                 ))}
               </tr>
             </thead>
             <tbody className="divide-y divide-divider">
               {input.requested.map((r, index) => (
                 <tr key={r.id}>
-                  <th scope="row" className={`${td} text-left font-normal`}>
+                  <th scope="row" className={`${td} ${pinned} bg-panel text-left font-normal`}>
                     <span className="font-medium text-fg">
                       {r.position}. {r.description}
                     </span>
@@ -262,12 +280,11 @@ export function ComparisonTables({ packageHref, input, result }: { packageHref: 
                 </tr>
               ))}
             </tbody>
-          </table>
-        </div>
+        </ComparisonTable>
       ) : null}
 
       {quoted.some(({ o }) => o.otherLines.length > 0) ? (
-        <div className="border-t border-divider px-5 py-4 text-sm">
+        <div className="rounded-lg border border-divider bg-canvas p-3 text-sm wrap-anywhere">
           <h3 className="font-semibold text-fg">Quoted lines left out of totals</h3>
           <dl className="mt-2 space-y-2">
             {quoted

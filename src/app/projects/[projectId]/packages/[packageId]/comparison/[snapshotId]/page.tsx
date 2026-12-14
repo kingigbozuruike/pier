@@ -1,5 +1,7 @@
+import { ChevronRight, Download, LockKeyhole } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { ComparisonContext } from "@/components/comparison/context";
 import { ComparisonTables } from "@/components/comparison/tables";
 import { Callout, Card, CardHeader, PageHeader, formatDateTime } from "@/components/ui";
 import { requireActor } from "@/server/auth/session";
@@ -29,25 +31,26 @@ export default async function SnapshotPage({
     <>
       <PageHeader
         eyebrow={
-          <>
-            <Link href={packageHref} className="underline">
+          <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 wrap-anywhere">
+            <Link href={packageHref} className="hover:underline">
               {view.pkg.name}
-            </Link>{" "}
-            /{" "}
-            <Link href={`${packageHref}/comparison`} className="underline">
+            </Link>
+            <ChevronRight aria-hidden="true" className="size-3 shrink-0" />
+            <Link href={`${packageHref}/comparison`} className="hover:underline">
               Compare quotes
             </Link>
-          </>
+          </nav>
         }
         title="Recorded decision"
         description={`${EXPORT_NOTICE}.`}
         actions={
           <a href={`${packageHref}/comparison/${view.id}/download`} className="btn btn-secondary" download>
+            <Download aria-hidden="true" className="size-4" />
             Download internal export (CSV)
           </a>
         }
       />
-      <div className="space-y-6">
+      <div className="space-y-5">
         {search.recorded === "1" && !outOfDate ? (
           <Callout tone="success" role="status" title="Decision recorded">
             Nothing was sent to any supplier. You can download the internal export from this page.
@@ -70,34 +73,38 @@ export default async function SnapshotPage({
           </Callout>
         ) : null}
         <Card>
-          <CardHeader title="Decision" />
-          <dl className="grid gap-x-8 gap-y-3 px-5 py-4 text-sm sm:grid-cols-2">
-            <div>
-              <dt className="text-muted">Outcome</dt>
-              <dd className="font-medium text-fg">
+          <CardHeader title="Decision" description="The internal recommendation, kept as recorded." />
+          <dl className="grid gap-x-8 gap-y-4 px-4 py-4 text-sm sm:grid-cols-2">
+            <div className="min-w-0 wrap-anywhere">
+              <dt className="text-xs font-semibold text-muted">Outcome</dt>
+              <dd className="mt-1 font-semibold text-fg">
                 {COMPARISON_LABELS.OUTCOMES[rec.outcome]}
                 {rec.selectedSupplierName ? `: ${rec.selectedSupplierName}` : ""}
               </dd>
             </div>
-            <div>
-              <dt className="text-muted">Recorded by</dt>
-              <dd className="text-fg">
+            <div className="min-w-0 wrap-anywhere">
+              <dt className="text-xs font-semibold text-muted">Recorded by</dt>
+              <dd className="mt-1 text-fg">
                 {rec.reviewedByName} · {formatDateTime(rec.reviewedAt)}
               </dd>
             </div>
-            <div className="sm:col-span-2">
-              <dt className="text-muted">Reasons</dt>
-              <dd className="whitespace-pre-wrap text-fg">{rec.rationale}</dd>
+            <div className="min-w-0 border-t border-divider pt-4 sm:col-span-2">
+              <dt className="text-xs font-semibold text-muted">Reasons</dt>
+              <dd className="mt-1 wrap-anywhere whitespace-pre-wrap text-fg">{rec.rationale}</dd>
             </div>
           </dl>
         </Card>
-        <Card>
+        <ComparisonContext scopeRevision={view.input.scopeRevisionNo} currency={view.input.currency} asOf={formatDateTime(view.asOf)} rules={view.comparatorVersion} />
+        <Card className="min-w-0">
           <CardHeader
             title="Comparison as reviewed"
-            description={`Scope revision ${view.input.scopeRevisionNo} · ${view.input.currency ?? "no currency"} · as of ${formatDateTime(view.asOf)} · rules ${view.comparatorVersion}`}
+            description="Locked figures and evidence from the comparison used for this decision."
           />
           <ComparisonTables packageHref={packageHref} input={view.input} result={view.result} />
-          <p className="border-t border-divider px-5 py-3 text-xs break-all text-muted">Input SHA-256 {view.inputSha256}</p>
+          <div className="flex items-start gap-2 border-t border-divider px-4 py-3 text-xs text-muted">
+            <LockKeyhole aria-hidden="true" className="size-3.5 shrink-0" />
+            <p className="min-w-0 wrap-anywhere"><span className="font-semibold">Input SHA-256</span>{" "}<code className="font-mono">{view.inputSha256}</code></p>
+          </div>
         </Card>
       </div>
     </>

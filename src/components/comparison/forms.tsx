@@ -13,6 +13,9 @@ export interface Choice {
   detail: string;
 }
 
+const choiceCard = "flex min-w-0 cursor-pointer items-start gap-3 rounded-lg border border-divider p-3 text-sm text-fg hover:bg-hover has-checked:border-primary has-checked:bg-current";
+const choiceInput = "mt-0.5 size-4 shrink-0 accent-primary";
+
 export function RecommendationForm({ route, inputVersion, choices }: { route: ComparisonRoute; inputVersion: string; choices: Choice[] }) {
   const [state, action, pending] = useActionState(reviewRecommendationAction.bind(null, route), INITIAL_ACTION_STATE);
   const [choice, setChoice] = useState("");
@@ -21,17 +24,17 @@ export function RecommendationForm({ route, inputVersion, choices }: { route: Co
   const picked = choices.find((c) => c.rfqId === choice);
   const choiceError = errors.decision ?? errors.rfqId;
   return (
-    <form onSubmit={keepInputs(action)} className="space-y-4 px-5 py-4" noValidate>
+    <form onSubmit={keepInputs(action)} className="space-y-4 px-4 py-4" noValidate>
       <input type="hidden" name="inputVersion" value={inputVersion} />
       <input type="hidden" name="decision" value={choice === "" ? "" : picked ? "choose" : "insufficient_evidence"} />
       <input type="hidden" name="rfqId" value={picked?.rfqId ?? ""} />
-      <fieldset aria-describedby={choiceError ? "choice-error" : undefined}>
+      <fieldset className="min-w-0" aria-describedby={choiceError ? "choice-error" : undefined}>
         <legend className="label">Your decision</legend>
-        <div className="mt-1 space-y-2">
+        <div className="mt-1 grid gap-2 sm:grid-cols-2">
           {choices.map((c) => (
-            <label key={c.rfqId} className="flex items-start gap-2 text-sm text-fg">
-              <input type="radio" name="choice" value={c.rfqId} checked={choice === c.rfqId} onChange={() => setChoice(c.rfqId)} className="mt-0.5 size-4 accent-primary" />
-              <span>
+            <label key={c.rfqId} className={choiceCard}>
+              <input type="radio" name="choice" value={c.rfqId} checked={choice === c.rfqId} onChange={() => setChoice(c.rfqId)} className={choiceInput} />
+              <span className="min-w-0 wrap-anywhere">
                 <span className="font-medium">Recommend {c.supplierName}</span>
                 <span className="block text-xs text-muted">
                   {c.detail}
@@ -40,8 +43,8 @@ export function RecommendationForm({ route, inputVersion, choices }: { route: Co
               </span>
             </label>
           ))}
-          <label className="flex items-start gap-2 text-sm text-fg">
-            <input type="radio" name="choice" value="none" checked={choice === "none"} onChange={() => setChoice("none")} className="mt-0.5 size-4 accent-primary" />
+          <label className={choiceCard}>
+            <input type="radio" name="choice" value="none" checked={choice === "none"} onChange={() => setChoice("none")} className={choiceInput} />
             <span>
               <span className="font-medium">Not enough evidence to recommend anyone</span>
               <span className="block text-xs text-muted">Records that no supplier is recommended on what has been reviewed so far.</span>
@@ -78,7 +81,7 @@ export function RecommendationForm({ route, inputVersion, choices }: { route: Co
       <p className="text-sm text-muted">
         This saves an internal record with a locked copy of the comparison above. It does not award the work, place an order, or tell any supplier anything.
       </p>
-      <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center gap-3">
         <button type="submit" className="btn btn-primary" disabled={pending}>
           {pending ? "Saving…" : "Record decision"}
         </button>

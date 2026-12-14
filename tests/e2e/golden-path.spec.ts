@@ -60,19 +60,40 @@ async function recordQuote(page: Page, rfqUrl: string, unitPrice: string, freigh
 
 async function checkComparisonThemes(page: Page, screen: string) {
   const header = page.getByRole("table", { name: "Suppliers side by side" }).getByRole("row").first();
-  const appearance = page.getByRole("complementary", { name: "Workspace" }).getByRole("combobox", { name: "Appearance" });
-  for (const [theme, background] of [["light", "rgb(247, 248, 250)"], ["dark", "rgb(16, 22, 25)"]] as const) {
-    await appearance.selectOption(theme);
-    await expect(header).toHaveCSS("background-color", background);
-    if (process.env.PIER_SCREENSHOT_DIR) {
-      await page.evaluate(() => window.scrollTo(0, 0));
-      await page.screenshot({
-        path: join(process.env.PIER_SCREENSHOT_DIR, `${screen}-${theme}.png`),
-        fullPage: true,
-        style: "nextjs-portal { display: none }",
-      });
+  const desktop = page.viewportSize()!;
+  const drawer = page.getByRole("dialog", { name: "Navigation" });
+  const rail = page.getByRole("complementary", { name: "Workspace" });
+  for (const layout of ["desktop", "phone"] as const) {
+    const phone = layout === "phone";
+    await page.setViewportSize(phone ? { width: 390, height: 844 } : desktop);
+    for (const [theme, background] of [["light", "rgb(238, 242, 245)"], ["dark", "rgb(20, 28, 32)"]] as const) {
+      if (phone) await page.getByRole("button", { name: "Open navigation" }).click();
+      await (phone ? drawer : rail).getByRole("combobox", { name: "Appearance" }).selectOption(theme);
+      if (phone) await drawer.getByRole("button", { name: "Close navigation" }).click();
+      await expect(header).toHaveCSS("background-color", background);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(phone ? 390 : desktop.width);
+      if (phone) {
+        for (const name of ["Suppliers side by side", "Line coverage"]) {
+          const region = page.getByRole("region", { name });
+          await expect(region).toHaveAttribute("tabindex", "0");
+          await region.evaluate((element) => { element.scrollLeft = element.scrollWidth; });
+          expect(await region.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
+          const firstHeader = region.getByRole("columnheader").first();
+          expect((await firstHeader.boundingBox())!.x).toBeCloseTo((await region.boundingBox())!.x, 0);
+          await region.evaluate((element) => { element.scrollLeft = 0; });
+        }
+      }
+      if (process.env.PIER_SCREENSHOT_DIR) {
+        await page.evaluate(() => window.scrollTo(0, 0));
+        await page.screenshot({
+          path: join(process.env.PIER_SCREENSHOT_DIR, `${screen}-${layout}-${theme}.png`),
+          fullPage: true,
+          style: "nextjs-portal { display: none }",
+        });
+      }
     }
   }
+  await page.setViewportSize(desktop);
 }
 
 test("takeoff to reviewed comparison, decision and internal export", async ({ page }) => {

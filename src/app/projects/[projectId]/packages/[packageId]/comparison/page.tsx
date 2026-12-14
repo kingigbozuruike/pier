@@ -1,8 +1,10 @@
+import { ArrowRight, ChevronRight } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { ComparisonContext } from "@/components/comparison/context";
 import { RecommendationForm, type Choice } from "@/components/comparison/forms";
 import { ComparisonTables } from "@/components/comparison/tables";
-import { Badge, Callout, Card, CardHeader, PageHeader, formatDateTime } from "@/components/ui";
+import { Badge, Callout, Card, CardHeader, EmptyState, PageHeader, formatDateTime } from "@/components/ui";
 import { requireActor } from "@/server/auth/session";
 import { classifyChoice } from "@/server/comparison/comparator";
 import { COMPARISON_LABELS, previewComparison } from "@/server/comparison/service";
@@ -39,24 +41,27 @@ export default async function ComparisonPage({ params }: { params: Promise<{ pro
     <>
       <PageHeader
         eyebrow={
-          <>
-            <Link href={`/projects/${projectId}`} className="underline">
+          <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 wrap-anywhere">
+            <Link href={`/projects/${projectId}`} className="hover:underline">
               {view.pkg.project.name}
-            </Link>{" "}
-            /{" "}
-            <Link href={packageHref} className="underline">
+            </Link>
+            <ChevronRight aria-hidden="true" className="size-3 shrink-0" />
+            <Link href={packageHref} className="hover:underline">
               {view.pkg.name}
             </Link>
-          </>
+          </nav>
         }
         title="Compare quotes"
         description="Reviewed quotes side by side, on today's date. Only complete, like-for-like offers are ranked; everything else is shown with the reason."
       />
-      <div className="space-y-6">
+      <div className="space-y-5">
         {!c ? (
-          <Callout tone="info" title="Nothing to compare yet">
-            Review and lock the package scope, send RFQs, and review the quotes that come back. <Link href={packageHref} className="font-medium underline">Go to the package</Link>.
-          </Callout>
+          <Card>
+            <EmptyState title="Nothing to compare yet">
+              <p>Review and lock the package scope, send RFQs, and review the quotes that come back.</p>
+              <Link href={packageHref} className="btn btn-secondary mt-4">Go to the package</Link>
+            </EmptyState>
+          </Card>
         ) : (
           <>
             {latest && latest.staleReasons.length > 0 ? (
@@ -74,10 +79,11 @@ export default async function ComparisonPage({ params }: { params: Promise<{ pro
                 {view.unsentRfqs} {view.unsentRfqs === 1 ? "RFQ has" : "RFQs have"} not been marked sent and {view.unsentRfqs === 1 ? "is" : "are"} not shown here.
               </Callout>
             ) : null}
-            <Card>
+            <ComparisonContext scopeRevision={c.input.scopeRevisionNo} currency={c.input.currency} asOf={`${c.input.asOfDate} UTC`} rules={c.result.comparatorVersion} />
+            <Card className="min-w-0">
               <CardHeader
                 title="Current comparison"
-                description={`Scope revision ${c.input.scopeRevisionNo} · ${c.input.currency ?? "no currency"} · as of ${c.input.asOfDate} (UTC) · rules ${c.result.comparatorVersion}`}
+                description="Compare landed totals, commercial terms, and what each supplier quoted."
               />
               <ComparisonTables packageHref={packageHref} input={c.input} result={c.result} />
             </Card>
@@ -95,9 +101,9 @@ export default async function ComparisonPage({ params }: { params: Promise<{ pro
             <CardHeader title="Recorded decisions" description="Each is kept exactly as recorded, with the comparison it was based on." />
             <ul className="divide-y divide-divider">
               {view.recommendations.map((r, index) => (
-                <li key={r.id}>
-                  <Link href={`${packageHref}/comparison/${r.snapshotId}`} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 hover:bg-hover">
-                    <span>
+                <li key={r.id} className="group">
+                  <Link href={`${packageHref}/comparison/${r.snapshotId}`} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3 hover:bg-hover focus-visible:-outline-offset-2 group-last:rounded-b-xl">
+                    <span className="min-w-0 wrap-anywhere">
                       <span className="block font-medium text-fg">
                         {COMPARISON_LABELS.OUTCOMES[r.outcome]}
                         {r.selectedSupplierName ? `: ${r.selectedSupplierName}` : ""}
@@ -106,12 +112,10 @@ export default async function ComparisonPage({ params }: { params: Promise<{ pro
                         {r.reviewedByName} · {formatDateTime(r.reviewedAt)}
                       </span>
                     </span>
-                    <span className="flex items-center gap-2">
+                    <span className="flex flex-wrap items-center gap-2">
                       {index === 0 ? <Badge tone="info">Latest</Badge> : <Badge>Replaced</Badge>}
                       {r.staleReasons.length > 0 ? <Badge tone="warning">Out of date</Badge> : index === 0 ? <Badge tone="success">Current</Badge> : null}
-                      <span aria-hidden className="text-muted">
-                        →
-                      </span>
+                      <ArrowRight aria-hidden="true" className="size-4 text-muted" />
                     </span>
                   </Link>
                 </li>
