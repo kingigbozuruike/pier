@@ -28,7 +28,7 @@
   --pier-on-danger: #ffffff;
 }
 
-:root[data-theme="dark"]:has([data-theme-preview]) {
+:root[data-theme="dark"] {
   color-scheme: dark;
   --pier-canvas: #101619;
   --pier-rail: #141c20;
@@ -90,13 +90,6 @@
   --text-row--line-height: 1.125rem;
   --text-index: 1.75rem;
   --text-index--line-height: 2.25rem;
-  --color-ink: #0f1b2d;
-  --color-pier-50: #eef6f7;
-  --color-pier-100: #d5e9ec;
-  --color-pier-500: #1d7a86;
-  --color-pier-600: #14636e;
-  --color-pier-700: #0f4f58;
-  --color-pier-900: #0b2f36;
 }
 
 body {
@@ -104,7 +97,7 @@ body {
 }
 
 @layer base {
-  :where(a, button, input, select, textarea, summary):focus-visible {
+  :where(a, button, input, select, textarea, summary, [tabindex="0"]):focus-visible {
     outline: 2px solid var(--pier-focus);
     outline-offset: 2px;
   }

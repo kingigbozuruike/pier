@@ -10,7 +10,7 @@ export function CreateProjectForm() {
   const errors = state.fieldErrors ?? {};
   return (
     <form action={action} className="space-y-4 px-5 py-4" noValidate>
-      <Field label="Project name" name="name" error={errors.name}>
+      <Field label="Project name" name="name" error={errors.name} announceError>
         <input
           id="name"
           name="name"
@@ -23,7 +23,7 @@ export function CreateProjectForm() {
           className={`input ${errors.name ? "input-invalid" : ""}`}
         />
       </Field>
-      <Field label="Job reference" name="jobReference" error={errors.jobReference} hint="Optional. Your internal job number.">
+      <Field label="Job reference" name="jobReference" error={errors.jobReference} announceError hint="Optional. Your internal job number.">
         <input
           id="jobReference"
           name="jobReference"

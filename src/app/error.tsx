@@ -15,7 +15,7 @@ export default function ErrorPage({ retry }: { error: unknown; retry: () => void
         </button>
       }
     >
-      Nothing was changed. Try again.
+      This page could not be loaded.
     </StatusPage>
   );
 }

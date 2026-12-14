@@ -90,12 +90,14 @@ export function Field({
   label,
   name,
   error,
+  announceError,
   hint,
   children,
 }: {
   label: string;
   name: string;
   error?: string;
+  announceError?: boolean;
   hint?: ReactNode;
   children: ReactNode;
 }) {
@@ -107,7 +109,7 @@ export function Field({
       {children}
       {hint && !error ? <p id={`${name}-hint`} className="mt-1 text-xs text-muted">{hint}</p> : null}
       {error ? (
-        <p id={`${name}-error`} className="mt-1 text-xs font-medium text-danger">
+        <p id={`${name}-error`} role={announceError ? "alert" : undefined} className="mt-1 text-xs font-medium text-danger">
           {error}
         </p>
       ) : null}

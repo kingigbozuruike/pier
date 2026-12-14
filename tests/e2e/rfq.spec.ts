@@ -61,10 +61,22 @@ test("saves, finalises and records an external RFQ, then keeps replies with the 
     await expect(page.getByText("Scope reviewed and locked")).toBeVisible();
   };
   await reviewScope();
+  const appearance = page.getByRole("complementary", { name: "Workspace" }).getByRole("combobox", { name: "Appearance" });
+  await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });
+  await appearance.selectOption("dark");
+  await expect(page.locator("body")).toHaveCSS("background-color", "rgb(16, 22, 25)");
+  await page.getByRole("button", { name: "Start RFQ draft" }).click();
+  const supplier = page.getByLabel("Add a supplier to quote this package");
+  await expect(supplier).toHaveAttribute("aria-invalid", "true");
+  await expect(supplier).toHaveAccessibleDescription("Choose a supplier from the list");
+  await expect(page.getByRole("alert").filter({ hasText: "Choose a supplier from the list" })).toBeVisible();
   await page.getByLabel("Add a supplier to quote this package").selectOption({ label: "Cascade Rebar Supply (synthetic)" });
   await page.getByRole("button", { name: "Start RFQ draft" }).click();
   await expect(page.getByRole("heading", { name: /RFQ for Cascade/ })).toBeVisible();
   const rfqUrl = page.url();
+  await expect(appearance).toHaveValue("dark");
+  await expect(page.locator("body")).toHaveCSS("background-color", "rgb(16, 22, 25)");
+  await appearance.selectOption("system");
   await expect(page.getByRole("button", { name: "Finalise wording" })).toBeDisabled();
   await checkThemes(page, "blocked-draft");
 
@@ -204,13 +216,23 @@ test("saves, finalises and records an external RFQ, then keeps replies with the 
   await checkThemes(page, "quote-review", quoteScreenshots);
 
   await page.goto("/design-system");
-  const appearance = page.getByRole("combobox", { name: "Appearance" });
   await appearance.selectOption("dark");
   await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });
   await page.goto(quoteUrl);
   const review = page.locator("section.card").filter({ has: page.getByRole("heading", { name: "Review", exact: true }) });
   await expect(review).toHaveCSS("background-color", "rgb(24, 33, 38)");
   await expect(page.locator("html")).toHaveCSS("color-scheme", "dark");
+  await expect(appearance).toHaveValue("dark");
+  for (const [theme, outline] of [["light", "rgb(20, 99, 110)"], ["dark", "rgb(128, 225, 210)"]] as const) {
+    await appearance.selectOption(theme);
+    await quoteLines.focus();
+    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Tab");
+    await expect(quoteLines).toBeFocused();
+    await expect(quoteLines).toHaveCSS("outline-style", "solid");
+    await expect(quoteLines).toHaveCSS("outline-width", "2px");
+    await expect(quoteLines).toHaveCSS("outline-color", outline);
+  }
   const confirmation = review.getByRole("checkbox", { name: /I checked these values/ });
   const markReviewed = review.getByRole("button", { name: "Mark as reviewed" });
   await markReviewed.click();

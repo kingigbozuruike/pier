@@ -101,7 +101,7 @@ export default async function PackagePage({
         }
       />
 
-      <div className="space-y-6" data-theme-preview="">
+      <div className="space-y-6">
         <nav aria-label="Package sections" className="flex flex-wrap items-center gap-x-5 gap-y-2 border-y border-divider py-3 text-sm">
           <Badge tone={editable ? "warning" : "success"}>{editable ? "Draft scope" : "Reviewed and locked"}</Badge>
           <Link href="#scope-lines" className="font-medium text-link hover:underline">Scope lines</Link>

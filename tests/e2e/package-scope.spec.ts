@@ -46,6 +46,7 @@ test("map a takeoff, retain excluded lines, and revisit the locked scope", async
   test.setTimeout(90_000);
   await page.goto(PROJECT);
   const name = "Concrete accessories";
+  await page.getByRole("button", { name: "New package" }).click();
   await page.getByLabel("Package name").fill(name);
   await page.getByRole("button", { name: "Create package" }).click();
   await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
@@ -74,8 +75,9 @@ test("map a takeoff, retain excluded lines, and revisit the locked scope", async
   await checkLayouts(page, "takeoff-import");
   await commit.click();
 
-  await expect(page.getByRole("status").getByText("3 lines added from the takeoff")).toBeVisible();
-  await expect(page.getByRole("status")).toContainText("1 needs attention and was left out of scope.");
+  const imported = page.getByRole("main").getByRole("status").filter({ hasText: "3 lines added from the takeoff" });
+  await expect(imported.getByText("3 lines added from the takeoff")).toBeVisible();
+  await expect(imported).toContainText("1 needs attention and was left out of scope.");
   await expect(page.getByRole("switch", { name: "Line 3 in scope" })).toBeDisabled();
   await expect(page.getByRole("switch", { name: "Line 3 in scope" })).toHaveAttribute("aria-checked", "false");
   await expect(page.getByRole("switch", { name: "Line 2 in scope" })).toHaveAttribute("aria-checked", "true");

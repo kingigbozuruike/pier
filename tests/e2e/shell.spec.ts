@@ -76,3 +76,35 @@ test("not-found keeps the shell and offers a way back", async ({ page }) => {
   await page.getByRole("link", { name: "Back to projects" }).click();
   await expect(page.getByRole("heading", { name: "Projects", exact: true })).toBeVisible();
 });
+
+test("the rail and drawer switch appearance without page overflow", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/");
+  const drawer = page.getByRole("dialog", { name: "Navigation" });
+  const rail = page.getByRole("complementary", { name: "Workspace" });
+  const trigger = page.getByRole("button", { name: "Open navigation" });
+
+  for (const width of [1440, 390]) {
+    const mobile = width === 390;
+    await page.setViewportSize({ width, height: 900 });
+    if (mobile) {
+      await trigger.focus();
+      await page.keyboard.press("Enter");
+      await expect(drawer).toBeVisible();
+      await expect(drawer).toHaveCSS("animation-name", "none");
+    }
+    const appearance = (mobile ? drawer : rail).getByRole("combobox", { name: "Appearance" });
+    for (const [theme, canvas] of [["dark", "rgb(16, 22, 25)"], ["light", "rgb(247, 248, 250)"]] as const) {
+      await appearance.selectOption(theme);
+      await expect(page.locator("html")).toHaveCSS("color-scheme", theme);
+      await expect(page.locator("body")).toHaveCSS("background-color", canvas);
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    }
+    if (mobile) {
+      await page.keyboard.press("Escape");
+      await expect(trigger).toBeFocused();
+      await expect(drawer).toBeHidden();
+    }
+  }
+});

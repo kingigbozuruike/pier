@@ -154,7 +154,7 @@ export default async function ImportPage({
           </a>
         }
       />
-      <div className="space-y-6" data-theme-preview="">
+      <div className="space-y-6">
         {applied ? (
           <Callout tone="warning" role="status" title={replay ? "You already imported this exact file" : "This file is already in the package"}>
             Its rows were added to the package when it was first imported, so nothing was added again.{" "}
