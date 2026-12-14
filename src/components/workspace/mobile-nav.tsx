@@ -57,7 +57,8 @@ export function MobileNav({ children }: { children: ReactNode }) {
         className="workspace-drawer"
         onClose={() => setOpen(false)}
         onClick={(event) => {
-          if (event.target === event.currentTarget) setOpen(false);
+          const target = event.target as Element;
+          if (target === event.currentTarget || target.closest("a[href]")) setOpen(false);
         }}
       >
         {open ? (
