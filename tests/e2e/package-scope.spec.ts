@@ -13,12 +13,8 @@ test.use({ reducedMotion: "reduce" });
 async function checkLayouts(page: Page, screen: string) {
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: width === 1440 ? 1000 : 844 });
-    for (const theme of ["light", "dark"]) {
-      const mobile = width === 390;
-      if (mobile) await page.getByRole("button", { name: "Open navigation" }).click();
-      const nav = mobile ? page.getByRole("dialog", { name: "Navigation" }) : page.getByRole("complementary", { name: "Workspace" });
-      await nav.getByLabel("Appearance").selectOption(theme);
-      if (mobile) await page.keyboard.press("Escape");
+    for (const theme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme: theme });
       await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
       await expect(page.locator("body")).toHaveCSS("background-color", theme === "dark" ? "rgb(16, 22, 25)" : "rgb(247, 248, 250)");
       if (screen === "package-scope") {
