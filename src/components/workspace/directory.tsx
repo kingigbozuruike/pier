@@ -25,7 +25,7 @@ export function DirectoryEmpty({
   icon: LucideIcon;
   title: string;
   description: string;
-  action: ReactNode;
+  action?: ReactNode;
 }) {
   return (
     <Card className="py-4">
@@ -34,7 +34,7 @@ export function DirectoryEmpty({
       </div>
       <EmptyState title={title}>
         <p>{description}</p>
-        <div className="mt-4">{action}</div>
+        {action ? <div className="mt-4">{action}</div> : null}
       </EmptyState>
     </Card>
   );

@@ -24,25 +24,22 @@ export default async function SuppliersPage() {
 
 async function SupplierDirectory({ actor }: { actor: Actor }) {
   const suppliers = await listSuppliers(actor);
-  const addSupplier = (
-    <CreatePanel title="Add supplier" description="Add a company to this workspace’s supplier directory.">
-      <CreateSupplierForm />
-    </CreatePanel>
-  );
-
   return (
     <>
       <PageHeader
         title="Suppliers"
         description="Manage suppliers and their contacts in this workspace. You send each RFQ yourself; Pier never emails suppliers."
-        actions={suppliers.length ? addSupplier : undefined}
+        actions={
+          <CreatePanel title="Add supplier" description="Add a company to this workspace’s supplier directory.">
+            <CreateSupplierForm />
+          </CreatePanel>
+        }
       />
       {suppliers.length === 0 ? (
         <DirectoryEmpty
           icon={Building2}
           title="No suppliers yet"
           description="Add a supplier you already buy from, then add the person who receives your RFQs."
-          action={addSupplier}
         />
       ) : (
         <Card>

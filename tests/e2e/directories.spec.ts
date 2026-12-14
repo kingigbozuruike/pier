@@ -46,7 +46,9 @@ test("project and package creation open focused panels and retain rejected submi
 test("supplier and contact forms keep their errors and actions attached to the record", async ({ page }) => {
   await page.goto("/suppliers");
   const main = page.getByRole("main");
-  await main.getByRole("button", { name: "Add supplier" }).click();
+  const addSupplier = main.getByRole("button", { name: "Add supplier" });
+  await addSupplier.focus();
+  await page.keyboard.press("Enter");
   const panel = page.getByRole("dialog", { name: "Add supplier" });
   const supplierName = `Synthetic supplier ${randomUUID().slice(0, 8)}`;
   await panel.getByRole("button", { name: "Add supplier", exact: true }).click();
@@ -55,6 +57,7 @@ test("supplier and contact forms keep their errors and actions attached to the r
   await panel.getByRole("button", { name: "Add supplier", exact: true }).click();
   await expect(panel.getByRole("status")).toHaveText("Supplier added");
   await panel.getByRole("button", { name: "Close add supplier" }).click();
+  await expect(addSupplier).toBeFocused();
 
   const contacts = main.getByRole("region", { name: `Contacts for ${supplierName}` });
   await expect(contacts.getByText(/No contacts yet/)).toBeVisible();
