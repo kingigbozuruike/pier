@@ -13,7 +13,7 @@ export interface Choice {
   detail: string;
 }
 
-const choiceCard = "flex min-w-0 cursor-pointer items-start gap-3 rounded-lg border border-divider p-3 text-sm text-fg hover:bg-hover has-checked:border-primary has-checked:bg-current";
+const choiceCard = "flex min-w-0 cursor-pointer items-start gap-3 rounded-lg border border-divider p-3 text-sm text-fg hover:bg-hover has-checked:border-primary has-checked:bg-(--pier-current)";
 const choiceInput = "mt-0.5 size-4 shrink-0 accent-primary";
 
 export function RecommendationForm({ route, inputVersion, choices }: { route: ComparisonRoute; inputVersion: string; choices: Choice[] }) {

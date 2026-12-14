@@ -71,6 +71,10 @@ async function checkComparisonThemes(page: Page, screen: string) {
       await (phone ? drawer : rail).getByRole("combobox", { name: "Appearance" }).selectOption(theme);
       if (phone) await drawer.getByRole("button", { name: "Close navigation" }).click();
       await expect(header).toHaveCSS("background-color", background);
+      if (screen === "comparison") {
+        const selectedCard = page.locator("label").filter({ has: page.getByRole("radio", { checked: true }) });
+        await expect(selectedCard).toHaveCSS("background-color", theme === "light" ? "rgb(221, 237, 234)" : "rgb(28, 57, 54)");
+      }
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(phone ? 390 : desktop.width);
       if (phone) {
         for (const name of ["Suppliers side by side", "Line coverage"]) {
@@ -133,7 +137,9 @@ test("takeoff to reviewed comparison, decision and internal export", async ({ pa
   await expect(page.getByText("Ironline Building Materials (synthetic) has the lowest landed total, at 2112.75 USD.")).toBeVisible();
   await expect(page.getByText("Not stated: freight. An unknown amount is not treated as zero.", { exact: true })).toBeVisible();
   await expect(page.getByText("Lowest landed total", { exact: true })).toHaveCount(1);
+  await page.getByLabel(/Recommend Ironline/).check();
   await checkComparisonThemes(page, "comparison");
+  await page.reload();
 
   // Nothing on the page can send, order or award.
   for (const name of [/send/i, /order/i, /award/i, /purchase/i, /email/i]) {
