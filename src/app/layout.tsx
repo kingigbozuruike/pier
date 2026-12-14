@@ -1,7 +1,11 @@
+import { GeistMono } from "geist/font/mono";
+import { GeistSans } from "geist/font/sans";
 import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { IdentitySwitcher } from "@/components/identity-switcher";
+import { isThemePreviewEnabled } from "@/components/theme/preview";
+import { ThemeProvider } from "@/components/theme/provider";
 import { getSessionProvider, listLocalIdentities } from "@/server/auth/session";
 import { getConfig } from "@/server/config";
 import "./globals.css";
@@ -17,10 +21,10 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
   const config = getConfig();
   const actor = await getSessionProvider().getActor();
   const identities = config.mode === "local" ? await listLocalIdentities() : [];
+  const previewEnabled = isThemePreviewEnabled();
 
-  return (
-    <html lang="en">
-      <body className="min-h-screen">
+  const content = (
+    <>
         <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-50 focus:rounded focus:bg-white focus:px-3 focus:py-2">
           Skip to content
         </a>
@@ -69,6 +73,17 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
             </p>
           )}
         </main>
+    </>
+  );
+
+  return (
+    <html
+      lang="en"
+      className={`${GeistSans.variable} ${GeistMono.variable}`}
+      suppressHydrationWarning={previewEnabled}
+    >
+      <body className="min-h-screen">
+        {previewEnabled ? <ThemeProvider>{content}</ThemeProvider> : content}
       </body>
     </html>
   );

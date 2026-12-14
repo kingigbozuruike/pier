@@ -1,0 +1,59 @@
+import { expect, test } from "@playwright/test";
+
+test("appearance follows system, persists overrides, and applies before hydration", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.goto("/design-system");
+
+  const root = page.locator("html");
+  const appearance = page.getByRole("combobox", { name: "Appearance" });
+  await expect(appearance).toBeEnabled();
+  await expect(appearance).toHaveValue("system");
+  await expect(root).toHaveAttribute("data-theme", "dark");
+
+  await appearance.selectOption("light");
+  await page.reload();
+  await expect(appearance).toHaveValue("light");
+  await expect(root).toHaveAttribute("data-theme", "light");
+  await expect(root).toHaveCSS("color-scheme", "light");
+
+  await appearance.selectOption("system");
+  await expect(root).toHaveAttribute("data-theme", "dark");
+  await page.emulateMedia({ colorScheme: "light" });
+  await expect(root).toHaveAttribute("data-theme", "light");
+
+  await appearance.selectOption("dark");
+  await expect(root).toHaveAttribute("data-theme", "dark");
+  await page.route(/\/_next\/static\/.*\.js(?:\?|$)/, (route) => route.abort());
+  await page.reload();
+  await expect(appearance).toBeDisabled();
+  await expect(root).toHaveAttribute("data-theme", "dark");
+  await expect(root).toHaveCSS("color-scheme", "dark");
+});
+
+for (const theme of ["light", "dark"] as const) {
+  test(`shared primitives render accessible states in ${theme}`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
+    await page.goto("/design-system");
+    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    await expect(page.locator("body")).toHaveCSS("background-color", theme === "light" ? "rgb(247, 248, 250)" : "rgb(16, 22, 25)");
+    await expect(page.getByRole("table", { name: "Example package scope" })).toBeVisible();
+    await expect(page.getByText("No evidence attached")).toBeVisible();
+    await expect(page.getByRole("alert").filter({ hasText: "Scope revision required" })).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "Scope revision" }))
+      .toHaveAccessibleDescription("Enter a revision before continuing.");
+    await expect(page.getByRole("button", { name: "Saving…" })).toBeDisabled();
+
+    const titleField = page.getByRole("textbox", { name: "Package title" });
+    await page.getByRole("combobox", { name: "Appearance" }).focus();
+    await page.keyboard.press("Tab");
+    await expect(titleField).toBeFocused();
+    await expect(titleField).toHaveCSS("outline-style", "solid");
+    await expect(titleField).toHaveCSS("outline-width", "2px");
+    await expect(titleField).toHaveAccessibleDescription("Use a name your project team recognizes.");
+
+    const save = page.getByRole("button", { name: "Save draft" });
+    await expect(save).toHaveCSS("transition-property", "all");
+    await save.hover();
+    await expect(save).toHaveCSS("background-color", theme === "light" ? "rgb(15, 79, 88)" : "rgb(134, 232, 216)");
+  });
+}
