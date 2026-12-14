@@ -10,7 +10,12 @@ export type Db = pg.Pool | pg.PoolClient;
 const globalForPool = globalThis as unknown as { pierPool?: pg.Pool };
 
 export function getPool(): pg.Pool {
-  globalForPool.pierPool ??= new pg.Pool({ connectionString: getConfig().databaseUrl, max: 10 });
+  if (!globalForPool.pierPool) {
+    const pool = new pg.Pool({ connectionString: getConfig().databaseUrl, max: 10 });
+    // An idle connection dropped by the server must not crash the process; the pool replaces it.
+    pool.on("error", (error) => console.error("database pool: idle connection error:", error.message));
+    globalForPool.pierPool = pool;
+  }
   return globalForPool.pierPool;
 }
 
