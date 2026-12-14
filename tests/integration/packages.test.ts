@@ -184,6 +184,20 @@ describe("scope review", () => {
     await expectAppError(setLineSelected(avery, id, 1, bad.id, false), "conflict");
   });
 
+  it("keeps line breaks in values the buyer did not change", async () => {
+    const { id } = await createPackage(avery, PROJECT_A, { name: "Multiline" });
+    const bytes = Buffer.from('Description,Qty,Unit,Spec\n"Sleeve\nanchor",x,EA,"ASTM A1\nType 2"\n');
+    const upload = await uploadTakeoff(store, avery, id, { filename: "m.csv", bytes });
+    await applyMapping(avery, upload.importId, 1, { itemRef: null, description: 0, spec: 3, quantity: 1, unit: 2, notes: null });
+    const line = (await getPackageView(avery, id)).lines[0]!;
+    // What a single-line input submits: the line breaks are gone.
+    await updateLine(avery, id, await version(id), line.id, { description: "Sleeveanchor", spec: "ASTM A1Type 2", quantity: "4", unit: "EA" });
+    const after = (await getPackageView(avery, id)).lines[0]!;
+    expect(after).toMatchObject({ description: "Sleeve\nanchor", spec: "ASTM A1\nType 2", quantity: "4" });
+    const { rows } = await getPool().query(`select field from takeoff_line_edits where takeoff_line_id = $1`, [line.id]);
+    expect(rows).toEqual([{ field: "quantity" }]);
+  });
+
   it("requires currency, a line in scope and confirmation", async () => {
     const { id } = await createPackage(avery, PROJECT_A, { name: "Not ready" });
     await expect(reviewScope(avery, id, 1, { okToSource: false })).rejects.toMatchObject({
@@ -213,6 +227,11 @@ describe("scope review", () => {
     await expectAppError(startRevision(avery, id), "conflict");
     const draft = await getPackageView(avery, id);
     expect(draft.revision).toMatchObject({ revisionNo: 2, status: "draft", currency: "USD", needBy: "2027-02-15" });
+    // No version an earlier draft ever had can act on the new draft.
+    expect(draft.revision.lockVersion).toBeGreaterThan(v);
+    for (let stale = 1; stale <= v; stale++) {
+      await expectAppError(reviewScope(avery, id, stale, { okToSource: true }), "conflict");
+    }
     expect(draft.lines).toHaveLength(6);
     expect(draft.lines[0]!.id).not.toBe(reviewed.lines[0]!.id);
     expect(draft.lines[0]!.sourceRowNumber).toBe(2);

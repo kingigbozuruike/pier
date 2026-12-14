@@ -697,6 +697,14 @@ export async function updateLine(
     const pkg = await requirePackage(tx, actor, packageId);
     const draft = await lockDraft(tx, actor, pkg, expectedVersion);
     const line = await loadLineForUpdate(tx, actor, draft.id, lineId);
+    // Single-line inputs drop line breaks. A multi-line source value that comes back
+    // unchanged apart from that was not edited, so keep it as imported.
+    for (const field of EDITABLE) {
+      const before = line[COLUMN[field]] as string | null;
+      if (field !== "quantity" && before !== null && /[\r\n]/.test(before) && before.replace(/[\r\n]/g, "").trim() === next[field]) {
+        next[field] = before;
+      }
+    }
     if (line.selected) {
       const missing: Record<string, string> = {};
       if (!next.description) missing.description = "A line in scope needs a description";
@@ -844,8 +852,9 @@ export async function startRevision(actor: Actor, packageId: string): Promise<{ 
     try {
       const inserted = await tx.query(
         `insert into package_revisions
-           (org_id, package_id, revision_no, currency, need_by, delivery_basis, delivery_location, delivery_notes, created_by)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9) returning id`,
+           (org_id, package_id, revision_no, currency, need_by, delivery_basis, delivery_location, delivery_notes,
+            created_by, lock_version)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) returning id`,
         [
           actor.orgId,
           pkg.id,
@@ -856,6 +865,8 @@ export async function startRevision(actor: Actor, packageId: string): Promise<{ 
           latest.delivery_location,
           latest.delivery_notes,
           actor.userId,
+          // Versions keep counting up across revisions, so a page from an earlier draft can never match this one.
+          latest.lock_version + 1,
         ],
       );
       draftId = inserted.rows[0].id;
