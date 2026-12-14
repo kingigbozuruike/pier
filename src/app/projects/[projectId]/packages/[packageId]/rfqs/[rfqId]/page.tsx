@@ -129,7 +129,7 @@ export default async function RfqPage({
                   : "Who it goes to, delivery details and which lines this supplier is asked for."
               }
             />
-            <RfqDraftForm route={route} view={view} />
+            <RfqDraftForm key={`${r.revisionNo}-${r.packageRevisionNo}`} route={route} view={view} />
           </Card>
         ) : null}
 

@@ -73,6 +73,15 @@ function Hidden({ view }: { view: RfqView }) {
 export function RfqDraftForm({ route, view }: { route: RfqRoute; view: RfqView }) {
   const [state, action, pending] = useActionState(saveRfqDraftAction.bind(null, route), INITIAL_ACTION_STATE);
   const rev = view.revision;
+  // Held in state so a rejected save keeps the buyer's selection instead of resetting to the saved one.
+  const [requested, setRequested] = useState(() => new Set(view.lines.filter((l) => l.included).map((l) => l.takeoffLineId)));
+  const toggle = (id: string, on: boolean) =>
+    setRequested((prev) => {
+      const next = new Set(prev);
+      if (on) next.add(id);
+      else next.delete(id);
+      return next;
+    });
   // Show what is missing next to the field; a rejected save shows its own errors instead.
   const errors = !state.ok && state.fieldErrors && Object.keys(state.fieldErrors).length > 0 ? state.fieldErrors : view.blockers;
   const kept = state.ok ? undefined : state.values;
@@ -181,7 +190,8 @@ export function RfqDraftForm({ route, view }: { route: RfqRoute; view: RfqView }
                       type="checkbox"
                       name="lineId"
                       value={line.takeoffLineId}
-                      defaultChecked={line.included}
+                      checked={requested.has(line.takeoffLineId)}
+                      onChange={(e) => toggle(line.takeoffLineId, e.target.checked)}
                       aria-label={`Request line ${line.position}: ${line.description}`}
                       className="size-4 rounded border-slate-300"
                     />
