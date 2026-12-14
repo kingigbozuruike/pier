@@ -50,7 +50,7 @@ export default async function ComparisonPage({ params }: { params: Promise<{ pro
           </>
         }
         title="Compare quotes"
-        description="Reviewed quotes side by side, on today's date. Only complete, like-for-like offers are ranked; everything else is shown with the reason."
+        description="Review the package sourcing plan and the individual quotes it was built from."
       />
       <div className="space-y-6">
         {!c ? (
@@ -83,8 +83,10 @@ export default async function ComparisonPage({ params }: { params: Promise<{ pro
             </Card>
             {c.input.offers.length > 0 ? (
               <Card>
-                <CardHeader title="Record a decision" description="Your internal recommendation, saved with a locked copy of this comparison." />
-                <RecommendationForm route={{ projectId, packageId }} inputVersion={c.inputVersion} choices={choices} />
+                <CardHeader title="Record a decision" description={c.result.sourcingPlan
+                  ? "Record a manual single-supplier choice or insufficient evidence. The package plan is saved separately in the same snapshot."
+                  : "Your internal recommendation, saved with a locked copy of this comparison."} />
+                <RecommendationForm route={{ projectId, packageId }} inputVersion={c.inputVersion} choices={choices} hasPackagePlan={Boolean(c.result.sourcingPlan)} />
               </Card>
             ) : null}
           </>
