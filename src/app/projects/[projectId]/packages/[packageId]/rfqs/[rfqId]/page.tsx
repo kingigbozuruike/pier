@@ -184,7 +184,7 @@ export default async function RfqPage({
           <Card>
             <CardHeader
               title="Supplier reply"
-              description={`Record what ${view.supplier.name} replied to revision ${replies.sentRevisionNo}. Pier does not read your mailbox.`}
+              description={`Manually record what ${view.supplier.name} replied to revision ${replies.sentRevisionNo}.`}
               actions={
                 replies.status === "awaiting" ? (
                   <Badge>Awaiting reply</Badge>

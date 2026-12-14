@@ -1,0 +1,216 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { getArtifact } from "../../src/server/artifacts/service";
+import { closePool, getPool } from "../../src/server/db/pool";
+import type { Mailbox, RawInboundMessage } from "../../src/server/mail/adapter";
+import { SyntheticMailAdapter } from "../../src/server/mail/synthetic";
+import { getReplyState } from "../../src/server/quotes/service";
+import { listRfqs } from "../../src/server/rfqs/service";
+import { approveBatch, configureSourcingMailbox, prepareApprovalBatch } from "../../src/server/sourcing/approval";
+import { importSupplierDirectory } from "../../src/server/sourcing/directory";
+import { evaluateRunDeadline, ingestInboundMessage, pollSourcingMailbox } from "../../src/server/sourcing/ingestion";
+import { createDispatchOutboxJob } from "../../src/server/sourcing/outbox";
+import { getSourcingRun, startSourcingFromTakeoff } from "../../src/server/sourcing/service";
+import type { LocalFileStore } from "../../src/server/storage/object-store";
+import { drainJobs } from "../../src/server/workflow/jobs";
+import { JOB_DEFINITIONS } from "../../src/server/workflow/registry";
+import { electricalDirectory, electricalJob, electricalTakeoff, FIXTURE_TODAY } from "../fixtures/sourcing/harness";
+import { avery, expectAppError, jordan, sam, tempStore } from "./helpers";
+
+let store: LocalFileStore;
+let mailbox: Mailbox;
+const config = { address: "purchasing@round1a.example", displayName: "Round 1A synthetic mail", enabled: true };
+const definitions = (adapter: SyntheticMailAdapter) => ({
+  ...JOB_DEFINITIONS, dispatch_outbox: createDispatchOutboxJob(adapter),
+});
+const approve = (runId: string, batch: Awaited<ReturnType<typeof prepareApprovalBatch>>) =>
+  approveBatch(avery, runId, { approvalId: batch.approvalId, expectedBatchSha256: batch.batchSha256, mailboxId: batch.mailbox.id });
+
+async function plan(jobReference: string) {
+  const { runId } = await startSourcingFromTakeoff(
+    store, avery, electricalJob({ jobReference }), electricalTakeoff(), { today: FIXTURE_TODAY },
+  );
+  await drainJobs(JOB_DEFINITIONS);
+  return runId;
+}
+
+async function messages(runId: string) {
+  return (await getPool().query(
+    "select * from outbound_messages where org_id = $1 and run_id = $2 order by id", [avery.orgId, runId],
+  )).rows;
+}
+
+function reply(message: Awaited<ReturnType<typeof messages>>[number], providerMessageId: string): RawInboundMessage {
+  return {
+    providerMessageId, providerThreadId: message.provider_thread_id, inReplyTo: "<" + message.provider_message_id + ">",
+    senderEmail: message.recipient_email, recipientEmail: mailbox.address, subject: "Re: " + message.subject,
+    bodyText: "Please see our quote.", receivedAt: new Date("2027-02-18T12:00:00Z"),
+    attachments: [{ filename: "synthetic-quote.pdf", contentType: "application/pdf", bytes: Buffer.from("%PDF-1.7 synthetic quote") }],
+  };
+}
+
+beforeAll(async () => {
+  store = await tempStore();
+  await importSupplierDirectory(avery, electricalDirectory());
+  mailbox = await configureSourcingMailbox(avery, config);
+});
+afterAll(closePool);
+
+describe("approved sourcing mail", () => {
+  it("sends only approved scope once; retains, correlates and tracks synthetic replies", async () => {
+    const runId = await plan("OUTBOX-GOLDEN");
+    const adapter = new SyntheticMailAdapter();
+    const initial = await prepareApprovalBatch(avery, runId, { mailboxId: mailbox.id });
+    expect(initial.items.length).toBeGreaterThan(3);
+    expect((await prepareApprovalBatch(avery, runId)).approvalId).toBe(initial.approvalId);
+    await drainJobs(definitions(adapter));
+    expect(adapter.sends).toHaveLength(0);
+    expect(await messages(runId)).toEqual([]);
+
+    const first = initial.items.find((item) => item.takeoff_line_ids.length > 1)!;
+    const current = await prepareApprovalBatch(avery, runId, {
+      buyerNote: "Confirm availability before quoting.",
+      items: [{ supplierId: first.supplier_id, takeoffLineIds: first.takeoff_line_ids.slice(0, 1) }],
+    });
+    expect(current.batchVersion).toBe(initial.batchVersion + 1);
+    expect(current.batchSha256).not.toBe(initial.batchSha256);
+    expect(current.items.find((item) => item.supplier_id === first.supplier_id)?.takeoff_line_ids).toHaveLength(1);
+    await expectAppError(approve(runId, initial), "conflict");
+    await expectAppError(prepareApprovalBatch(sam, runId), "not_found");
+    await expectAppError(approveBatch(jordan, runId, {
+      approvalId: current.approvalId, expectedBatchSha256: current.batchSha256, mailboxId: mailbox.id,
+    }), "not_found");
+    await expectAppError(prepareApprovalBatch(avery, runId, { items: [{ supplierId: first.supplier_id,
+      takeoffLineIds: ["44444444-4444-4444-8444-444444444444"] }] }), "validation");
+
+    const approved = await approve(runId, current);
+    expect(approved.queuedCount).toBe(current.items.length);
+    expect((await messages(runId)).every((message) => message.status === "queued")).toBe(true);
+    expect(adapter.sends).toHaveLength(0);
+    await expectAppError(approve(runId, current), "conflict");
+    await expect(getPool().query("update sourcing_batch_items set subject = 'changed' where approval_id = $1", [current.approvalId]))
+      .rejects.toMatchObject({ code: "P0001" });
+
+    expect(await drainJobs(definitions(adapter), { workerId: "first-worker" })).toMatchObject({ succeeded: 1, failed: 0 });
+    const sent = await messages(runId);
+    expect(sent.map((message) => [message.status, message.attempts])).toEqual(current.items.map(() => ["provider_accepted", 1]));
+    expect(adapter.sends).toHaveLength(current.items.length);
+    expect(adapter.sends).toEqual(expect.arrayContaining(current.items.map((item) => expect.objectContaining({
+      recipientEmail: item.contact_email, subject: item.subject, bodyText: item.body_text, rfqReference: item.rfq_reference,
+    }))));
+    for (const item of current.items) {
+      const lines = await getPool().query("select takeoff_line_id from rfq_lines where rfq_revision_id = $1 order by position", [item.rfq_revision_id]);
+      expect(lines.rows.map((line) => line.takeoff_line_id)).toEqual(item.takeoff_line_ids);
+    }
+    const view = await getSourcingRun(avery, runId);
+    expect(view.status).toBe("awaiting_quotes");
+    expect(await listRfqs(avery, view.packageId)).toEqual(current.items.map(() => expect.objectContaining({
+      outboundStatus: "provider_accepted", sent: expect.objectContaining({ source: "provider" }),
+    })));
+    const restarted = new SyntheticMailAdapter();
+    await drainJobs(definitions(restarted), { workerId: "restarted-worker" });
+    expect(restarted.sends).toHaveLength(0);
+
+    const incoming = reply(sent[0], "golden-reply");
+    adapter.pushInbound(mailbox, incoming);
+    const results = await pollSourcingMailbox(store, adapter, avery.orgId, mailbox.id);
+    expect(results).toHaveLength(1);
+    const result = results[0]!;
+    expect(result).toMatchObject({ replay: false, correlationStatus: "correlated", replyKind: "quote_received" });
+    await expectAppError(ingestInboundMessage(store, sam.orgId, mailbox.id, incoming), "not_found");
+    expect(await ingestInboundMessage(store, avery.orgId, mailbox.id, { ...incoming, bodyText: "Do not overwrite" }))
+      .toMatchObject({ replay: true, inboundId: result.inboundId, replyId: result.replyId });
+    const evidence = await getPool().query(
+      `select i.body_artifact_id, a.artifact_id, a.filename
+         from inbound_messages i join inbound_attachments a on a.org_id = i.org_id and a.inbound_message_id = i.id
+        where i.id = $1`,
+      [result.inboundId],
+    );
+    const evidenceRow = evidence.rows[0];
+    expect((await getArtifact(store, avery, evidenceRow.body_artifact_id)).bytes.toString()).toBe(incoming.bodyText);
+    expect((await getArtifact(store, avery, evidenceRow.artifact_id)).bytes).toEqual(incoming.attachments![0]!.bytes);
+    await expectAppError(getArtifact(store, sam, evidenceRow.artifact_id), "not_found");
+    await expectAppError(getArtifact(store, jordan, evidenceRow.artifact_id), "not_found");
+
+    const mismatched = [
+      { ...incoming, providerMessageId: "wrong-sender", senderEmail: "unknown@different.example" },
+      { ...incoming, providerMessageId: "wrong-thread", providerThreadId: sent[1].provider_thread_id },
+      { ...incoming, providerMessageId: "unknown", providerThreadId: undefined, inReplyTo: undefined, subject: "Unknown", bodyText: "" },
+    ];
+    for (const [index, raw] of mismatched.entries()) {
+      expect(await ingestInboundMessage(store, avery.orgId, mailbox.id, raw)).toMatchObject({
+        correlationStatus: "quarantined", replyId: null,
+        quarantineReason: ["sender_mismatch", "conflicting_conversation_identifiers", "unknown_conversation"][index],
+      });
+    }
+    const noBid = await ingestInboundMessage(store, avery.orgId, mailbox.id, {
+      ...reply(sent[1], "no-bid"), bodyText: "No bid", attachments: [],
+    });
+    expect(noBid.replyKind).toBe("no_bid");
+    expect(await getReplyState(avery, sent[1].rfq_id)).toMatchObject({ sentRevisionNo: 1, status: "no_bid" });
+
+    const deadline = await evaluateRunDeadline(avery.orgId, runId, new Date("2027-02-21T00:00:00Z"));
+    expect(deadline.overdueRfqIds).toHaveLength(sent.length - 2);
+    expect(await evaluateRunDeadline(avery.orgId, runId, new Date("2027-02-21T00:00:00Z"))).toEqual({ overdueRfqIds: [] });
+    const revised = await ingestInboundMessage(store, avery.orgId, mailbox.id, {
+      ...incoming, providerMessageId: "revised-late", receivedAt: new Date("2027-02-22T00:00:00Z"), bodyText: "Revised total: USD 700",
+    });
+    expect(revised).toMatchObject({ replyKind: "quote_received", replay: false });
+    expect(revised.replyId).not.toBe(result.replyId);
+    expect((await getArtifact(store, avery, evidenceRow.body_artifact_id)).bytes.toString()).toBe(incoming.bodyText);
+    const { rows: tracking } = await getPool().query(
+      "select status, reply_count, latest_reply_id from sourcing_rfq_tracking where run_id = $1 and rfq_id = $2",
+      [runId, sent[0].rfq_id],
+    );
+    expect(tracking[0]).toEqual({ status: "quote_received", reply_count: 2, latest_reply_id: revised.replyId });
+    expect((await messages(runId)).slice(0, 2).map((message) => message.status)).toEqual(["replied", "replied"]);
+    const bounce = await ingestInboundMessage(store, avery.orgId, mailbox.id, {
+      ...reply(sent[2], "delivery-bounce"), envelopeKind: "bounce", bodyText: "", attachments: [],
+    });
+    expect(bounce).toMatchObject({ correlationStatus: "correlated", replyKind: "bounce" });
+    expect((await messages(runId))[2]?.status).toBe("bounced");
+  });
+
+  it("continues other sends after bounce, failure and ambiguous interruption without retrying uncertainty", async () => {
+    const runId = await plan("OUTBOX-FAILURES");
+    const batch = await prepareApprovalBatch(avery, runId, { mailboxId: mailbox.id });
+    const { jobId } = await approve(runId, batch);
+    const [interrupted, bounced, failed, uncertain] = await messages(runId);
+    await getPool().query("update outbound_messages set status = 'sending', attempts = 1 where id = $1", [interrupted.id]);
+    await getPool().query(
+      `update workflow_jobs set status = 'running', attempts = 1, locked_by = 'interrupted',
+         locked_until = now() - interval '1 second' where id = $1`, [jobId],
+    );
+    const adapter = new SyntheticMailAdapter({ byMessage: {
+      [bounced.idempotency_key]: "bounced", [failed.idempotency_key]: "failed", [uncertain.idempotency_key]: "uncertain",
+    } });
+    await drainJobs(definitions(adapter), { workerId: "takeover" });
+    expect(adapter.sends.map((send) => send.idempotencyKey)).not.toContain(interrupted.idempotency_key);
+    expect((await messages(runId)).slice(0, 4).map((row) => [row.status, row.attempts]))
+      .toEqual([["uncertain", 1], ["bounced", 1], ["failed", 1], ["uncertain", 1]]);
+    const view = await getSourcingRun(avery, runId);
+    expect(view.status).toBe("awaiting_quotes");
+    for (const kind of ["outbound_uncertain", "outbound_bounced", "outbound_failed"]) {
+      expect(view.exceptions).toContainEqual(expect.objectContaining({ kind, lotId: expect.any(String) }));
+    }
+    const restarted = new SyntheticMailAdapter();
+    await drainJobs(definitions(restarted), { workerId: "final-worker" });
+    expect(restarted.sends).toHaveLength(0);
+  });
+
+  it("blocks an entire dispatch if the authorized mailbox is disabled before the worker runs", async () => {
+    const runId = await plan("OUTBOX-REVOKED");
+    const batch = await prepareApprovalBatch(avery, runId, { mailboxId: mailbox.id });
+    await approve(runId, batch);
+    const adapter = new SyntheticMailAdapter();
+    await configureSourcingMailbox(avery, { ...config, id: mailbox.id, enabled: false });
+    try {
+      await drainJobs(definitions(adapter));
+      expect(adapter.sends).toHaveLength(0);
+      expect((await messages(runId)).every((message) => message.status === "failed")).toBe(true);
+      expect((await getSourcingRun(avery, runId)).status).toBe("blocked");
+      await expectAppError(pollSourcingMailbox(store, adapter, avery.orgId, mailbox.id), "conflict");
+    } finally {
+      await configureSourcingMailbox(avery, { ...config, id: mailbox.id });
+    }
+  });
+});

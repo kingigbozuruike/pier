@@ -727,7 +727,7 @@ async function persistPlan(tx: pg.PoolClient, orgId: string, runId: string, outp
   );
 }
 
-export const planSourcingRunJob: JobDefinition = {
+export const planSourcingRunJob: Extract<JobDefinition, { run: unknown }> = {
   run: planSourcingRun,
   async onFinalFailure(tx, job, message) {
     const { rows } = await tx.query(`select status from sourcing_runs where org_id = $1 and id = $2 for update`, [job.orgId, job.runId]);
