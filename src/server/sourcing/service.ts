@@ -95,9 +95,9 @@ export interface StartRunResult {
   projectId: string;
   packageId: string;
   revisionNo: number;
-  /** True when this exact file was already accepted for this job and package; the existing run is returned. */
+  /** True when this exact file and job details were already accepted for this job and package; the existing run is returned. */
   replay: boolean;
-  /** The run this one replaced, when the package was re-submitted with a different takeoff. */
+  /** The run this one replaced, when the package was re-submitted with a different takeoff or job details. */
   supersededRunId: string | null;
   rows: { total: number; blank: number; lines: number; needsAttention: number };
 }
@@ -106,7 +106,9 @@ export interface StartRunResult {
  * startSourcingFromTakeoff: the headless entry point. Validates the job
  * context and the documented CSV shape, finds or creates the job (project)
  * and package, imports and freezes the scope, and queues planning, all in
- * one transaction. Re-submitting identical bytes returns the existing run.
+ * one transaction. Re-submitting identical bytes with the same job details
+ * returns the existing run; the same bytes with changed details (dates,
+ * delivery, currency) re-plan the same scope as a new revision.
  */
 export async function startSourcingFromTakeoff(
   store: ObjectStore,
@@ -126,9 +128,12 @@ export async function startSourcingFromTakeoff(
   if (Object.keys(dateErrors).length > 0) throw invalid("Check the job dates", dateErrors);
   const packageName = job.packageName ?? "Materials";
 
-  if (file.bytes.length === 0 || file.bytes.length > ARTIFACT_LIMITS.takeoff_csv.maxBytes || file.bytes.includes(0)) {
-    throw invalid("Upload a UTF-8 CSV takeoff under 10 MB", { file: "This file cannot be used as a takeoff" });
+  if (file.bytes.length === 0) throw invalid("The takeoff file is empty", { file: "The file is empty" });
+  if (file.bytes.length > ARTIFACT_LIMITS.takeoff_csv.maxBytes) {
+    const mb = Math.round(ARTIFACT_LIMITS.takeoff_csv.maxBytes / (1024 * 1024));
+    throw invalid(`The takeoff file is larger than the ${mb} MB limit`, { file: `The file is larger than the ${mb} MB limit` });
   }
+  if (file.bytes.includes(0)) throw invalid("Upload the takeoff as a UTF-8 CSV file", { file: "This file is not a UTF-8 CSV" });
   const csv = parseCsv(file.bytes);
   const mapping = suggestMapping(csv.header);
   const mappingErrors = validateMapping(mapping, csv.header.length);
@@ -154,82 +159,211 @@ export async function startSourcingFromTakeoff(
     const project = await findOrCreateProject(tx, actor, job.jobReference, job.projectName);
 
     const { rows: replayRows } = await tx.query(
-      `select r.id, r.package_id, v.revision_no
+      `select r.id, r.status, r.package_id, r.package_revision_id, r.import_id, p.name as package_name, v.revision_no,
+              v.currency, to_char(v.need_by, 'YYYY-MM-DD') as need_by, v.delivery_basis, v.delivery_location,
+              v.delivery_notes, r.delivery_postal_code, to_char(r.response_due, 'YYYY-MM-DD') as response_due
          from sourcing_runs r
          join packages p on p.org_id = r.org_id and p.id = r.package_id
          join package_revisions v on v.org_id = r.org_id and v.id = r.package_revision_id
         where r.org_id = $1 and r.project_id = $2 and r.takeoff_sha256 = $3
-          and lower(btrim(p.name)) = lower($4) and r.status <> 'superseded'`,
+          and lower(btrim(p.name)) = lower($4) and r.status <> 'superseded'
+        for update of r`,
       [actor.orgId, project.id, sha256, packageName],
     );
-    if (replayRows[0]) {
-      const r = replayRows[0];
-      return {
-        runId: r.id,
-        projectId: project.id,
-        packageId: r.package_id,
-        revisionNo: r.revision_no,
-        replay: true,
-        supersededRunId: null,
-        rows: rowCounts(csv.rows.length, nonBlank.length, usable),
-      };
+    const counts = rowCounts(csv.rows.length, nonBlank.length, usable);
+    const same = replayRows[0];
+    if (same) {
+      const changed = changedJobContext(same, job);
+      if (changed.length === 0) {
+        return {
+          runId: same.id,
+          projectId: project.id,
+          packageId: same.package_id,
+          revisionNo: same.revision_no,
+          replay: true,
+          supersededRunId: null,
+          rows: counts,
+        };
+      }
+      // Same takeoff, different job details: re-plan the same scope under the new details.
+      const replacing = { id: same.id as string, status: same.status as RunStatus };
+      const pkg: PackageRef = { id: same.package_id, name: same.package_name, project };
+      if (!REPLACEABLE.includes(replacing.status)) {
+        throw conflict(
+          `Requests for package "${pkg.name}" have already gone to suppliers, so its job details (${changed.join(", ")}) can no longer be changed.`,
+        );
+      }
+      const draft = await copyScopeToNewRevision(tx, actor, pkg, same.package_revision_id, replacing.id, changed);
+      return createRun(tx, actor, job, {
+        pkg,
+        draft,
+        importId: same.import_id,
+        sha256,
+        replacing,
+        reason: `Job details changed (${changed.join(", ")}); re-planned the same takeoff`,
+        auditMetadata: { jobDetailsChanged: changed },
+        rows: counts,
+      });
     }
 
     const { pkg, draft, replacing } = await openDraftForTakeoff(tx, actor, project, packageName, sha256);
-    await tx.query(
-      `update package_revisions
-          set currency = $3, need_by = $4, delivery_basis = $5, delivery_location = $6, delivery_notes = $7,
-              lock_version = lock_version + 1, updated_at = now()
-        where org_id = $1 and id = $2`,
-      [actor.orgId, draft.id, job.currency, job.needBy, job.deliveryBasis, job.deliveryLocation, job.deliveryNotes],
-    );
     const upload = await insertImport(tx, store, actor, pkg, file, sha256);
     const added = await addImportLines(tx, actor, pkg, draft, upload.importId, mapping);
-    await freezeDraft(tx, actor, pkg, { ...draft, currency: job.currency }, true, { via: "headless_takeoff" });
-
-    const runId = randomUUID();
-    if (replacing) {
-      await tx.query(
-        `update sourcing_runs set status = 'superseded', superseded_by = $3, updated_at = now() where org_id = $1 and id = $2`,
-        [actor.orgId, replacing.id, runId],
-      );
-      await recordRunEvent(tx, actor.orgId, replacing.id, replacing.status, "superseded", { userId: actor.userId }, "Replaced by a newer takeoff for the same package");
-    }
-    await tx.query(
-      `insert into sourcing_runs
-         (id, org_id, project_id, package_id, package_revision_id, import_id, takeoff_sha256,
-          delivery_postal_code, response_due, created_by)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-      [runId, actor.orgId, project.id, pkg.id, draft.id, upload.importId, sha256, job.deliveryPostalCode, job.responseDue, actor.userId],
-    );
-    await recordRunEvent(tx, actor.orgId, runId, null, "planning", { userId: actor.userId }, "Takeoff accepted; planning queued");
-    const queued = await enqueueJob(tx, { orgId: actor.orgId, runId, kind: "plan_sourcing_run", idempotencyKey: `plan:${runId}` });
-    await recordAudit(tx, actor, {
-      eventType: "sourcing_run.created",
-      entityType: "sourcing_run",
-      entityId: runId,
-      projectId: project.id,
-      packageId: pkg.id,
-      metadata: {
-        revisionNo: draft.revisionNo,
-        importId: upload.importId,
-        sha256,
-        jobId: queued.id,
-        supersededRunId: replacing?.id ?? null,
-        linesAdded: added.added,
-        needsAttention: added.needsAttention,
-      },
+    return createRun(tx, actor, job, {
+      pkg,
+      draft,
+      importId: upload.importId,
+      sha256,
+      replacing,
+      reason: "Replaced by a newer takeoff for the same package",
+      auditMetadata: { linesAdded: added.added, needsAttention: added.needsAttention },
+      rows: counts,
     });
-    return {
-      runId,
-      projectId: project.id,
-      packageId: pkg.id,
-      revisionNo: draft.revisionNo,
-      replay: false,
-      supersededRunId: replacing?.id ?? null,
-      rows: rowCounts(csv.rows.length, nonBlank.length, usable),
-    };
   });
+}
+
+type JobDetails = z.output<typeof jobContextSchema>;
+
+const JOB_CONTEXT_FIELDS = [
+  ["currency", "currency", "currency"],
+  ["needBy", "need_by", "need-by date"],
+  ["deliveryBasis", "delivery_basis", "delivery basis"],
+  ["deliveryLocation", "delivery_location", "delivery location"],
+  ["deliveryNotes", "delivery_notes", "delivery notes"],
+  ["deliveryPostalCode", "delivery_postal_code", "delivery postal code"],
+  ["responseDue", "response_due", "response date"],
+] as const satisfies readonly (readonly [keyof JobDetails, string, string])[];
+
+/** The job details a run was planned under that differ from this submission, as readable labels. */
+function changedJobContext(run: Record<string, unknown>, job: JobDetails): string[] {
+  return JOB_CONTEXT_FIELDS.filter(([key, column]) => (run[column] ?? null) !== (job[key] ?? null)).map(([, , label]) => label);
+}
+
+/**
+ * Pins the job details on the draft, freezes it and creates its planning run,
+ * superseding the run it replaces. Shared by new takeoffs and re-plans.
+ */
+async function createRun(
+  tx: pg.PoolClient,
+  actor: Actor,
+  job: JobDetails,
+  args: {
+    pkg: PackageRef;
+    draft: { id: string; revisionNo: number };
+    importId: string;
+    sha256: string;
+    replacing: { id: string; status: RunStatus } | null;
+    reason: string;
+    auditMetadata: Record<string, unknown>;
+    rows: StartRunResult["rows"];
+  },
+): Promise<StartRunResult> {
+  const { pkg, draft, replacing } = args;
+  await tx.query(
+    `update package_revisions
+        set currency = $3, need_by = $4, delivery_basis = $5, delivery_location = $6, delivery_notes = $7,
+            lock_version = lock_version + 1, updated_at = now()
+      where org_id = $1 and id = $2`,
+    [actor.orgId, draft.id, job.currency, job.needBy, job.deliveryBasis, job.deliveryLocation, job.deliveryNotes],
+  );
+  await freezeDraft(tx, actor, pkg, { ...draft, currency: job.currency }, true, { via: "headless_takeoff" });
+
+  const runId = randomUUID();
+  if (replacing) {
+    await tx.query(
+      `update sourcing_runs set status = 'superseded', superseded_by = $3, updated_at = now() where org_id = $1 and id = $2`,
+      [actor.orgId, replacing.id, runId],
+    );
+    await recordRunEvent(tx, actor.orgId, replacing.id, replacing.status, "superseded", { userId: actor.userId }, args.reason);
+  }
+  await tx.query(
+    `insert into sourcing_runs
+       (id, org_id, project_id, package_id, package_revision_id, import_id, takeoff_sha256,
+        delivery_postal_code, response_due, created_by)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+    [runId, actor.orgId, pkg.project.id, pkg.id, draft.id, args.importId, args.sha256, job.deliveryPostalCode, job.responseDue, actor.userId],
+  );
+  await recordRunEvent(tx, actor.orgId, runId, null, "planning", { userId: actor.userId }, "Takeoff accepted; planning queued");
+  const queued = await enqueueJob(tx, { orgId: actor.orgId, runId, kind: "plan_sourcing_run", idempotencyKey: `plan:${runId}` });
+  await recordAudit(tx, actor, {
+    eventType: "sourcing_run.created",
+    entityType: "sourcing_run",
+    entityId: runId,
+    projectId: pkg.project.id,
+    packageId: pkg.id,
+    metadata: {
+      revisionNo: draft.revisionNo,
+      importId: args.importId,
+      sha256: args.sha256,
+      jobId: queued.id,
+      supersededRunId: replacing?.id ?? null,
+      ...args.auditMetadata,
+    },
+  });
+  return {
+    runId,
+    projectId: pkg.project.id,
+    packageId: pkg.id,
+    revisionNo: draft.revisionNo,
+    replay: false,
+    supersededRunId: replacing?.id ?? null,
+    rows: args.rows,
+  };
+}
+
+/** A new draft revision holding a copy of the replaced run's scope lines, untouched. */
+async function copyScopeToNewRevision(
+  tx: pg.PoolClient,
+  actor: Actor,
+  pkg: PackageRef,
+  fromRevisionId: string,
+  replacesRunId: string,
+  changed: string[],
+): Promise<{ id: string; revisionNo: number }> {
+  await tx.query(`select id from packages where org_id = $1 and id = $2 for update`, [actor.orgId, pkg.id]);
+  const { rows: latest } = await tx.query(
+    `select revision_no, status, lock_version from package_revisions
+      where org_id = $1 and package_id = $2 order by revision_no desc limit 1`,
+    [actor.orgId, pkg.id],
+  );
+  if (latest[0].status !== "reviewed") throw conflict(`Package "${pkg.name}" has a draft open. Finish or discard it first.`);
+  const { rows: from } = await tx.query(`select revision_no from package_revisions where org_id = $1 and id = $2`, [
+    actor.orgId,
+    fromRevisionId,
+  ]);
+  const revisionNo: number = latest[0].revision_no + 1;
+  const { rows: inserted } = await tx.query(
+    `insert into package_revisions (org_id, package_id, revision_no, created_by, lock_version)
+     values ($1, $2, $3, $4, $5) returning id`,
+    [actor.orgId, pkg.id, revisionNo, actor.userId, latest[0].lock_version + 1],
+  );
+  const draftId: string = inserted[0].id;
+  await tx.query(
+    `insert into takeoff_lines
+       (org_id, package_revision_id, position, import_id, raw_row_id, source_row_number, origin_line_id,
+        raw_item_ref, raw_description, raw_spec, raw_quantity, raw_unit, raw_notes,
+        item_ref, description, spec, quantity, unit, notes, source_shape_issue, selected, updated_by)
+     select org_id, $3, position, import_id, raw_row_id, source_row_number, id,
+            raw_item_ref, raw_description, raw_spec, raw_quantity, raw_unit, raw_notes,
+            item_ref, description, spec, quantity, unit, notes, source_shape_issue, selected, $4
+       from takeoff_lines where org_id = $1 and package_revision_id = $2`,
+    [actor.orgId, fromRevisionId, draftId, actor.userId],
+  );
+  await recordAudit(tx, actor, {
+    eventType: "package.revision_started",
+    entityType: "package_revision",
+    entityId: draftId,
+    projectId: pkg.project.id,
+    packageId: pkg.id,
+    metadata: {
+      revisionNo,
+      fromRevisionNo: from[0].revision_no,
+      via: "headless_takeoff",
+      replacesRunId,
+      jobDetailsChanged: changed,
+    },
+  });
+  return { id: draftId, revisionNo };
 }
 
 const rowCounts = (total: number, nonBlank: number, usable: number) => ({

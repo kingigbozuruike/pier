@@ -193,6 +193,70 @@ describe("headless takeoff to sourcing plan", () => {
   });
 });
 
+describe("same takeoff, changed job details", () => {
+  const original = electricalJob({ jobReference: "NB-CTX-0001" });
+  const moved = electricalJob({
+    jobReference: "NB-CTX-0001",
+    needBy: "2027-04-15",
+    deliveryLocation: "Remote site (synthetic)",
+    deliveryPostalCode: "99999",
+  });
+  let first: RunView;
+  let second: RunView;
+
+  it("re-plans the same scope as a new revision instead of replaying the old routing", async () => {
+    const started = await startSourcingFromTakeoff(store, avery, original, electricalTakeoff(), opts);
+    await drainJobs(JOB_DEFINITIONS);
+    first = await getSourcingRun(avery, started.runId);
+    expect(first.plan!.proposedRequests.length).toBeGreaterThan(0);
+    const artifactsBefore = await countRows("artifacts", "project_id = $1", [first.project.id]);
+
+    const result = await startSourcingFromTakeoff(store, avery, moved, electricalTakeoff(), opts);
+    expect(result).toMatchObject({ replay: false, revisionNo: 2, supersededRunId: first.id });
+    // The file is not stored again; the new run points at the same import and scope.
+    expect(await countRows("artifacts", "project_id = $1", [first.project.id])).toBe(artifactsBefore);
+    const old = await getSourcingRun(avery, first.id);
+    expect(old).toMatchObject({ status: "superseded", supersededBy: result.runId, plan: first.plan });
+    expect(old.events.at(-1)!.reason).toBe(
+      "Job details changed (need-by date, delivery location, delivery postal code); re-planned the same takeoff",
+    );
+
+    await drainJobs(JOB_DEFINITIONS);
+    second = await getSourcingRun(avery, result.runId);
+    expect(second.job).toMatchObject({ needBy: "2027-04-15", deliveryLocation: "Remote site (synthetic)", deliveryPostalCode: "99999" });
+    expect(second.takeoffSha256).toBe(first.takeoffSha256);
+    const scope = (v: RunView) => v.lines.map((l) => [l.sourceRowNumber, l.description, l.quantity, l.unit, l.selected]);
+    expect(scope(second)).toEqual(scope(first));
+    // Nobody in the synthetic directory serves 99999, so no stale recipients carry over.
+    expect(second.plan!.proposedRequests).toEqual([]);
+  });
+
+  it("replays once the new details are the current ones, and re-plans again on a switch back", async () => {
+    const again = await startSourcingFromTakeoff(store, avery, moved, electricalTakeoff(), opts);
+    expect(again).toMatchObject({ runId: second.id, replay: true, revisionNo: 2 });
+
+    const back = await startSourcingFromTakeoff(store, avery, original, electricalTakeoff(), opts);
+    expect(back).toMatchObject({ replay: false, revisionNo: 3, supersededRunId: second.id });
+    await drainJobs(JOB_DEFINITIONS);
+    const third = await getSourcingRun(avery, back.runId);
+    // Same recipients and lots; line ids are new because each revision holds its own copy of the scope.
+    const recipients = (v: RunView) => v.plan!.proposedRequests.map(({ supplierId, contact, lotNos, lineIds }) => [supplierId, contact.id, lotNos, lineIds.length]);
+    expect(recipients(third)).toEqual(recipients(first));
+  });
+
+  it("refuses to change job details once requests have gone to suppliers", async () => {
+    const job = electricalJob({ jobReference: "NB-CTX-DISPATCHED" });
+    const started = await startSourcingFromTakeoff(store, avery, job, electricalTakeoff(), opts);
+    await drainJobs(JOB_DEFINITIONS);
+    await getPool().query(`update sourcing_runs set status = 'dispatching' where id = $1`, [started.runId]);
+    await expectAppError(
+      startSourcingFromTakeoff(store, avery, { ...job, responseDue: "2027-02-25" }, electricalTakeoff(), opts),
+      "conflict",
+    );
+    expect(await countRows("sourcing_runs", "package_id = $1", [started.packageId])).toBe(1);
+  });
+});
+
 describe("input validation", () => {
   it("rejects files not in the documented format, and stores nothing", async () => {
     const before = await countRows("artifacts");
@@ -206,6 +270,20 @@ describe("input validation", () => {
     );
     expect(await countRows("artifacts")).toBe(before);
     expect(await countRows("projects", "job_reference like 'NB-BAD-%'")).toBe(0);
+  });
+
+  it("states the real size limit, and says so separately for an empty file", async () => {
+    const limit = 2 * 1024 * 1024;
+    const header = "Item,Description,Spec,Qty,Unit,Notes\nE-1,Widget,,1,EA,";
+    const big = csv(header.padEnd(limit + 1, " "));
+    await expect(startSourcingFromTakeoff(store, avery, electricalJob({ jobReference: "NB-BIG" }), big, opts)).rejects.toMatchObject({
+      code: "validation",
+      message: "The takeoff file is larger than the 2 MB limit",
+    });
+    await expect(startSourcingFromTakeoff(store, avery, electricalJob({ jobReference: "NB-EMPTY" }), csv(""), opts)).rejects.toMatchObject({
+      code: "validation",
+      message: "The takeoff file is empty",
+    });
   });
 
   it("requires complete job context", async () => {
