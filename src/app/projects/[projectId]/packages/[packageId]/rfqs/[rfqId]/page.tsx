@@ -106,7 +106,7 @@ export default async function RfqPage({
             <p>
               This RFQ asks for revision {r.packageRevisionNo}.{" "}
               {editing
-                ? "Update it to request the current scope. Lines that were removed from scope drop out."
+                ? "Update it to request the current scope. Lines that were removed from scope drop out, and delivery details you have not changed for this supplier follow the package. Save your draft first: unsaved changes below are discarded."
                 : finalised
                   ? "Reopen it, then update it to the current scope."
                   : "Start a new revision to request the current scope; this one stays as sent."}
