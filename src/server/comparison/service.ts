@@ -32,10 +32,21 @@ async function currentPins(db: Db, actor: Actor, packageId: string) {
   );
   const { rows } = await db.query(
     `select r.id, r.reference, s.name, v.id as rfq_revision_id, v.revision_no, v.package_revision_id, v.delivery_basis, v.delivery_location,
-            coalesce((select p.status from rfq_replies p where p.org_id = r.org_id and p.rfq_id = r.id
-                       order by p.stated_replied_at desc, p.created_at desc, p.id limit 1), 'awaiting') as reply_status,
-            (select q.id from quote_revisions q where q.org_id = r.org_id and q.rfq_id = r.id and q.is_active) as quote_id
+            -- A decline or no bid the supplier gave after the reply behind the active quote withdraws that quote,
+            -- whatever was typed in first and even if a replacement is waiting for review.
+            coalesce(
+              (select p.status from rfq_replies p
+                where p.org_id = r.org_id and p.rfq_id = r.id and p.status <> 'received'
+                  and (p.stated_replied_at, p.created_at) > (ar.stated_replied_at, ar.created_at)
+                order by p.stated_replied_at desc, p.created_at desc, p.id limit 1),
+              case when aq.id is not null then 'received' end,
+              (select p.status from rfq_replies p where p.org_id = r.org_id and p.rfq_id = r.id
+                order by p.stated_replied_at desc, p.created_at desc, p.id limit 1),
+              'awaiting') as reply_status,
+            aq.id as quote_id
        from rfqs r
+       left join quote_revisions aq on aq.org_id = r.org_id and aq.rfq_id = r.id and aq.is_active
+       left join rfq_replies ar on ar.org_id = aq.org_id and ar.id = aq.reply_id
        join suppliers s on s.org_id = r.org_id and s.id = r.supplier_id
        join rfq_revisions v on v.org_id = r.org_id and v.rfq_id = r.id and v.status = 'marked_sent'
       where r.org_id = $1 and r.package_id = $2

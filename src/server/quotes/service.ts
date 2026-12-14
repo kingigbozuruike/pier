@@ -175,7 +175,7 @@ export async function getReplyState(actor: Actor, rfqId: string): Promise<RfqRep
        join users u on u.id = p.recorded_by
        join rfq_revisions v on v.org_id = p.org_id and v.id = p.rfq_revision_id
       where p.org_id = $1 and p.rfq_id = $2
-      order by p.created_at desc, p.id`,
+      order by p.stated_replied_at desc, p.created_at desc, p.id`,
     [actor.orgId, rfq.id],
   );
   return {
@@ -206,7 +206,7 @@ export async function listReplyStatuses(actor: Actor, packageId: string): Promis
   const { rows } = await db.query(
     `select r.id,
             (select p.status from rfq_replies p where p.org_id = r.org_id and p.rfq_id = r.id
-              order by p.created_at desc, p.id limit 1) as status,
+              order by p.stated_replied_at desc, p.created_at desc, p.id limit 1) as status,
             (select q.id from quote_revisions q where q.org_id = r.org_id and q.rfq_id = r.id and q.is_active) as active_id,
             (select q.id from quote_revisions q where q.org_id = r.org_id and q.rfq_id = r.id
                and q.status in ('captured', 'needs_review') order by q.revision_no desc limit 1) as open_id
