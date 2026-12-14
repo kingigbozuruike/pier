@@ -13,7 +13,7 @@ import { CURRENCIES } from "../packages/options";
 import { trimDecimal } from "../packages/service";
 import { requireRfq } from "../rfqs/service";
 import type { ObjectStore } from "../storage/object-store";
-import { ADJUSTMENTS, LEAD_TIME_TRIGGERS, MAX_QUOTE_LINES, TAX_BASES, type AdjustmentKey } from "./options";
+import { ADJUSTMENTS, LEAD_TIME_TRIGGERS, MAX_EXTRA_QUOTE_LINES, TAX_BASES, type AdjustmentKey } from "./options";
 
 export type ReplyStatus = "awaiting" | "declined" | "no_bid" | "received";
 export type QuoteStatus = "captured" | "needs_review" | "reviewed" | "superseded";
@@ -136,9 +136,11 @@ export interface QuoteView {
 
 type RfqRef = Awaited<ReturnType<typeof requireRfq>>;
 
-async function sentRevision(db: Db, actor: Actor, rfqId: string): Promise<{ id: string; revision_no: number } | null> {
+async function sentRevision(db: Db, actor: Actor, rfqId: string): Promise<{ id: string; revision_no: number; stated_sent_at: Date } | null> {
   const { rows } = await db.query(
-    `select id, revision_no from rfq_revisions where org_id = $1 and rfq_id = $2 and status = 'marked_sent'`,
+    `select v.id, v.revision_no, a.stated_sent_at
+       from rfq_revisions v join rfq_sent_attestations a on a.org_id = v.org_id and a.rfq_revision_id = v.id
+      where v.org_id = $1 and v.rfq_id = $2 and v.status = 'marked_sent'`,
     [actor.orgId, rfqId],
   );
   return rows[0] ?? null;
@@ -250,6 +252,12 @@ async function insertReply(tx: pg.PoolClient, actor: Actor, rfq: RfqRef, input: 
   await tx.query(`select 1 from rfqs where org_id = $1 and id = $2 for update`, [actor.orgId, rfq.id]);
   const sent = await sentRevision(tx, actor, rfq.id);
   if (!sent) throw conflict("Mark this RFQ as sent before recording a reply to it.");
+  // A reply is filed under the revision the supplier currently holds, so it cannot predate that revision being sent.
+  if (d.repliedAt.getTime() < sent.stated_sent_at.getTime()) {
+    throw invalid("Check the reply details", {
+      repliedAt: `Revision ${sent.revision_no} was marked sent on ${sent.stated_sent_at.toISOString().slice(0, 16).replace("T", " ")} UTC. A reply to it cannot be earlier than that.`,
+    });
+  }
   const { rows } = await tx.query(
     `insert into rfq_replies (org_id, rfq_id, rfq_revision_id, status, stated_replied_at, note, recorded_by)
      values ($1, $2, $3, $4, $5, $6, $7) returning id`,
@@ -519,8 +527,10 @@ function parseQuoteInput(input: unknown, requestedIds: Set<string>) {
   }
 
   const rawLines = Array.isArray(raw.lines) ? (raw.lines as unknown[]) : [];
-  if (rawLines.length > MAX_QUOTE_LINES) errors.lines = `A quote can have at most ${MAX_QUOTE_LINES} lines`;
-  const lines = rawLines.slice(0, MAX_QUOTE_LINES).map((line, i) => {
+  // Room for every requested line plus extras the supplier added, so a line-for-line answer always fits.
+  const maxLines = requestedIds.size + MAX_EXTRA_QUOTE_LINES;
+  if (rawLines.length > maxLines) errors.lines = `This quote can have at most ${maxLines} lines`;
+  const lines = rawLines.slice(0, maxLines).map((line, i) => {
     const at = (field: string) => `lines.${i}.${field}`;
     const l = (line && typeof line === "object" ? line : {}) as Record<string, unknown>;
     const description = text(l, "description", 1000, at("description"));
@@ -738,7 +748,8 @@ async function loadQuote(db: Db, actor: Actor, quoteId: string): Promise<QuoteVi
       : sumMoney(
           [
             linesTotal,
-            ...ADJUSTMENTS.filter((k) => adjustments[k].status === "known").map((k) => {
+            // Tax that the prices already include is shown but not added a second time.
+            ...ADJUSTMENTS.filter((k) => adjustments[k].status === "known" && !(k === "tax" && q.tax_basis === "inclusive")).map((k) => {
               const rounded = roundMoney(adjustments[k].amount!, currency);
               return k === "discount" ? negate(rounded) : rounded;
             }),

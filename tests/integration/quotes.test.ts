@@ -108,6 +108,9 @@ describe("replies", () => {
     await expect(recordReply(store, avery, rfq, { status: "maybe", repliedAt: new Date() })).rejects.toMatchObject({ fieldErrors: { status: expect.any(String) } });
     await expect(recordReply(store, avery, rfq, { status: "no_bid", repliedAt: new Date(Date.now() + 3_600_000) })).rejects.toMatchObject({ fieldErrors: { repliedAt: expect.any(String) } });
 
+    // A reply dated before the current revision was sent cannot be a reply to it.
+    await expect(recordReply(store, avery, rfq, { status: "no_bid", repliedAt: new Date(Date.now() - 86_400_000) })).rejects.toMatchObject({ fieldErrors: { repliedAt: expect.stringMatching(/Revision 1 was marked sent/) } });
+
     const { quoteId } = await recordReply(store, avery, rfq, { status: "no_bid", repliedAt: new Date(), note: "Does not carry rebar." });
     expect(quoteId).toBeNull();
     const state = await getReplyState(avery, rfq);
@@ -205,6 +208,12 @@ describe("quote entry", () => {
       fees: { status: "not_applicable", amount: null },
       discount: { status: "known", amount: "0" },
     });
+
+    // Tax that the prices already include is not added a second time.
+    await saveQuoteRevision(avery, id, await version(id), { ...good, taxBasis: "inclusive", quotedTotal: "1822.79" });
+    const inclusive = await getQuoteView(avery, id);
+    expect(inclusive.totals.computed).toBe("1822.79");
+    expect(inclusive.discrepancies).toEqual([]);
 
     for (const actor of [sam, jordan]) {
       await expectAppError(getQuoteView(actor, id), "not_found");

@@ -6,7 +6,7 @@ import { FormMessage } from "@/components/package/forms";
 import { keepInputs } from "@/components/quote/forms";
 import { INITIAL_ACTION_STATE } from "@/server/action-state";
 import { CURRENCIES } from "@/server/packages/options";
-import { ADJUSTMENTS, ADJUSTMENT_STATUSES, LEAD_TIME_TRIGGERS, MAX_QUOTE_LINES, TAX_BASES } from "@/server/quotes/options";
+import { ADJUSTMENTS, ADJUSTMENT_STATUSES, LEAD_TIME_TRIGGERS, MAX_EXTRA_QUOTE_LINES, TAX_BASES } from "@/server/quotes/options";
 import type { QuoteView } from "@/server/quotes/service";
 
 interface LineState {
@@ -103,6 +103,9 @@ export function QuoteEditor({ route, view }: { route: QuoteRoute; view: QuoteVie
 
   const set = (key: string, value: string) => setHeader((h) => ({ ...h, [key]: value }));
   const setLine = (key: number, patch: Partial<LineState>) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)));
+  /** A conversion or substitution decision belongs to one requested line, so pointing the quote line elsewhere clears it. */
+  const rematch = (key: number, patch: Partial<LineState>) =>
+    setLine(key, { ...patch, conversionFactor: "", conversionEvidence: "", substitution: "none", substitutionDecidedBy: "", substitutionNote: "" });
   const addLine = (patch: Partial<LineState> = {}) => setLines((ls) => [...ls, { ...BLANK_LINE, ...patch, key: nextKey.current++ }]);
   const addRequested = () =>
     setLines((ls) => [
@@ -247,7 +250,7 @@ export function QuoteEditor({ route, view }: { route: QuoteRoute; view: QuoteVie
                   <select
                     id={`l-${line.key}-match`}
                     value={line.matchStatus}
-                    onChange={(e) => setLine(line.key, { matchStatus: e.target.value })}
+                    onChange={(e) => rematch(line.key, { matchStatus: e.target.value })}
                     aria-invalid={at("matchStatus") ? true : undefined}
                     className={`input ${at("matchStatus") ? "input-invalid" : ""}`}
                   >
@@ -265,7 +268,7 @@ export function QuoteEditor({ route, view }: { route: QuoteRoute; view: QuoteVie
                     <select
                       id={`l-${line.key}-rfq`}
                       value={line.rfqLineId}
-                      onChange={(e) => setLine(line.key, { rfqLineId: e.target.value })}
+                      onChange={(e) => rematch(line.key, { rfqLineId: e.target.value })}
                       aria-invalid={at("rfqLineId") ? true : undefined}
                       className={`input ${at("rfqLineId") ? "input-invalid" : ""}`}
                     >
@@ -329,7 +332,7 @@ export function QuoteEditor({ route, view }: { route: QuoteRoute; view: QuoteVie
             </fieldset>
           );
         })}
-        <button type="button" className="btn btn-secondary btn-sm" onClick={() => addLine()} disabled={lines.length >= MAX_QUOTE_LINES}>
+        <button type="button" className="btn btn-secondary btn-sm" onClick={() => addLine()} disabled={lines.length >= view.requested.length + MAX_EXTRA_QUOTE_LINES}>
           Add a line
         </button>
       </section>

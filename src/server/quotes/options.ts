@@ -10,4 +10,5 @@ export const LEAD_TIME_TRIGGERS = {
   other: "Other (say which in the source)",
 } as const;
 export const TAX_BASES = { unknown: "Not stated", exclusive: "Prices exclude tax", inclusive: "Prices include tax" } as const;
-export const MAX_QUOTE_LINES = 500;
+/** Lines a quote may carry beyond the number of requested lines. */
+export const MAX_EXTRA_QUOTE_LINES = 500;

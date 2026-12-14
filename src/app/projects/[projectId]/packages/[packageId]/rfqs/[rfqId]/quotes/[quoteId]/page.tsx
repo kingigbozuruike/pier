@@ -145,7 +145,10 @@ function ReadOnlyQuote({ view }: { view: QuoteView }) {
           const a = h.adjustments[key];
           return (
             <div key={key} className="flex justify-between gap-6">
-              <dt className="text-slate-600">{ADJUSTMENT_LABELS[key]}</dt>
+              <dt className="text-slate-600">
+                {ADJUSTMENT_LABELS[key]}
+                {key === "tax" && a.status === "known" && h.taxBasis === "inclusive" ? " (already in the prices, not added)" : ""}
+              </dt>
               <dd className="tabular-nums">
                 {a.status === "known" ? `${key === "discount" ? "−" : ""}${a.amount} ${cur}` : <span className="text-slate-500">{ADJUSTMENT_STATUSES[a.status]}</span>}
               </dd>
