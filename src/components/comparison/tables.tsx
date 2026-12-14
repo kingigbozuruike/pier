@@ -56,7 +56,7 @@ export function ComparisonTables({ packageHref, input, result }: { packageHref: 
                 {offers.map(({ o, i }) => (
                   <th key={o.rfqId} scope="col" className={th}>
                     <span className="block font-semibold text-ink">{i.supplierName}</span>
-                    <Link href={`${packageHref}/rfqs/${i.rfqId}`} className="font-mono text-xs font-normal text-pier-700 underline">
+                    <Link href={`${packageHref}/rfqs/${i.rfqId}?rev=${i.rfqRevisionNo}`} className="font-mono text-xs font-normal text-pier-700 underline">
                       {i.rfqReference}
                     </Link>
                     <span className="text-xs font-normal text-slate-500"> · rev {i.rfqRevisionNo}</span>
