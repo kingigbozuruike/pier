@@ -103,9 +103,26 @@ export function QuoteEditor({ route, view }: { route: QuoteRoute; view: QuoteVie
 
   const set = (key: string, value: string) => setHeader((h) => ({ ...h, [key]: value }));
   const setLine = (key: number, patch: Partial<LineState>) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)));
-  /** A conversion or substitution decision belongs to one requested line, so pointing the quote line elsewhere clears it. */
+  /**
+   * A conversion or substitution decision belongs to one requested line. Pointing the quote line elsewhere
+   * clears the conversion and puts a substitute back to "not decided", so the decision is made again.
+   */
   const rematch = (key: number, patch: Partial<LineState>) =>
-    setLine(key, { ...patch, conversionFactor: "", conversionEvidence: "", substitution: "none", substitutionDecidedBy: "", substitutionNote: "" });
+    setLines((ls) =>
+      ls.map((l) =>
+        l.key === key
+          ? {
+              ...l,
+              ...patch,
+              conversionFactor: "",
+              conversionEvidence: "",
+              substitution: l.substitution === "none" ? "none" : "pending",
+              substitutionDecidedBy: "",
+              substitutionNote: "",
+            }
+          : l,
+      ),
+    );
   const addLine = (patch: Partial<LineState> = {}) => setLines((ls) => [...ls, { ...BLANK_LINE, ...patch, key: nextKey.current++ }]);
   const addRequested = () =>
     setLines((ls) => [
@@ -332,7 +349,7 @@ export function QuoteEditor({ route, view }: { route: QuoteRoute; view: QuoteVie
             </fieldset>
           );
         })}
-        <button type="button" className="btn btn-secondary btn-sm" onClick={() => addLine()} disabled={lines.length >= view.requested.length + MAX_EXTRA_QUOTE_LINES}>
+        <button type="button" className="btn btn-secondary btn-sm" onClick={() => addLine()} disabled={lines.length >= Math.max(view.requested.length + MAX_EXTRA_QUOTE_LINES, view.lines.length)}>
           Add a line
         </button>
       </section>
