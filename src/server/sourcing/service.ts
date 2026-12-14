@@ -22,6 +22,7 @@ import { FIELD_LABELS, REQUIRED_FIELDS, isBlankRow, lineIssues, lookAlikeKey, no
 import { fieldErrorsFrom } from "../validation";
 import { enqueueJob, type JobContext, type JobDefinition } from "../workflow/jobs";
 import { canonicalHash } from "./canonical";
+import { lockSourcingJob } from "./job-lock";
 import {
   DEFAULT_ROUTING_POLICY,
   PLANNER_VERSION,
@@ -155,7 +156,7 @@ export async function startSourcingFromTakeoff(
 
   return withTx(async (tx) => {
     // Serialize submissions for one job so concurrent identical uploads resolve to one run.
-    await tx.query(`select pg_advisory_xact_lock(hashtext($1))`, [`sourcing:${actor.orgId}:${job.jobReference.toLowerCase()}`]);
+    await lockSourcingJob(tx, actor.orgId, job.jobReference);
     const project = await findOrCreateProject(tx, actor, job.jobReference, job.projectName);
 
     const { rows: replayRows } = await tx.query(

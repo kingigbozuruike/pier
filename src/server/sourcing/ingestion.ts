@@ -29,12 +29,15 @@ export function classifyReply(raw: RawInboundMessage): ReplyKind {
   if (raw.envelopeKind === "bounce") return "bounce";
   // Ignore quoted history and keep the unparsed original as evidence.
   const text = raw.bodyText.split(/^\s*(?:>|On .+ wrote:|-----Original Message-----)/mi, 1)[0] ?? "";
-  if (/^\s*(?:no[ -]bid|declin(?:e|ing) to (?:bid|quote)|(?:cannot|unable to) (?:bid|quote))\b/im.test(text)) {
-    return "no_bid";
-  }
   if (raw.attachments?.some((part) => part.bytes.subarray(0, 5).equals(Buffer.from("%PDF-")))
     || /(?:\b(?:price|unit price|total)\s*:\s*(?:\$|[A-Z]{3}\s*)?\s*\d|\$\s*\d)/i.test(text)) {
     return "quote_received";
+  }
+  if (raw.attachments?.length || /\b(?:pric(?:e|es|ing)|quote)\b[^.\n;]*\b(?:attached|below|enclosed)\b/i.test(text)) {
+    return "needs_review";
+  }
+  if (/^\s*(?:no[ -]bid|declin(?:e|ing) to (?:bid|quote)|(?:cannot|unable to) (?:bid|quote))(?: (?:on )?(?:this (?:one|rfq|request)|the (?:rfq|request)))?[.!]?\s*$/im.test(text)) {
+    return "no_bid";
   }
   return "needs_review";
 }
@@ -77,10 +80,11 @@ async function correlate(tx: pg.PoolClient, mailbox: Mailbox, raw: RawInboundMes
   const sender = mailAddress(raw.senderEmail);
   const expected = mailAddress(candidate.recipient_email);
   const domain = expected.split("@")[1];
-  // Reference-only matches require the exact approved sender. Same-domain
-  // alternatives require a provider identifier from the approved conversation.
-  if (sender !== expected && (!(thread || parent) || !z.email().safeParse(sender).success
-    || sender.split("@")[1] !== domain)) {
+  const validEmail = z.email().safeParse(sender).success;
+  const supplierDomain = validEmail && sender.split("@")[1] === domain;
+  const trustedDsnSender = raw.envelopeKind === "bounce" && (sender === "<>"
+    || (validEmail && /^(?:mailer-daemon|postmaster)@/.test(sender)));
+  if (sender !== expected && !trustedDsnSender && !(supplierDomain && (thread || parent || raw.envelopeKind === "bounce"))) {
     return { reason: "sender_mismatch", scopedRunId };
   }
   return { candidate };

@@ -55,6 +55,10 @@ describe("mail adapter and reply classification", () => {
     expect(classifyReply(inbound)).toBe("needs_review");
     expect(classifyReply({ ...inbound, bodyText: "Can you clarify the scope?\n> Total: $400" })).toBe("needs_review");
     expect(classifyReply({ ...inbound, bodyText: "No bid on this one." })).toBe("no_bid");
+    expect(classifyReply({ ...inbound, bodyText: "Unable to quote the 4/0 aluminum feeder." })).toBe("needs_review");
+    expect(classifyReply({ ...inbound, bodyText: "Unable to quote the 4/0 aluminum feeder; pricing for everything else is attached.",
+      attachments: [{ filename: "q.pdf", contentType: "application/pdf", bytes: Buffer.from("%PDF-1.7 x") }],
+    })).toBe("quote_received");
     expect(classifyReply({ ...inbound, bodyText: "Total: USD 400" })).toBe("quote_received");
     expect(classifyReply({ ...inbound, subject: "Undeliverable" })).toBe("needs_review");
     expect(classifyReply({ ...inbound, envelopeKind: "bounce" })).toBe("bounce");

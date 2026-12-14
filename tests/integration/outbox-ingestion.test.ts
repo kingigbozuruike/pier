@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { getArtifact } from "../../src/server/artifacts/service";
 import { closePool, getPool, withTx } from "../../src/server/db/pool";
+import { AppError } from "../../src/server/errors";
 import type { Mailbox, RawInboundMessage } from "../../src/server/mail/adapter";
 import { SyntheticMailAdapter } from "../../src/server/mail/synthetic";
 import { getReplyState } from "../../src/server/quotes/service";
@@ -56,6 +57,40 @@ beforeAll(async () => {
 afterAll(closePool);
 
 describe("approved sourcing mail", () => {
+  it("serializes approval and takeoff resubmission, returning a conflict to the loser", async () => {
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const jobReference = "OUTBOX-RACE-" + attempt;
+      const runId = await plan(jobReference);
+      const batch = await prepareApprovalBatch(avery, runId);
+      const file = electricalTakeoff();
+      const changedBytes = attempt % 2 === 0;
+      if (changedBytes) file.bytes = Buffer.concat([file.bytes, Buffer.from("\n")]);
+      const job = electricalJob({
+        jobReference: jobReference.toLowerCase(),
+        ...(changedBytes ? {} : { responseDue: "2027-02-21" }),
+      });
+      const resubmit = () => startSourcingFromTakeoff(store, avery, job, file, { today: FIXTURE_TODAY });
+      const approveOriginal = () => approve(runId, batch);
+      const operations = attempt % 4 < 2 ? [resubmit, approveOriginal] : [approveOriginal, resubmit];
+      const results = await Promise.allSettled(operations.map((operation) => operation()));
+      expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+      const loser = results.find((result) => result.status === "rejected");
+      expect(loser?.reason).toBeInstanceOf(AppError);
+      expect(loser?.reason).toMatchObject({ code: "conflict" });
+
+      const adapter = new SyntheticMailAdapter();
+      await drainJobs(definitions(adapter));
+      const run = await getSourcingRun(avery, runId);
+      if (run.status === "superseded") {
+        expect(adapter.sends).toHaveLength(0);
+        expect(await messages(runId)).toEqual([]);
+      } else {
+        expect(run.status).toBe("awaiting_quotes");
+        expect(adapter.sends).toHaveLength(batch.items.length);
+      }
+    }
+  });
+
   it("invalidates the old batch when changed job details supersede the same takeoff", async () => {
     const jobReference = "OUTBOX-REPLAN";
     const adapter = new SyntheticMailAdapter();
@@ -161,7 +196,10 @@ describe("approved sourcing mail", () => {
     await drainJobs(definitions(restarted), { workerId: "restarted-worker" });
     expect(restarted.sends).toHaveLength(0);
 
-    const incoming = reply(sent[0], "golden-reply");
+    const incoming = {
+      ...reply(sent[0], "golden-reply"),
+      bodyText: "Unable to quote the 4/0 aluminum feeder; pricing for everything else is attached.",
+    };
     adapter.pushInbound(mailbox, incoming);
     const results = await pollSourcingMailbox(store, adapter, avery.orgId, mailbox.id);
     expect(results).toHaveLength(1);
@@ -214,11 +252,19 @@ describe("approved sourcing mail", () => {
     );
     expect(tracking[0]).toEqual({ status: "quote_received", reply_count: 2, latest_reply_id: revised.replyId });
     expect((await messages(runId)).slice(0, 2).map((message) => message.status)).toEqual(["replied", "replied"]);
-    const bounce = await ingestInboundMessage(store, avery.orgId, mailbox.id, {
-      ...reply(sent[2], "delivery-bounce"), envelopeKind: "bounce", bodyText: "", attachments: [],
-    });
+    const dsn = { ...reply(sent[2], "delivery-bounce"), senderEmail: "mailer-daemon@mx.round1a.example",
+      bodyText: "Delivery failed", attachments: [] };
+    expect(await ingestInboundMessage(store, avery.orgId, mailbox.id, { ...dsn, providerMessageId: "not-a-dsn" }))
+      .toMatchObject({ correlationStatus: "quarantined", quarantineReason: "sender_mismatch" });
+    expect(await ingestInboundMessage(store, avery.orgId, mailbox.id, { ...dsn, providerMessageId: "unmatched-dsn",
+      envelopeKind: "bounce", providerThreadId: "unknown", inReplyTo: undefined, subject: "Delivery failed" }))
+      .toMatchObject({ correlationStatus: "quarantined", quarantineReason: "unknown_conversation" });
+    const bounce = await ingestInboundMessage(store, avery.orgId, mailbox.id, { ...dsn, envelopeKind: "bounce" });
     expect(bounce).toMatchObject({ correlationStatus: "correlated", replyKind: "bounce" });
     expect((await messages(runId))[2]?.status).toBe("bounced");
+    expect((await getSourcingRun(avery, runId)).exceptions).toContainEqual(
+      expect.objectContaining({ kind: "outbound_bounced", severity: "warning" }),
+    );
   });
 
   it("continues other sends after bounce, failure and ambiguous interruption without retrying uncertainty", async () => {

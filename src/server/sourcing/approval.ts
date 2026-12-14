@@ -11,6 +11,7 @@ import { renderRfq, rfqBlockers, RFQ_GENERATOR_VERSION, type RfqOutputLine } fro
 import { newReference } from "../rfqs/service";
 import { enqueueJob } from "../workflow/jobs";
 import { canonicalHash, sha256Hex } from "./canonical";
+import { lockSourcingJob } from "./job-lock";
 
 const mailboxInput = z.object({
   id: z.uuid().optional(),
@@ -86,6 +87,12 @@ export function mayUseMailbox(mailbox: Mailbox): boolean {
 
 async function lockRun(tx: pg.PoolClient, actor: Actor, runId: string) {
   if (!isUuid(runId)) throw notFound("Sourcing run");
+  const { rows: [context] } = await tx.query<{ project_id: string }>(
+    "select project_id from sourcing_runs where org_id = $1 and id = $2", [actor.orgId, runId],
+  );
+  if (!context) throw notFound("Sourcing run");
+  const project = await requireProject(tx, actor, context.project_id);
+  if (project.jobReference !== null) await lockSourcingJob(tx, actor.orgId, project.jobReference);
   const { rows } = await tx.query(
     `select r.*, r.response_due::text as respond_by, v.need_by::text as need_by, v.currency,
             v.delivery_basis, v.delivery_location, v.delivery_notes, p.name as package_name
@@ -97,7 +104,6 @@ async function lockRun(tx: pg.PoolClient, actor: Actor, runId: string) {
   );
   const run = rows[0];
   if (!run) throw notFound("Sourcing run");
-  const project = await requireProject(tx, actor, run.project_id);
   if (run.status !== "needs_batch_approval") throw conflict("This sourcing run is not awaiting batch approval");
   return { run, project };
 }
