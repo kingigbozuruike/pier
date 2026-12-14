@@ -10,7 +10,7 @@ import { solveSourcingPlan, type PlanPolicy, type SourcingPlanResult } from "./s
  * It never ranks an offer that is not like-for-like, never treats an unknown amount as zero, never
  * converts currency, never derives a delivery date, and never calls a lone comparable offer a winner.
  */
-export const COMPARATOR_VERSION = "comparator-2";
+export const COMPARATOR_VERSION = "comparator-3";
 
 export interface RequestedItem {
   id: string;
@@ -98,6 +98,8 @@ export interface ComparatorInput {
   projectName: string;
   /** Calendar date (UTC) used to decide whether a quote has expired. */
   asOfDate: string;
+  /** UTC evaluation instant, pinned alongside the UTC date used by day-granular quote rules. */
+  evaluatedAt?: string;
   scopeRevisionNo: number;
   currency: string | null;
   needBy: string | null;
@@ -273,6 +275,11 @@ export function compare(input: ComparatorInput): ComparisonResult {
 export function classifyChoice(result: ComparisonResult, rfqId: string): "selected" | "override" | null {
   const offer = result.offers.find((o) => o.rfqId === rfqId);
   if (!offer || offer.state === "no_quote") return null;
+  const plan = result.sourcingPlan;
+  if (plan) {
+    return plan.status === "recommended" && plan.best?.offers.length === 1 &&
+      plan.best.offers[0]?.rfqId === rfqId ? "selected" : "override";
+  }
   const s = result.summary;
   if (s.suggestedRfqId === rfqId) return "selected";
   if (s.kind === "tie" && s.lowestCostRfqIds.includes(rfqId)) return "selected";

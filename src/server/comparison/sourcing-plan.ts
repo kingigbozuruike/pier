@@ -1,15 +1,15 @@
-import { compareDecimals, subtractMoney, sumMoney } from "../money";
+import { compareDecimals, multiply, subtractMoney, sumMoney } from "../money";
 import { validatePackageOffer, type NormalizedOffer, type OfferSchedule, type QuoteIssue } from "../quotes/validation";
 import type { ComparatorInput, LineCell, OfferInput, OfferResult, QuoteInput, RequestedItem } from "./comparator";
 
-export const SOURCING_PLAN_VERSION = "sourcing-plan-1";
+export const SOURCING_PLAN_VERSION = "sourcing-plan-2";
 export const DEFAULT_PLAN_POLICY = { maxExpansions: 20_000, minOffersPerLine: 2 } as const;
 export interface PlanPolicy { maxExpansions: number; minOffersPerLine: number }
 
 type PlanSchedule =
   | { kind: "date"; value: string }
   | { kind: "lead_time"; value: number; trigger: Extract<OfferSchedule, { kind: "lead_time" }>["trigger"] };
-type PlanNotice = "search_bound" | "coverage_gap" | "no_exact_cover" | "thin_evidence" | "unresolved_quote" | "mixed_cost_basis" | "incomparable_schedule";
+type PlanNotice = "search_bound" | "coverage_gap" | "delivery_commitments_pending" | "no_exact_cover" | "thin_evidence" | "unresolved_quote" | "mixed_cost_basis" | "incomparable_schedule";
 type OfferDecision = "selected" | "equal_cost_alternative" | "higher_plan_cost" | "no_feasible_combination" | "not_ranked";
 
 export interface PackagePlan {
@@ -42,9 +42,9 @@ export interface SourcingPlanResult {
   best: PackagePlan | null;
   fasterAlternative: { plan: PackagePlan; costPremium: string } | null;
   search: { expansions: number; boundHit: boolean };
-  coverage: { requestedId: string; eligibleRfqIds: string[] }[];
+  coverage: { requestedId: string; eligibleRfqIds: string[]; pendingDeliveryRfqIds?: string[] }[];
   offers: {
-    rfqId: string; decision: OfferDecision; issues: QuoteIssue[];
+    rfqId: string; decision: OfferDecision; issues: (QuoteIssue | "tax_basis_mismatch")[];
     gaps: { requestedId: string; reason: QuoteIssue }[];
     lowestCompletePlanTotal: string | null;
   }[];
@@ -58,6 +58,30 @@ const unresolved = new Set<QuoteIssue>([
   "unsupported_terms", "unknown_freight", "unknown_adjustments", "unknown_tax", "invalid_price",
   "unexplained_quote_total", "unexplained_line_total", "need_by_unverified",
 ]);
+const scheduleKey = (schedule: PlanSchedule | OfferSchedule | null) =>
+  schedule?.kind === "lead_time" ? schedule.trigger : schedule?.kind ?? "unknown";
+const byCost = (a: Candidate, b: Candidate) =>
+  compareDecimals(a.evaluation.landedTotal, b.evaluation.landedTotal) || byId(a.offer.rfqId, b.offer.rfqId);
+
+/** Independent lots have identical quote scopes within each lot and no overlap between lots. */
+function independentLots(candidates: Candidate[]): Candidate[][] | null {
+  const groups = new Map<string, Candidate[]>();
+  const owners = new Map<string, string>();
+  for (const candidate of candidates) {
+    const ids = candidate.requested.map(({ id }) => id).sort(byId);
+    const key = JSON.stringify(ids);
+    const group = groups.get(key);
+    if (group) group.push(candidate);
+    else {
+      for (const id of ids) {
+        if (owners.has(id)) return null;
+        owners.set(id, key);
+      }
+      groups.set(key, [candidate]);
+    }
+  }
+  return [...groups.values()];
+}
 
 function planSchedule(candidates: Candidate[]): PlanSchedule | null {
   const first = candidates[0]?.schedule;
@@ -115,19 +139,31 @@ export function solveSourcingPlan(input: ComparatorInput, policy: PlanPolicy = D
     throw new RangeError("Sourcing plan line and offer IDs must be unique");
   }
   const byLine = new Map(requested.map(({ id }) => [id, [] as Candidate[]]));
+  const candidates: Candidate[] = [];
+  const pendingDelivery = new Map<string, string[]>();
   const evaluated = offers.map((offer) => {
     const check = validatePackageOffer(input, offer, scope);
     if (check.normalized) {
       const candidate = { ...check.normalized, offer };
+      candidates.push(candidate);
       for (const line of candidate.requested) byLine.get(line.id)!.push(candidate);
+    } else if (check.issues.length === 1 && check.issues[0] === "need_by_unverified") {
+      for (const id of new Set(offer.askedIds)) {
+        const pending = pendingDelivery.get(id) ?? [];
+        pending.push(offer.rfqId);
+        pendingDelivery.set(id, pending);
+      }
     }
     return { offer, ...check };
   });
-  const coverage = requested.map(({ id }) => ({ requestedId: id, eligibleRfqIds: byLine.get(id)!.map(({ offer }) => offer.rfqId) }));
+  const coverage = requested.map(({ id }) => ({
+    requestedId: id, eligibleRfqIds: byLine.get(id)!.map(({ offer }) => offer.rfqId), pendingDeliveryRfqIds: pendingDelivery.get(id) ?? [],
+  }));
   const lineOrder = [...byLine.keys()].sort((a, b) => byLine.get(a)!.length - byLine.get(b)!.length || byId(a, b));
   const missing = lineOrder.length === 0 || lineOrder.some((id) => byLine.get(id)!.length === 0);
   const notices: PlanNotice[] = [];
-  if (missing) notices.push("coverage_gap");
+  if (!coverage.length || coverage.some((line) => !line.eligibleRfqIds.length && !line.pendingDeliveryRfqIds.length)) notices.push("coverage_gap");
+  if (coverage.some((line) => !line.eligibleRfqIds.length && line.pendingDeliveryRfqIds.length)) notices.push("delivery_commitments_pending");
 
   let expansions = 0;
   let boundHit = false;
@@ -136,13 +172,13 @@ export function solveSourcingPlan(input: ComparatorInput, policy: PlanPolicy = D
   const chosen: Candidate[] = [];
   const covered = new Set<string>();
   const compare = (a: Choice, b: Choice) => compareDecimals(a.total, b.total) || byId(a.key, b.key);
-  const record = (basis: string) => {
-    const candidates = [...chosen].sort((a, b) => byId(a.offer.rfqId, b.offer.rfqId));
-    const total = sumMoney(candidates.map(({ evaluation }) => evaluation.landedTotal), input.currency);
-    const schedule = planSchedule(candidates);
-    const scheduleKey = schedule?.kind === "lead_time" ? schedule.trigger : schedule?.kind ?? "unknown";
-    const found = { candidates, total, schedule, scheduleKey, key: JSON.stringify(candidates.map(({ offer }) => offer.rfqId)) };
-    for (const { offer } of candidates) {
+  const record = (basis: string, selection: Candidate[]) => {
+    const members = [...selection].sort((a, b) => byId(a.offer.rfqId, b.offer.rfqId));
+    const total = sumMoney(members.map(({ evaluation }) => evaluation.landedTotal), input.currency);
+    const schedule = planSchedule(members);
+    const key = scheduleKey(schedule);
+    const found = { candidates: members, total, schedule, scheduleKey: key, key: JSON.stringify(members.map(({ offer }) => offer.rfqId)) };
+    for (const { offer } of members) {
       const prior = cheapestContaining.get(offer.rfqId);
       if (prior === undefined || compareDecimals(total, prior) < 0) cheapestContaining.set(offer.rfqId, total);
     }
@@ -151,19 +187,45 @@ export function solveSourcingPlan(input: ComparatorInput, policy: PlanPolicy = D
       choices = { best: found, quickestBySchedule: new Map(), schedules: new Set() };
       byBasis.set(basis, choices);
     } else if (compare(found, choices.best) < 0) choices.best = found;
-    choices.schedules.add(scheduleKey);
+    choices.schedules.add(key);
     if (schedule) {
-      const prior = choices.quickestBySchedule.get(scheduleKey);
+      const prior = choices.quickestBySchedule.get(key);
       if (!prior || schedule.value < prior.schedule!.value ||
         (schedule.value === prior.schedule!.value && compare(found, prior) < 0)) {
-        choices.quickestBySchedule.set(scheduleKey, found);
+        choices.quickestBySchedule.set(key, found);
       }
     }
   };
+  function solveIndependent(lots: Candidate[][]) {
+    expansions = candidates.length;
+    for (const basis of new Set(candidates.map((c) => c.basis))) {
+      const options = lots.map((lot) => lot.filter((c) => c.basis === basis).sort(byCost));
+      if (options.some((lot) => !lot.length)) continue;
+      const cheapest = options.map((lot) => lot[0]!);
+      // With no cross-lot dependencies, forcing one bid leaves every other lot's cheapest bid unchanged.
+      for (const [i, lot] of options.entries()) for (const candidate of lot) {
+        const forced = [...cheapest];
+        forced[i] = candidate;
+        record(basis, forced);
+      }
+      const schedule = planSchedule(cheapest);
+      const key = scheduleKey(schedule);
+      if (!schedule) continue;
+      if (options.some((lot) => lot.some((c) => scheduleKey(c.schedule) !== key))) {
+        // A different schedule basis in any viable lot also makes a complete plan incomparable.
+        byBasis.get(basis)!.schedules.add("mixed");
+        continue;
+      }
+      const quickest = options.map((lot) => lot.reduce((a, b) => a.schedule!.value <= b.schedule!.value ? a : b));
+      const deadline = planSchedule(quickest)!.value;
+      // Use the least expensive bids that still meet the fastest achievable package schedule.
+      record(basis, options.map((lot) => lot.find((c) => c.schedule!.value <= deadline)!));
+    }
+  }
   function search(basis: string | null) {
     const next = lineOrder.find((id) => !covered.has(id));
     if (next === undefined) {
-      record(basis!);
+      record(basis!, chosen);
       return;
     }
     for (const c of byLine.get(next)!) {
@@ -181,22 +243,63 @@ export function solveSourcingPlan(input: ComparatorInput, policy: PlanPolicy = D
       if (boundHit) return;
     }
   }
-  if (!missing) search(null);
+  if (!missing) {
+    const lots = candidates.length <= policy.maxExpansions ? independentLots(candidates) : null;
+    if (lots) solveIndependent(lots);
+    else {
+      for (const options of byLine.values()) options.sort((a, b) => compareDecimals(
+        multiply(a.evaluation.landedTotal, String(b.requested.length)),
+        multiply(b.evaluation.landedTotal, String(a.requested.length)),
+      ) || byCost(a, b));
+      search(null);
+    }
+  }
   if (boundHit) notices.push("search_bound");
   if (!missing && !boundHit && byBasis.size === 0) notices.push("no_exact_cover");
   if (byBasis.size > 1) notices.push("mixed_cost_basis");
   const choices = byBasis.size === 1 ? byBasis.values().next().value : undefined;
   const best = choices?.best;
   if (choices && (choices.schedules.size > 1 || !choices.best.schedule)) notices.push("incomparable_schedule");
-  if (best && coverage.some((line) => new Set(byLine.get(line.requestedId)!
+  if (!boundHit && best && coverage.some((line) => new Set(byLine.get(line.requestedId)!
     .filter((c) => c.basis === best.candidates[0]!.basis && cheapestContaining.has(c.offer.rfqId))
     .map(({ offer }) => offer.supplierId ?? offer.rfqId)).size < policy.minOffersPerLine)) notices.push("thin_evidence");
   if (evaluated.some(({ issues }) => issues.length && issues.every((issue) => unresolved.has(issue)))) notices.push("unresolved_quote");
   const fastest = choices?.best.schedule && choices.schedules.size === 1 ? choices.quickestBySchedule.get(choices.best.scheduleKey) : undefined;
   const faster = fastest?.schedule && best?.schedule && fastest.schedule.value < best.schedule.value ? fastest : undefined;
+  const taxConflicts = new Set<string>();
+  // Only diagnose a tax conflict if a same-delivery exact cover exists when tax is ignored.
+  // Diagnostic work uses the remaining budget and cannot change the ranked result.
+  let diagnosticBudget = policy.maxExpansions - expansions;
+  if (!missing && !boundHit) for (const seed of candidates) {
+    if (cheapestContaining.has(seed.offer.rfqId) || taxConflicts.has(seed.offer.rfqId) || diagnosticBudget === 0) continue;
+    const [delivery] = JSON.parse(seed.basis) as [string, string];
+    const sameDelivery = candidates.filter((c) => (JSON.parse(c.basis) as [string, string])[0] === delivery);
+    if (!sameDelivery.some((c) => c.basis !== seed.basis)) continue;
+    const allowed = new Set(sameDelivery);
+    const assigned = new Set(seed.requested.map(({ id }) => id));
+    const combination = [seed];
+    function witness(): boolean {
+      const next = lineOrder.find((id) => !assigned.has(id));
+      if (next === undefined) return true;
+      for (const c of byLine.get(next)!) {
+        if (!allowed.has(c) || c.requested.some(({ id }) => assigned.has(id))) continue;
+        if (diagnosticBudget === 0) return false;
+        diagnosticBudget--;
+        combination.push(c);
+        for (const { id } of c.requested) assigned.add(id);
+        if (witness()) return true;
+        for (const { id } of c.requested) assigned.delete(id);
+        combination.pop();
+      }
+      return false;
+    }
+    if (witness()) for (const { offer } of combination) {
+      if (!cheapestContaining.has(offer.rfqId)) taxConflicts.add(offer.rfqId);
+    }
+  }
   return {
     version: SOURCING_PLAN_VERSION,
-    evaluatedAt: `${input.asOfDate}T00:00:00.000Z`,
+    evaluatedAt: input.evaluatedAt ?? `${input.asOfDate}T00:00:00.000Z`,
     currency: input.currency,
     policy: { ...policy },
     status: !best && !boundHit && byBasis.size === 0 ? "no_complete_plan" : best && notices.length === 0 ? "recommended" : "provisional",
@@ -207,10 +310,11 @@ export function solveSourcingPlan(input: ComparatorInput, policy: PlanPolicy = D
     coverage,
     offers: evaluated.map(({ offer, issues, gaps }) => {
       const total = cheapestContaining.get(offer.rfqId) ?? null;
-      const decision = issues.length ? "not_ranked" : best?.candidates.some((c) => c.offer.rfqId === offer.rfqId) ? "selected" :
+      const taxMismatch = taxConflicts.has(offer.rfqId);
+      const decision = issues.length || taxMismatch ? "not_ranked" : best?.candidates.some((c) => c.offer.rfqId === offer.rfqId) ? "selected" :
         boundHit || byBasis.size > 1 ? "not_ranked" : total === null ? "no_feasible_combination" :
           compareDecimals(total, best!.total) === 0 ? "equal_cost_alternative" : "higher_plan_cost";
-      return { rfqId: offer.rfqId, decision, issues, gaps, lowestCompletePlanTotal: total };
+      return { rfqId: offer.rfqId, decision, issues: taxMismatch ? [...issues, "tax_basis_mismatch"] : issues, gaps, lowestCompletePlanTotal: total };
     }),
   };
 }

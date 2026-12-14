@@ -38,17 +38,18 @@ async function sendRfq(page: Page, packageUrl: string, supplier: string, draft?:
   return page.url().split("?")[0]!;
 }
 
-async function recordQuote(page: Page, rfqUrl: string, unitPrice: string, freight: string | null, leadDays = "14") {
+async function recordQuote(page: Page, rfqUrl: string, unitPrice: string, freight: string | null, leadDays = "14", revise = false) {
   await page.goto(rfqUrl);
   await justNow(page, "#reply-at");
   await page.getByLabel("Told to me directly, for example by phone").check();
   await page.locator("[id$='-ref']").fill("Synthetic phone call with the supplier's desk");
+  if (revise) await page.getByLabel(/Start from the values/).check();
   await page.getByRole("button", { name: "Record reply and enter quote" }).click();
   await page.waitForURL(/\/quotes\/[0-9a-f-]{36}/);
 
   await page.getByLabel("Valid until").fill("2099-01-31");
   await page.getByLabel("Tax basis").selectOption("exclusive");
-  await page.getByRole("button", { name: "Start with one row per requested line" }).click();
+  if (!revise) await page.getByRole("button", { name: "Start with one row per requested line" }).click();
   for (const input of await page.getByLabel("Unit price", { exact: true }).all()) await input.fill(unitPrice);
   for (const input of await page.getByLabel("Where in the quote").all()) await input.fill("Synthetic quote, page 1");
   if (freight !== null) {
@@ -101,6 +102,10 @@ test("takeoff to reviewed comparison, decision and internal export", async ({ pa
   await expect(page.getByRole("row", { name: /^Landed total/ }).getByText("2112.75", { exact: true })).toBeVisible();
   await expect(page.getByText("Not stated: freight. An unknown amount is not treated as zero.", { exact: true })).toBeVisible();
   await expect(page.getByText("Lowest landed total", { exact: true })).toHaveCount(0);
+  const plan = page.getByRole("region", { name: "Package sourcing plan" });
+  await expect(plan.getByText("Ranking is waiting on verified delivery commitments for the need-by date.")).toBeVisible();
+  await expect(plan.getByRole("heading", { name: "Awaiting delivery commitments" })).toBeVisible();
+  await expect(plan.getByRole("heading", { name: "Uncovered lines" })).toHaveCount(0);
 
   // Nothing on the page can send, order or award.
   for (const name of [/send/i, /order/i, /award/i, /purchase/i, /email/i]) {
@@ -111,12 +116,13 @@ test("takeoff to reviewed comparison, decision and internal export", async ({ pa
   await page.getByRole("button", { name: "Record decision" }).click();
   await expect(page.getByText("Choose a supplier, or record that the evidence is insufficient")).toBeVisible();
   await page.getByLabel(/Choose Ironline/).check();
-  await page.getByLabel("Reasons").fill("Lowest landed total with the same lead time.");
+  await page.getByLabel("Why you are overriding the comparison").fill("Lowest landed total with the same lead time.");
+  const beforeDecision = Date.now();
   await page.getByRole("button", { name: "Record decision" }).click();
   await page.waitForURL(/\/comparison\/[0-9a-f-]{36}/);
   const snapshotUrl = page.url().split("?")[0]!;
   await expect(page.getByText("Decision recorded")).toBeVisible();
-  await expect(page.getByText("Supplier chosen: Ironline Building Materials (synthetic)")).toBeVisible();
+  await expect(page.getByText("Supplier chosen as an override: Ironline Building Materials (synthetic)")).toBeVisible();
   await expect(page.getByText("Internal only — not an award or purchase order.")).toBeVisible();
 
   const download = async () => {
@@ -126,6 +132,10 @@ test("takeoff to reviewed comparison, decision and internal export", async ({ pa
   };
   const csv = await download();
   expect(csv.split("\r\n")[0]).toBe('\uFEFF"Internal only — not an award or purchase order"');
+  const asOf = new Date(csv.match(/"Compared as of","([^"]+)"/)![1]!);
+  expect(asOf.getTime()).toBeGreaterThanOrEqual(beforeDecision);
+  const displayedAsOf = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" }).format(asOf);
+  await expect(page.getByText(`as of ${displayedAsOf} UTC`, { exact: false })).toBeVisible();
   expect(csv).toContain('"Chosen supplier","Ironline Building Materials (synthetic)"');
   expect(csv).toContain('"Comparable","2112.75"');
 
@@ -238,4 +248,14 @@ test("shows the split package plan and uncovered lines in live and saved compari
   await expect(page.getByRole("link", { name: /Manual single-supplier decision: Insufficient evidence to choose/ }).first()).toBeVisible();
   await page.goto(incompleteSnapshot);
   await expectGap();
+
+  // Summit revises its offer and becomes the definitive single-supplier recommendation.
+  await recordQuote(page, summit, "33", "2", "7", true);
+  await page.goto(`${packageUrl}/comparison`);
+  await expect(panel.getByText("Landed cost: 200.00 USD")).toBeVisible();
+  await page.getByLabel(/Choose Summit/).check();
+  await page.getByLabel("Reasons", { exact: true }).fill("Matches the package recommendation.");
+  await page.getByRole("button", { name: "Record decision" }).click();
+  await page.waitForURL(/\/comparison\/[0-9a-f-]{36}/);
+  await expect(page.getByText(`Supplier chosen: ${SUPPLIERS[2]}`, { exact: true })).toBeVisible();
 });

@@ -144,10 +144,11 @@ async function build(db: Db, actor: Actor, pkg: PackageRef): Promise<Built | nul
     };
   };
 
-  const input: ComparatorInput = {
+  const evaluatedAt = new Date().toISOString();
+  const facts: ComparatorInput = {
     packageName: pkg.name,
     projectName: pkg.project.name,
-    asOfDate: today(),
+    asOfDate: evaluatedAt.slice(0, 10),
     scopeRevisionNo: revision.revision_no,
     currency: revision.currency,
     needBy: revision.need_by,
@@ -180,7 +181,10 @@ async function build(db: Db, actor: Actor, pkg: PackageRef): Promise<Built | nul
     })),
   };
   const pins: Pin[] = rfqs.map((r) => ({ rfqId: r.id, rfqRevisionId: r.rfq_revision_id, replyStatus: r.reply_status, quoteRevisionId: r.quote_id }));
-  return { packageRevisionId: revision.id, input, pins, inputVersion: sha256(JSON.stringify({ v: COMPARATOR_VERSION, input })) };
+  return {
+    packageRevisionId: revision.id, input: { ...facts, evaluatedAt }, pins,
+    inputVersion: sha256(JSON.stringify({ v: COMPARATOR_VERSION, input: facts })),
+  };
 }
 
 export interface RecommendationSummary {
@@ -318,10 +322,12 @@ export async function reviewRecommendation(
       selectedRfqId = d.rfqId!;
     }
 
+    const pinnedInput = JSON.stringify(built.input);
+    const inputSha256 = sha256(pinnedInput);
     const { rows: snap } = await tx.query(
       `insert into comparison_snapshots (org_id, package_id, package_revision_id, comparator_version, as_of, input, input_sha256, result, created_by)
        values ($1, $2, $3, $4, $5, $6, $7, $8, $9) returning id`,
-      [actor.orgId, pkg.id, built.packageRevisionId, COMPARATOR_VERSION, result.sourcingPlan!.evaluatedAt, JSON.stringify(built.input), built.inputVersion, JSON.stringify(result), actor.userId],
+      [actor.orgId, pkg.id, built.packageRevisionId, COMPARATOR_VERSION, built.input.evaluatedAt, pinnedInput, inputSha256, JSON.stringify(result), actor.userId],
     );
     const snapshotId: string = snap[0].id;
     for (const pin of built.pins) {
@@ -342,7 +348,7 @@ export async function reviewRecommendation(
       entityId: rows[0].id,
       projectId: pkg.project.id,
       packageId: pkg.id,
-      metadata: { snapshotId, outcome, selectedRfqId, inputSha256: built.inputVersion, comparatorVersion: COMPARATOR_VERSION, summaryKind: result.summary.kind },
+      metadata: { snapshotId, outcome, selectedRfqId, inputSha256, comparatorVersion: COMPARATOR_VERSION, summaryKind: result.summary.kind },
     });
     return { recommendationId: rows[0].id, snapshotId, outcome };
   });
@@ -462,8 +468,11 @@ export function renderSnapshotCsv(view: SnapshotView): string {
     }
     rows.push(["RFQ", "Plan decision", "Issues", "Lowest complete plan found using quote"]);
     for (const o of plan.offers) rows.push([o.rfqId, o.decision, o.issues.join(", "), o.lowestCompletePlanTotal]);
-    rows.push(["Uncovered requested lines", plan.coverage.filter((line) => line.eligibleRfqIds.length === 0)
-      .map((line) => input.requested.find(({ id }) => id === line.requestedId)?.position).join(", ")]);
+    const linePositions = (lines: typeof plan.coverage) => lines
+      .map((line) => input.requested.find(({ id }) => id === line.requestedId)?.position).join(", ");
+    rows.push(["Uncovered requested lines", linePositions(plan.coverage.filter((line) => !line.eligibleRfqIds.length && !line.pendingDeliveryRfqIds?.length))]);
+    const pending = plan.coverage.filter((line) => !line.eligibleRfqIds.length && line.pendingDeliveryRfqIds?.length);
+    if (pending.length) rows.push(["Awaiting delivery commitments", linePositions(pending)]);
   }
 
   rows.push([], ["SUPPLIERS"]);

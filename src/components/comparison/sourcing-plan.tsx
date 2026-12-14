@@ -5,8 +5,9 @@ import type { PackagePlan, SourcingPlanResult } from "@/server/comparison/sourci
 import { ADJUSTMENTS, LEAD_TIME_TRIGGERS } from "@/server/quotes/options";
 
 const NOTICES: Record<SourcingPlanResult["notices"][number], string> = {
-  search_bound: "The search limit was reached. An untested combination may be better.",
+  search_bound: "Search limit hit. The plan may not be optimal.",
   coverage_gap: "Not all requested lines have an eligible offer.",
+  delivery_commitments_pending: "Ranking is waiting on verified delivery commitments for the need-by date.",
   no_exact_cover: "The eligible offers cannot be combined to cover the package without conflicts.",
   thin_evidence: "Some lines do not have enough competing offers.",
   unresolved_quote: "Some quotes still need clarification before they can be ranked.",
@@ -29,6 +30,7 @@ const ISSUES: Record<SourcingPlanResult["offers"][number]["issues"][number], str
   unknown_freight: "Freight was not stated",
   unknown_adjustments: "Other adjustments were not stated",
   unknown_tax: "Tax basis was not stated",
+  tax_basis_mismatch: "Cannot combine quotes with different tax bases",
   below_minimum_order: "Order is below the supplier's minimum",
   incomplete_bundle: "Required bundle is incomplete",
   need_by_unverified: "Delivery by the need-by date is not verified",
@@ -62,7 +64,8 @@ export function SourcingPlanPanel({ plan, input, packageHref }: { plan: Sourcing
   const definitive = plan.status === "recommended";
   const excluded = plan.offers.filter((offer) => offer.decision !== "selected");
   const requested = new Map(input.requested.map((line) => [line.id, line]));
-  const gaps = plan.coverage.filter((line) => line.eligibleRfqIds.length === 0);
+  const gaps = plan.coverage.filter((line) => !line.eligibleRfqIds.length && !line.pendingDeliveryRfqIds?.length);
+  const pendingDelivery = plan.coverage.filter((line) => !line.eligibleRfqIds.length && line.pendingDeliveryRfqIds?.length);
   const money = (value: string) => `${value} ${plan.currency ?? ""}`.trim();
   return (
     <section aria-labelledby="package-sourcing-plan" className="space-y-3 px-5 pt-4 text-sm text-slate-700">
@@ -117,17 +120,17 @@ export function SourcingPlanPanel({ plan, input, packageHref }: { plan: Sourcing
       {fasterAlternative ? (
         <p><strong className="text-ink">Faster alternative:</strong> {[...new Set(fasterAlternative.plan.offers.map((offer) => offer.supplierName))].join(", ")} · {scheduleText(fasterAlternative.plan.schedule)} · {money(fasterAlternative.plan.landedTotal)} ({money(fasterAlternative.costPremium)} more).</p>
       ) : null}
-      {gaps.length > 0 ? (
-        <div>
-          <h4 className="font-semibold text-ink">Uncovered lines</h4>
+      {[{ title: "Uncovered lines", lines: gaps }, { title: "Awaiting delivery commitments", lines: pendingDelivery }].map(({ title, lines }) => lines.length > 0 ? (
+        <div key={title}>
+          <h4 className="font-semibold text-ink">{title}</h4>
           <ul className="list-disc pl-4">
-            {gaps.map(({ requestedId }) => {
+            {lines.map(({ requestedId }) => {
               const line = requested.get(requestedId);
               return <li key={requestedId}>{line ? `Line ${line.position}: ${line.description} — ${line.quantity} ${line.unit}` : requestedId}</li>;
             })}
           </ul>
         </div>
-      ) : null}
+      ) : null)}
       {excluded.length > 0 ? (
         <div>
           <h4 className="font-semibold text-ink">Other offers</h4>

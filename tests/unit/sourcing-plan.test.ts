@@ -1,6 +1,7 @@
 import { performance } from "node:perf_hooks";
 import { describe, expect, it } from "vitest";
 import type { ComparatorInput, OfferInput, QuoteInput, RequestedItem } from "../../src/server/comparison/comparator";
+import { classifyChoice, compare } from "../../src/server/comparison/comparator";
 import { DEFAULT_PLAN_POLICY, solveSourcingPlan } from "../../src/server/comparison/sourcing-plan";
 
 const item = (id: string, position: number): RequestedItem => ({
@@ -39,6 +40,47 @@ function runInput(offers: OfferInput[], requested = [wire, devices], needBy: str
 const wholePlan = () => [bid("wire", [wire], "90", "25"), bid("devices", [devices], "90", "25"), bid("combined", [wire, devices], "100", "10")];
 
 describe("package-wide sourcing", () => {
+  it("recognizes a definitive single-supplier choice, but not one leg of a split or a provisional suggestion", () => {
+    const input = runInput(wholePlan());
+    const result = compare(input);
+    expect(result.summary.kind).toBe("single_comparable");
+    expect(classifyChoice(result, "combined")).toBe("selected");
+    expect(classifyChoice(result, "wire")).toBe("override");
+    expect(classifyChoice(result, "absent")).toBeNull();
+
+    input.offers[2]!.quote!.adjustments.freight = known("40");
+    const split = compare(input);
+    expect(split.sourcingPlan?.best?.supplierCount).toBe(2);
+    expect(classifyChoice(split, "wire")).toBe("override");
+    input.sourcingPlanPolicy = { ...DEFAULT_PLAN_POLICY, maxExpansions: 1 };
+    expect(classifyChoice(compare(input), "combined")).toBe("override");
+  });
+
+  it("separates quoted lines awaiting delivery commitments from truly uncovered lines", () => {
+    const needBy = "2026-12-20";
+    const quoted = solveSourcingPlan(runInput(wholePlan(), [wire, devices], needBy));
+    expect(quoted).toMatchObject({ status: "no_complete_plan", best: null });
+    expect(quoted.notices).toContain("delivery_commitments_pending");
+    expect(quoted.notices).not.toContain("coverage_gap");
+    expect(quoted.coverage.every((line) => !line.eligibleRfqIds.length && line.pendingDeliveryRfqIds?.length)).toBe(true);
+
+    const partial = solveSourcingPlan(runInput([wholePlan()[0]!], [wire, devices], needBy));
+    expect(partial.notices).toEqual(expect.arrayContaining(["coverage_gap", "delivery_commitments_pending"]));
+    expect(partial.coverage.find((line) => line.requestedId === devices.id)?.pendingDeliveryRfqIds).toEqual([]);
+  });
+
+  it("explains a split which fails solely because of mismatched tax bases", () => {
+    const offers = wholePlan();
+    offers[0]!.quote!.adjustments.tax = known("7");
+    const result = solveSourcingPlan(runInput(offers));
+    expect(result.best?.landedTotal).toBe("210.00");
+    expect(result.offers).toEqual(expect.arrayContaining([
+      expect.objectContaining({ rfqId: "wire", decision: "not_ranked", issues: ["tax_basis_mismatch"] }),
+      expect.objectContaining({ rfqId: "devices", decision: "not_ranked", issues: ["tax_basis_mismatch"] }),
+    ]));
+    const overlap = solveSourcingPlan(runInput([offers[0]!, bid("both", [wire, devices], "100", "10")]));
+    expect(overlap.offers.find((o) => o.rfqId === "wire")?.issues).toEqual([]);
+  });
   it("recommends $210 including one $10 freight charge rather than $230 for two superficially cheaper lots", () => {
     const input = runInput(wholePlan());
     const result = solveSourcingPlan(input);
@@ -107,6 +149,7 @@ describe("package-wide sourcing", () => {
       status: "provisional", best: { landedTotal: "210.00" }, notices: expect.arrayContaining(["search_bound"]),
       search: { expansions: 1, boundHit: true }, policy: { maxExpansions: 1 },
     });
+    expect(result.notices).not.toContain("thin_evidence");
     expect(result.offers.filter(({ rfqId }) => rfqId !== "combined").every(({ decision }) => decision === "not_ranked")).toBe(true);
     expect(solveSourcingPlan(input, { ...DEFAULT_PLAN_POLICY, maxExpansions: 3 }).search).toEqual({ expansions: 3, boundHit: false });
   });
@@ -133,6 +176,35 @@ describe("package-wide sourcing", () => {
     expect(tied.best?.offers.map(({ rfqId }) => rfqId)).toEqual(["combined"]);
     expect(tied.offers[1]?.decision).toBe("equal_cost_alternative");
   });
+});
+
+it.each([[10, 10, 3, "22725.00"], [12, 8, 4, "16560.00"]])(
+  "finds the independent optimum for %i lots with %i rows per lot and %i vendors", (lotCount, rows, vendors, expected) => {
+    const lots = Array.from({ length: lotCount }, (_, i) => Array.from({ length: rows }, (_, j) => ({
+      ...item(`cat${i}-${j}`, i * rows + j + 1), quantity: String(10 + j),
+    })));
+    const bidsByLot = lots.map((lines, i) => Array.from({ length: vendors }, (_, j) =>
+      bid(`cat${i}-v${j}`, lines, String(20 - 3 * j + ((i * 7 + j * 5) % 4)), String(15 + 5 * j))));
+    const oracle = bidsByLot.reduce((sum, bids) => sum + Math.min(...bids.map(({ quote }) =>
+      quote!.lines.reduce((subtotal, line) => subtotal + Number(line.quantity) * Number(line.unitPrice), 0) +
+      Number(quote!.adjustments.freight.amount))), 0).toFixed(2);
+    const started = performance.now();
+    const result = solveSourcingPlan(runInput(bidsByLot.flat(), lots.flat()));
+    console.info(`QA scale: ${lotCount}×${vendors}, ${lotCount * rows} rows; solver ${(performance.now() - started).toFixed(2)} ms; ${result.search.expansions} expansions; bound hit: ${result.search.boundHit}; optimum ${oracle}`);
+    expect(oracle).toBe(expected);
+    expect(result).toMatchObject({ status: "recommended", notices: [], best: { landedTotal: oracle }, search: { boundHit: false } });
+  },
+);
+
+it("finds the least expensive way to achieve the fastest schedule across independent lots", () => {
+  const result = solveSourcingPlan(runInput([
+    bid("wire-cheap", [wire], "90", "0", { leadTimeDays: 10 }),
+    bid("wire-fast", [wire], "100", "0", { leadTimeDays: 3 }),
+    bid("devices-still-fast", [devices], "100", "0", { leadTimeDays: 3 }),
+    bid("devices-fastest", [devices], "150", "0", { leadTimeDays: 1 }),
+  ]));
+  expect(result.best?.landedTotal).toBe("190.00");
+  expect(result.fasterAlternative).toMatchObject({ plan: { landedTotal: "200.00", schedule: { value: 3 } }, costPremium: "10.00" });
 });
 
 describe("package quote eligibility", () => {

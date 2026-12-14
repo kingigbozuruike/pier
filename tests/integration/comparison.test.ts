@@ -93,12 +93,12 @@ describe("golden path: one package, three RFQs, three quotes, reviewed export", 
     expect(by(ironline)).toMatchObject({ state: "comparable", landedTotal: "1766.50" });
     expect(by(summit)).toMatchObject({ state: "not_comparable", landedTotal: null, coveredSubtotal: "708.50", reasons: ["Not stated: freight. An unknown amount is not treated as zero."] });
     expect(result.summary).toMatchObject({ kind: "lowest_cost", comparableRfqIds: [cascade, ironline], lowestCostRfqIds: [ironline], suggestedRfqId: ironline });
-    expect(result.sourcingPlan).toMatchObject({ status: "no_complete_plan", best: null, notices: ["coverage_gap", "unresolved_quote"] });
+    expect(result.sourcingPlan).toMatchObject({ status: "no_complete_plan", best: null, notices: ["delivery_commitments_pending", "unresolved_quote"] });
     expect(result.sourcingPlan!.offers.find((o) => o.rfqId === ironline)?.issues).toEqual(["need_by_unverified"]);
-    // The same inputs give the same comparison and the same fingerprint.
+    // A new preview on the same UTC day changes only the timestamp, not the decision fingerprint.
     const again = (await previewComparison(avery, pkg)).comparison!;
     expect(again.inputVersion).toBe(inputVersion);
-    expect(again.result).toEqual(result);
+    expect(again.result).toEqual({ ...result, sourcingPlan: { ...result.sourcingPlan, evaluatedAt: again.input.evaluatedAt } });
 
     // Decisions validate their input and never run on a comparison the buyer has not seen.
     await expect(reviewRecommendation(avery, pkg, inputVersion, { decision: "choose", rfqId: ironline, rationale: " " })).rejects.toMatchObject({ fieldErrors: { rationale: expect.any(String) } });
@@ -110,14 +110,19 @@ describe("golden path: one package, three RFQs, three quotes, reviewed export", 
       await expectAppError(reviewRecommendation(actor, pkg, inputVersion, { decision: "choose", rfqId: ironline, rationale: "x" }), "not_found");
     }
 
+    const beforeSave = Date.now();
     const first = await reviewRecommendation(avery, pkg, inputVersion, { decision: "choose", rfqId: ironline, rationale: "Lowest landed total; same lead time." });
-    expect(first.outcome).toBe("selected");
+    const afterSave = Date.now();
+    expect(first.outcome).toBe("override");
     const snap = await getSnapshot(avery, first.snapshotId);
-    expect(snap).toMatchObject({ inputSha256: inputVersion, comparatorVersion: COMPARATOR_VERSION, replaced: false });
-    expect(snap.asOf.toISOString()).toBe(result.sourcingPlan!.evaluatedAt);
+    expect(snap).toMatchObject({ inputSha256: expect.stringMatching(/^[a-f0-9]{64}$/), comparatorVersion: COMPARATOR_VERSION, replaced: false });
+    expect(snap.asOf.getTime()).toBeGreaterThanOrEqual(beforeSave);
+    expect(snap.asOf.getTime()).toBeLessThanOrEqual(afterSave);
+    expect(snap.asOf.toISOString()).toBe(snap.input.evaluatedAt);
+    expect(snap.asOf.toISOString()).toBe(snap.result.sourcingPlan?.evaluatedAt);
     expect(solveSourcingPlan(snap.input, snap.input.sourcingPlanPolicy)).toEqual(snap.result.sourcingPlan);
-    expect(snap.recommendation).toMatchObject({ outcome: "selected", selectedSupplierName: "Ironline Building Materials (synthetic)", reviewedByName: "Avery Chen", staleReasons: [] });
-    expect(snap.result).toEqual(result);
+    expect(snap.recommendation).toMatchObject({ outcome: "override", selectedSupplierName: "Ironline Building Materials (synthetic)", reviewedByName: "Avery Chen", staleReasons: [] });
+    expect(snap.result).toEqual({ ...result, sourcingPlan: { ...result.sourcingPlan, evaluatedAt: snap.input.evaluatedAt } });
 
     const exported = await downloadReviewedSnapshot(avery, first.snapshotId);
     expect(exported.filename).toMatch(/^comparison-concrete-accessories-\d{4}-\d{2}-\d{2}-internal\.csv$/);
@@ -125,11 +130,13 @@ describe("golden path: one package, three RFQs, three quotes, reviewed export", 
     expect(csv.split("\r\n")[0]).toBe('\uFEFF"Internal only — not an award or purchase order"');
     for (const part of [
       `"Snapshot","${first.snapshotId}"`,
-      `"Input SHA-256","${inputVersion}"`,
+      `"Input SHA-256","${snap.inputSha256}"`,
+      `"Compared as of","${snap.input.evaluatedAt}"`,
       `"Comparison rules version","${COMPARATOR_VERSION}"`,
       '"PACKAGE SOURCING PLAN"',
       '"Status","no_complete_plan"',
-      '"Manual single-supplier decision","Supplier chosen"',
+      '"Manual single-supplier decision","Supplier chosen as an override"',
+      '"Awaiting delivery commitments","',
       '"Chosen supplier","Ironline Building Materials (synthetic)"',
       '"Reviewed by","Avery Chen"',
       '"Ironline Building Materials (synthetic) has the lowest landed total, at 1766.50 USD."',
@@ -155,11 +162,11 @@ describe("golden path: one package, three RFQs, three quotes, reviewed export", 
     await expectAppError(reviewRecommendation(avery, pkg, inputVersion, { decision: "choose", rfqId: ironline, rationale: "x" }), "conflict");
     expect((await getQuoteView(avery, cascadeQuote)).status).toBe("superseded");
     const stale = await getSnapshot(avery, first.snapshotId);
-    expect(stale.result).toEqual(result);
-    expect(stale.input).toEqual(input);
+    expect(stale.result).toEqual(snap.result);
+    expect(stale.input).toEqual({ ...input, evaluatedAt: snap.input.evaluatedAt });
     expect((await downloadReviewedSnapshot(avery, first.snapshotId)).text).toBe(csv);
 
-    // A later decision is a new record. Staying with Ironline is now an override and says so.
+    // A later decision is a new record. Staying with Ironline is still an override.
     const second = await reviewRecommendation(avery, pkg, later.comparison!.inputVersion, { decision: "choose", rfqId: ironline, rationale: "Existing account terms." });
     expect(second.outcome).toBe("override");
     const third = await reviewRecommendation(avery, pkg, later.comparison!.inputVersion, { decision: "insufficient_evidence", rationale: "Waiting on Summit freight." });
@@ -168,7 +175,7 @@ describe("golden path: one package, three RFQs, three quotes, reviewed export", 
     expect(all.map((r) => [r.outcome, r.selectedSupplierName, r.staleReasons.length])).toEqual([
       ["insufficient_evidence", null, 0],
       ["override", "Ironline Building Materials (synthetic)", 0],
-      ["selected", "Ironline Building Materials (synthetic)", 1],
+      ["override", "Ironline Building Materials (synthetic)", 1],
     ]);
     expect((await getSnapshot(avery, first.snapshotId)).replaced).toBe(true);
 
