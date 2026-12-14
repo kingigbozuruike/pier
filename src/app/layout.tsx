@@ -1,7 +1,11 @@
+import { GeistMono } from "geist/font/mono";
+import { GeistSans } from "geist/font/sans";
 import type { Metadata } from "next";
 import Link from "next/link";
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 import { IdentitySwitcher } from "@/components/identity-switcher";
+import { isThemePreviewEnabled } from "@/components/theme/preview";
+import { ThemeProvider } from "@/components/theme/provider";
 import { getSessionProvider, listLocalIdentities } from "@/server/auth/session";
 import { getConfig } from "@/server/config";
 import "./globals.css";
@@ -17,11 +21,17 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
   const config = getConfig();
   const actor = await getSessionProvider().getActor();
   const identities = config.mode === "local" ? await listLocalIdentities() : [];
+  const previewEnabled = isThemePreviewEnabled();
+  const AppearanceProvider = previewEnabled ? ThemeProvider : Fragment;
 
   return (
-    <html lang="en">
+    <html
+      lang="en"
+      className={`${GeistSans.variable} ${GeistMono.variable}`}
+      suppressHydrationWarning={previewEnabled}
+    >
       <body className="min-h-screen">
-        <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-50 focus:rounded focus:bg-white focus:px-3 focus:py-2">
+        <a href="#main" className="sr-only text-fg focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-50 focus:rounded focus:bg-panel focus:px-3 focus:py-2">
           Skip to content
         </a>
         <header className="bg-pier-900 text-white">
@@ -61,13 +71,15 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
           ) : null}
         </header>
         <main id="main" className="mx-auto max-w-7xl px-6 py-8">
-          {actor ? (
-            children
-          ) : (
-            <p className="text-sm text-slate-700">
-              No buyer identity is available. Run <code className="font-mono">npm run db:seed</code> and reload.
-            </p>
-          )}
+          <AppearanceProvider>
+            {actor ? (
+              children
+            ) : (
+              <p className="text-sm text-slate-700">
+                No buyer identity is available. Run <code className="font-mono">npm run db:seed</code> and reload.
+              </p>
+            )}
+          </AppearanceProvider>
         </main>
       </body>
     </html>
