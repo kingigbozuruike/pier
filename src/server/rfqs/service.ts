@@ -448,7 +448,8 @@ const draftSchema = z.object({
   deliveryNotes: blankToNull.refine((v) => v === null || v.length <= 2000, "Keep the notes under 2000 characters"),
   respondBy: blankToNull.refine((v) => v === null || isCalendarDate(v), "Enter a valid date"),
   buyerNote: blankToNull.refine((v) => v === null || v.length <= 2000, "Keep the note under 2000 characters"),
-  lineIds: z.array(z.string()).max(5000),
+  // Bounded by the pinned scope: every id must be one of its lines.
+  lineIds: z.array(z.string()),
 });
 
 export interface Expected {
@@ -524,6 +525,9 @@ export async function finaliseRfq(actor: Actor, rfqId: string, expected: Expecte
     const rfq = await requireRfq(tx, actor, rfqId);
     const rev = await lockDraft(tx, actor, rfq.id, expected);
     if (rev.output_text !== null) return;
+    // Archiving updates this row, so the two cannot pass each other: either the
+    // archive sees the finalised draft, or this sees the archived contact.
+    await tx.query(`select 1 from supplier_contacts where org_id = $1 and id = $2 for share`, [actor.orgId, rev.contact_id]);
     const input = await loadOutputInput(tx, actor, rfq, rev);
     const blockers = rfqBlockers(input);
     if (Object.keys(blockers).length > 0) throw invalid("This RFQ is not ready to finalise", blockers);
@@ -571,6 +575,24 @@ export async function reopenRfq(actor: Actor, rfqId: string, expected: Expected)
   });
 }
 
+/**
+ * Points a draft at another reviewed scope. Delivery terms the buyer left as
+ * the old scope had them follow the new scope; terms changed for this supplier stay.
+ */
+async function moveToScope(tx: pg.PoolClient, actor: Actor, revisionId: string, scopeId: string): Promise<void> {
+  const follow = (col: string) => `${col} = case when v.${col} is not distinct from o.${col} then n.${col} else v.${col} end`;
+  await tx.query(
+    `update rfq_revisions v
+        set package_revision_id = n.id, ${["need_by", "delivery_basis", "delivery_location", "delivery_notes"].map(follow).join(", ")},
+            updated_at = now()
+       from package_revisions o, package_revisions n
+      where v.org_id = $1 and v.id = $2
+        and o.org_id = v.org_id and o.id = v.package_revision_id
+        and n.org_id = v.org_id and n.id = $3`,
+    [actor.orgId, revisionId, scopeId],
+  );
+}
+
 /** Moves a draft onto the package's newest reviewed scope, keeping the lines that carried over. */
 export async function updateRfqScope(actor: Actor, rfqId: string, expected: Expected): Promise<void> {
   await withTx(async (tx) => {
@@ -583,11 +605,11 @@ export async function updateRfqScope(actor: Actor, rfqId: string, expected: Expe
       `delete from rfq_lines where org_id = $1 and rfq_revision_id = $2 returning takeoff_line_id`,
       [actor.orgId, rev.id],
     );
-    await tx.query(
-      `update rfq_revisions set package_revision_id = $3, lock_version = lock_version + 1, updated_at = now()
-        where org_id = $1 and id = $2`,
-      [actor.orgId, rev.id, scope.id],
-    );
+    await moveToScope(tx, actor, rev.id, scope.id);
+    await tx.query(`update rfq_revisions set lock_version = lock_version + 1 where org_id = $1 and id = $2`, [
+      actor.orgId,
+      rev.id,
+    ]);
     await insertRfqLines(tx, actor, rev.id, scope.id, old.map((r) => r.takeoff_line_id));
     await recordAudit(tx, actor, {
       eventType: "rfq.scope_updated",
@@ -697,7 +719,7 @@ export async function startRfqRevision(actor: Actor, rfqId: string): Promise<{ r
         actor.orgId,
         rfq.id,
         revisionNo,
-        scope.id,
+        latest.package_revision_id,
         contact[0]?.id ?? null,
         latest.need_by,
         latest.delivery_basis,
@@ -709,6 +731,7 @@ export async function startRfqRevision(actor: Actor, rfqId: string): Promise<{ r
         latest.lock_version + 1,
       ],
     );
+    await moveToScope(tx, actor, inserted.rows[0].id, scope.id);
     const { rows: old } = await tx.query(
       `select takeoff_line_id from rfq_lines where org_id = $1 and rfq_revision_id = $2`,
       [actor.orgId, latest.id],

@@ -290,8 +290,20 @@ describe("finalise and mark sent", () => {
     const draftRfq = await createRfq(avery, pkg, IRONLINE);
     const before = await getRfqView(avery, sentId);
 
+    // Ironline is asked for a later date than the package default; that is specific to them.
+    const own = await getRfqView(avery, draftRfq.id);
+    await saveRfqDraft(avery, draftRfq.id, await exp(draftRfq.id), draftInput(own, { needBy: "2027-04-01" }));
+
     await startRevision(avery, pkg);
-    const scope = await getPackageView(avery, pkg);
+    let scope = await getPackageView(avery, pkg);
+    await savePackage(avery, pkg, scope.revision.lockVersion, {
+      name: "Concrete accessories",
+      currency: "USD",
+      needBy: "2027-02-15",
+      deliveryBasis: "delivered_to_site",
+      deliveryLocation: "Gate 5, 410 Riverside Dr",
+    });
+    scope = await getPackageView(avery, pkg);
     await setLineSelected(avery, pkg, scope.revision.lockVersion, scope.lines[0]!.id, false);
     await reviewScope(avery, pkg, (await getPackageView(avery, pkg)).revision.lockVersion, { okToSource: true });
 
@@ -304,12 +316,14 @@ describe("finalise and mark sent", () => {
     await updateRfqScope(avery, draftRfq.id, await exp(draftRfq.id));
     const moved = await getRfqView(avery, draftRfq.id);
     expect(moved.revision.packageRevisionNo).toBe(2);
+    // Terms left as the package had them follow the new scope; the supplier-specific date stays.
+    expect(moved.revision).toMatchObject({ deliveryLocation: "Gate 5, 410 Riverside Dr", needBy: "2027-04-01" });
     expect(moved.lines.map((l) => [l.position, l.included])).toEqual([[2, true], [3, true], [5, true]]);
 
     // A new revision of the sent RFQ is built on the new scope too.
     await startRfqRevision(avery, sentId);
     const rev2 = await getRfqView(avery, sentId);
-    expect(rev2.revision.packageRevisionNo).toBe(2);
+    expect(rev2.revision).toMatchObject({ packageRevisionNo: 2, deliveryLocation: "Gate 5, 410 Riverside Dr", needBy: "2027-02-15" });
     expect(rev2.lines.filter((l) => l.included).map((l) => l.position)).toEqual([2, 3, 5]);
     expect(rev2.previewText).not.toContain("Rebar #5");
     expect((await getRfqView(avery, sentId, 1)).lines.filter((l) => l.included)).toHaveLength(4);
