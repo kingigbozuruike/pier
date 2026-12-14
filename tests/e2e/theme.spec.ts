@@ -64,6 +64,12 @@ for (const theme of ["light", "dark"] as const) {
       .toHaveAccessibleDescription("Enter a revision before continuing.");
     await expect(page.getByRole("button", { name: "Saving…" })).toBeDisabled();
 
+    const skipLink = page.getByRole("link", { name: "Skip to content" });
+    await page.keyboard.press("Tab");
+    await expect(skipLink).toBeFocused();
+    await expect(skipLink).toHaveCSS("color", theme === "light" ? "rgb(22, 36, 41)" : "rgb(237, 244, 244)");
+    await expect(skipLink).toHaveCSS("background-color", theme === "light" ? "rgb(255, 255, 255)" : "rgb(24, 33, 38)");
+
     const titleField = page.getByRole("textbox", { name: "Package title" });
     await page.getByRole("combobox", { name: "Appearance" }).focus();
     await page.keyboard.press("Tab");
