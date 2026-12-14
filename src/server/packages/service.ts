@@ -5,6 +5,7 @@ import { requirePackage, requireProject, type PackageRef } from "../access";
 import type { Actor } from "../actor";
 import { ARTIFACT_LIMITS, storeArtifact } from "../artifacts/service";
 import { recordAudit } from "../audit";
+import { isCalendarDate } from "../dates";
 import { getPool, isUniqueViolation, isUuid, withTx, type Db } from "../db/pool";
 import { conflict, invalid, notFound, stale } from "../errors";
 import type { ObjectStore } from "../storage/object-store";
@@ -310,12 +311,6 @@ const savePackageSchema = z.object({
   deliveryLocation: blankToNull.refine((v) => v === null || v.length <= 500, "Keep the location under 500 characters"),
   deliveryNotes: blankToNull.refine((v) => v === null || v.length <= 2000, "Keep the notes under 2000 characters"),
 });
-
-function isCalendarDate(value: string): boolean {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  const date = new Date(`${value}T00:00:00Z`);
-  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
-}
 
 /** savePackage: package name plus the draft's currency, need-by and delivery details. Drafts may be incomplete. */
 export async function savePackage(actor: Actor, packageId: string, expectedVersion: number, input: unknown): Promise<void> {

@@ -34,6 +34,9 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
                 <Link href="/" className="hover:text-white">
                   Projects
                 </Link>
+                <Link href="/suppliers" className="hover:text-white">
+                  Suppliers
+                </Link>
               </nav>
             </div>
             <div className="flex items-center gap-3 text-sm">

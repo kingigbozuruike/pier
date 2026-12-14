@@ -1,12 +1,15 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { PackageDetailsForm, ReviewScopeForm, StartRevisionButton, UploadTakeoffForm } from "@/components/package/forms";
+import { CreateRfqForm } from "@/components/rfq/forms";
 import { TakeoffTable } from "@/components/package/takeoff-table";
 import { Badge, Card, CardHeader, Callout, EmptyState, PageHeader, formatDateTime } from "@/components/ui";
 import { requireActor } from "@/server/auth/session";
 import { AppError } from "@/server/errors";
 import { DELIVERY_BASES } from "@/server/packages/options";
 import { getPackageView } from "@/server/packages/service";
+import { listRfqs } from "@/server/rfqs/service";
+import { listSuppliers } from "@/server/suppliers/service";
 
 type Search = Record<string, string | string[] | undefined>;
 const count = (search: Search, key: string) => {
@@ -38,6 +41,11 @@ export default async function PackagePage({
   const withIssues = lines.filter((l) => l.issues.length > 0);
   const lookAlikes = selected.filter((l) => l.lookAlikePositions.length > 0);
   const added = count(search, "added");
+
+  const hasReviewedScope = view.reviewedRevisionNos.length > 0;
+  const rfqs = hasReviewedScope ? await listRfqs(actor, pkg.id) : [];
+  const suppliers = hasReviewedScope ? await listSuppliers(actor) : [];
+  const unused = suppliers.filter((s) => !rfqs.some((q) => q.supplierId === s.id)).map((s) => ({ id: s.id, name: s.name }));
 
   const blockers: string[] = [];
   if (!revision.currency) blockers.push("Choose the package currency in Package details.");
@@ -93,7 +101,7 @@ export default async function PackagePage({
         ) : null}
         {search.reviewed === "1" && !editable ? (
           <Callout tone="success" role="status" title="Scope reviewed and locked">
-            Supplier selection and RFQ drafts are the next step.
+            Next: choose suppliers and prepare their RFQs below.
           </Callout>
         ) : null}
         {added !== null && editable ? (
@@ -203,6 +211,61 @@ export default async function PackagePage({
             />
           )}
         </Card>
+
+        {view.isLatest ? (
+          <Card>
+            <CardHeader
+              title="RFQs"
+              description={
+                hasReviewedScope
+                  ? `One request per supplier, drafted from reviewed scope revision ${view.reviewedRevisionNos[0]}. You send each one yourself.`
+                  : "Review and lock the scope to start preparing RFQs."
+              }
+            />
+            {rfqs.length > 0 ? (
+              <ul className="divide-y divide-slate-100 border-b border-slate-200">
+                {rfqs.map((q) => (
+                  <li key={q.id}>
+                    <Link href={`${base}/rfqs/${q.id}`} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 hover:bg-slate-50">
+                      <span>
+                        <span className="block font-medium text-ink">{q.supplierName}</span>
+                        <span className="block text-sm text-slate-500">
+                          <span className="font-mono">{q.reference}</span> · rev {q.revisionNo} · {q.lineCount}{" "}
+                          {q.lineCount === 1 ? "line" : "lines"}
+                          {q.sent ? ` · rev ${q.sent.revisionNo} sent to ${q.sent.recipientName} on ${formatDateTime(q.sent.statedSentAt)}` : ""}
+                        </span>
+                      </span>
+                      <span className="flex items-center gap-2">
+                        {q.status === "marked_sent" ? (
+                          <Badge tone="success">Marked sent</Badge>
+                        ) : q.finalised ? (
+                          <Badge tone="info">Ready to send</Badge>
+                        ) : (
+                          <Badge tone="warning">{q.sent ? "New revision in draft" : "Draft"}</Badge>
+                        )}
+                        <span aria-hidden className="text-slate-400">
+                          →
+                        </span>
+                      </span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            {hasReviewedScope ? (
+              unused.length > 0 ? (
+                <CreateRfqForm projectId={pkg.project.id} packageId={pkg.id} suppliers={unused} />
+              ) : (
+                <p className="px-5 py-4 text-sm text-slate-600">
+                  {suppliers.length === 0 ? "You have no suppliers yet. " : "Every supplier you have is on this package. "}
+                  <Link href="/suppliers" className="font-medium text-pier-700 underline">
+                    Add a supplier
+                  </Link>
+                </p>
+              )
+            ) : null}
+          </Card>
+        ) : null}
 
         {editable ? (
           <Card>
