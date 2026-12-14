@@ -17,7 +17,7 @@ interface Ctx {
 export function TakeoffTable({ lines, ...ctx }: Ctx & { lines: LineView[] }) {
   const [editingId, setEditingId] = useState<string | null>(null);
   return (
-    <div className="overflow-x-auto">
+    <div role="region" aria-label="Scope lines table" tabIndex={0} className="@container overflow-x-auto rounded-b-xl focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus">
       <table className="table-base">
         <thead>
           <tr>
@@ -36,7 +36,7 @@ export function TakeoffTable({ lines, ...ctx }: Ctx & { lines: LineView[] }) {
             <th scope="col">Unit</th>
             <th scope="col">Notes</th>
             <th scope="col">Source</th>
-            {ctx.editable ? <th scope="col" className="w-16" /> : null}
+            {ctx.editable ? <th scope="col" aria-label="Line actions" className="w-16" /> : null}
           </tr>
         </thead>
         <tbody>
@@ -61,7 +61,7 @@ function LineRow({ line, ctx, onEdit }: { line: LineView; ctx: Ctx; onEdit: () =
   const hasIssues = line.issues.length > 0;
   return (
     <>
-      <tr className={line.selected ? "" : "bg-slate-50 text-slate-500"}>
+      <tr className={line.selected ? "" : "bg-rail text-muted"}>
         <td>
           {ctx.editable ? (
             <form action={action}>
@@ -73,9 +73,9 @@ function LineRow({ line, ctx, onEdit }: { line: LineView; ctx: Ctx; onEdit: () =
                 aria-label={`Line ${line.position} in scope`}
                 disabled={pending || (!line.selected && hasIssues)}
                 title={!line.selected && hasIssues ? "Fix this line before adding it to scope" : undefined}
-                className={`btn btn-sm w-20 ${line.selected ? "border-pier-600 bg-pier-50 text-pier-900" : "btn-secondary"}`}
+                className={`btn btn-secondary btn-sm w-24 ${line.selected ? "enabled:bg-[var(--pier-current)] enabled:text-link enabled:hover:bg-hover" : ""}`}
               >
-                {line.selected ? "In scope" : "Left out"}
+                {pending ? "Saving…" : line.selected ? "In scope" : "Left out"}
               </button>
             </form>
           ) : (
@@ -84,9 +84,9 @@ function LineRow({ line, ctx, onEdit }: { line: LineView; ctx: Ctx; onEdit: () =
         </td>
         <td className="tabular-nums">{line.position}</td>
         <td>{line.itemRef}</td>
-        <td className="min-w-56">
+        <td className="min-w-48 max-w-96 wrap-anywhere">
           {line.description ?? <span className="italic">None</span>}
-          <div className="mt-1 flex flex-wrap gap-1">
+          <div className="mt-1 flex flex-wrap gap-1 empty:hidden">
             {line.issues.map((issue) => (
               <Badge key={issue} tone="danger">
                 {issue}
@@ -107,8 +107,8 @@ function LineRow({ line, ctx, onEdit }: { line: LineView; ctx: Ctx; onEdit: () =
         <td>{line.spec}</td>
         <td className="num">{line.quantity}</td>
         <td>{line.unit}</td>
-        <td className="max-w-56">{line.notes}</td>
-        <td className="text-xs whitespace-nowrap text-slate-500">
+        <td className="max-w-56 wrap-anywhere">{line.notes}</td>
+        <td className="min-w-24 max-w-44 wrap-anywhere text-xs text-muted">
           {line.sourceRowNumber ? (
             <>
               {line.sourceFilename}
@@ -160,41 +160,41 @@ function EditRow({ line, ctx, onDone }: { line: LineView; ctx: Ctx; onDone: () =
         defaultValue={value(key)}
         inputMode={key === "quantity" ? "decimal" : undefined}
         aria-invalid={errors[key] ? true : undefined}
-        aria-describedby={errors[key] ? `${key}-${line.id}-error` : undefined}
+        aria-describedby={errors[key] ? `${key}-${line.id}-error` : hint ? `${key}-${line.id}-hint` : undefined}
         className={`input ${errors[key] ? "input-invalid" : ""}`}
       />
       {errors[key] ? (
-        <p id={`${key}-${line.id}-error`} className="mt-1 text-xs font-medium text-red-700">
+        <p id={`${key}-${line.id}-error`} className="mt-1 text-xs font-medium text-danger">
           {errors[key]}
         </p>
       ) : hint ? (
-        <p className="mt-1 text-xs text-slate-500">{hint}</p>
+        <p id={`${key}-${line.id}-hint`} className="mt-1 text-xs text-muted">{hint}</p>
       ) : null}
     </div>
   );
   const rawHint =
     line.quantity === null && line.rawQuantity?.trim() ? `The file says "${line.rawQuantity.trim()}"` : undefined;
   return (
-    <tr className="bg-pier-50">
+    <tr className="bg-rail">
       <td colSpan={10}>
-        <form action={action} className="space-y-3 py-2" noValidate>
+        <form action={action} className="max-w-[calc(100cqw-1.5rem)] space-y-3 py-2" noValidate>
           <input type="hidden" name="expectedVersion" value={ctx.expectedVersion} />
-          <p className="text-sm font-medium text-ink">
+          <p className="text-sm font-medium text-fg">
             Editing line {line.position}
             {line.sourceRowNumber ? (
-              <span className="font-normal text-slate-600">
+              <span className="font-normal text-muted">
                 {" "}
                 · from {line.sourceFilename} row {line.sourceRowNumber}. The original values from the file are kept.
               </span>
             ) : null}
           </p>
-          <div className="grid gap-3 sm:grid-cols-12">
-            {field("itemRef", "Item", "sm:col-span-2")}
-            {field("description", "Description", "sm:col-span-5")}
-            {field("spec", "Spec", "sm:col-span-5")}
-            {field("quantity", "Quantity", "sm:col-span-2", rawHint)}
-            {field("unit", "Unit", "sm:col-span-2")}
-            {field("notes", "Notes", "sm:col-span-8")}
+          <div className="grid gap-3 @2xl:grid-cols-12">
+            {field("itemRef", "Item", "@2xl:col-span-2")}
+            {field("description", "Description", "@2xl:col-span-5")}
+            {field("spec", "Spec", "@2xl:col-span-5")}
+            {field("quantity", "Quantity", "@2xl:col-span-2", rawHint)}
+            {field("unit", "Unit", "@2xl:col-span-2")}
+            {field("notes", "Notes", "@2xl:col-span-8")}
           </div>
           <div className="flex items-center gap-2">
             <button type="submit" className="btn btn-primary btn-sm" disabled={pending}>

@@ -86,24 +86,26 @@ export default async function PackagePage({
           </>
         }
         title={pkg.name}
-        description={
-          <span className="flex flex-wrap items-center gap-2">
-            {editable ? (
-              <Badge tone="warning">Draft · revision {revision.revisionNo}</Badge>
-            ) : (
-              <Badge tone="success">Scope reviewed · revision {revision.revisionNo}</Badge>
-            )}
-            {revision.reviewedAt ? (
-              <span>
-                Reviewed by {revision.reviewedByName} on {formatDateTime(revision.reviewedAt)}
-              </span>
-            ) : null}
-          </span>
+        description={`Revision ${revision.revisionNo}${revision.reviewedAt ? ` · Reviewed by ${revision.reviewedByName} on ${formatDateTime(revision.reviewedAt)}` : ""}`}
+        actions={
+          editable ? (
+            <Link href={lines.length === 0 ? "#takeoff-files" : !revision.currency ? "#package-details" : "#review-scope"} className="btn btn-primary">
+              {lines.length === 0 ? "Add a takeoff" : !revision.currency ? "Set package currency" : blockers.length ? "See review checks" : "Review scope"}
+            </Link>
+          ) : view.isLatest ? <StartRevisionButton projectId={pkg.project.id} packageId={pkg.id} /> : null
         }
-        actions={!editable && view.isLatest ? <StartRevisionButton projectId={pkg.project.id} packageId={pkg.id} /> : null}
       />
 
-      <div className="space-y-6">
+      <div className="space-y-6" data-theme-preview="">
+        <nav aria-label="Package sections" className="flex flex-wrap items-center gap-x-5 gap-y-2 border-y border-divider py-3 text-sm">
+          <Badge tone={editable ? "warning" : "success"}>{editable ? "Draft scope" : "Reviewed and locked"}</Badge>
+          <Link href="#scope-lines" className="font-medium text-link hover:underline">Scope lines</Link>
+          <Link href="#package-details" className="font-medium text-link hover:underline">Package details</Link>
+          {view.isLatest ? <Link href="#supplier-requests" className="font-medium text-link hover:underline">Supplier requests</Link> : null}
+          {view.reviewedRevisionNos.some((no) => no !== revision.revisionNo) ? (
+            <Link href="#scope-history" className="font-medium text-link hover:underline">Scope history</Link>
+          ) : null}
+        </nav>
         {!view.isLatest ? (
           <Callout tone="info" title={`You are viewing revision ${revision.revisionNo}, an earlier reviewed scope`}>
             It is kept exactly as reviewed. <Link href={base} className="font-medium underline">Go to the current revision</Link>.
@@ -130,102 +132,142 @@ export default async function PackagePage({
           </Callout>
         ) : null}
 
-        <Card>
-          <CardHeader title="Package details" description="Currency, timing and delivery that every supplier quotes against." />
-          {editable ? (
-            <PackageDetailsForm
-              projectId={pkg.project.id}
-              packageId={pkg.id}
-              expectedVersion={revision.lockVersion}
-              details={{
-                name: pkg.name,
-                currency: revision.currency,
-                needBy: revision.needBy,
-                deliveryBasis: revision.deliveryBasis,
-                deliveryLocation: revision.deliveryLocation,
-                deliveryNotes: revision.deliveryNotes,
-              }}
-            />
-          ) : (
-            <dl className="grid gap-x-6 gap-y-3 px-5 py-4 text-sm sm:grid-cols-2">
-              {[
-                ["Currency", revision.currency],
-                ["Need-by date", revision.needBy],
-                ["Delivery basis", revision.deliveryBasis ? DELIVERY_BASES[revision.deliveryBasis] : null],
-                ["Delivery location", revision.deliveryLocation],
-                ["Delivery notes", revision.deliveryNotes],
-              ].map(([label, value]) => (
-                <div key={label}>
-                  <dt className="text-slate-500">{label}</dt>
-                  <dd className="text-ink">{value ?? <span className="text-slate-400">Not set</span>}</dd>
-                </div>
-              ))}
-            </dl>
-          )}
-        </Card>
-
-        <Card>
-          <CardHeader title="Takeoff files" description="Originals are stored privately and never changed." />
-          {imports.length > 0 ? (
-            <ul className="divide-y divide-slate-100 border-b border-slate-200">
-              {imports.map((i) => (
-                <li key={i.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 text-sm">
-                  <span>
-                    <span className="font-medium text-ink">{i.filename}</span>
-                    <span className="block text-slate-500">
-                      {i.rowCount} rows · uploaded by {i.createdByName} on {formatDateTime(i.createdAt)}
-                      {i.blankRowCount ? ` · ${i.blankRowCount} blank skipped` : ""}
-                    </span>
-                  </span>
-                  <span className="flex items-center gap-3">
-                    {i.mapped ? (
-                      <Badge tone="success">Imported</Badge>
-                    ) : (
-                      <Link href={`${base}/imports/${i.id}`} className="font-medium text-pier-700 underline">
-                        {editable ? "Choose columns" : "Not imported"}
-                      </Link>
-                    )}
-                    <a href={`/artifacts/${i.artifactId}`} className="text-pier-700 underline">
-                      Download original
-                    </a>
-                  </span>
-                </li>
-              ))}
-            </ul>
-          ) : null}
-          {editable ? (
-            <UploadTakeoffForm projectId={pkg.project.id} packageId={pkg.id} />
-          ) : imports.length === 0 ? (
-            <EmptyState title="No takeoff files" />
-          ) : null}
-        </Card>
-
-        <Card>
-          <CardHeader
-            title="Scope lines"
-            description={
-              lines.length === 0
-                ? "Lines appear here after you upload a takeoff and choose its columns."
-                : `${selected.length} of ${lines.length} in scope. Every source row is listed; nothing is merged or removed.`
-            }
-          />
-          {lines.length === 0 ? (
-            <EmptyState title="No lines yet" />
-          ) : (
-            <TakeoffTable
-              lines={lines}
-              projectId={pkg.project.id}
-              packageId={pkg.id}
-              expectedVersion={revision.lockVersion}
-              editable={editable}
-            />
-          )}
-        </Card>
-
-        {view.isLatest ? (
+        <div id="scope-lines" className="scroll-mt-16">
           <Card>
             <CardHeader
-              title="RFQs"
+              title="Scope lines"
+              description={lines.length > 0 ? "Every imported line is kept, including lines left out of scope." : undefined}
+              actions={lines.length > 0 ? (
+                <>
+                  <Badge tone="success">{selected.length} in scope</Badge>
+                  <Badge>{lines.length - selected.length} left out</Badge>
+                </>
+              ) : null}
+            />
+            {lines.length === 0 ? (
+              <EmptyState title="No takeoff lines yet">
+                Lines appear here after you upload a CSV and map its columns.
+              </EmptyState>
+            ) : (
+              <TakeoffTable
+                lines={lines}
+                projectId={pkg.project.id}
+                packageId={pkg.id}
+                expectedVersion={revision.lockVersion}
+                editable={editable}
+              />
+            )}
+          </Card>
+        </div>
+
+        <div className={editable ? "grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_20rem]" : "space-y-6"}>
+          <div className="min-w-0 space-y-6">
+            <section id="takeoff-files" className="card scroll-mt-16">
+              <CardHeader title="Takeoff files" description="Originals are stored privately and never changed." />
+              {imports.length > 0 ? (
+                <ul className="divide-y divide-divider border-b border-divider">
+                  {imports.map((i) => (
+                    <li key={i.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 text-sm">
+                      <span className="min-w-0 wrap-anywhere">
+                        <span className="font-medium text-fg">{i.filename}</span>
+                        <span className="block text-muted">
+                          {i.rowCount} rows · uploaded by {i.createdByName} on {formatDateTime(i.createdAt)}
+                          {i.blankRowCount ? ` · ${i.blankRowCount} blank skipped` : ""}
+                        </span>
+                      </span>
+                      <span className="flex flex-wrap items-center gap-3">
+                        {i.mapped ? (
+                          <Badge tone="success">Imported</Badge>
+                        ) : (
+                          <Link href={`${base}/imports/${i.id}`} className="font-medium text-link underline">
+                            {editable ? "Choose columns" : "Not imported"}
+                          </Link>
+                        )}
+                        <a href={`/artifacts/${i.artifactId}`} className="text-link underline">
+                          Download original
+                        </a>
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+              {editable ? (
+                <UploadTakeoffForm projectId={pkg.project.id} packageId={pkg.id} />
+              ) : imports.length === 0 ? (
+                <EmptyState title="No takeoff files" />
+              ) : null}
+            </section>
+
+            <section id="package-details" className="card scroll-mt-16">
+              <CardHeader title="Package details" description="Currency, timing and delivery that every supplier quotes against." />
+              {editable ? (
+                <PackageDetailsForm
+                  projectId={pkg.project.id}
+                  packageId={pkg.id}
+                  expectedVersion={revision.lockVersion}
+                  details={{
+                    name: pkg.name,
+                    currency: revision.currency,
+                    needBy: revision.needBy,
+                    deliveryBasis: revision.deliveryBasis,
+                    deliveryLocation: revision.deliveryLocation,
+                    deliveryNotes: revision.deliveryNotes,
+                  }}
+                />
+              ) : (
+                <dl className="grid gap-x-6 gap-y-3 px-5 py-4 text-sm sm:grid-cols-2">
+                  {[
+                    ["Currency", revision.currency],
+                    ["Need-by date", revision.needBy],
+                    ["Delivery basis", revision.deliveryBasis ? DELIVERY_BASES[revision.deliveryBasis] : null],
+                    ["Delivery location", revision.deliveryLocation],
+                    ["Delivery notes", revision.deliveryNotes],
+                  ].map(([label, value]) => (
+                    <div key={label}>
+                      <dt className="text-muted">{label}</dt>
+                      <dd className="wrap-anywhere text-fg">{value ?? <span className="text-muted">Not set</span>}</dd>
+                    </div>
+                  ))}
+                </dl>
+              )}
+            </section>
+          </div>
+          {editable ? (
+            <div id="review-scope" className="scroll-mt-16">
+              <Card>
+                <CardHeader title="Review scope" description="Lock what suppliers will be asked to price." />
+                <ReviewScopeForm
+                  key={revision.lockVersion}
+                  projectId={pkg.project.id}
+                  packageId={pkg.id}
+                  expectedVersion={revision.lockVersion}
+                  blockers={blockers}
+                  warnings={warnings}
+                  selectedCount={selected.length}
+                  excludedCount={lines.length - selected.length}
+                />
+              </Card>
+            </div>
+          ) : null}
+        </div>
+
+        {view.reviewedRevisionNos.some((no) => no !== revision.revisionNo) ? (
+          <div id="scope-history" className="scroll-mt-16">
+            <Card>
+              <CardHeader title="Scope history" description="Reviewed revisions are preserved exactly as locked." />
+              <ul className="flex flex-wrap gap-2 p-4">
+                {view.reviewedRevisionNos.filter((no) => no !== revision.revisionNo).map((no) => (
+                  <li key={no}><Link href={`${base}?rev=${no}`} className="btn btn-secondary btn-sm">Revision {no}</Link></li>
+                ))}
+              </ul>
+            </Card>
+          </div>
+        ) : null}
+
+        {view.isLatest ? (
+          <section id="supplier-requests" className="card scroll-mt-16">
+            <CardHeader
+              title="Supplier requests"
               description={
                 hasReviewedScope
                   ? `One request per supplier, drafted from reviewed scope revision ${view.reviewedRevisionNos[0]}. You send each one yourself.`
@@ -233,19 +275,19 @@ export default async function PackagePage({
               }
             />
             {rfqs.length > 0 ? (
-              <ul className="divide-y divide-slate-100 border-b border-slate-200">
+              <ul className="divide-y divide-divider border-b border-divider">
                 {rfqs.map((q) => (
                   <li key={q.id}>
-                    <Link href={`${base}/rfqs/${q.id}`} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 hover:bg-slate-50">
+                    <Link href={`${base}/rfqs/${q.id}`} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 hover:bg-hover">
                       <span>
-                        <span className="block font-medium text-ink">{q.supplierName}</span>
-                        <span className="block text-sm text-slate-500">
+                        <span className="block font-medium text-fg">{q.supplierName}</span>
+                        <span className="block text-sm text-muted">
                           <span className="font-mono">{q.reference}</span> · rev {q.revisionNo} · {q.lineCount}{" "}
                           {q.lineCount === 1 ? "line" : "lines"}
                           {q.sent ? ` · rev ${q.sent.revisionNo} sent to ${q.sent.recipientName} on ${formatDateTime(q.sent.statedSentAt)}` : ""}
                         </span>
                       </span>
-                      <span className="flex items-center gap-2">
+                      <span className="flex flex-wrap items-center gap-2">
                         {q.sent ? <ReplyBadge reply={replyStatuses.get(q.id)} /> : null}
                         {q.status === "marked_sent" ? (
                           <Badge tone="success">Marked sent</Badge>
@@ -254,7 +296,7 @@ export default async function PackagePage({
                         ) : (
                           <Badge tone="warning">{q.sent ? "New revision in draft" : "Draft"}</Badge>
                         )}
-                        <span aria-hidden className="text-slate-400">
+                        <span aria-hidden className="text-muted">
                           →
                         </span>
                       </span>
@@ -267,31 +309,15 @@ export default async function PackagePage({
               unused.length > 0 ? (
                 <CreateRfqForm projectId={pkg.project.id} packageId={pkg.id} suppliers={unused} />
               ) : (
-                <p className="px-5 py-4 text-sm text-slate-600">
+                <p className="px-5 py-4 text-sm text-muted">
                   {suppliers.length === 0 ? "You have no suppliers yet. " : "Every supplier you have is on this package. "}
-                  <Link href="/suppliers" className="font-medium text-pier-700 underline">
+                  <Link href="/suppliers" className="font-medium text-link underline">
                     Add a supplier
                   </Link>
                 </p>
               )
             ) : null}
-          </Card>
-        ) : null}
-
-        {editable ? (
-          <Card>
-            <CardHeader title="Review scope" description="Lock what suppliers will be asked to price." />
-            <ReviewScopeForm
-              key={revision.lockVersion}
-              projectId={pkg.project.id}
-              packageId={pkg.id}
-              expectedVersion={revision.lockVersion}
-              blockers={blockers}
-              warnings={warnings}
-              selectedCount={selected.length}
-              excludedCount={lines.length - selected.length}
-            />
-          </Card>
+          </section>
         ) : null}
       </div>
     </>

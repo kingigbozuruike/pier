@@ -9,6 +9,8 @@ import {
   FIELD_LABELS,
   TAKEOFF_FIELDS,
   emptyMapping,
+  findLookAlikes,
+  normalizeRow,
   suggestMapping,
   validateMapping,
   type ColumnMapping,
@@ -58,6 +60,75 @@ export default async function ImportPage({
   const usable = Object.keys(mappingErrors).length === 0;
   const lineCount = preview.totals.rows - preview.totals.blank;
   const replay = search.replay === "1";
+  const draftLockVersion = applied ? null : imp.draftLockVersion;
+  const lookAlikes = findLookAlikes(usable ? preview.rows.filter((row) => !row.blank).map((row) => ({
+    ...normalizeRow(row.cells, mapping),
+    id: String(row.rowNumber),
+    position: row.rowNumber,
+  })) : []);
+
+  const previewTable = (
+    <Card>
+      <CardHeader
+        title={draftLockVersion !== null ? "2. Preview rows" : "Source rows"}
+        description={
+          usable
+            ? "Check the mapped headings and how each source row will import."
+            : "Choose the description, quantity and unit columns to see how each row will import."
+        }
+      />
+      <div role="region" aria-label="Source row preview table" tabIndex={0} className="max-h-80 overflow-auto rounded-b-xl focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus">
+        <table className="table-base">
+          <thead className="sticky top-0">
+            <tr>
+              <th scope="col">Row</th>
+              <th scope="col">Result</th>
+              {imp.header.map((name, index) => (
+                <th key={index} scope="col" className="normal-case">
+                  {name || `Column ${index + 1}`}
+                  <span className="block font-normal text-link">
+                    {fieldByColumn.has(index) ? `→ ${FIELD_LABELS[fieldByColumn.get(index)!]}` : "not used"}
+                  </span>
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {preview.rows.slice(0, PREVIEW_ROWS).map((row) => (
+              <tr key={row.rowNumber} className={row.blank ? "bg-rail text-muted" : undefined}>
+                <td className="tabular-nums">{row.rowNumber}</td>
+                <td className="min-w-40">
+                  {row.blank ? (
+                    <Badge>Blank, skipped</Badge>
+                  ) : !usable ? null : (
+                    <span className="flex flex-col items-start gap-1">
+                      {row.issues.length === 0 ? <Badge tone="success">Ready</Badge> : null}
+                      {row.issues.map((issue) => (
+                        <Badge key={issue} tone="danger">
+                          {issue}
+                        </Badge>
+                      ))}
+                      {lookAlikes.has(String(row.rowNumber)) ? <Badge tone="warning">Look-alike · kept</Badge> : null}
+                    </span>
+                  )}
+                </td>
+                {imp.header.map((_, index) => (
+                  <td key={index} className={`min-w-24 max-w-72 wrap-anywhere ${fieldByColumn.has(index) ? "" : "text-muted"}`}>
+                    {row.cells[index] ?? ""}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {preview.rows.length > PREVIEW_ROWS ? (
+        <p className="px-5 py-3 text-sm text-muted">
+          Showing the first {PREVIEW_ROWS} of {preview.rows.length} rows. The import counts cover every row.
+        </p>
+      ) : null}
+    </Card>
+  );
 
   return (
     <>
@@ -73,15 +144,15 @@ export default async function ImportPage({
             </Link>
           </>
         }
-        title={applied ? "Takeoff already imported" : "Choose takeoff columns"}
-        description={`${imp.filename} · ${imp.rowCount} rows · uploaded by ${imp.createdByName} on ${formatDateTime(imp.createdAt)}`}
+        title={applied ? "Takeoff already imported" : "Import takeoff"}
+        description={<span className="wrap-anywhere">{imp.filename} · {imp.rowCount} rows · uploaded by {imp.createdByName} on {formatDateTime(imp.createdAt)}</span>}
         actions={
           <a href={`/artifacts/${imp.artifactId}`} className="btn btn-secondary">
             Download original
           </a>
         }
       />
-      <div className="space-y-6">
+      <div className="space-y-6" data-theme-preview="">
         {applied ? (
           <Callout tone="warning" role="status" title={replay ? "You already imported this exact file" : "This file is already in the package"}>
             Its rows were added to the package when it was first imported, so nothing was added again.{" "}
@@ -96,89 +167,26 @@ export default async function ImportPage({
         ) : null}
         {!applied && imp.draftLockVersion === null ? (
           <Callout tone="warning" title="The package scope is reviewed and locked">
-            Start a new revision on the package before importing this file.
+            Start a new revision on the <Link href={base} className="font-medium underline">package</Link> before importing this file.
           </Callout>
         ) : null}
 
-        {!applied && imp.draftLockVersion !== null ? (
-          <Card>
-            <CardHeader
-              title="Which column is which?"
-              description="We suggested a match from the headings. Check each one; nothing is imported until you confirm."
-            />
-            <MappingForm
-              projectId={projectId}
-              packageId={packageId}
-              importId={imp.id}
-              expectedVersion={imp.draftLockVersion}
-              header={imp.header}
-              mapping={mapping}
-              mappingErrors={mappingErrors}
-              lineCount={lineCount}
-            />
-          </Card>
-        ) : null}
-
-        <Card>
-          <CardHeader
-            title="Preview"
-            description={
-              usable
-                ? `${preview.totals.ready} ready for scope · ${preview.totals.needsAttention} need attention (imported, left out of scope until fixed) · ${preview.totals.blank} blank (skipped)`
-                : "Choose the description, quantity and unit columns to see how each row will import."
-            }
-          />
-          <div className="overflow-x-auto">
-            <table className="table-base">
-              <thead>
-                <tr>
-                  <th scope="col">Row</th>
-                  <th scope="col">Result</th>
-                  {imp.header.map((name, index) => (
-                    <th key={index} scope="col" className="normal-case">
-                      {name || `Column ${index + 1}`}
-                      <span className="block font-normal text-pier-700">
-                        {fieldByColumn.has(index) ? `→ ${FIELD_LABELS[fieldByColumn.get(index)!]}` : "not used"}
-                      </span>
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {preview.rows.slice(0, PREVIEW_ROWS).map((row) => (
-                  <tr key={row.rowNumber} className={row.blank ? "text-slate-400" : ""}>
-                    <td className="tabular-nums">{row.rowNumber}</td>
-                    <td className="min-w-40">
-                      {row.blank ? (
-                        <Badge>Blank, skipped</Badge>
-                      ) : !usable ? null : row.issues.length === 0 ? (
-                        <Badge tone="success">Ready</Badge>
-                      ) : (
-                        <span className="flex flex-col items-start gap-1">
-                          {row.issues.map((issue) => (
-                            <Badge key={issue} tone="danger">
-                              {issue}
-                            </Badge>
-                          ))}
-                        </span>
-                      )}
-                    </td>
-                    {imp.header.map((_, index) => (
-                      <td key={index} className={fieldByColumn.has(index) ? "" : "text-slate-400"}>
-                        {row.cells[index] ?? ""}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          {preview.rows.length > PREVIEW_ROWS ? (
-            <p className="px-5 py-3 text-sm text-slate-600">
-              Showing the first {PREVIEW_ROWS} of {preview.rows.length} rows. The counts above cover every row.
-            </p>
-          ) : null}
-        </Card>
+        {draftLockVersion !== null ? (
+          <MappingForm
+            projectId={projectId}
+            packageId={packageId}
+            importId={imp.id}
+            expectedVersion={draftLockVersion}
+            header={imp.header}
+            mapping={mapping}
+            mappingErrors={mappingErrors}
+            lineCount={lineCount}
+            totals={preview.totals}
+            lookAlikeCount={lookAlikes.size}
+          >
+            {previewTable}
+          </MappingForm>
+        ) : previewTable}
       </div>
     </>
   );
