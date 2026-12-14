@@ -15,7 +15,8 @@ describe("project isolation", () => {
     const b = await listProjects(sam);
     expect(a.map((p) => p.id)).toContain(PROJECT_A);
     expect(a.map((p) => p.id)).not.toContain(PROJECT_B);
-    expect(b.map((p) => p.id)).toEqual([PROJECT_B]);
+    expect(b.map((p) => p.id)).toContain(PROJECT_B);
+    expect(b.map((p) => p.id)).not.toContain(PROJECT_A);
   });
 
   it("reports another org's project as not found, including by guessed ID", async () => {

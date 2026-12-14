@@ -77,7 +77,7 @@ describe("mapping and normalization", () => {
   });
 
   it("keeps raw values and flags rows that are not complete", () => {
-    const lines = parsed.rows.map((r) => normalizeRow(r.cells, mapping));
+    const lines = parsed.rows.map((r) => normalizeRow(r.cells, mapping, parsed.header.length));
     expect(lines[0]).toMatchObject({ description: "Rebar #5, grade 60", quantity: "1200", unit: "LF" });
     expect(lineIssues({ ...lines[0]!, rawQuantity: lines[0]!.raw.quantity })).toEqual([]);
     // Invalid quantity: raw text kept, normalized value empty, reason names the source value.
@@ -97,7 +97,7 @@ describe("mapping and normalization", () => {
 
   it("warns about look-alike lines without merging them", () => {
     const lines = parsed.rows
-      .map((r) => normalizeRow(r.cells, mapping))
+      .map((r) => normalizeRow(r.cells, mapping, parsed.header.length))
       .map((l, i) => ({ ...l, id: `line-${i + 1}`, position: i + 1 }));
     const lookAlikes = findLookAlikes(lines);
     expect(lookAlikes.get("line-2")).toEqual({ count: 1, positions: [3] });
@@ -121,9 +121,9 @@ describe("mapping and normalization", () => {
 
   it("keeps a line out of scope when an optional value was too long to import", () => {
     const mapping = { itemRef: null, description: 0, spec: 1, quantity: 2, unit: 3, notes: null };
-    const line = normalizeRow(["Pipe", "s".repeat(1001), "1", "EA"], mapping);
+    const line = normalizeRow(["Pipe", "s".repeat(1001), "1", "EA"], mapping, 4);
     expect(line.spec).toBeNull();
     expect(normalizedLineIssues(line)).toEqual([expect.stringMatching(/Specification in the file is over 1000 characters/)]);
-    expect(normalizedLineIssues(normalizeRow(["Pipe", "ASTM", "1", "EA"], mapping))).toEqual([]);
+    expect(normalizedLineIssues(normalizeRow(["Pipe", "ASTM", "1", "EA"], mapping, 4))).toEqual([]);
   });
 });

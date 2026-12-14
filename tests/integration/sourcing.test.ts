@@ -1,0 +1,327 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { closePool, getPool, withTx } from "../../src/server/db/pool";
+import { importSupplierDirectory } from "../../src/server/sourcing/directory";
+import {
+  getSourcingRun,
+  planSourcingRunJob,
+  replaySourcingRun,
+  startSourcingFromTakeoff,
+  type RunView,
+} from "../../src/server/sourcing/service";
+import { renderDecisionTrace } from "../../src/server/sourcing/trace";
+import { drainJobs } from "../../src/server/workflow/jobs";
+import { JOB_DEFINITIONS } from "../../src/server/workflow/registry";
+import type { LocalFileStore } from "../../src/server/storage/object-store";
+import { FIXTURE_TODAY, electricalDirectory, electricalJob, electricalTakeoff, scaleFixture } from "../fixtures/sourcing/harness";
+import { avery, expectAppError, jordan, sam, tempStore, unknownId } from "./helpers";
+
+const opts = { today: FIXTURE_TODAY };
+let store: LocalFileStore;
+const csv = (text: string, filename = "takeoff.csv") => ({ filename, bytes: Buffer.from(text) });
+const lot = (view: RunView, code: string) => view.plan!.lots.find((l) => l.categoryCode === code)!;
+const countRows = async (table: string, where = "true", params: unknown[] = []) =>
+  (await getPool().query(`select count(*)::int as n from ${table} where ${where}`, params)).rows[0].n as number;
+
+beforeAll(async () => {
+  store = await tempStore();
+  await importSupplierDirectory(avery, electricalDirectory());
+});
+afterAll(closePool);
+
+describe("headless takeoff to sourcing plan", () => {
+  let runId: string;
+  let view: RunView;
+
+  it("creates the job, package and a planning run from one upload, before any planning", async () => {
+    const result = await startSourcingFromTakeoff(store, avery, electricalJob(), electricalTakeoff(), opts);
+    expect(result).toMatchObject({ replay: false, revisionNo: 1, supersededRunId: null, rows: { total: 14, blank: 1, lines: 13, needsAttention: 1 } });
+    runId = result.runId;
+    const before = await getSourcingRun(avery, runId);
+    expect(before.status).toBe("planning");
+    expect(before.plan).toBeNull();
+    expect(before.project).toMatchObject({ name: "Riverside Medical Office (synthetic)", jobReference: "NB-ELEC-0001" });
+    expect(before.jobs).toEqual([{ kind: "plan_sourcing_run", status: "queued", attempts: 0, lastError: null }]);
+    // Every source row is kept; the malformed one is out of scope, not dropped; the repeat is kept.
+    expect(before.lines).toHaveLength(13);
+    expect(before.lines.filter((l) => l.itemRef === "E-301")).toHaveLength(2);
+    expect(before.lines.find((l) => l.itemRef === "E-305")).toMatchObject({ selected: false, quantity: null });
+  });
+
+  it("plans in the background into lots with routed suppliers and stops for batch approval", async () => {
+    expect(await drainJobs(JOB_DEFINITIONS)).toMatchObject({ succeeded: 1, failed: 0 });
+    view = await getSourcingRun(avery, runId);
+    expect(view.status).toBe("needs_batch_approval");
+    expect(view.plan!.lots.map((l) => [l.categoryCode, l.lines.length, l.coverage])).toEqual([
+      ["electrical.devices", 5, "ready"],
+      ["electrical.lighting", 3, "thin"],
+      ["electrical.wire", 3, "ready"],
+    ]);
+    expect(view.plan!.summary).toMatchObject({ linesInScope: 12, linesInLots: 11, linesNeedingAttention: 2, lots: 3 });
+    expect(view.events.map((e) => `${e.from ?? "-"}>${e.to}`)).toEqual(["->planning", "planning>needs_batch_approval"]);
+    expect(view.events[1]!.actor).toBe("Pier (system)");
+  });
+
+  it("explains every routing decision", () => {
+    const wire = lot(view, "electrical.wire");
+    const decision = (name: string) => wire.candidates.find((c) => c.supplierName.startsWith(name))!;
+    expect(wire.invitedCount).toBe(3);
+    // The contractor's preferred wire supplier ranks first.
+    expect(decision("Volt Supply")).toMatchObject({ decision: "invited", rank: 1 });
+    expect(decision("Volt Supply").reasons).toContain("contractor_preferred");
+    expect(decision("Faraway").reasons).toEqual(["outside_service_area"]);
+    expect(decision("Alloy Cable")).toMatchObject({ decision: "excluded", reasons: ["cannot_supply_lines"] });
+    expect(decision("Brightway").reasons).toEqual(["contractor_do_not_use"]);
+    expect(decision("Metro").contact).toMatchObject({ email: "rfq@metroelectric.example" });
+
+    const lighting = lot(view, "electrical.lighting");
+    expect(lighting.candidates.filter((c) => c.decision === "invited").map((c) => c.supplierName)).toEqual(["Metro Electric Supply (synthetic)"]);
+    const lightingReasons = Object.fromEntries(lighting.candidates.map((c) => [c.supplierName.split(" (")[0], c.reasons]));
+    expect(lightingReasons["Beacon Lighting"]).toEqual(["rfq_contact_not_designated"]);
+    expect(lightingReasons["Northstar Fixtures"]).toEqual(["service_area_unknown"]);
+    expect(lightingReasons["Lumen House"]).toEqual(["cannot_supply_lines"]);
+
+    const devices = lot(view, "electrical.devices");
+    expect(devices.eligibleCount).toBe(5);
+    expect(devices.invitedCount).toBe(4);
+    expect(devices.candidates.filter((c) => c.decision === "eligible_not_invited")).toHaveLength(1);
+    expect(devices.candidates[0]!.supplierName).toBe("Switchgear Direct (synthetic)");
+    expect(devices.candidates.find((c) => c.supplierName.startsWith("Relay"))!.reasons).toEqual(["no_active_contact"]);
+    // "Wire nut" is a device, not wire: the more specific term wins.
+    const wireNut = view.lines.find((l) => l.itemRef === "E-304")!;
+    expect(devices.lines.find((l) => l.lineId === wireNut.id)!.matchedTerms).toEqual(["wire nut"]);
+  });
+
+  it("keeps unknown material, malformed rows, thin coverage and repeats visible as scoped exceptions", () => {
+    const kinds = view.exceptions.map((e) => `${e.severity}:${e.kind}`);
+    expect(kinds.sort()).toEqual(["blocking:incomplete_line", "blocking:unclassified_line", "warning:look_alike_lines", "warning:thin_coverage"]);
+    expect(view.exceptions.find((e) => e.kind === "unclassified_line")!.message).toContain("Seismic bracing kit");
+    expect(view.exceptions.find((e) => e.kind === "incomplete_line")!.message).toContain('"TBD"');
+  });
+
+  it("proposes one request per supplier covering all of its lots, and sends nothing", async () => {
+    const requests = view.plan!.proposedRequests;
+    // Each request carries exactly the lots its supplier is invited to, with every line of those lots.
+    for (const r of requests) {
+      const invitedLots = view.plan!.lots.filter((l) => l.candidates.some((c) => c.supplierId === r.supplierId && c.decision === "invited"));
+      expect(r.lotNos).toEqual(invitedLots.map((l) => l.lotNo));
+      expect([...r.lineIds].sort()).toEqual(invitedLots.flatMap((l) => l.lines.map((x) => x.lineId)).sort());
+    }
+    // The only lighting supplier also covers wire, so it gets one request for both.
+    const metro = requests.find((r) => r.supplierName.startsWith("Metro"))!;
+    expect(metro.lotNos).toEqual(expect.arrayContaining([2, 3]));
+    expect(new Set(requests.map((r) => r.supplierId)).size).toBe(requests.length);
+    const stored = await countRows("sourcing_proposed_requests", "run_id = $1", [runId]);
+    expect(stored).toBe(requests.length);
+    // Zero sends before approval: no RFQ (and so no sent attestation) exists for this package.
+    expect(await countRows("rfqs", "package_id = $1", [view.packageId])).toBe(0);
+  });
+
+  it("writes an audit trail and a readable decision trace", async () => {
+    const { rows } = await getPool().query(
+      `select event_type, metadata from audit_events where org_id = $1 and package_id = $2 order by id`,
+      [avery.orgId, view.packageId],
+    );
+    expect(rows.map((r) => r.event_type)).toEqual([
+      "package.created",
+      "takeoff.uploaded",
+      "takeoff.mapping_applied",
+      "package.scope_reviewed",
+      "sourcing_run.created",
+      "sourcing_run.planned",
+    ]);
+    expect(rows.at(-1)!.metadata).toMatchObject({ performedBy: "system", outputSha256: view.outputSha256 });
+    const trace = renderDecisionTrace(view);
+    expect(trace).toContain("Lot 3: Wire and cable");
+    expect(trace).toContain("nothing has been sent");
+  });
+
+  it("returns the same run when the identical takeoff is submitted again", async () => {
+    const again = await startSourcingFromTakeoff(store, avery, electricalJob(), electricalTakeoff(), opts);
+    expect(again).toMatchObject({ runId, replay: true });
+    expect(await countRows("packages", "project_id = $1", [view.project.id])).toBe(1);
+    expect(await countRows("sourcing_runs", "project_id = $1", [view.project.id])).toBe(1);
+  });
+
+  it("replays from pinned facts even after routing data changes", async () => {
+    await importSupplierDirectory(avery, {
+      categories: [],
+      suppliers: [
+        {
+          name: "Late Entrant Wire (synthetic)",
+          contacts: [{ name: "Lia Late", email: "lia@latewire.example" }],
+          capabilities: [{ category: "electrical.wire" }],
+          servicePostalPrefixes: ["787"],
+        },
+      ],
+    });
+    const replay = await replaySourcingRun(avery, runId);
+    expect(replay).toMatchObject({ identical: true, pinnedOutputSha256: view.outputSha256, reason: null });
+    const after = await getSourcingRun(avery, runId);
+    expect(after.plan).toEqual(view.plan);
+  });
+
+  it("freezes the plan and the workflow edges in the database", async () => {
+    await expect(getPool().query(`update sourcing_lots set coverage = 'ready' where run_id = $1`, [runId])).rejects.toThrow(/immutable/);
+    await expect(getPool().query(`update sourcing_runs set output = '{}' where id = $1`, [runId])).rejects.toThrow(/frozen/);
+    await expect(getPool().query(`update sourcing_runs set status = 'recommendation_ready' where id = $1`, [runId])).rejects.toThrow(
+      /cannot move from needs_batch_approval to recommendation_ready/,
+    );
+    await expect(getPool().query(`delete from sourcing_runs where id = $1`, [runId])).rejects.toThrow(/never deleted/);
+  });
+
+  it("replaces a not-yet-dispatched run when a corrected takeoff arrives for the same package", async () => {
+    const corrected = electricalTakeoff().bytes.toString().replace("TBD", "18");
+    const result = await startSourcingFromTakeoff(store, avery, electricalJob(), csv(corrected, "electrical-takeoff-v2.csv"), opts);
+    expect(result).toMatchObject({ replay: false, revisionNo: 2, supersededRunId: runId });
+    const old = await getSourcingRun(avery, runId);
+    expect(old).toMatchObject({ status: "superseded", supersededBy: result.runId });
+    expect(old.plan).toEqual(view.plan);
+    await drainJobs(JOB_DEFINITIONS);
+    const next = await getSourcingRun(avery, result.runId);
+    expect(next.status).toBe("needs_batch_approval");
+    expect(next.exceptions.some((e) => e.kind === "incomplete_line")).toBe(false);
+    expect(lot(next, "electrical.devices").lines).toHaveLength(6);
+  });
+
+  it("will not replace a run that has gone to suppliers", async () => {
+    const job = electricalJob({ jobReference: "NB-ELEC-DISPATCHED" });
+    const started = await startSourcingFromTakeoff(store, avery, job, electricalTakeoff(), opts);
+    await drainJobs(JOB_DEFINITIONS);
+    await getPool().query(`update sourcing_runs set status = 'dispatching' where id = $1`, [started.runId]);
+    const changed = csv(electricalTakeoff().bytes.toString().replace("5000", "5200"));
+    await expectAppError(startSourcingFromTakeoff(store, avery, job, changed, opts), "conflict");
+  });
+});
+
+describe("input validation", () => {
+  it("rejects files not in the documented format, and stores nothing", async () => {
+    const before = await countRows("artifacts");
+    await expectAppError(
+      startSourcingFromTakeoff(store, avery, electricalJob({ jobReference: "NB-BAD-1" }), csv("Part,Count\nWidget,3\n"), opts),
+      "validation",
+    );
+    await expectAppError(
+      startSourcingFromTakeoff(store, avery, electricalJob({ jobReference: "NB-BAD-2" }), csv("Description,Qty,UOM\nWidget,lots,EA\n"), opts),
+      "validation",
+    );
+    expect(await countRows("artifacts")).toBe(before);
+    expect(await countRows("projects", "job_reference like 'NB-BAD-%'")).toBe(0);
+  });
+
+  it("requires complete job context", async () => {
+    const file = electricalTakeoff();
+    await expectAppError(startSourcingFromTakeoff(store, avery, electricalJob({ deliveryPostalCode: null }), file, opts), "validation");
+    await expectAppError(startSourcingFromTakeoff(store, avery, electricalJob({ needBy: "2026-12-01" }), file, opts), "validation");
+    await expectAppError(startSourcingFromTakeoff(store, avery, electricalJob({ responseDue: "2027-04-01" }), file, opts), "validation");
+    await expectAppError(startSourcingFromTakeoff(store, avery, electricalJob({ currency: "BTC" as "USD" }), file, opts), "validation");
+  });
+
+  it("does not check service areas for a pickup job", async () => {
+    const result = await startSourcingFromTakeoff(
+      store,
+      avery,
+      electricalJob({ jobReference: "NB-PICKUP", deliveryBasis: "supplier_pickup", deliveryLocation: null, deliveryPostalCode: null }),
+      electricalTakeoff(),
+      opts,
+    );
+    await drainJobs(JOB_DEFINITIONS);
+    const view = await getSourcingRun(avery, result.runId);
+    const northstar = lot(view, "electrical.lighting").candidates.find((c) => c.supplierName.startsWith("Northstar"))!;
+    expect(northstar.decision).toBe("invited");
+    expect(northstar.reasons).toContain("pickup_no_area_check");
+  });
+});
+
+describe("tenancy and access", () => {
+  let runId: string;
+  beforeAll(async () => {
+    runId = (await startSourcingFromTakeoff(store, avery, electricalJob({ jobReference: "NB-TENANCY" }), electricalTakeoff(), opts)).runId;
+    await drainJobs(JOB_DEFINITIONS);
+  });
+
+  it("hides runs from other orgs and from non-members", async () => {
+    await expectAppError(getSourcingRun(sam, runId), "not_found");
+    await expectAppError(getSourcingRun(jordan, runId), "not_found");
+    await expectAppError(replaySourcingRun(sam, runId), "not_found");
+    await expectAppError(getSourcingRun(avery, unknownId()), "not_found");
+    await expectAppError(getSourcingRun(avery, "not-a-uuid"), "not_found");
+  });
+
+  it("routes only to the uploading org's suppliers", async () => {
+    // Org B has no routing data, so its identical upload finds no lots at all.
+    const result = await startSourcingFromTakeoff(store, sam, electricalJob({ jobReference: "NB-TENANCY" }), electricalTakeoff(), opts);
+    await drainJobs(JOB_DEFINITIONS);
+    const view = await getSourcingRun(sam, result.runId);
+    expect(view.status).toBe("blocked");
+    expect(view.plan!.lots).toEqual([]);
+    expect(view.project.id).not.toBe((await getSourcingRun(avery, runId)).project.id);
+  });
+
+  it("only lets admins change routing data", async () => {
+    await expectAppError(importSupplierDirectory(jordan, { categories: [], suppliers: [] }), "forbidden");
+    await expectAppError(
+      importSupplierDirectory(avery, { categories: [], suppliers: [{ name: "X (synthetic)", capabilities: [{ category: "no.such" }] }] }),
+      "validation",
+    );
+  });
+});
+
+describe("durable planning jobs", () => {
+  it("survives a worker that dies mid-job: the lease expires and the job runs exactly once", async () => {
+    const { runId } = await startSourcingFromTakeoff(store, avery, electricalJob({ jobReference: "NB-CRASH" }), electricalTakeoff(), opts);
+    // Simulate a worker that claimed the job and died.
+    await getPool().query(
+      `update workflow_jobs set status = 'running', attempts = 1, locked_by = 'dead-worker', locked_until = now() - interval '1 second'
+        where run_id = $1`,
+      [runId],
+    );
+    const [a, b] = await Promise.all([drainJobs(JOB_DEFINITIONS, { workerId: "w1" }), drainJobs(JOB_DEFINITIONS, { workerId: "w2" })]);
+    expect(a.succeeded + b.succeeded).toBe(1);
+    const view = await getSourcingRun(avery, runId);
+    expect(view.status).toBe("needs_batch_approval");
+    expect(view.jobs).toEqual([{ kind: "plan_sourcing_run", status: "succeeded", attempts: 2, lastError: null }]);
+    expect(await countRows("sourcing_lots", "run_id = $1", [runId])).toBe(3);
+    // Running the handler again is a no-op.
+    await withTx((tx) => planSourcingRunJob.run(tx, { jobId: unknownId(), orgId: avery.orgId, runId, kind: "plan_sourcing_run", attempt: 9 }));
+    expect(await countRows("sourcing_lots", "run_id = $1", [runId])).toBe(3);
+  });
+
+  it("retries with backoff and, after the last attempt, blocks the run with a visible exception", async () => {
+    const { runId } = await startSourcingFromTakeoff(store, avery, electricalJob({ jobReference: "NB-FAIL" }), electricalTakeoff(), opts);
+    await getPool().query(`update workflow_jobs set max_attempts = 2 where run_id = $1`, [runId]);
+    const failing = { plan_sourcing_run: { ...planSourcingRunJob, run: async () => Promise.reject(new Error("simulated outage")) } };
+    expect(await drainJobs(failing)).toMatchObject({ retry: 1 });
+    const queued = await getPool().query(`select status, run_after > now() as later, last_error from workflow_jobs where run_id = $1`, [runId]);
+    expect(queued.rows[0]).toMatchObject({ status: "queued", later: true, last_error: "simulated outage" });
+    await getPool().query(`update workflow_jobs set run_after = now() where run_id = $1`, [runId]);
+    expect(await drainJobs(failing)).toMatchObject({ failed: 1 });
+    const view = await getSourcingRun(avery, runId);
+    expect(view.status).toBe("blocked");
+    expect(view.exceptions.map((e) => e.kind)).toEqual(["planning_failed"]);
+    expect(view.events.at(-1)).toMatchObject({ from: "planning", to: "blocked", actor: "Pier (system)" });
+  });
+});
+
+describe("scale", () => {
+  it("plans about 100 rows across five categories quickly and deterministically", async () => {
+    const { takeoff, directory } = scaleFixture(100);
+    await importSupplierDirectory(avery, directory);
+    const { runId } = await startSourcingFromTakeoff(store, avery, electricalJob({ jobReference: "NB-SCALE", packageName: "Scale" }), takeoff, opts);
+    const started = performance.now();
+    await drainJobs(JOB_DEFINITIONS);
+    const plannedMs = performance.now() - started;
+    const view = await getSourcingRun(avery, runId);
+    const scaleLots = view.plan!.lots.filter((l) => l.categoryCode.startsWith("scale."));
+    expect(scaleLots.map((l) => [l.categoryCode, l.lines.length, l.invitedCount])).toEqual([
+      ["scale.conduit", 20, 3],
+      ["scale.devices", 20, 4],
+      ["scale.gear", 20, 3],
+      ["scale.lighting", 20, 2],
+      ["scale.wire", 20, 4],
+    ]);
+    // The planner is a single deterministic pass with no search, so no search bound applies.
+    console.info(`scale fixture: 100 rows, 5 categories, planning job ${plannedMs.toFixed(0)} ms, no search bound`);
+    expect(plannedMs).toBeLessThan(5000);
+    expect((await replaySourcingRun(avery, runId)).identical).toBe(true);
+  });
+});
