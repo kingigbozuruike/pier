@@ -9,6 +9,7 @@ import { trimDecimal } from "../packages/service";
 import { DELIVERY_BASES } from "../packages/options";
 import { ADJUSTMENTS, LEAD_TIME_TRIGGERS, type AdjustmentKey } from "../quotes/options";
 import { classifyChoice, compare, COMPARATOR_VERSION, type ComparatorInput, type ComparisonResult, type OfferInput, type QuoteInput } from "./comparator";
+import { DEFAULT_PLAN_POLICY } from "./sourcing-plan";
 
 type Pin = { rfqId: string; rfqRevisionId: string; replyStatus: OfferInput["replyStatus"]; quoteRevisionId: string | null };
 
@@ -26,12 +27,12 @@ const dec = (v: string | null) => (v === null ? null : trimDecimal(v));
 
 async function currentPins(db: Db, actor: Actor, packageId: string) {
   const { rows: revs } = await db.query(
-    `select id, revision_no, currency, need_by from package_revisions
+    `select id, revision_no, currency, need_by::text as need_by, delivery_basis, delivery_location, delivery_notes from package_revisions
       where org_id = $1 and package_id = $2 and status = 'reviewed' order by revision_no desc limit 1`,
     [actor.orgId, packageId],
   );
   const { rows } = await db.query(
-    `select r.id, r.reference, s.name, v.id as rfq_revision_id, v.revision_no, v.package_revision_id, v.delivery_basis, v.delivery_location, v.delivery_notes,
+    `select r.id, r.reference, s.id as supplier_id, s.name, v.id as rfq_revision_id, v.revision_no, v.package_revision_id, v.delivery_basis, v.delivery_location, v.delivery_notes,
             -- A decline or no bid the supplier gave after the reply behind the active quote withdraws that quote,
             -- whatever was typed in first and even if a replacement is waiting for review.
             coalesce(
@@ -82,7 +83,7 @@ async function build(db: Db, actor: Actor, pkg: PackageRef): Promise<Built | nul
   );
   const { rows: lines } = await db.query(
     `select l.quote_revision_id, l.position, l.description, l.supplier_item_ref, l.quantity::text as quantity, l.unit,
-            l.unit_price::text as unit_price, l.is_alternate, l.source_ref,
+            l.unit_price::text as unit_price, l.quoted_line_total::text as quoted_line_total, l.is_alternate, l.source_ref,
             m.status as match_status, rl.takeoff_line_id, m.conversion_factor::text as conversion_factor, m.conversion_evidence,
             m.substitution, m.substitution_decided_by, m.substitution_note
        from quote_lines l
@@ -125,6 +126,7 @@ async function build(db: Db, actor: Actor, pkg: PackageRef): Promise<Built | nul
           quantity: trimDecimal(l.quantity),
           unit: l.unit,
           unitPrice: trimDecimal(l.unit_price),
+          quotedLineTotal: dec(l.quoted_line_total),
           isAlternate: l.is_alternate,
           sourceRef: l.source_ref,
           match: l.match_status
@@ -149,6 +151,10 @@ async function build(db: Db, actor: Actor, pkg: PackageRef): Promise<Built | nul
     scopeRevisionNo: revision.revision_no,
     currency: revision.currency,
     needBy: revision.need_by,
+    ...(revision.delivery_basis && { packageDelivery: {
+      deliveryBasis: revision.delivery_basis, deliveryLocation: revision.delivery_location, deliveryNotes: revision.delivery_notes,
+    } }),
+    sourcingPlanPolicy: DEFAULT_PLAN_POLICY,
     requested: requested.map((r) => ({
       id: r.id,
       position: r.position,
@@ -163,6 +169,7 @@ async function build(db: Db, actor: Actor, pkg: PackageRef): Promise<Built | nul
       rfqReference: r.reference,
       rfqRevisionNo: r.revision_no,
       supplierName: r.name,
+      supplierId: r.supplier_id,
       deliveryBasis: r.delivery_basis,
       deliveryLocation: r.delivery_location,
       deliveryNotes: r.delivery_notes,
@@ -313,8 +320,8 @@ export async function reviewRecommendation(
 
     const { rows: snap } = await tx.query(
       `insert into comparison_snapshots (org_id, package_id, package_revision_id, comparator_version, as_of, input, input_sha256, result, created_by)
-       values ($1, $2, $3, $4, now(), $5, $6, $7, $8) returning id`,
-      [actor.orgId, pkg.id, built.packageRevisionId, COMPARATOR_VERSION, JSON.stringify(built.input), built.inputVersion, JSON.stringify(result), actor.userId],
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9) returning id`,
+      [actor.orgId, pkg.id, built.packageRevisionId, COMPARATOR_VERSION, result.sourcingPlan!.evaluatedAt, JSON.stringify(built.input), built.inputVersion, JSON.stringify(result), actor.userId],
     );
     const snapshotId: string = snap[0].id;
     for (const pin of built.pins) {
@@ -438,6 +445,25 @@ export function renderSnapshotCsv(view: SnapshotView): string {
   rows.push(["Reviewed by", rec.reviewedByName], ["Reviewed at", rec.reviewedAt.toISOString()]);
   rows.push([], ["SUMMARY"]);
   for (const line of [...result.summary.statements, result.summary.schedule]) rows.push([line]);
+
+  const plan = result.sourcingPlan;
+  if (plan) {
+    rows.push([], ["PACKAGE SOURCING PLAN"], ["Status", plan.status], ["Notices", plan.notices.join(", ")]);
+    rows.push(["Solver version", plan.version], ["Expansions", plan.search.expansions], ["Search limit", plan.policy.maxExpansions],
+      ["Search limit hit", plan.search.boundHit ? "Yes" : "No"]);
+    if (plan.best) {
+      rows.push(["Best known landed total", plan.best.landedTotal, plan.currency], ["Suppliers in plan", plan.best.supplierCount]);
+      rows.push(["Supplier", "RFQ", "Quote revision", "Requested line", "Quantity", "Unit", "Line amount", "Quote evidence", "Line evidence"]);
+      for (const o of plan.best.offers) for (const { requested, quoteLine } of o.assignments) {
+        rows.push([o.supplierName, o.rfqId, o.quoteRevisionId, requested.position, requested.quantity, requested.unit, quoteLine.amount,
+          o.evidence.sourceRef, quoteLine.sourceRef]);
+      }
+    }
+    rows.push(["RFQ", "Plan decision", "Issues", "Lowest complete plan found using quote"]);
+    for (const o of plan.offers) rows.push([o.rfqId, o.decision, o.issues.join(", "), o.lowestCompletePlanTotal]);
+    rows.push(["Uncovered requested lines", plan.coverage.filter((line) => line.eligibleRfqIds.length === 0)
+      .map((line) => input.requested.find(({ id }) => id === line.requestedId)?.position).join(", ")]);
+  }
 
   rows.push([], ["SUPPLIERS"]);
   rows.push([

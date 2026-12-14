@@ -1,0 +1,191 @@
+import { performance } from "node:perf_hooks";
+import { describe, expect, it } from "vitest";
+import type { ComparatorInput, OfferInput, QuoteInput, RequestedItem } from "../../src/server/comparison/comparator";
+import { DEFAULT_PLAN_POLICY, solveSourcingPlan } from "../../src/server/comparison/sourcing-plan";
+
+const item = (id: string, position: number): RequestedItem => ({
+  id, position, itemRef: id, description: `Synthetic ${id}`, spec: "As specified", quantity: "1", unit: "EA",
+});
+const wire = item("wire", 1);
+const devices = item("devices", 2);
+const light = item("lighting", 3);
+const notApplicable = { status: "not_applicable", amount: null } as const;
+const known = (amount: string) => ({ status: "known", amount }) as const;
+
+function bid(id: string, requested: RequestedItem[], unitPrice: string, freight: string, overrides: Partial<QuoteInput> = {}): OfferInput {
+  return {
+    rfqId: id, rfqReference: `rfq-${id}`, rfqRevisionNo: 1, supplierName: `Supplier ${id}`, supplierId: `supplier-${id}`,
+    deliveryBasis: "delivered_to_site", deliveryLocation: "Jobsite", deliveryNotes: null, scopeCurrent: true,
+    askedIds: requested.map((r) => r.id), replyStatus: "received",
+    quote: {
+      id: `quote-${id}`, revisionNo: 1, answersCurrentRfqRevision: true, supplierQuoteRef: null,
+      quoteDate: "2026-12-01", validUntil: "2026-12-31", currency: "USD", taxBasis: "exclusive", quotedTotal: null,
+      leadTimeDays: 5, leadTimeTrigger: "after_order", leadTimeSource: "p. 2", paymentTerms: null, deliveryTerms: null,
+      evidence: { kind: "artifact", artifactId: `evidence-${id}`, filename: "synthetic.pdf", sourceRef: "p. 1–2" },
+      reviewedByName: "Synthetic reviewer", adjustments: { freight: known(freight), tax: notApplicable, fees: notApplicable, discount: notApplicable },
+      lines: requested.map((r, i) => ({
+        position: i + 1, description: r.description, supplierItemRef: null, quantity: r.quantity, unit: r.unit, unitPrice,
+        isAlternate: false, sourceRef: `p. 1 row ${i + 1}`,
+        match: { status: "matched", requestedId: r.id, conversionFactor: null, conversionEvidence: null, substitution: "none",
+          substitutionDecidedBy: null, substitutionNote: null },
+      })),
+      ...overrides,
+    },
+  };
+}
+function runInput(offers: OfferInput[], requested = [wire, devices], needBy: string | null = null): ComparatorInput {
+  return { packageName: "Synthetic", projectName: "Synthetic", asOfDate: "2026-12-14", scopeRevisionNo: 1, currency: "USD", needBy, requested, offers };
+}
+const wholePlan = () => [bid("wire", [wire], "90", "25"), bid("devices", [devices], "90", "25"), bid("combined", [wire, devices], "100", "10")];
+
+describe("package-wide sourcing", () => {
+  it("recommends $210 including one $10 freight charge rather than $230 for two superficially cheaper lots", () => {
+    const input = runInput(wholePlan());
+    const result = solveSourcingPlan(input);
+    expect(result).toMatchObject({ status: "recommended", evaluatedAt: "2026-12-14T00:00:00.000Z", search: { boundHit: false } });
+    expect(result.best).toMatchObject({
+      landedTotal: "210.00", supplierCount: 1,
+      offers: [{ rfqId: "combined", quoteRevisionId: "quote-combined", adjustments: { freight: { amount: "10.00", counted: true } } }],
+    });
+    expect(result.best!.offers[0]!.assignments.map(({ requested, quoteLine }) => [requested.id, requested.quantity, requested.unit, quoteLine.sourceRef]))
+      .toEqual([["wire", "1", "EA", "p. 1 row 1"], ["devices", "1", "EA", "p. 1 row 2"]]);
+    expect(result.offers).toMatchObject([
+      { rfqId: "combined", decision: "selected", lowestCompletePlanTotal: "210.00" },
+      { rfqId: "devices", decision: "higher_plan_cost", lowestCompletePlanTotal: "230.00" },
+      { rfqId: "wire", decision: "higher_plan_cost", lowestCompletePlanTotal: "230.00" },
+    ]);
+    const pinned = JSON.stringify(input);
+    expect(solveSourcingPlan(JSON.parse(pinned))).toEqual(result);
+    expect(solveSourcingPlan({ ...input, requested: [...input.requested].reverse(), offers: [...input.offers].reverse() })).toEqual(result);
+    expect(JSON.stringify(input)).toBe(pinned);
+  });
+
+  it("checks a bundle and an evidenced minimum against the order actually priced", () => {
+    const [wireBid, devicesBid, combined] = wholePlan();
+    combined!.quote!.commercialTerms = { sourceRef: "p. 2 minimum", minimumOrderSubtotal: "201", bundleRequestedIds: [wire.id, devices.id] };
+    wireBid!.quote!.commercialTerms = { sourceRef: "p. 2 bundle", bundleRequestedIds: [wire.id, devices.id] };
+    const notEnough = solveSourcingPlan(runInput([wireBid!, devicesBid!, combined!]));
+    expect(notEnough.offers.map((o) => o.issues)).toEqual([["below_minimum_order"], [], ["incomplete_bundle"]]);
+    expect(notEnough.status).toBe("no_complete_plan");
+    combined!.quote!.commercialTerms.minimumOrderSubtotal = "200";
+    const enough = solveSourcingPlan(runInput([wireBid!, devicesBid!, combined!]));
+    expect(enough.best?.landedTotal).toBe("210.00");
+    expect(enough.best?.offers[0]?.commercialTerms?.sourceRef).toBe("p. 2 minimum");
+  });
+
+  it("leaves partial coverage visible and won't overlap two bundles even when every line has an eligible quote", () => {
+    const short = bid("short", [wire], "12", "0");
+    short.quote!.lines[0]!.quantity = "0.5";
+    const partial = solveSourcingPlan(runInput([short, bid("second", [devices], "15", "0")]));
+    expect(partial).toMatchObject({ status: "no_complete_plan", best: null, notices: ["coverage_gap"] });
+    expect(partial.offers[1]).toMatchObject({ issues: ["partial"], gaps: [{ requestedId: wire.id, reason: "partial" }] });
+    expect(partial.coverage.find(({ requestedId }) => requestedId === wire.id)?.eligibleRfqIds).toEqual([]);
+    const overlap = solveSourcingPlan(runInput([bid("left", [wire, devices], "12", "0"), bid("right", [wire, light], "12", "0")], [wire, devices, light]));
+    expect(overlap).toMatchObject({ status: "no_complete_plan", notices: ["no_exact_cover"] });
+  });
+
+  it("selects the more expensive feasible plan when an evidenced hard need-by disqualifies the cheapest", () => {
+    const offers = wholePlan();
+    offers.forEach((o, i) => { o.quote!.deliveryCommitment = { latestDate: i === 2 ? "2026-12-23" : "2026-12-18", sourceRef: "p. 2 confirmed delivery" }; });
+    offers.push(bid("backup", [wire, devices], "126", "0", { deliveryCommitment: { latestDate: "2026-12-19", sourceRef: "p. 2 delivery" } }));
+    const unrestricted = solveSourcingPlan(runInput(offers));
+    expect(unrestricted.best?.landedTotal).toBe("210.00");
+    expect(unrestricted.fasterAlternative).toMatchObject({ plan: { landedTotal: "230.00", supplierCount: 2 }, costPremium: "20.00" });
+    const constrained = solveSourcingPlan(runInput(offers, [wire, devices], "2026-12-19"));
+    expect(constrained).toMatchObject({ status: "recommended", best: { landedTotal: "230.00", supplierCount: 2, schedule: { kind: "date", value: "2026-12-18" } } });
+    expect(constrained.offers.find(({ rfqId }) => rfqId === "combined")?.issues).toEqual(["after_need_by"]);
+    delete offers[2]!.quote!.deliveryCommitment;
+    const unknown = solveSourcingPlan(runInput(offers, [wire, devices], "2026-12-19"));
+    expect(unknown.status).toBe("provisional");
+    expect(unknown.offers.find(({ rfqId }) => rfqId === "combined")?.issues).toEqual(["need_by_unverified"]);
+  });
+
+  it("doesn't claim an optimum if the deterministic search stops early", () => {
+    const input = runInput(wholePlan());
+    const result = solveSourcingPlan(input, { ...DEFAULT_PLAN_POLICY, maxExpansions: 1 });
+    expect(result).toMatchObject({
+      status: "provisional", best: { landedTotal: "210.00" }, notices: expect.arrayContaining(["search_bound"]),
+      search: { expansions: 1, boundHit: true }, policy: { maxExpansions: 1 },
+    });
+    expect(result.offers.filter(({ rfqId }) => rfqId !== "combined").every(({ decision }) => decision === "not_ranked")).toBe(true);
+    expect(solveSourcingPlan(input, { ...DEFAULT_PLAN_POLICY, maxExpansions: 3 }).search).toEqual({ expansions: 3, boundHit: false });
+  });
+
+  it("doesn't rank incompatible tax bases or schedules as definitive", () => {
+    const one = bid("one", [wire], "100", "0");
+    const two = bid("two", [wire], "110", "0", { taxBasis: "inclusive", leadTimeTrigger: "after_payment" });
+    const input = runInput([one, two], [wire]);
+    expect(solveSourcingPlan(input)).toMatchObject({ status: "provisional", best: null, notices: ["mixed_cost_basis"] });
+    two.quote!.taxBasis = "exclusive";
+    expect(solveSourcingPlan(input)).toMatchObject({ status: "provisional", best: { landedTotal: "100.00" }, notices: ["incomparable_schedule"] });
+    two.deliveryLocation = "Another jobsite";
+    input.packageDelivery = one;
+    expect(solveSourcingPlan(input).offers[1]?.issues).toEqual(["incompatible_delivery"]);
+  });
+
+  it("uses the stable offer ID for a cost tie and counts a supplier with two awarded RFQs only once", () => {
+    const [one, two, both] = wholePlan();
+    two!.supplierId = one!.supplierId;
+    const shared = solveSourcingPlan(runInput([one!, two!]));
+    expect(shared.best).toMatchObject({ landedTotal: "230.00", supplierCount: 1 });
+    both!.quote!.adjustments.freight = known("30");
+    const tied = solveSourcingPlan(runInput([one!, two!, both!]));
+    expect(tied.best?.offers.map(({ rfqId }) => rfqId)).toEqual(["combined"]);
+    expect(tied.offers[1]?.decision).toBe("equal_cost_alternative");
+  });
+});
+
+describe("package quote eligibility", () => {
+  it("rejects an ineligible spec, an invalid conversion, an expired bid, and a foreign currency", () => {
+    const spec = bid("spec", [wire], "1", "0");
+    spec.quote!.lines[0]!.match!.substitution = "rejected";
+    const conversion = bid("conversion", [wire], "1", "0");
+    Object.assign(conversion.quote!.lines[0]!, { unit: "PACK" });
+    Object.assign(conversion.quote!.lines[0]!.match!, { conversionFactor: "nan", conversionEvidence: "p. 1" });
+    const expired = bid("expired", [wire], "1", "0", { validUntil: "2026-12-13" });
+    const foreign = bid("foreign", [wire], "1", "0", { currency: "EUR" });
+    const good = bid("good", [wire], "12", "0", { validUntil: "2026-12-14" });
+    const result = solveSourcingPlan(runInput([spec, conversion, expired, foreign, good], [wire]));
+    expect(result.offers.map((o) => o.issues)).toEqual([["invalid_conversion"], ["expired"], ["currency_mismatch"], [], ["substitution_rejected"]]);
+    expect(result.best?.landedTotal).toBe("12.00");
+  });
+
+  it("accepts evidenced conversion and substitution and uses currency rounding without inventing a date", () => {
+    const offer = bid("converted", [wire], "1.005", "0.005");
+    Object.assign(offer.quote!.lines[0]!, { unit: "PACK", quantity: "0.5", unitPrice: "2.01" });
+    Object.assign(offer.quote!.lines[0]!.match!, {
+      conversionFactor: "2", conversionEvidence: "p. 1 pack size", substitution: "approved", substitutionDecidedBy: "Synthetic approver",
+    });
+    const result = solveSourcingPlan(runInput([offer], [wire]));
+    expect(result.best).toMatchObject({ landedTotal: "1.02", schedule: { kind: "lead_time", value: 5, trigger: "after_order" } });
+    expect(result.best!.offers[0]!.assignments[0]!.quoteLine).toMatchObject({
+      normalizedQuantity: "1", amount: "1.01", conversion: { evidence: "p. 1 pack size" }, substitution: { decidedBy: "Synthetic approver" },
+    });
+  });
+
+  it("distinguishes explicitly zero freight, unknown freight, unexplained totals and unsupported terms", () => {
+    const unspecified = bid("missing", [wire], "2", "0");
+    unspecified.quote!.adjustments.freight = { status: "unknown", amount: null };
+    const unexplained = bid("total", [wire], "5", "0", { quotedTotal: "4" });
+    unexplained.quote!.lines[0]!.quotedLineTotal = "4";
+    const unsupported = bid("unsupported", [wire], "1", "0", { deliveryTerms: "Freight subject to final carrier invoice" });
+    const result = solveSourcingPlan(runInput([unspecified, unexplained, unsupported, bid("zero", [wire], "5", "0")], [wire]));
+    expect(result).toMatchObject({ status: "provisional", notices: expect.arrayContaining(["unresolved_quote"]), best: { landedTotal: "5.00" } });
+    expect(result.offers.map((o) => o.issues)).toEqual([["unknown_freight"], ["unexplained_line_total", "unexplained_quote_total"], ["unsupported_terms"], []]);
+    expect(result.best!.offers[0]!.adjustments.freight).toMatchObject({ status: "known", amount: "0.00" });
+  });
+});
+
+it("reports solver timing and bound for 100 synthetic rows across five lots, with 2–4 suppliers per lot", () => {
+  const categories = ["wire", "lighting", "devices", "conduit", "supports"];
+  const lots = categories.map((category, i) => Array.from({ length: 20 }, (_, j) => item(`${category}-${j}`, i * 20 + j + 1)));
+  const bidders = [2, 3, 4, 3, 2];
+  const offers = lots.flatMap((lines, i) => Array.from({ length: bidders[i]! }, (_, j) => bid(`${categories[i]}-${j}`, lines, String(10 + j), "15")));
+  const input = runInput(offers, lots.flat());
+  const started = performance.now();
+  const result = solveSourcingPlan(input);
+  const elapsed = performance.now() - started;
+  console.info(`Scale fixture: ${input.requested.length} rows, ${lots.length} lots, ${bidders.join("/")} vendors per lot; solver ${elapsed.toFixed(2)} ms; ${result.search.expansions} expansions; bound hit: ${result.search.boundHit}`);
+  expect(result).toMatchObject({ status: "recommended", best: { landedTotal: "1075.00", supplierCount: 5 }, search: { boundHit: false } });
+  expect(result.best!.offers.flatMap(({ assignments }) => assignments)).toHaveLength(100);
+});

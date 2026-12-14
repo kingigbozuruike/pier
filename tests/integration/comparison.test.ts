@@ -2,6 +2,8 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { csvCell, downloadReviewedSnapshot, getSnapshot, previewComparison, reviewRecommendation } from "../../src/server/comparison/service";
+import { COMPARATOR_VERSION } from "../../src/server/comparison/comparator";
+import { solveSourcingPlan } from "../../src/server/comparison/sourcing-plan";
 import { closePool, getPool } from "../../src/server/db/pool";
 import { startRevision, applyMapping, createPackage, getImport, getPackageView, reviewScope, savePackage, uploadTakeoff } from "../../src/server/packages/service";
 import { getQuoteView, recordReply, reviewQuote, saveQuoteRevision, submitQuoteForReview } from "../../src/server/quotes/service";
@@ -91,6 +93,8 @@ describe("golden path: one package, three RFQs, three quotes, reviewed export", 
     expect(by(ironline)).toMatchObject({ state: "comparable", landedTotal: "1766.50" });
     expect(by(summit)).toMatchObject({ state: "not_comparable", landedTotal: null, coveredSubtotal: "708.50", reasons: ["Not stated: freight. An unknown amount is not treated as zero."] });
     expect(result.summary).toMatchObject({ kind: "lowest_cost", comparableRfqIds: [cascade, ironline], lowestCostRfqIds: [ironline], suggestedRfqId: ironline });
+    expect(result.sourcingPlan).toMatchObject({ status: "no_complete_plan", best: null, notices: ["coverage_gap", "unresolved_quote"] });
+    expect(result.sourcingPlan!.offers.find((o) => o.rfqId === ironline)?.issues).toEqual(["need_by_unverified"]);
     // The same inputs give the same comparison and the same fingerprint.
     const again = (await previewComparison(avery, pkg)).comparison!;
     expect(again.inputVersion).toBe(inputVersion);
@@ -109,7 +113,9 @@ describe("golden path: one package, three RFQs, three quotes, reviewed export", 
     const first = await reviewRecommendation(avery, pkg, inputVersion, { decision: "choose", rfqId: ironline, rationale: "Lowest landed total; same lead time." });
     expect(first.outcome).toBe("selected");
     const snap = await getSnapshot(avery, first.snapshotId);
-    expect(snap).toMatchObject({ inputSha256: inputVersion, comparatorVersion: "comparator-1", replaced: false });
+    expect(snap).toMatchObject({ inputSha256: inputVersion, comparatorVersion: COMPARATOR_VERSION, replaced: false });
+    expect(snap.asOf.toISOString()).toBe(result.sourcingPlan!.evaluatedAt);
+    expect(solveSourcingPlan(snap.input, snap.input.sourcingPlanPolicy)).toEqual(snap.result.sourcingPlan);
     expect(snap.recommendation).toMatchObject({ outcome: "selected", selectedSupplierName: "Ironline Building Materials (synthetic)", reviewedByName: "Avery Chen", staleReasons: [] });
     expect(snap.result).toEqual(result);
 
@@ -120,7 +126,9 @@ describe("golden path: one package, three RFQs, three quotes, reviewed export", 
     for (const part of [
       `"Snapshot","${first.snapshotId}"`,
       `"Input SHA-256","${inputVersion}"`,
-      '"Comparison rules version","comparator-1"',
+      `"Comparison rules version","${COMPARATOR_VERSION}"`,
+      '"PACKAGE SOURCING PLAN"',
+      '"Status","no_complete_plan"',
       '"Decision","Supplier chosen"',
       '"Chosen supplier","Ironline Building Materials (synthetic)"',
       '"Reviewed by","Avery Chen"',
