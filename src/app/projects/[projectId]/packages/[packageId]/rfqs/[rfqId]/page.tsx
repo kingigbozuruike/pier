@@ -9,9 +9,11 @@ import {
   StartRfqRevisionButton,
   UpdateScopeButton,
 } from "@/components/rfq/forms";
+import { RecordReplyForm } from "@/components/quote/forms";
 import { Badge, Card, CardHeader, Callout, PageHeader, formatDateTime } from "@/components/ui";
 import { requireActor } from "@/server/auth/session";
 import { AppError } from "@/server/errors";
+import { getReplyState } from "@/server/quotes/service";
 import { getRfqView } from "@/server/rfqs/service";
 
 export default async function RfqPage({
@@ -32,6 +34,8 @@ export default async function RfqPage({
   if (view.pkg.id !== packageId || view.pkg.project.id !== projectId) notFound();
 
   const route = { projectId, packageId, rfqId: view.id };
+  const replies = view.isLatest ? await getReplyState(actor, view.id) : null;
+  const openQuote = replies?.quotes.find((q) => q.status === "captured" || q.status === "needs_review");
   const packageHref = `/projects/${projectId}/packages/${packageId}`;
   const base = `${packageHref}/rfqs/${view.id}`;
   const r = view.revision;
@@ -175,6 +179,63 @@ export default async function RfqPage({
             {finalised ? <ReopenButton route={route} view={view} /> : null}
           </div>
         </Card>
+
+        {replies && replies.sentRevisionNo !== null ? (
+          <Card>
+            <CardHeader
+              title="Supplier reply"
+              description={`Record what ${view.supplier.name} replied to revision ${replies.sentRevisionNo}. Pier does not read your mailbox.`}
+              actions={
+                replies.status === "awaiting" ? (
+                  <Badge>Awaiting reply</Badge>
+                ) : replies.status === "received" ? (
+                  <Badge tone="success">Quote received</Badge>
+                ) : (
+                  <Badge tone="warning">{replies.status === "declined" ? "Declined" : "No bid"}</Badge>
+                )
+              }
+            />
+            {replies.quotes.length > 0 ? (
+              <ul className="divide-y divide-slate-100 border-b border-slate-200">
+                {replies.quotes.map((q) => (
+                  <li key={q.id}>
+                    <Link href={`${base}/quotes/${q.id}`} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 hover:bg-slate-50">
+                      <span className="text-sm">
+                        <span className="font-medium text-ink">Quote revision {q.revisionNo}</span>
+                        <span className="text-slate-500">
+                          {q.supplierQuoteRef ? ` · ${q.supplierQuoteRef}` : ""} · answers RFQ rev {q.rfqRevisionNo} · recorded {formatDateTime(q.createdAt)}
+                        </span>
+                      </span>
+                      <span className="flex items-center gap-2">
+                        {q.isActive ? <Badge tone="success">Reviewed · used for comparison</Badge> : null}
+                        {q.status === "captured" ? <Badge tone="warning">Being entered</Badge> : null}
+                        {q.status === "needs_review" ? <Badge tone="info">Needs review</Badge> : null}
+                        {q.status === "superseded" ? <Badge>Superseded</Badge> : null}
+                        <span aria-hidden className="text-slate-400">
+                          →
+                        </span>
+                      </span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            {replies.replies.length > 0 ? (
+              <ul className="space-y-1 border-b border-slate-200 px-5 py-3 text-sm text-slate-700">
+                {replies.replies.map((p) => (
+                  <li key={p.id}>
+                    {formatDateTime(p.statedRepliedAt)}: {p.status === "received" ? "sent a quote" : p.status === "declined" ? "declined to quote" : "no bid"}
+                    {p.note ? ` — ${p.note}` : ""}{" "}
+                    <span className="text-slate-500">
+                      (to rev {p.rfqRevisionNo}, recorded by {p.recordedByName})
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            <RecordReplyForm key={replies.replies.length} route={route} hasEarlierQuote={replies.quotes.length > 0} openQuote={Boolean(openQuote)} />
+          </Card>
+        ) : null}
 
         {finalised ? (
           <Card>

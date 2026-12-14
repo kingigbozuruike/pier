@@ -77,7 +77,7 @@ export interface RfqView {
   attestation: { statedSentAt: Date; recordedAt: Date; attestedByName: string; recipientName: string; recipientEmail: string } | null;
 }
 
-async function requireRfq(db: Db, actor: Actor, rfqId: string) {
+export async function requireRfq(db: Db, actor: Actor, rfqId: string) {
   if (!isUuid(rfqId)) throw notFound("RFQ");
   const { rows } = await db.query(
     `select r.id, r.reference, r.package_id, r.supplier_id, s.name as supplier_name

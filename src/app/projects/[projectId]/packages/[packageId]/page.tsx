@@ -8,6 +8,7 @@ import { requireActor } from "@/server/auth/session";
 import { AppError } from "@/server/errors";
 import { DELIVERY_BASES } from "@/server/packages/options";
 import { getPackageView } from "@/server/packages/service";
+import { listReplyStatuses, type RfqReplySummary } from "@/server/quotes/service";
 import { listRfqs } from "@/server/rfqs/service";
 import { listSuppliers } from "@/server/suppliers/service";
 
@@ -16,6 +17,14 @@ const count = (search: Search, key: string) => {
   const value = Number(typeof search[key] === "string" ? search[key] : NaN);
   return Number.isInteger(value) && value >= 0 ? value : null;
 };
+
+function ReplyBadge({ reply }: { reply?: RfqReplySummary }) {
+  if (!reply || reply.status === "awaiting") return <Badge>Awaiting reply</Badge>;
+  if (reply.status === "declined") return <Badge tone="warning">Declined</Badge>;
+  if (reply.status === "no_bid") return <Badge tone="warning">No bid</Badge>;
+  if (reply.openQuoteId) return <Badge tone="info">Quote to review</Badge>;
+  return reply.activeQuoteId ? <Badge tone="success">Quote reviewed</Badge> : <Badge tone="info">Quote received</Badge>;
+}
 
 export default async function PackagePage({
   params,
@@ -44,6 +53,7 @@ export default async function PackagePage({
 
   const hasReviewedScope = view.reviewedRevisionNos.length > 0;
   const rfqs = hasReviewedScope ? await listRfqs(actor, pkg.id) : [];
+  const replyStatuses = hasReviewedScope ? await listReplyStatuses(actor, pkg.id) : new Map();
   const suppliers = hasReviewedScope ? await listSuppliers(actor) : [];
   const unused = suppliers.filter((s) => !rfqs.some((q) => q.supplierId === s.id)).map((s) => ({ id: s.id, name: s.name }));
 
@@ -236,6 +246,7 @@ export default async function PackagePage({
                         </span>
                       </span>
                       <span className="flex items-center gap-2">
+                        {q.sent ? <ReplyBadge reply={replyStatuses.get(q.id)} /> : null}
                         {q.status === "marked_sent" ? (
                           <Badge tone="success">Marked sent</Badge>
                         ) : q.finalised ? (
