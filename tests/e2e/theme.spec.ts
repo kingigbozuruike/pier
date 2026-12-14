@@ -41,6 +41,7 @@ test("dark stays in the preview and returning with Back does not remount the the
   const root = page.locator("html");
   const projectCard = page.locator("main .card").first();
   await page.goto("/");
+  await expect(page.getByRole("combobox", { name: "Appearance" })).toHaveCount(0);
   await expect(root).toHaveCSS("color-scheme", "light");
   await expect(projectCard).toHaveCSS("background-color", "rgb(255, 255, 255)");
 
