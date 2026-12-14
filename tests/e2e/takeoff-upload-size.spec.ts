@@ -11,10 +11,22 @@ async function createDraft(page: Page, name: string) {
   return page.url();
 }
 
-function syntheticCsv(mib: number) {
-  const buffer = Buffer.alloc(mib * 1024 * 1024, "Pipe,1,EA\n");
+function syntheticCsv(mib: number, extraBytes = 0) {
+  const buffer = Buffer.alloc(mib * 1024 * 1024 + extraBytes, "Pipe,1,EA\n");
   buffer.write("Description,Qty,Unit\n");
   return { name: `synthetic-${mib}MiB.csv`, mimeType: "text/csv", buffer };
+}
+
+function validCsvAtLimit() {
+  const rows = 1500;
+  const header = "Description,Qty,Unit,Notes\n";
+  const prefix = "Pipe,1,EA,";
+  const noteBytes = 2 * 1024 * 1024 - header.length - rows * (prefix.length + 1);
+  const lines = Array.from({ length: rows }, (_, index) => {
+    const length = Math.floor(noteBytes / rows) + (index < noteBytes % rows ? 1 : 0);
+    return `${prefix}${"a".repeat(length)}\n`;
+  });
+  return { name: "synthetic-2MiB.csv", mimeType: "text/csv", buffer: Buffer.from(header + lines.join("")) };
 }
 
 test("oversized takeoff stays on the draft and can be replaced", async ({ page }, testInfo) => {
@@ -44,27 +56,32 @@ test("oversized takeoff stays on the draft and can be replaced", async ({ page }
 test.describe("native takeoff submission", () => {
   test.use({ javaScriptEnabled: false });
 
-  test("redirects a 13 MiB upload back to the draft with a field error", async ({ page }, testInfo) => {
-    const packageUrl = await createDraft(page, "Synthetic 13 MiB takeoff upload without JavaScript");
-    const file = page.getByLabel("Takeoff file");
-    const upload = page.getByRole("button", { name: "Upload takeoff" });
-    await file.setInputFiles(syntheticCsv(13));
-    const [response] = await Promise.all([
-      page.waitForResponse((r) => r.url() === packageUrl && r.request().method() === "POST"),
-      upload.click(),
-    ]);
+  for (const [mib, extraBytes] of [[3, 0], [2, 1], [11, 0], [13, 0], [32, 0]] as const) {
+    const size = extraBytes ? `${mib} MiB plus one byte` : `${mib} MiB`;
+    test(`redirects a ${size} upload back to the draft with a field error`, async ({ page }, testInfo) => {
+      const packageUrl = await createDraft(page, `Synthetic ${size} takeoff upload without JavaScript`);
+      const file = page.getByLabel("Takeoff file");
+      const upload = page.getByRole("button", { name: "Upload takeoff" });
+      await file.setInputFiles(syntheticCsv(mib, extraBytes));
+      const [response] = await Promise.all([
+        page.waitForResponse((r) => r.url() === packageUrl && r.request().method() === "POST", { timeout: 10_000 }),
+        upload.click(),
+      ]);
 
-    expect(response.status()).toBe(303);
-    await expect(file).toHaveAccessibleDescription(SIZE_ERROR);
-    await expect(file).toHaveAttribute("aria-invalid", "true");
-    await expect(upload).toBeEnabled();
-    await expect(page).toHaveURL(`${packageUrl}?takeoffError=too-large`);
-    await page.screenshot({ path: testInfo.outputPath("fixed-nojs-13MiB.png"), fullPage: true });
+      expect(response.status()).toBe(303);
+      await expect(file).toHaveAccessibleDescription(SIZE_ERROR);
+      await expect(file).toHaveAttribute("aria-invalid", "true");
+      await expect(upload).toBeEnabled();
+      await expect(page).toHaveURL(`${packageUrl}?takeoffError=too-large`);
+      if (mib === 3 || mib === 13) {
+        await page.screenshot({ path: testInfo.outputPath(`fixed-nojs-${mib}MiB.png`), fullPage: true });
+      }
 
-    await file.setInputFiles("tests/fixtures/takeoff-synthetic.csv");
-    await upload.click();
-    await expect(page).toHaveURL(/\/imports\/[0-9a-f-]{36}$/);
-  });
+      await file.setInputFiles(mib === 3 ? validCsvAtLimit() : "tests/fixtures/takeoff-synthetic.csv");
+      await upload.click();
+      await expect(page).toHaveURL(/\/imports\/[0-9a-f-]{36}$/);
+    });
+  }
 });
 
 test("rejects oversized direct server action POSTs", async ({ page, request }) => {
@@ -76,6 +93,14 @@ test("rejects oversized direct server action POSTs", async ({ page, request }) =
   const headers = { "next-action": id };
   const [, , projectId, , packageId] = new URL(packageUrl).pathname.split("/");
   const args = JSON.stringify([projectId, packageId, { ok: false }, "$K1"]);
+
+  const csv = syntheticCsv(3);
+  const multipart = new FormData();
+  multipart.append("_1_file", new Blob([new Uint8Array(csv.buffer)], { type: csv.mimeType }), csv.name);
+  multipart.append("0", args);
+  const underTransportLimit = await request.post(packageUrl, { headers, multipart });
+  expect(underTransportLimit.status()).toBe(200);
+  expect(await underTransportLimit.text()).toContain(SIZE_ERROR);
 
   for (const mib of [13, 32]) {
     const response = await request.post(packageUrl, { headers, multipart: { "0": args, "_1_file": syntheticCsv(mib) } });
