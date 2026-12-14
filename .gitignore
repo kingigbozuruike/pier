@@ -18,3 +18,17 @@ Thumbs.db
 # Logs and temporary files
 *.log
 tmp/
+
+# Node / Next.js
+node_modules/
+.next/
+next-env.d.ts
+*.tsbuildinfo
+
+# Test output
+playwright-report/
+test-results/
+coverage/
+
+# Local private evidence storage (never commit artifacts)
+.pier-data/

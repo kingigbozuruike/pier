@@ -1,0 +1,189 @@
+import { createHash, randomUUID } from "node:crypto";
+import { requireProject } from "../access";
+import type { Actor } from "../actor";
+import { recordAudit } from "../audit";
+import { getPool, isUuid, type Db } from "../db/pool";
+import { invalid, notFound } from "../errors";
+import type { ObjectStore } from "../storage/object-store";
+
+export type ArtifactKind = "takeoff_csv" | "quote_evidence";
+export type ArtifactContentType = "text/csv" | "application/pdf" | "image/png" | "image/jpeg";
+
+export const ARTIFACT_LIMITS: Record<ArtifactKind, { maxBytes: number; types: ArtifactContentType[] }> = {
+  takeoff_csv: { maxBytes: 2 * 1024 * 1024, types: ["text/csv"] },
+  quote_evidence: { maxBytes: 10 * 1024 * 1024, types: ["application/pdf", "image/png", "image/jpeg"] },
+};
+
+export interface ArtifactMeta {
+  id: string;
+  projectId: string;
+  kind: ArtifactKind;
+  sha256: string;
+  byteSize: number;
+  contentType: ArtifactContentType;
+  originalFilename: string;
+  createdAt: Date;
+}
+
+/**
+ * Decides the type from the bytes themselves. The browser-declared type and
+ * the file extension are not trusted; a mismatch is rejected by the caller.
+ */
+export function sniffContentType(bytes: Buffer): ArtifactContentType | null {
+  if (bytes.subarray(0, 5).toString("latin1") === "%PDF-") return "application/pdf";
+  if (bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return "image/png";
+  if (bytes.length > 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg";
+  if (looksLikeText(bytes)) return "text/csv";
+  return null;
+}
+
+function looksLikeText(bytes: Buffer): boolean {
+  if (bytes.includes(0)) return false;
+  try {
+    new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const EXTENSIONS: Record<ArtifactContentType, string[]> = {
+  "text/csv": [".csv"],
+  "application/pdf": [".pdf"],
+  "image/png": [".png"],
+  "image/jpeg": [".jpg", ".jpeg"],
+};
+
+function cleanFilename(name: string): string {
+  const base = name.split(/[\\/]/).pop() ?? "";
+  // Drop control characters and anything that could break a header.
+  const cleaned = base.replace(/[^\w .()\-]/g, "_").trim().slice(0, 200);
+  return cleaned.length > 0 ? cleaned : "upload";
+}
+
+export interface StoreArtifactInput {
+  projectId: string;
+  kind: ArtifactKind;
+  filename: string;
+  bytes: Buffer;
+}
+
+/** Validates, stores privately and records an uploaded original. */
+export async function storeArtifact(
+  db: Db,
+  store: ObjectStore,
+  actor: Actor,
+  input: StoreArtifactInput,
+): Promise<ArtifactMeta> {
+  const project = await requireProject(db, actor, input.projectId);
+  const limits = ARTIFACT_LIMITS[input.kind];
+  if (input.bytes.length === 0) throw invalid("The file is empty", { file: "The file is empty" });
+  if (input.bytes.length > limits.maxBytes) {
+    const mb = Math.round(limits.maxBytes / (1024 * 1024));
+    throw invalid("The file is too large", { file: `The file is larger than the ${mb} MB limit` });
+  }
+  const filename = cleanFilename(input.filename);
+  const contentType = sniffContentType(input.bytes);
+  if (!contentType || !limits.types.includes(contentType)) {
+    const allowed = input.kind === "takeoff_csv" ? "a UTF-8 CSV file" : "a PDF, PNG or JPEG file";
+    throw invalid("Unsupported file type", { file: `Upload ${allowed}` });
+  }
+  const lower = filename.toLowerCase();
+  if (!EXTENSIONS[contentType].some((ext) => lower.endsWith(ext))) {
+    throw invalid("File type mismatch", {
+      file: `The file name does not match its contents (expected ${EXTENSIONS[contentType].join(" or ")})`,
+    });
+  }
+  const sha256 = createHash("sha256").update(input.bytes).digest("hex");
+  const id = randomUUID();
+  const storageKey = `${actor.orgId}/${id}`;
+  await store.put(storageKey, input.bytes);
+  const { rows } = await db.query(
+    `insert into artifacts
+       (id, org_id, project_id, kind, storage_key, sha256, byte_size, content_type, original_filename, uploaded_by)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+     returning created_at`,
+    [id, actor.orgId, project.id, input.kind, storageKey, sha256, input.bytes.length, contentType, filename, actor.userId],
+  );
+  await recordAudit(db, actor, {
+    eventType: "artifact.stored",
+    entityType: "artifact",
+    entityId: id,
+    projectId: project.id,
+    metadata: { kind: input.kind, sha256, byteSize: input.bytes.length, contentType },
+  });
+  return {
+    id,
+    projectId: project.id,
+    kind: input.kind,
+    sha256,
+    byteSize: input.bytes.length,
+    contentType,
+    originalFilename: filename,
+    createdAt: rows[0].created_at,
+  };
+}
+
+async function findArtifact(db: Db, actor: Actor, artifactId: string) {
+  if (!isUuid(artifactId)) throw notFound("File");
+  const { rows } = await db.query(
+    `select id, project_id, kind, storage_key, sha256, byte_size, content_type, original_filename, created_at
+       from artifacts where org_id = $1 and id = $2`,
+    [actor.orgId, artifactId],
+  );
+  const row = rows[0];
+  if (!row) throw notFound("File");
+  try {
+    await requireProject(db, actor, row.project_id);
+  } catch {
+    throw notFound("File");
+  }
+  return row;
+}
+
+export async function getArtifactMeta(db: Db, actor: Actor, artifactId: string): Promise<ArtifactMeta> {
+  const row = await findArtifact(db, actor, artifactId);
+  return {
+    id: row.id,
+    projectId: row.project_id,
+    kind: row.kind,
+    sha256: row.sha256,
+    byteSize: Number(row.byte_size),
+    contentType: row.content_type,
+    originalFilename: row.original_filename,
+    createdAt: row.created_at,
+  };
+}
+
+/** Authorized read of an original. Verifies the stored bytes still match the recorded hash. */
+export async function getArtifact(
+  store: ObjectStore,
+  actor: Actor,
+  artifactId: string,
+): Promise<{ meta: ArtifactMeta; bytes: Buffer }> {
+  const db = getPool();
+  const row = await findArtifact(db, actor, artifactId);
+  const bytes = await store.get(row.storage_key);
+  if (createHash("sha256").update(bytes).digest("hex") !== row.sha256) {
+    throw new Error(`Stored bytes for artifact ${row.id} do not match the recorded hash`);
+  }
+  await recordAudit(db, actor, {
+    eventType: "artifact.downloaded",
+    entityType: "artifact",
+    entityId: row.id,
+    projectId: row.project_id,
+  });
+  return {
+    meta: {
+      id: row.id,
+      projectId: row.project_id,
+      kind: row.kind,
+      sha256: row.sha256,
+      byteSize: Number(row.byte_size),
+      contentType: row.content_type,
+      originalFilename: row.original_filename,
+      createdAt: row.created_at,
+    },
+    bytes,
+  };
+}
