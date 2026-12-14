@@ -118,3 +118,36 @@ test("the rail and drawer switch appearance without page overflow", async ({ pag
     }
   }
 });
+
+test.describe("short touch viewports", () => {
+  test.use({ hasTouch: true, reducedMotion: "reduce" });
+
+  for (const width of [844, 1440]) {
+    test(`the ${width === 844 ? "drawer" : "desktop rail"} scrolls from navigation to appearance`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 220 });
+      await page.goto("/");
+      const drawer = page.getByRole("dialog", { name: "Navigation" });
+      if (width === 844) await page.getByRole("button", { name: "Open navigation" }).click();
+      const rail = width === 844 ? drawer : page.getByRole("complementary", { name: "Workspace" });
+      const navigation = rail.getByRole("navigation", { name: "Primary" });
+      const projects = navigation.getByRole("link", { name: "Projects" });
+      const suppliers = navigation.getByRole("link", { name: "Suppliers" });
+      const appearance = rail.getByRole("combobox", { name: "Appearance" });
+      await expect(projects).toBeInViewport({ ratio: 1 });
+      await expect(suppliers).toBeInViewport({ ratio: 1 });
+      await expect(appearance).not.toBeInViewport();
+
+      await suppliers.hover();
+      await page.mouse.wheel(0, 500);
+      await expect(appearance).toBeInViewport({ ratio: 1 });
+      await expect(projects).not.toBeInViewport();
+      await appearance.selectOption("dark");
+      await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+
+      await appearance.hover();
+      await page.mouse.wheel(0, -500);
+      await expect(projects).toBeInViewport({ ratio: 1 });
+      await expect(suppliers).toBeInViewport({ ratio: 1 });
+    });
+  }
+});
