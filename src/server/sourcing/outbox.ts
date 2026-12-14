@@ -53,9 +53,10 @@ async function pendingMessage(tx: pg.PoolClient, job: JobContext, id: string | n
   const { rows } = await tx.query<Outbound>(
     `select m.*, a.status as approval_status, a.mailbox_snapshot from outbound_messages m
        join sourcing_batch_approvals a on a.org_id = m.org_id and a.id = m.approval_id
-      where m.org_id = $1 and m.run_id = $2 and m.status in ('queued', 'sending')
+       join sourcing_runs r on r.org_id = m.org_id and r.id = m.run_id
+      where m.org_id = $1 and m.run_id = $2 and r.status = 'dispatching' and m.status in ('queued', 'sending')
         and ($3::uuid is null or m.id = $3)
-      order by (m.status = 'sending') desc, m.id limit 1 for update of m`,
+      order by (m.status = 'sending') desc, m.id limit 1 for update of m for share of r`,
     [job.orgId, job.runId, id],
   );
   return rows[0];

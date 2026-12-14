@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { getArtifact } from "../../src/server/artifacts/service";
-import { closePool, getPool } from "../../src/server/db/pool";
+import { closePool, getPool, withTx } from "../../src/server/db/pool";
 import type { Mailbox, RawInboundMessage } from "../../src/server/mail/adapter";
 import { SyntheticMailAdapter } from "../../src/server/mail/synthetic";
 import { getReplyState } from "../../src/server/quotes/service";
@@ -8,7 +8,7 @@ import { listRfqs } from "../../src/server/rfqs/service";
 import { approveBatch, configureSourcingMailbox, prepareApprovalBatch } from "../../src/server/sourcing/approval";
 import { importSupplierDirectory } from "../../src/server/sourcing/directory";
 import { evaluateRunDeadline, ingestInboundMessage, pollSourcingMailbox } from "../../src/server/sourcing/ingestion";
-import { createDispatchOutboxJob } from "../../src/server/sourcing/outbox";
+import { createDispatchOutboxJob, dispatchOutboxJob } from "../../src/server/sourcing/outbox";
 import { getSourcingRun, startSourcingFromTakeoff } from "../../src/server/sourcing/service";
 import type { LocalFileStore } from "../../src/server/storage/object-store";
 import { drainJobs } from "../../src/server/workflow/jobs";
@@ -56,6 +56,57 @@ beforeAll(async () => {
 afterAll(closePool);
 
 describe("approved sourcing mail", () => {
+  it("invalidates the old batch when changed job details supersede the same takeoff", async () => {
+    const jobReference = "OUTBOX-REPLAN";
+    const adapter = new SyntheticMailAdapter();
+    const originalRunId = await plan(jobReference);
+    const original = await prepareApprovalBatch(avery, originalRunId);
+    const submit = (responseDue: string) => startSourcingFromTakeoff(
+      store, avery, electricalJob({ jobReference, responseDue }), electricalTakeoff(), { today: FIXTURE_TODAY },
+    );
+
+    const replacement = await submit("2027-02-21");
+    expect(replacement).toMatchObject({ replay: false, revisionNo: 2, supersededRunId: originalRunId });
+    expect(await getSourcingRun(avery, originalRunId)).toMatchObject({ status: "superseded", supersededBy: replacement.runId });
+    const db = getPool();
+    const batch = await db.query("select status, invalidated_reason from sourcing_batch_approvals where id = $1", [original.approvalId]);
+    expect(batch.rows).toEqual([{ status: "invalidated", invalidated_reason: "run_superseded" }]);
+    await expectAppError(approve(originalRunId, original), "conflict");
+    await expectAppError(prepareApprovalBatch(avery, originalRunId), "conflict");
+    expect(await messages(originalRunId)).toEqual([]);
+
+    // Inject a pending row only inside this transaction to exercise dispatch independently of approval.
+    const rollback = new Error("roll back injected outbox row");
+    await expect(withTx(async (tx) => {
+      const { rows: [stale] } = await tx.query(
+        `insert into outbound_messages (org_id,run_id,approval_id,batch_item_id,mailbox_id,rfq_id,rfq_revision_id,
+              supplier_id,idempotency_key,recipient_name,recipient_email,subject,body_text,content_sha256,rfq_reference,provider)
+         select a.org_id,a.run_id,a.id,i.id,a.mailbox_id,i.rfq_id,i.rfq_revision_id,i.supplier_id,'stale-test-message',
+                i.contact_name,i.contact_email,i.subject,i.body_text,i.content_sha256,i.rfq_reference,'synthetic'
+           from sourcing_batch_approvals a join sourcing_batch_items i on i.org_id = a.org_id and i.approval_id = a.id
+          where a.id = $1 limit 1 returning id`, [original.approvalId],
+      );
+      await dispatchOutboxJob((step) => step(tx), {
+        jobId: stale.id, orgId: avery.orgId, runId: originalRunId, kind: "dispatch_outbox", attempt: 1,
+      }, adapter);
+      const pending = await tx.query("select status, attempts from outbound_messages where id = $1", [stale.id]);
+      expect(pending.rows).toEqual([{ status: "queued", attempts: 0 }]);
+      throw rollback;
+    })).rejects.toBe(rollback);
+    expect(adapter.sends).toHaveLength(0);
+
+    await drainJobs(definitions(adapter));
+    const current = await prepareApprovalBatch(avery, replacement.runId);
+    expect(current.items.every((item) => item.body_text.includes("21 Feb 2027"))).toBe(true);
+    await approve(replacement.runId, current);
+    expect((await getSourcingRun(avery, replacement.runId)).status).toBe("dispatching");
+    await expectAppError(submit("2027-02-22"), "conflict");
+    await drainJobs(definitions(adapter));
+    expect(adapter.sends).toHaveLength(current.items.length);
+    expect((await getSourcingRun(avery, replacement.runId)).status).toBe("awaiting_quotes");
+    await expectAppError(submit("2027-02-22"), "conflict");
+  });
+
   it("sends only approved scope once; retains, correlates and tracks synthetic replies", async () => {
     const runId = await plan("OUTBOX-GOLDEN");
     const adapter = new SyntheticMailAdapter();

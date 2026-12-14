@@ -274,6 +274,12 @@ async function createRun(
       `update sourcing_runs set status = 'superseded', superseded_by = $3, updated_at = now() where org_id = $1 and id = $2`,
       [actor.orgId, replacing.id, runId],
     );
+    await tx.query(
+      `update sourcing_batch_approvals
+          set status = 'invalidated', invalidated_reason = 'run_superseded', updated_at = now()
+        where org_id = $1 and run_id = $2 and status = 'draft'`,
+      [actor.orgId, replacing.id],
+    );
     await recordRunEvent(tx, actor.orgId, replacing.id, replacing.status, "superseded", { userId: actor.userId }, args.reason);
   }
   await tx.query(
