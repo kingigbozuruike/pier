@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { Copy, Download } from "lucide-react";
 import { useActionState, useState } from "react";
 import {
   attestSentAction,
@@ -89,13 +90,17 @@ export function RfqDraftForm({ route, view }: { route: RfqRoute; view: RfqView }
     kept?.[key] ?? rev[key] ?? "";
   const attrs = (key: string) => ({
     "aria-invalid": errors[key] ? (true as const) : undefined,
-    "aria-describedby": errors[key] ? `${key}-error` : undefined,
+    "aria-describedby": errors[key]
+      ? `${key}-error`
+      : (key === "contactId" && view.contacts.length > 0) || key === "respondBy" || key === "buyerNote"
+        ? `${key}-hint`
+        : undefined,
     className: `input ${errors[key] ? "input-invalid" : ""}`,
   });
   return (
-    <form action={action} className="space-y-5 px-5 py-4" noValidate>
+    <form action={action} className="@container space-y-5 px-4 py-4 sm:px-5" noValidate>
       <Hidden view={view} />
-      <div className="grid gap-4 sm:grid-cols-2">
+      <div className="grid gap-4 @min-[28rem]:grid-cols-2">
         <Field
           label="Send to"
           name="contactId"
@@ -130,9 +135,9 @@ export function RfqDraftForm({ route, view }: { route: RfqRoute; view: RfqView }
         </Field>
       </div>
       {view.contacts.length === 0 ? (
-        <p className="text-sm text-slate-700">
+        <p className="text-sm text-muted">
           {view.supplier.name} has no contacts.{" "}
-          <Link href="/suppliers" className="font-medium text-pier-700 underline">
+          <Link href="/suppliers" className="font-medium text-fg underline underline-offset-4">
             Add one under Suppliers
           </Link>
           , then come back.
@@ -153,17 +158,17 @@ export function RfqDraftForm({ route, view }: { route: RfqRoute; view: RfqView }
         <textarea id="buyerNote" name="buyerNote" rows={3} maxLength={2000} defaultValue={value("buyerNote")} {...attrs("buyerNote")} />
       </Field>
 
-      <fieldset>
+      <fieldset className="min-w-0 border-t border-divider pt-3" aria-describedby={errors.lines ? "rfq-lines-hint lines-error" : "rfq-lines-hint"}>
         <legend className="label">Lines to request from {view.supplier.name}</legend>
-        <p className="mb-2 text-xs text-slate-500">
+        <p id="rfq-lines-hint" className="mb-2 text-xs text-muted">
           From reviewed scope revision {rev.packageRevisionNo}. Untick anything this supplier does not carry.
         </p>
         {errors.lines ? (
-          <p id="lines-error" className="mb-2 text-xs font-medium text-red-700">
+          <p id="lines-error" className="mb-2 text-xs font-medium text-danger">
             {errors.lines}
           </p>
         ) : null}
-        <div className="overflow-x-auto rounded-md border border-slate-200">
+        <div role="region" aria-label="Request line items" tabIndex={0} className="overflow-x-auto rounded-lg border border-divider focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus">
           <table className="table-base">
             <thead>
               <tr>
@@ -193,7 +198,7 @@ export function RfqDraftForm({ route, view }: { route: RfqRoute; view: RfqView }
                       checked={requested.has(line.takeoffLineId)}
                       onChange={(e) => toggle(line.takeoffLineId, e.target.checked)}
                       aria-label={`Request line ${line.position}: ${line.description}`}
-                      className="size-4 rounded border-slate-300"
+                      className="size-4 accent-primary"
                     />
                   </td>
                   <td className="tabular-nums">{line.position}</td>
@@ -208,11 +213,15 @@ export function RfqDraftForm({ route, view }: { route: RfqRoute; view: RfqView }
           </table>
         </div>
       </fieldset>
-      <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center gap-3 border-t border-divider pt-4">
         <button type="submit" className="btn btn-primary" disabled={pending}>
           {pending ? "Saving…" : "Save draft"}
         </button>
-        <FormMessage state={state.ok || state.conflict || !state.fieldErrors || Object.keys(state.fieldErrors).length === 0 ? state : { ok: false, message: "Check the highlighted fields" }} />
+        {state.ok && state.message ? (
+          <p role="status" className="text-sm font-medium text-success">{state.message}</p>
+        ) : (
+          <FormMessage state={state.ok || state.conflict || !state.fieldErrors || Object.keys(state.fieldErrors).length === 0 ? state : { ok: false, message: "Check the highlighted fields" }} />
+        )}
       </div>
     </form>
   );
@@ -299,15 +308,17 @@ export function CopyDownload({ rfqId, revisionNo, text, downloadHref }: { rfqId:
   return (
     <div className="flex flex-wrap items-center gap-3">
       <button type="button" className="btn btn-primary" onClick={copy}>
+        <Copy aria-hidden="true" className="size-4" />
         Copy text
       </button>
       <a href={downloadHref} className="btn btn-secondary">
+        <Download aria-hidden="true" className="size-4" />
         Download .txt
       </a>
-      <span role="status" className="text-sm">
-        {status === "copied" ? <span className="font-medium text-emerald-700">Copied. Paste it into your own email.</span> : null}
+      <span role="status" className={status === "idle" ? "sr-only" : "basis-full text-sm"}>
+        {status === "copied" ? <span className="font-medium text-success">Copied. Paste it into your own email.</span> : null}
         {status === "failed" ? (
-          <span className="text-amber-800">Your browser blocked copying. Select the text below and copy it, or download it.</span>
+          <span className="text-warning">Your browser blocked copying. Select the text below and copy it, or download it.</span>
         ) : null}
       </span>
     </div>
@@ -329,33 +340,35 @@ export function MarkSentForm({ route, view }: { route: RfqRoute; view: RfqView }
   const errors = state.fieldErrors ?? {};
   const to = view.output ? `${view.output.recipientName} <${view.output.recipientEmail}>` : "";
   return (
-    <form action={action} className="space-y-4 px-5 py-4" noValidate>
+    <form action={action} className="space-y-4 px-4 py-4 sm:px-5" noValidate>
       <Hidden view={view} />
       <input type="hidden" name="sentAt" value={iso} />
       <Field label="When did you send it?" name="sentAtLocal" error={errors.sentAt} hint="In your local time.">
-        <div className="flex items-center gap-2">
-        <input
-          id="sentAtLocal"
-          type="datetime-local"
-          value={local}
-          onChange={(e) => setLocal(e.target.value)}
-          aria-invalid={errors.sentAt ? true : undefined}
-          aria-describedby={errors.sentAt ? "sentAtLocal-error" : undefined}
-          className={`input max-w-xs ${errors.sentAt ? "input-invalid" : ""}`}
-        />
-        <button type="button" className="btn btn-ghost btn-sm" onClick={() => setLocal(localNow())}>
-          Just now
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            id="sentAtLocal"
+            type="datetime-local"
+            value={local}
+            onChange={(e) => setLocal(e.target.value)}
+            aria-invalid={errors.sentAt ? true : undefined}
+            aria-describedby={errors.sentAt ? "sentAtLocal-error" : "sentAtLocal-hint"}
+            className={`input min-w-0 max-w-xs flex-1 basis-44 ${errors.sentAt ? "input-invalid" : ""}`}
+          />
+          <button type="button" className="btn btn-ghost btn-sm shrink-0" onClick={() => setLocal(localNow())}>
+            Just now
+          </button>
         </div>
       </Field>
-      <label className="flex items-start gap-2 text-sm text-slate-800">
-        <input type="checkbox" name="confirmed" className="mt-0.5 size-4 rounded border-slate-300" aria-invalid={errors.confirmed ? true : undefined} />
-        <span>
-          I sent this exact wording to <strong>{to}</strong> from my own email.
-        </span>
-      </label>
-      {errors.confirmed ? <p className="text-xs font-medium text-red-700">{errors.confirmed}</p> : null}
-      <div className="flex items-center gap-3">
+      <div className="rounded-lg border border-divider bg-canvas px-3 py-3">
+        <label className="flex items-start gap-2 text-sm text-fg">
+          <input type="checkbox" name="confirmed" className="mt-0.5 size-4 shrink-0 accent-primary" aria-invalid={errors.confirmed ? true : undefined} aria-describedby={errors.confirmed ? "sent-confirmed-error" : undefined} />
+          <span className="min-w-0 wrap-break-word">
+            I sent this exact wording to <strong>{to}</strong> from my own email.
+          </span>
+        </label>
+        {errors.confirmed ? <p id="sent-confirmed-error" className="mt-2 text-xs font-medium text-danger">{errors.confirmed}</p> : null}
+      </div>
+      <div className="flex flex-wrap items-center gap-3 border-t border-divider pt-4">
         <button type="submit" className="btn btn-primary" disabled={pending}>
           {pending ? "Recording…" : "Mark as sent"}
         </button>

@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { ArrowDown, ArrowRight } from "lucide-react";
 import {
   CopyDownload,
   FinaliseButton,
@@ -10,11 +11,19 @@ import {
   UpdateScopeButton,
 } from "@/components/rfq/forms";
 import { RecordReplyForm } from "@/components/quote/forms";
-import { Badge, Card, CardHeader, Callout, PageHeader, formatDateTime } from "@/components/ui";
+import { isThemePreviewEnabled } from "@/components/theme/preview";
+import { Badge, Card, CardHeader, Callout, EmptyState, PageHeader, formatDateTime, type Tone } from "@/components/ui";
 import { requireActor } from "@/server/auth/session";
 import { AppError } from "@/server/errors";
 import { getReplyState } from "@/server/quotes/service";
 import { getRfqView } from "@/server/rfqs/service";
+
+const REPLY_STATUS = {
+  awaiting: { label: "Awaiting reply", tone: "neutral" },
+  received: { label: "Quote received", tone: "success" },
+  declined: { label: "Declined", tone: "warning" },
+  no_bid: { label: "No bid", tone: "warning" },
+} satisfies Record<string, { label: string; tone: Tone }>;
 
 export default async function RfqPage({
   params,
@@ -46,9 +55,14 @@ export default async function RfqPage({
   const scopeMoved = view.latestReviewedPackageRevisionNo !== r.packageRevisionNo;
   const included = view.lines.filter((l) => l.included);
   const wording = view.output?.text ?? view.previewText;
+  const draftContact = view.contacts.find((contact) => contact.id === r.contactId);
+  const recipient = view.output
+    ? { name: view.output.recipientName, email: view.output.recipientEmail }
+    : draftContact;
+  const nextStep = editing ? (blockers.length > 0 ? 0 : 1) : finalised ? 2 : -1;
 
   return (
-    <>
+    <div data-theme-preview={isThemePreviewEnabled() ? "" : undefined}>
       <PageHeader
         eyebrow={
           <>
@@ -65,17 +79,50 @@ export default async function RfqPage({
         description={
           <span className="flex flex-wrap items-center gap-2">
             <span className="font-mono text-sm">{view.reference}</span>
-            <span>revision {r.revisionNo}</span>
+            <span>RFQ revision {r.revisionNo}</span>
             {r.status === "marked_sent" ? <Badge tone="success">Marked sent</Badge> : null}
             {r.status === "superseded" ? <Badge>Superseded</Badge> : null}
             {finalised ? <Badge tone="info">Ready to send</Badge> : null}
             {editing ? <Badge tone="warning">Draft</Badge> : null}
           </span>
         }
-        actions={r.status === "marked_sent" && view.isLatest ? <StartRfqRevisionButton route={route} /> : null}
+        actions={
+          (replies && replies.sentRevisionNo !== null) || (r.status === "marked_sent" && view.isLatest) ? (
+            <div className="flex flex-wrap items-start gap-2">
+              {replies && replies.sentRevisionNo !== null ? (
+                <a href="#supplier-replies" className="btn btn-secondary">
+                  Supplier replies <ArrowDown aria-hidden="true" className="size-4" />
+                </a>
+              ) : null}
+              {r.status === "marked_sent" && view.isLatest ? <StartRfqRevisionButton route={route} /> : null}
+            </div>
+          ) : null
+        }
       />
 
-      <div className="space-y-6">
+      <div className="@container space-y-5">
+        <dl className="grid gap-x-6 gap-y-3 rounded-xl border border-divider bg-panel px-4 py-4 sm:grid-cols-[1fr_1.5fr_auto] sm:px-5">
+          <div className="min-w-0">
+            <dt className="text-xs font-semibold text-muted">Supplier</dt>
+            <dd className="mt-1 text-sm font-medium wrap-break-word text-fg">{view.supplier.name}</dd>
+          </div>
+          <div className="min-w-0">
+            <dt className="text-xs font-semibold text-muted">Named recipient</dt>
+            <dd className="mt-1 text-sm wrap-break-word text-fg">
+              {recipient ? (
+                <>
+                  <span className="font-medium">{recipient.name}</span>
+                  <span className="block text-muted">{recipient.email}</span>
+                </>
+              ) : "Not selected"}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-xs font-semibold text-muted">Reviewed scope</dt>
+            <dd className="mt-1 text-sm font-medium text-fg">Revision {r.packageRevisionNo}</dd>
+          </div>
+        </dl>
+
         {!view.isLatest ? (
           <Callout tone="info" title={`You are viewing revision ${r.revisionNo}`}>
             It is kept exactly as it was.{" "}
@@ -85,16 +132,16 @@ export default async function RfqPage({
             .
           </Callout>
         ) : view.revisions.length > 1 ? (
-          <p className="text-sm text-slate-600">
-            Earlier revisions:{" "}
+          <nav aria-label="Earlier RFQ revisions" className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted">
+            <span className="font-medium">Earlier revisions</span>
             {view.revisions
               .filter((x) => x.revisionNo !== r.revisionNo)
               .map((x) => (
-                <Link key={x.revisionNo} href={`${base}?rev=${x.revisionNo}`} className="mr-3 font-medium text-pier-700 underline">
+                <Link key={x.revisionNo} href={`${base}?rev=${x.revisionNo}`} className="rounded font-medium text-fg underline underline-offset-4">
                   rev {x.revisionNo} ({x.status === "marked_sent" ? "sent, current with supplier" : "superseded"})
                 </Link>
               ))}
-          </p>
+          </nav>
         ) : null}
 
         {view.attestation ? (
@@ -123,130 +170,160 @@ export default async function RfqPage({
           </Callout>
         ) : null}
 
-        {editing ? (
-          <Card>
-            <CardHeader
-              title="Draft"
-              description={
-                r.revisionNo > 1
-                  ? `Changes here do not affect revision ${r.revisionNo - 1}, which stays as sent until you mark this one sent.`
-                  : "Who it goes to, delivery details and which lines this supplier is asked for."
-              }
-            />
-            <RfqDraftForm key={`${r.revisionNo}-${r.packageRevisionNo}`} route={route} view={view} />
-          </Card>
+        {draft ? (
+          <ol aria-label="RFQ workflow" className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-divider bg-divider sm:grid-cols-4">
+            {["Save draft", "Finalise wording", "Copy / download", "Mark as sent"].map((step, index) => (
+              <li
+                key={step}
+                aria-current={index === nextStep ? "step" : undefined}
+                className={`flex min-w-0 items-center gap-2 px-3 py-2.5 text-xs font-medium ${index === nextStep ? "bg-info-fill text-info" : "bg-panel text-muted"}`}
+              >
+                <span className="grid size-5 shrink-0 place-items-center rounded-full border border-current font-mono text-xs">{index + 1}</span>
+                {step}
+              </li>
+            ))}
+          </ol>
         ) : null}
 
-        <Card>
-          <CardHeader
-            title={editing ? "Preview" : "Exact wording"}
-            description={
-              editing
-                ? "How the RFQ reads with the saved draft. Only this supplier's lines; no other suppliers, estimates or prices."
-                : `${included.length} ${included.length === 1 ? "line" : "lines"} requested. This text is fixed${r.status === "draft" ? " until you reopen it" : ""}.`
-            }
-          />
-          <div className="space-y-4 px-5 py-4">
-            {editing && blockers.length > 0 ? (
-              <Callout tone="warning" title="Not ready to finalise">
-                <ul className="list-disc pl-5">
-                  {blockers.map((b) => (
-                    <li key={b}>{b}</li>
-                  ))}
-                </ul>
-              </Callout>
-            ) : null}
-            {view.output ? (
-              <CopyDownload rfqId={view.id} revisionNo={r.revisionNo} text={view.output.text} downloadHref={`${base}/download?rev=${r.revisionNo}`} />
-            ) : null}
-            {wording ? (
-              <pre
-                tabIndex={0}
-                aria-label="RFQ text"
-                className="max-h-[36rem] overflow-auto rounded-md border border-slate-200 bg-slate-50 p-4 font-mono text-[13px] leading-relaxed whitespace-pre-wrap text-slate-900"
-              >
-                {wording}
-              </pre>
-            ) : null}
-            {editing ? (
-              <div className="flex flex-wrap items-center gap-3">
-                <FinaliseButton route={route} view={view} />
-                <span className="text-sm text-slate-600">
-                  Save any changes first. Finalising fixes this wording so you can copy or download it.
-                </span>
-              </div>
-            ) : null}
-            {finalised ? <ReopenButton route={route} view={view} /> : null}
-          </div>
-        </Card>
+        <div className={`grid items-start gap-4 ${draft ? "@min-[850px]:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]" : ""}`}>
+          {editing ? (
+            <Card className="min-w-0">
+              <CardHeader
+                title="1 · Draft request"
+                description={
+                  r.revisionNo > 1
+                    ? `Changes here do not affect revision ${r.revisionNo - 1}, which stays as sent until you mark this one sent.`
+                    : "Who it goes to, delivery details and which lines this supplier is asked for."
+                }
+              />
+              <RfqDraftForm key={`${r.revisionNo}-${r.packageRevisionNo}`} route={route} view={view} />
+            </Card>
+          ) : null}
+
+          <Card className="min-w-0">
+            <CardHeader
+              title={editing ? "2 · Saved preview" : "Exact wording"}
+              description={
+                editing
+                  ? "How the RFQ reads with the saved draft. Only this supplier's lines; no other suppliers, estimates or prices."
+                  : `${included.length} ${included.length === 1 ? "line" : "lines"} requested. This text is fixed${r.status === "draft" ? " until you reopen it" : ""}.`
+              }
+            />
+            <div className="space-y-4 px-4 py-4 sm:px-5">
+              {editing && blockers.length > 0 ? (
+                <Callout tone="warning" title="Not ready to finalise">
+                  <ul className="list-disc pl-5">
+                    {blockers.map((b) => (
+                      <li key={b}>{b}</li>
+                    ))}
+                  </ul>
+                </Callout>
+              ) : null}
+              {view.output ? (
+                <div className="space-y-2">
+                  {finalised ? <h3 className="text-sm font-semibold text-fg">3 · Copy or download</h3> : null}
+                  <CopyDownload rfqId={view.id} revisionNo={r.revisionNo} text={view.output.text} downloadHref={`${base}/download?rev=${r.revisionNo}`} />
+                </div>
+              ) : null}
+              {wording ? (
+                <pre
+                  tabIndex={0}
+                  aria-label="RFQ text"
+                  className="max-h-[36rem] overflow-auto rounded-lg border border-divider bg-canvas p-3 font-mono text-[13px] leading-relaxed wrap-anywhere whitespace-pre-wrap text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus sm:p-4"
+                >
+                  {wording}
+                </pre>
+              ) : null}
+              {editing ? (
+                <div className="space-y-2 border-t border-divider pt-4">
+                  <FinaliseButton route={route} view={view} />
+                  <p className="text-sm text-muted">
+                    Save any changes first. Finalising fixes this wording so you can copy or download it.
+                  </p>
+                </div>
+              ) : null}
+              {finalised ? <ReopenButton route={route} view={view} /> : null}
+            </div>
+          </Card>
+
+          {finalised ? (
+            <Card className="min-w-0">
+              <CardHeader
+                title="4 · Send externally and record it"
+                description="Send the exact wording from your own email, then record it here. Pier does not email suppliers or confirm delivery."
+              />
+              <MarkSentForm route={route} view={view} />
+            </Card>
+          ) : null}
+        </div>
 
         {replies && replies.sentRevisionNo !== null ? (
-          <Card>
-            <CardHeader
-              title="Supplier reply"
-              description={`Record what ${view.supplier.name} replied to revision ${replies.sentRevisionNo}. Pier does not read your mailbox.`}
-              actions={
-                replies.status === "awaiting" ? (
-                  <Badge>Awaiting reply</Badge>
-                ) : replies.status === "received" ? (
-                  <Badge tone="success">Quote received</Badge>
-                ) : (
-                  <Badge tone="warning">{replies.status === "declined" ? "Declined" : "No bid"}</Badge>
-                )
-              }
-            />
-            {replies.quotes.length > 0 ? (
-              <ul className="divide-y divide-slate-100 border-b border-slate-200">
-                {replies.quotes.map((q) => (
-                  <li key={q.id}>
-                    <Link href={`${base}/quotes/${q.id}`} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 hover:bg-slate-50">
-                      <span className="text-sm">
-                        <span className="font-medium text-ink">Quote revision {q.revisionNo}</span>
-                        <span className="text-slate-500">
-                          {q.supplierQuoteRef ? ` · ${q.supplierQuoteRef}` : ""} · answers RFQ rev {q.rfqRevisionNo} · recorded {formatDateTime(q.createdAt)}
-                        </span>
-                      </span>
-                      <span className="flex items-center gap-2">
-                        {q.isActive ? <Badge tone="success">Reviewed · used for comparison</Badge> : null}
-                        {q.status === "captured" ? <Badge tone="warning">Being entered</Badge> : null}
-                        {q.status === "needs_review" ? <Badge tone="info">Needs review</Badge> : null}
-                        {q.status === "superseded" ? <Badge>Superseded</Badge> : null}
-                        <span aria-hidden className="text-slate-400">
-                          →
-                        </span>
-                      </span>
+          <div id="supplier-replies" tabIndex={-1} className="scroll-mt-16">
+            <Card className="min-w-0">
+              <CardHeader
+                title="Supplier replies"
+                description={
+                  <>
+                    Replies are recorded against{" "}
+                    <Link href={`${base}?rev=${replies.sentRevisionNo}`} className="font-medium text-fg underline underline-offset-4">
+                      RFQ revision {replies.sentRevisionNo}
                     </Link>
-                  </li>
-                ))}
-              </ul>
-            ) : null}
-            {replies.replies.length > 0 ? (
-              <ul className="space-y-1 border-b border-slate-200 px-5 py-3 text-sm text-slate-700">
-                {replies.replies.map((p) => (
-                  <li key={p.id}>
-                    {formatDateTime(p.statedRepliedAt)}: {p.status === "received" ? "sent a quote" : p.status === "declined" ? "declined to quote" : "no bid"}
-                    {p.note ? ` — ${p.note}` : ""}{" "}
-                    <span className="text-slate-500">
-                      (to rev {p.rfqRevisionNo}, recorded by {p.recordedByName})
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            ) : null}
-            <RecordReplyForm key={replies.replies.length} route={route} hasEarlierQuote={replies.quotes.length > 0} openQuote={Boolean(openQuote)} />
-          </Card>
-        ) : null}
-
-        {finalised ? (
-          <Card>
-            <CardHeader
-              title="Send it yourself, then mark it sent"
-              description="Pier does not email suppliers. Copy or download the text, send it from your own email, then record that here."
-            />
-            <MarkSentForm route={route} view={view} />
-          </Card>
+                    . Pier does not read your mailbox.
+                  </>
+                }
+                actions={<Badge tone={REPLY_STATUS[replies.status].tone}>{REPLY_STATUS[replies.status].label}</Badge>}
+              />
+              <div className="grid @min-[850px]:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
+                <div className="min-w-0 border-b border-divider @min-[850px]:border-r @min-[850px]:border-b-0">
+                  <h3 className="px-4 pt-4 text-sm font-semibold text-fg">Reply history</h3>
+                  {replies.replies.length > 0 ? (
+                    <ul className="divide-y divide-divider px-4 py-1">
+                      {replies.replies.map((reply) => (
+                        <li key={reply.id} className="space-y-1 py-3 text-sm">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                            <Badge tone={REPLY_STATUS[reply.status].tone}>{REPLY_STATUS[reply.status].label}</Badge>
+                            <time dateTime={reply.statedRepliedAt.toISOString()} className="text-xs text-muted">{formatDateTime(reply.statedRepliedAt)}</time>
+                          </div>
+                          {reply.note ? <p className="wrap-anywhere text-fg">{reply.note}</p> : null}
+                          <p className="text-xs text-muted">
+                            <Link href={`${base}?rev=${reply.rfqRevisionNo}`} className="underline underline-offset-4">RFQ rev {reply.rfqRevisionNo}</Link>
+                            {" · Recorded by "}{reply.recordedByName}
+                          </p>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <EmptyState title="No replies recorded">When the supplier responds, record the outcome here.</EmptyState>
+                  )}
+                  {replies.quotes.length > 0 ? (
+                    <div className="border-t border-divider">
+                      <h3 className="px-4 pt-4 pb-1 text-sm font-semibold text-fg">Quotes and evidence</h3>
+                      <ul className="divide-y divide-divider">
+                        {replies.quotes.map((q) => (
+                          <li key={q.id}>
+                            <Link href={`${base}/quotes/${q.id}`} className="flex items-center justify-between gap-3 px-4 py-3 hover:bg-hover focus-visible:outline-offset-[-2px]">
+                              <span className="min-w-0 space-y-1 text-sm">
+                                <span className="block font-medium wrap-anywhere text-fg">Quote revision {q.revisionNo}{q.supplierQuoteRef ? ` · ${q.supplierQuoteRef}` : ""}</span>
+                                <span className="block text-xs text-muted">Answers RFQ rev {q.rfqRevisionNo} · recorded {formatDateTime(q.createdAt)}</span>
+                                {q.isActive ? <Badge tone="success">Reviewed · used for comparison</Badge> : null}
+                                {q.status === "captured" ? <Badge tone="warning">Being entered</Badge> : null}
+                                {q.status === "needs_review" ? <Badge tone="info">Needs review</Badge> : null}
+                                {q.status === "superseded" ? <Badge>Superseded</Badge> : null}
+                              </span>
+                              <ArrowRight aria-hidden="true" className="size-4 shrink-0 text-muted" />
+                            </Link>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
+                </div>
+                <RecordReplyForm key={replies.replies.length} route={route} hasEarlierQuote={replies.quotes.length > 0} openQuote={Boolean(openQuote)} />
+              </div>
+            </Card>
+          </div>
         ) : null}
       </div>
-    </>
+    </div>
   );
 }

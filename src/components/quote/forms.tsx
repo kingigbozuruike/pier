@@ -10,6 +10,7 @@ import {
   type QuoteRoute,
 } from "@/app/projects/[projectId]/packages/[packageId]/rfqs/[rfqId]/quotes/actions";
 import { FormMessage } from "@/components/package/forms";
+import { Field } from "@/components/ui";
 import { INITIAL_ACTION_STATE, type ActionState } from "@/server/action-state";
 
 /**
@@ -47,67 +48,59 @@ function EvidenceFields({ errors, idPrefix }: { errors: Record<string, string>; 
     ["human_entry", "Told to me directly, for example by phone"],
   ] as const;
   return (
-    <fieldset className="space-y-3">
-      <legend className="label">Where does the quote come from?</legend>
-      <div className="space-y-1">
+    <fieldset className="min-w-0 space-y-3 rounded-lg border border-divider bg-canvas px-3 pb-3" aria-describedby={errors.sourceKind ? `${idPrefix}-source-kind-error` : undefined}>
+      <legend className="px-1 text-sm font-semibold text-fg">Where does the quote come from?</legend>
+      <div className="space-y-2 pt-2">
         {options.map(([value, label]) => (
-          <label key={value} className="flex items-center gap-2 text-sm text-slate-800">
-            <input type="radio" name="sourceKind" value={value} checked={kind === value} onChange={() => setKind(value)} />
+          <label key={value} className="flex items-start gap-2 text-sm text-fg">
+            <input type="radio" name="sourceKind" value={value} checked={kind === value} onChange={() => setKind(value)} className="mt-0.5 size-4 shrink-0 accent-primary" />
             {label}
           </label>
         ))}
       </div>
-      <ErrorText>{errors.sourceKind}</ErrorText>
+      {errors.sourceKind ? <p id={`${idPrefix}-source-kind-error`} className="text-xs font-medium text-danger">{errors.sourceKind}</p> : null}
       {kind === "artifact" ? (
-        <div>
-          <label htmlFor={`${idPrefix}-file`} className="label">
-            Quote file
-          </label>
+        <Field
+          label="Quote file"
+          name={`${idPrefix}-file`}
+          error={errors.file}
+          hint="Up to 10 MB. Stored privately as sent; Pier does not read values out of it."
+        >
           <input
             id={`${idPrefix}-file`}
             name="file"
             type="file"
             accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg"
             aria-invalid={errors.file ? true : undefined}
-            aria-describedby={`${idPrefix}-file-hint`}
-            className="block w-full text-sm text-slate-700 file:mr-3 file:rounded-md file:border-0 file:bg-slate-100 file:px-3 file:py-2 file:text-sm file:font-medium"
+            aria-describedby={`${idPrefix}-file-${errors.file ? "error" : "hint"}`}
+            className="block w-full rounded-lg border border-control bg-panel text-sm text-fg aria-invalid:border-danger file:mr-3 file:border-0 file:border-r file:border-control file:bg-rail file:px-3 file:py-2 file:font-medium file:text-fg hover:file:bg-hover"
           />
-          <p id={`${idPrefix}-file-hint`} className="mt-1 text-xs text-slate-500">
-            Up to 10 MB. Stored privately as sent; Pier does not read values out of it.
-          </p>
-          <ErrorText>{errors.file}</ErrorText>
-        </div>
+        </Field>
       ) : null}
       {kind === "pasted_excerpt" ? (
-        <div>
-          <label htmlFor={`${idPrefix}-excerpt`} className="label">
-            Pasted text
-          </label>
+        <Field label="Pasted text" name={`${idPrefix}-excerpt`} error={errors.pastedExcerpt}>
           <textarea
             id={`${idPrefix}-excerpt`}
             name="pastedExcerpt"
             rows={6}
             maxLength={20000}
             aria-invalid={errors.pastedExcerpt ? true : undefined}
+            aria-describedby={errors.pastedExcerpt ? `${idPrefix}-excerpt-error` : undefined}
             className={`input font-mono text-[13px] ${errors.pastedExcerpt ? "input-invalid" : ""}`}
           />
-          <ErrorText>{errors.pastedExcerpt}</ErrorText>
-        </div>
+        </Field>
       ) : null}
-      <div>
-        <label htmlFor={`${idPrefix}-ref`} className="label">
-          Source note {kind === "human_entry" ? null : <span className="font-normal text-slate-500">(optional)</span>}
-        </label>
+      <Field label={kind === "human_entry" ? "Source note" : "Source note (optional)"} name={`${idPrefix}-ref`} error={errors.sourceRef}>
         <input
           id={`${idPrefix}-ref`}
           name="sourceRef"
           maxLength={200}
           placeholder={kind === "human_entry" ? "Phone call with Priya Nair, 14 Dec" : "Email from Priya Nair, 14 Dec"}
           aria-invalid={errors.sourceRef ? true : undefined}
+          aria-describedby={errors.sourceRef ? `${idPrefix}-ref-error` : undefined}
           className={`input ${errors.sourceRef ? "input-invalid" : ""}`}
         />
-        <ErrorText>{errors.sourceRef}</ErrorText>
-      </div>
+      </Field>
     </fieldset>
   );
 }
@@ -121,19 +114,18 @@ export function RecordReplyForm({ route, hasEarlierQuote, openQuote }: { route: 
   const iso = parsed && !Number.isNaN(parsed.getTime()) ? parsed.toISOString() : "";
   const errors = state.fieldErrors ?? {};
   return (
-    <form onSubmit={keepInputs(action)} className="space-y-4 px-5 py-4" noValidate>
+    <form onSubmit={keepInputs(action)} className="@container min-w-0 space-y-4 px-4 py-4 sm:px-5" aria-labelledby="record-reply-title" noValidate>
+      <h3 id="record-reply-title" className="text-sm font-semibold text-fg">Record a reply</h3>
       <input type="hidden" name="repliedAt" value={iso} />
-      <div className="grid gap-4 sm:grid-cols-2">
-        <div>
-          <label htmlFor="reply-status" className="label">
-            What did the supplier reply?
-          </label>
+      <div className="grid gap-4 @min-[27rem]:grid-cols-2">
+        <Field label="What did the supplier reply?" name="reply-status" error={errors.status}>
           <select
             id="reply-status"
             name="status"
             value={status}
             onChange={(e) => setStatus(e.target.value)}
             aria-invalid={errors.status ? true : undefined}
+            aria-describedby={errors.status ? "reply-status-error" : undefined}
             className={`input ${errors.status ? "input-invalid" : ""}`}
           >
             <option value="received" disabled={openQuote}>
@@ -142,32 +134,25 @@ export function RecordReplyForm({ route, hasEarlierQuote, openQuote }: { route: 
             <option value="declined">Declined to quote</option>
             <option value="no_bid">No bid</option>
           </select>
-          <ErrorText>{errors.status}</ErrorText>
-        </div>
-        <div>
-          <label htmlFor="reply-at" className="label">
-            When did they reply?
-          </label>
-          <div className="flex items-center gap-2">
+        </Field>
+        <Field label="When did they reply?" name="reply-at" error={errors.repliedAt}>
+          <div className="flex flex-wrap items-center gap-2">
             <input
               id="reply-at"
               type="datetime-local"
               value={local}
               onChange={(e) => setLocal(e.target.value)}
               aria-invalid={errors.repliedAt ? true : undefined}
-              className={`input ${errors.repliedAt ? "input-invalid" : ""}`}
+              aria-describedby={errors.repliedAt ? "reply-at-error" : undefined}
+              className={`input min-w-0 flex-1 basis-36 ${errors.repliedAt ? "input-invalid" : ""}`}
             />
             <button type="button" className="btn btn-ghost btn-sm whitespace-nowrap" onClick={() => setLocal(localNow())}>
               Just now
             </button>
           </div>
-          <ErrorText>{errors.repliedAt}</ErrorText>
-        </div>
+        </Field>
       </div>
-      <div>
-        <label htmlFor="reply-note" className="label">
-          Note <span className="font-normal text-slate-500">(optional)</span>
-        </label>
+      <Field label="Note (optional)" name="reply-note" error={errors.note}>
         <input
           id="reply-note"
           name="note"
@@ -175,22 +160,22 @@ export function RecordReplyForm({ route, hasEarlierQuote, openQuote }: { route: 
           onChange={(e) => setNote(e.target.value)}
           maxLength={2000}
           aria-invalid={errors.note ? true : undefined}
+          aria-describedby={errors.note ? "reply-note-error" : undefined}
           className={`input ${errors.note ? "input-invalid" : ""}`}
         />
-        <ErrorText>{errors.note}</ErrorText>
-      </div>
+      </Field>
       {status === "received" ? (
         <>
           <EvidenceFields errors={errors} idPrefix="reply" />
           {hasEarlierQuote ? (
-            <label className="flex items-start gap-2 text-sm text-slate-800">
-              <input type="checkbox" name="copyPrevious" defaultChecked className="mt-0.5 size-4 rounded border-slate-300" />
+            <label className="flex items-start gap-2 text-sm text-fg">
+              <input type="checkbox" name="copyPrevious" defaultChecked className="mt-0.5 size-4 shrink-0 accent-primary" />
               <span>Start from the values of the previous quote revision, so only what changed needs retyping.</span>
             </label>
           ) : null}
         </>
       ) : null}
-      <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center gap-3 border-t border-divider pt-4">
         <button type="submit" className="btn btn-primary" disabled={pending}>
           {pending ? "Recording…" : status === "received" ? "Record reply and enter quote" : "Record reply"}
         </button>
