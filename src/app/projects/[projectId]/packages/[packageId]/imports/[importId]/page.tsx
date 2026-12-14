@@ -73,7 +73,9 @@ export default async function ImportPage({
         title={draftLockVersion !== null ? "2. Preview rows" : "Source rows"}
         description={
           usable
-            ? "Check the mapped headings and how each source row will import."
+            ? draftLockVersion === null
+              ? `${preview.totals.ready} ready for scope · ${preview.totals.needsAttention} need attention · ${preview.totals.blank} blank ${preview.totals.blank === 1 ? "row" : "rows"} skipped`
+              : "Check the mapped headings and how each source row will import."
             : "Choose the description, quantity and unit columns to see how each row will import."
         }
       />

@@ -98,5 +98,6 @@ test("map a takeoff, retain excluded lines, and revisit the locked scope", async
 
   await page.goto(importUrl);
   await expect(page.getByRole("heading", { name: "Takeoff already imported" })).toBeVisible();
+  await expect(page.getByText("2 ready for scope · 1 need attention · 1 blank row skipped", { exact: true })).toBeVisible();
   await expect(commit).toBeHidden();
 });
