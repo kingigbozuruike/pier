@@ -4,7 +4,8 @@ import { UserRoundX } from "lucide-react";
 import type { Metadata } from "next";
 import { Fragment, type ReactNode } from "react";
 import { IdentitySwitcher } from "@/components/identity-switcher";
-import { isThemePreviewEnabled } from "@/components/theme/preview";
+import { AppearanceSelect } from "@/components/theme/appearance-select";
+import { isRedesignedThemePreviewEnabled, isThemePreviewEnabled } from "@/components/theme/preview";
 import { ThemeProvider } from "@/components/theme/provider";
 import { IdentitySummary } from "@/components/workspace/identity";
 import { WorkspaceShell } from "@/components/workspace/shell";
@@ -40,6 +41,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
           }))}
         />
       ) : null}
+      {isRedesignedThemePreviewEnabled() ? <AppearanceSelect /> : null}
     </>
   );
 

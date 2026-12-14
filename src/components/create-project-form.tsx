@@ -2,7 +2,7 @@
 
 import { useActionState } from "react";
 import { createProjectAction } from "@/app/actions";
-import { Field } from "@/components/ui";
+import { Callout, Field } from "@/components/ui";
 import { INITIAL_ACTION_STATE } from "@/server/action-state";
 
 export function CreateProjectForm() {
@@ -29,9 +29,14 @@ export function CreateProjectForm() {
           name="jobReference"
           maxLength={100}
           defaultValue={state.values?.jobReference}
+          aria-invalid={errors.jobReference ? true : undefined}
+          aria-describedby={errors.jobReference ? "jobReference-error" : "jobReference-hint"}
           className="input"
         />
       </Field>
+      {!state.ok && state.message && Object.keys(errors).length === 0 ? (
+        <Callout tone="danger" role="alert">{state.message}</Callout>
+      ) : null}
       <button type="submit" className="btn btn-primary" disabled={pending}>
         {pending ? "Creating…" : "Create project"}
       </button>

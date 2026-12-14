@@ -3,7 +3,7 @@
 import { useActionState } from "react";
 import { createSupplierAction, saveContactAction, setContactArchivedAction } from "@/app/suppliers/actions";
 import { FormMessage } from "@/components/package/forms";
-import { INITIAL_ACTION_STATE } from "@/server/action-state";
+import { INITIAL_ACTION_STATE, type ActionState } from "@/server/action-state";
 import type { ContactView } from "@/server/suppliers/service";
 
 function TextField({
@@ -28,7 +28,7 @@ function TextField({
   return (
     <div>
       <label htmlFor={id} className="label">
-        {label} {optional ? <span className="font-normal text-slate-500">(optional)</span> : null}
+        {label} {optional ? <span className="font-normal text-muted">(optional)</span> : null}
       </label>
       <input
         id={id}
@@ -41,12 +41,17 @@ function TextField({
         className={`input ${error ? "input-invalid" : ""}`}
       />
       {error ? (
-        <p id={`${id}-error`} className="mt-1 text-xs font-medium text-red-700">
+        <p id={`${id}-error`} className="mt-1 text-xs font-medium text-danger">
           {error}
         </p>
       ) : null}
     </div>
   );
+}
+
+function SupplierFormMessage({ state }: { state: ActionState }) {
+  if (!state.ok) return <FormMessage state={state} />;
+  return state.message ? <p role="status" className="text-sm font-medium text-success">{state.message}</p> : null;
 }
 
 export function CreateSupplierForm() {
@@ -65,11 +70,11 @@ export function CreateSupplierForm() {
         defaultValue={kept.notes}
         placeholder="What they supply, account number"
       />
-      <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center gap-3">
         <button type="submit" className="btn btn-primary" disabled={pending}>
           {pending ? "Adding…" : "Add supplier"}
         </button>
-        {Object.keys(errors).length === 0 ? <FormMessage state={state} /> : null}
+        {Object.keys(errors).length === 0 ? <SupplierFormMessage state={state} /> : null}
       </div>
     </form>
   );
@@ -87,7 +92,7 @@ export function ContactForm({ supplierId, contact }: { supplierId: string; conta
     (state.ok ? undefined : state.values?.[field]) ?? contact?.[field] ?? "";
   return (
     <form action={action} className="space-y-3" noValidate>
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-3 sm:grid-cols-2">
         <TextField id={`name-${key}`} name="name" label="Contact name" error={errors.name} defaultValue={value("name")} />
         <TextField
           id={`email-${key}`}
@@ -100,11 +105,11 @@ export function ContactForm({ supplierId, contact }: { supplierId: string; conta
         <TextField id={`role-${key}`} name="roleTitle" label="Role" optional error={errors.roleTitle} defaultValue={value("roleTitle")} />
         <TextField id={`phone-${key}`} name="phone" label="Phone" optional error={errors.phone} defaultValue={value("phone")} />
       </div>
-      <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center gap-3">
         <button type="submit" className="btn btn-secondary btn-sm" disabled={pending}>
           {pending ? "Saving…" : contact ? "Save contact" : "Add contact"}
         </button>
-        {Object.keys(errors).length === 0 ? <FormMessage state={state} /> : null}
+        {Object.keys(errors).length === 0 ? <SupplierFormMessage state={state} /> : null}
       </div>
     </form>
   );
@@ -118,9 +123,10 @@ export function ArchiveContactButton({ contact }: { contact: ContactView }) {
   return (
     <form action={action} className="flex flex-col items-end gap-1">
       <button type="submit" className="btn btn-ghost btn-sm" disabled={pending}>
-        {contact.archived ? "Restore" : "Archive"}
+        {pending ? (contact.archived ? "Restoring…" : "Archiving…") : (contact.archived ? "Restore" : "Archive")}
+        <span className="sr-only"> {contact.name}</span>
       </button>
-      <FormMessage state={state} />
+      <SupplierFormMessage state={state} />
     </form>
   );
 }
