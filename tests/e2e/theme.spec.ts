@@ -30,6 +30,27 @@ test("appearance follows system, persists overrides, and applies before hydratio
   await expect(root).toHaveCSS("color-scheme", "dark");
 });
 
+test("Projects stays light with a dark system preference and a saved dark preview", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  const root = page.locator("html");
+  const projectCard = page.locator("main .card").first();
+  await page.goto("/");
+  await expect(root).toHaveCSS("color-scheme", "light");
+  await expect(projectCard).toHaveCSS("background-color", "rgb(255, 255, 255)");
+
+  await page.goto("/design-system");
+  await page.getByRole("combobox", { name: "Appearance" }).selectOption("dark");
+  await expect(root).toHaveCSS("color-scheme", "dark");
+
+  await page.getByRole("link", { name: "Projects", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Projects", exact: true })).toBeVisible();
+  await expect(root).toHaveCSS("color-scheme", "light");
+  await expect(projectCard).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  await page.reload();
+  await expect(root).toHaveCSS("color-scheme", "light");
+  await expect(projectCard).toHaveCSS("background-color", "rgb(255, 255, 255)");
+});
+
 for (const theme of ["light", "dark"] as const) {
   test(`shared primitives render accessible states in ${theme}`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });

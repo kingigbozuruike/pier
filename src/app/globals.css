@@ -28,7 +28,7 @@
   --pier-on-danger: #ffffff;
 }
 
-:root[data-theme="dark"] {
+:root[data-theme="dark"]:has([data-theme-preview]) {
   color-scheme: dark;
   --pier-canvas: #101619;
   --pier-rail: #141c20;
