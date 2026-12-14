@@ -8,7 +8,7 @@ Early stage. We are in customer discovery and have not validated a first workflo
 
 - Commercial construction is the first market we are exploring.
 - Round 1A is a local, synthetic-data baseline for one buyer workspace: takeoff CSV in, supplier RFQ drafts, manually captured quotes, a deterministic comparison, and an internal recommendation. Pier does not send messages, award, order, or spend.
-- Built so far: app shell, database schema, tenancy, private evidence storage, audit trail, package setup, takeoff CSV import with column mapping, scope review, supplier contacts, and per-supplier RFQ drafts that the buyer sends and marks sent, supplier replies, and manual quote entry with evidence and review. The comparison screens follow.
+- Built so far: app shell, database schema, tenancy, private evidence storage, audit trail, package setup, takeoff CSV import with column mapping, scope review, supplier contacts, and per-supplier RFQ drafts that the buyer sends and marks sent, supplier replies, manual quote entry with evidence and review, a deterministic quote comparison, a recorded internal recommendation, and an internal-only CSV export of each reviewed comparison.
 - There is no real sign-in, hosted storage, or deployment. The app refuses to start outside local mode with the local-only adapters.
 
 ## Running locally
@@ -23,7 +23,7 @@ npm run db:reset          # recreate, migrate, load synthetic seed
 npm run dev               # http://localhost:3000
 ```
 
-Checks: `npm run typecheck`, `npm run lint`, `npm test`, `npm run build`. Integration tests rebuild a separate `pier_test` database.
+Checks: `npm run typecheck`, `npm run lint`, `npm test`, `npm run build`. Integration tests rebuild a separate `pier_test` database. The browser golden path is `npm run test:e2e` (first run: `npx playwright install chromium`); it uses the local dev database and server.
 
 ## Repository layout
 

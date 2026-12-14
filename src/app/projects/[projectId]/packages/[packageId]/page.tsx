@@ -263,6 +263,14 @@ export default async function PackagePage({
                 ))}
               </ul>
             ) : null}
+            {rfqs.some((q) => q.sent) ? (
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-slate-50 px-5 py-3">
+                <p className="text-sm text-slate-700">See reviewed quotes side by side and record your recommendation.</p>
+                <Link href={`${base}/comparison`} className="btn btn-primary btn-sm">
+                  Compare quotes
+                </Link>
+              </div>
+            ) : null}
             {hasReviewedScope ? (
               unused.length > 0 ? (
                 <CreateRfqForm projectId={pkg.project.id} packageId={pkg.id} suppliers={unused} />

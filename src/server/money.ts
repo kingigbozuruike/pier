@@ -32,3 +32,11 @@ export function roundMoney(amount: string, currency: string | null): string {
 export const negate = (amount: string): string => new D(amount).negated().toString();
 export const decimalsEqual = (a: string, b: string): boolean => new D(a).equals(b);
 export const multiply = (a: string, b: string): string => new D(a).times(b).toString();
+
+/** Negative when a is smaller, zero when equal, positive when a is larger. */
+export const compareDecimals = (a: string, b: string): number => new D(a).comparedTo(b);
+/** a minus b, rounded once to the currency's minor units. */
+export const subtractMoney = (a: string, b: string, currency: string | null): string => new D(a).minus(b).toFixed(minorUnits(currency));
+/** Exact quotient shown to at most six decimal places, for normalised unit prices. */
+export const divide = (a: string, b: string): string => new D(a).div(b).toDecimalPlaces(6).toString();
+export const isPositive = (a: string): boolean => new D(a).greaterThan(0);
