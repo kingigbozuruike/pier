@@ -77,6 +77,16 @@ test("not-found keeps the shell and offers a way back", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Projects", exact: true })).toBeVisible();
 });
 
+test("missing package flow pages return HTTP 404", async ({ request }) => {
+  const missing = "00000000-0000-4000-c000-000000000099";
+  const pkg = `${PROJECT}/packages/${missing}`;
+  const rfq = `${pkg}/rfqs/${missing}`;
+
+  for (const url of [pkg, `${pkg}/imports/${missing}`, rfq, `${rfq}/quotes/${missing}`]) {
+    expect((await request.get(url)).status(), url).toBe(404);
+  }
+});
+
 test("the rail and drawer switch appearance without page overflow", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.setViewportSize({ width: 1440, height: 900 });

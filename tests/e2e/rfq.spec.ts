@@ -52,6 +52,8 @@ test("saves, finalises and records an external RFQ, then keeps replies with the 
     buffer: Buffer.from("Item,Description,Spec,Qty,UOM\nA-101,Rebar #5 Grade 60,ASTM A615,1200,LF\n"),
   });
   await page.getByRole("button", { name: "Upload takeoff" }).click();
+  await expect(page).toHaveURL(/\/imports\/[^/?]+/);
+  const importUrl = page.url();
   await page.getByRole("button", { name: "Add 1 line to the package" }).click();
   await expect(page).toHaveURL(/\/packages\/[^/]+\?added=1&/);
   const artifactHref = (await page.getByRole("link", { name: "Download original" }).getAttribute("href"))!;
@@ -278,8 +280,12 @@ test("saves, finalises and records an external RFQ, then keeps replies with the 
 
   await page.getByRole("combobox", { name: "Synthetic buyer" }).selectOption({ label: "Sam Okafor · Southgate Construction (synthetic)" });
   await expect(page.getByRole("complementary", { name: "Workspace" }).getByText("Sam Okafor", { exact: true })).toBeVisible();
-  await page.goto(rfqUrl);
+  const inaccessibleRfq = await page.goto(rfqUrl);
+  expect(inaccessibleRfq?.status()).toBe(404);
   await expect(page.getByRole("heading", { name: "Not found" })).toBeVisible();
+  for (const url of [packageUrl, importUrl, quoteUrl]) {
+    expect((await page.request.get(url)).status(), url).toBe(404);
+  }
   expect((await page.request.get(download)).status()).toBe(404);
   expect((await page.request.get(new URL(artifactHref, packageUrl).href)).status()).toBe(404);
 });
