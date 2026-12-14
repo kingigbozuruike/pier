@@ -1,3 +1,3 @@
 # tests
 
-Tests will live here once there is code to test.
+`unit/` runs without a database. `integration/` rebuilds the local `pier_test` database and checks tenancy, storage, and migrations.

@@ -1,0 +1,15 @@
+# Local synthetic development database only. Not a deployment config.
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: pier
+      POSTGRES_PASSWORD: pier_local_only
+      POSTGRES_DB: pier_dev
+    ports:
+      - "127.0.0.1:54329:5432"
+    volumes:
+      - pier_pgdata:/var/lib/postgresql/data
+
+volumes:
+  pier_pgdata:

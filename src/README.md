@@ -1,3 +1,3 @@
 # src
 
-Application code will live here. No tech stack has been chosen yet.
+Application code. `app/` and `components/` are the Next.js UI; `server/` is server-only.
