@@ -1,13 +1,21 @@
 "use client";
 
+import { RotateCcw, TriangleAlert } from "lucide-react";
+import { StatusPage } from "@/components/workspace/status-page";
+
 export default function ErrorPage({ retry }: { error: unknown; retry: () => void }) {
   return (
-    <div className="py-16 text-center">
-      <h1 className="text-xl font-semibold">Something went wrong</h1>
-      <p className="mt-2 text-sm text-slate-600">Nothing was changed. Try again.</p>
-      <button type="button" className="btn btn-secondary mt-6" onClick={() => retry()}>
-        Try again
-      </button>
-    </div>
+    <StatusPage
+      icon={TriangleAlert}
+      title="Something went wrong"
+      action={
+        <button type="button" className="btn btn-secondary" onClick={() => retry()}>
+          <RotateCcw aria-hidden="true" className="size-4" />
+          Try again
+        </button>
+      }
+    >
+      Nothing was changed. Try again.
+    </StatusPage>
   );
 }

@@ -1,7 +1,7 @@
 "use client";
 
 import { useTheme } from "next-themes";
-import { useSyncExternalStore } from "react";
+import { useId, useSyncExternalStore } from "react";
 import { Field } from "@/components/ui";
 
 const subscribe = () => () => {};
@@ -9,11 +9,12 @@ const subscribe = () => () => {};
 export function AppearanceSelect() {
   const { theme, setTheme } = useTheme();
   const hydrated = useSyncExternalStore(subscribe, () => true, () => false);
+  const id = useId();
 
   return (
-    <Field label="Appearance" name="pier-appearance">
+    <Field label="Appearance" name={id}>
       <select
-        id="pier-appearance"
+        id={id}
         className="input"
         value={hydrated ? theme ?? "system" : "system"}
         disabled={!hydrated}

@@ -1,5 +1,4 @@
 import { notFound } from "next/navigation";
-import { AppearanceSelect } from "@/components/theme/appearance-select";
 import { isThemePreviewEnabled } from "@/components/theme/preview";
 import { Badge, Callout, Card, CardHeader, EmptyState, Field, PageHeader } from "@/components/ui";
 
@@ -61,7 +60,6 @@ export default function DesignSystemPreview() {
           <Card>
             <CardHeader title="Controls" description="Fields, focus and action variants" />
             <div className="space-y-4 p-4">
-              <AppearanceSelect />
               <Field label="Package title" name="preview-title" hint="Use a name your project team recognizes.">
                 <input id="preview-title" className="input" placeholder="e.g. Door hardware" aria-describedby="preview-title-hint" />
               </Field>

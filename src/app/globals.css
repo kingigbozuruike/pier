@@ -176,3 +176,40 @@ body {
     }
   }
 }
+
+.workspace-drawer {
+  position: fixed;
+  inset: 0 auto 0 0;
+  margin: 0;
+  width: min(18rem, 85vw);
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  padding: 0;
+  border: 0;
+  border-right: 1px solid var(--pier-divider);
+  background: var(--pier-rail);
+  color: var(--pier-fg);
+  box-shadow: 0 16px 48px rgb(0 0 0 / 0.24);
+}
+.workspace-drawer::backdrop {
+  background: rgb(8 14 16 / 0.45);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .workspace-drawer[open] {
+    animation: workspace-drawer-in 200ms ease-out;
+  }
+  .workspace-drawer[open]::backdrop {
+    animation: workspace-backdrop-in 200ms ease-out;
+  }
+}
+@keyframes workspace-drawer-in {
+  from {
+    transform: translateX(-100%);
+  }
+}
+@keyframes workspace-backdrop-in {
+  from {
+    opacity: 0;
+  }
+}

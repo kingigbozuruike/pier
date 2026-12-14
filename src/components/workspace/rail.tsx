@@ -1,0 +1,18 @@
+import type { ReactNode } from "react";
+import { Brand } from "./brand";
+import { PrimaryNav } from "./nav";
+
+/** Rail contents shared by the desktop sidebar and the mobile drawer. */
+export function RailContents({ workspace, footer }: { workspace?: string; footer?: ReactNode }) {
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="flex h-13 shrink-0 items-center px-4 pr-12 lg:pr-4">
+        <Brand workspace={workspace} />
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto pt-2">
+        <PrimaryNav />
+      </div>
+      {footer ? <div className="shrink-0 space-y-3 border-t border-divider p-3">{footer}</div> : null}
+    </div>
+  );
+}
