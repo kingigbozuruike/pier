@@ -6,6 +6,7 @@ import { recordAudit } from "../audit";
 import { getPool, isUuid, withTx, type Db } from "../db/pool";
 import { conflict, invalid, notFound } from "../errors";
 import { trimDecimal } from "../packages/service";
+import { DELIVERY_BASES } from "../packages/options";
 import { ADJUSTMENTS, LEAD_TIME_TRIGGERS, type AdjustmentKey } from "../quotes/options";
 import { classifyChoice, compare, COMPARATOR_VERSION, type ComparatorInput, type ComparisonResult, type OfferInput, type QuoteInput } from "./comparator";
 
@@ -30,7 +31,7 @@ async function currentPins(db: Db, actor: Actor, packageId: string) {
     [actor.orgId, packageId],
   );
   const { rows } = await db.query(
-    `select r.id, r.reference, s.name, v.id as rfq_revision_id, v.revision_no, v.package_revision_id,
+    `select r.id, r.reference, s.name, v.id as rfq_revision_id, v.revision_no, v.package_revision_id, v.delivery_basis, v.delivery_location,
             coalesce((select p.status from rfq_replies p where p.org_id = r.org_id and p.rfq_id = r.id
                        order by p.stated_replied_at desc, p.created_at desc, p.id limit 1), 'awaiting') as reply_status,
             (select q.id from quote_revisions q where q.org_id = r.org_id and q.rfq_id = r.id and q.is_active) as quote_id
@@ -151,6 +152,8 @@ async function build(db: Db, actor: Actor, pkg: PackageRef): Promise<Built | nul
       rfqReference: r.reference,
       rfqRevisionNo: r.revision_no,
       supplierName: r.name,
+      deliveryBasis: r.delivery_basis,
+      deliveryLocation: r.delivery_location,
       scopeCurrent: r.package_revision_id === revision.id,
       askedIds: asked.filter((a) => a.rfq_revision_id === r.rfq_revision_id).map((a) => a.takeoff_line_id),
       replyStatus: r.reply_status,
@@ -428,7 +431,7 @@ export function renderSnapshotCsv(view: SnapshotView): string {
   rows.push([
     "Supplier", "RFQ", "RFQ revision", "Reply", "Quote revision", "Supplier quote no.", "Status", "Landed total", "Covered lines subtotal",
     "Freight", "Tax", "Other fees", "Discount", "Total includes tax", "Valid until", "Lead time (days)", "Lead time starts", "Lead time source",
-    "Payment terms", "Delivery terms", "Evidence", "Quote reviewed by", "Why not ranked", "Notes",
+    "Payment terms", "Delivery asked for", "Delivery terms", "Evidence", "Quote reviewed by", "Why not ranked", "Notes",
   ]);
   for (const o of result.offers) {
     const i = offer.get(o.rfqId)!;
@@ -438,7 +441,7 @@ export function renderSnapshotCsv(view: SnapshotView): string {
       o.landedTotal, o.coveredSubtotal, adj(o, "freight"), adj(o, "tax"), adj(o, "fees"), adj(o, "discount"),
       o.taxTreatment === "included" ? "Yes" : o.taxTreatment === "excluded" ? "No" : "Not known",
       q?.validUntil ?? null, o.leadTime.days, q ? LEAD_TIME_TRIGGERS[o.leadTime.trigger] : null, o.leadTime.source,
-      q?.paymentTerms ?? null, q?.deliveryTerms ?? null,
+      q?.paymentTerms ?? null, [DELIVERY_BASES[i.deliveryBasis], i.deliveryLocation].filter(Boolean).join(" — "), q?.deliveryTerms ?? null,
       q ? [EVIDENCE[q.evidence.kind], q.evidence.filename, q.evidence.sourceRef].filter(Boolean).join(": ") : null,
       q?.reviewedByName ?? null, o.reasons.join(" "), o.cautions.join(" "),
     ]);

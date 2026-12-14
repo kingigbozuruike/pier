@@ -3,6 +3,7 @@ import { Fragment } from "react";
 import { Badge, Callout, type Tone } from "@/components/ui";
 import type { CellState, ComparatorInput, ComparisonResult, OfferResult } from "@/server/comparison/comparator";
 import { COMPARISON_LABELS } from "@/server/comparison/service";
+import { DELIVERY_BASES } from "@/server/packages/options";
 import { ADJUSTMENTS, LEAD_TIME_TRIGGERS } from "@/server/quotes/options";
 
 const { STATES, CELLS, REPLIES, EVIDENCE } = COMPARISON_LABELS;
@@ -12,6 +13,7 @@ const SUMMARY_TITLES: Record<ComparisonResult["summary"]["kind"], string> = {
   none_comparable: "Nothing to rank yet",
   single_comparable: "One comparable offer — not a competitive result",
   mixed_tax_basis: "Totals are not on the same tax basis",
+  mixed_delivery_basis: "Offers were not asked for the same delivery",
   tie: "Tied on landed total",
   tradeoff: "Cost and lead time point to different suppliers",
   lowest_cost: "Lowest landed total among comparable offers",
@@ -168,6 +170,7 @@ export function ComparisonTables({ packageHref, input, result }: { packageHref: 
                     {i.quote ? (
                       <>
                         <span className="block">Payment: {i.quote.paymentTerms ?? "not stated"}</span>
+                        <span className="block">Asked for: {[DELIVERY_BASES[i.deliveryBasis], i.deliveryLocation].filter(Boolean).join(" — ")}</span>
                         <span className="block">Delivery: {i.quote.deliveryTerms ?? "not stated"}</span>
                       </>
                     ) : (

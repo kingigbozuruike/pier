@@ -67,6 +67,9 @@ export interface OfferInput {
   rfqReference: string;
   rfqRevisionNo: number;
   supplierName: string;
+  /** What the sent RFQ asked the supplier to price: delivered, pickup, or something described in words. */
+  deliveryBasis: "delivered_to_site" | "supplier_pickup" | "other";
+  deliveryLocation: string | null;
   /** False when the sent RFQ asked for an earlier scope revision than the one being compared. */
   scopeCurrent: boolean;
   /** Ids of the requested items this supplier was asked to price. */
@@ -140,7 +143,7 @@ export interface OfferResult {
   leadTime: { days: number | null; trigger: keyof typeof LEAD_TIME_TRIGGERS; source: string | null; evidence: "stated" | "insufficient" };
 }
 
-export type SummaryKind = "none_comparable" | "single_comparable" | "mixed_tax_basis" | "tie" | "tradeoff" | "lowest_cost";
+export type SummaryKind = "none_comparable" | "single_comparable" | "mixed_tax_basis" | "mixed_delivery_basis" | "tie" | "tradeoff" | "lowest_cost";
 
 export interface ComparisonResult {
   comparatorVersion: string;
@@ -383,6 +386,14 @@ export function compare(input: ComparatorInput): ComparisonResult {
     const only = comparable[0]!;
     return summary("single_comparable", [
       `${name.get(only.rfqId)} is the only comparable offer, at ${only.landedTotal} ${currency}. With nothing to compare it against, this is not a competitive result.`,
+    ]);
+  }
+  // A pickup price leaves out transport the buyer still pays, so it is not set against a delivered price.
+  const asked = comparable.map((o) => input.offers.find((i) => i.rfqId === o.rfqId)!);
+  const deliveries = new Set(asked.map((i) => `${i.deliveryBasis}|${(i.deliveryLocation ?? "").trim().toLowerCase()}`));
+  if (deliveries.size > 1 || asked.some((i) => i.deliveryBasis === "other")) {
+    return summary("mixed_delivery_basis", [
+      "The comparable offers were not all asked for the same delivery (delivered, pickup, or a different place), so their totals are not ranked against each other. Each RFQ shows what it asked for.",
     ]);
   }
   if (new Set(comparable.map((o) => o.taxTreatment)).size > 1) {
