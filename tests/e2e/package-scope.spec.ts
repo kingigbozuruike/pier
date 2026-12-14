@@ -75,6 +75,7 @@ test("map a takeoff, retain excluded lines, and revisit the locked scope", async
   await commit.click();
 
   await expect(page.getByRole("status").getByText("3 lines added from the takeoff")).toBeVisible();
+  await expect(page.getByRole("status")).toContainText("1 needs attention and was left out of scope.");
   await expect(page.getByRole("switch", { name: "Line 3 in scope" })).toBeDisabled();
   await expect(page.getByRole("switch", { name: "Line 3 in scope" })).toHaveAttribute("aria-checked", "false");
   await expect(page.getByRole("switch", { name: "Line 2 in scope" })).toHaveAttribute("aria-checked", "true");
@@ -84,6 +85,12 @@ test("map a takeoff, retain excluded lines, and revisit the locked scope", async
   await expect(page.locator("#review-scope")).toHaveCSS("position", "sticky");
   await expect(page.locator("#review-scope")).toHaveCSS("top", "64px");
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(1024);
+
+  const firstLine = page.getByRole("switch", { name: "Line 1 in scope" });
+  await firstLine.click();
+  await expect(page.getByText(/^1 line in scope looks the same as another line\./)).toBeVisible();
+  await firstLine.click();
+  await expect(page.getByText(/^2 lines in scope look the same as another line\./)).toBeVisible();
 
   await page.getByRole("link", { name: "Set package currency" }).click();
   await page.getByLabel("Currency").selectOption("USD");
@@ -104,6 +111,6 @@ test("map a takeoff, retain excluded lines, and revisit the locked scope", async
 
   await page.goto(importUrl);
   await expect(page.getByRole("heading", { name: "Takeoff already imported" })).toBeVisible();
-  await expect(page.getByText("2 ready for scope · 1 need attention · 1 blank row skipped", { exact: true })).toBeVisible();
+  await expect(page.getByText("2 ready for scope · 1 needs attention · 1 blank row skipped", { exact: true })).toBeVisible();
   await expect(commit).toBeHidden();
 });

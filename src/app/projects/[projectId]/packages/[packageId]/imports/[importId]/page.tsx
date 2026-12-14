@@ -74,7 +74,7 @@ export default async function ImportPage({
         description={
           usable
             ? draftLockVersion === null
-              ? `${preview.totals.ready} ready for scope · ${preview.totals.needsAttention} need attention · ${preview.totals.blank} blank ${preview.totals.blank === 1 ? "row" : "rows"} skipped`
+              ? `${preview.totals.ready} ready for scope · ${preview.totals.needsAttention} ${preview.totals.needsAttention === 1 ? "needs" : "need"} attention · ${preview.totals.blank} blank ${preview.totals.blank === 1 ? "row" : "rows"} skipped`
               : "Check the mapped headings and how each source row will import."
             : "Choose the description, quantity and unit columns to see how each row will import."
         }
@@ -147,7 +147,7 @@ export default async function ImportPage({
           </>
         }
         title={applied ? "Takeoff already imported" : "Import takeoff"}
-        description={<span className="wrap-anywhere">{imp.filename} · {imp.rowCount} rows · uploaded by {imp.createdByName} on {formatDateTime(imp.createdAt)}</span>}
+        description={<span className="wrap-anywhere">{imp.filename} · {imp.rowCount} {imp.rowCount === 1 ? "row" : "rows"} · uploaded by {imp.createdByName} on {formatDateTime(imp.createdAt)}</span>}
         actions={
           <a href={`/artifacts/${imp.artifactId}`} className="btn btn-secondary">
             Download original

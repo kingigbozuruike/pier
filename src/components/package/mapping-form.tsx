@@ -119,7 +119,7 @@ export function MappingForm({
                   <Badge tone="success">{totals.ready} ready for scope</Badge>
                   <Badge tone="warning">{totals.needsAttention} left out of scope</Badge>
                   <Badge>{totals.blank} blank {totals.blank === 1 ? "row" : "rows"} skipped</Badge>
-                  <Badge tone={lookAlikeCount > 0 ? "warning" : "neutral"}>{lookAlikeCount} look-alike rows</Badge>
+                  <Badge tone={lookAlikeCount > 0 ? "warning" : "neutral"}>{lookAlikeCount} look-alike {lookAlikeCount === 1 ? "row" : "rows"}</Badge>
                 </>
               )}
             </div>

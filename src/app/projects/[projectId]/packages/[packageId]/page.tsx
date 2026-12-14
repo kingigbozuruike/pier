@@ -50,6 +50,7 @@ export default async function PackagePage({
   const withIssues = lines.filter((l) => l.issues.length > 0);
   const lookAlikes = selected.filter((l) => l.lookAlikePositions.length > 0);
   const added = count(search, "added");
+  const attention = count(search, "attention");
 
   const hasReviewedScope = view.reviewedRevisionNos.length > 0;
   const rfqs = hasReviewedScope ? await listRfqs(actor, pkg.id) : [];
@@ -63,10 +64,14 @@ export default async function PackagePage({
   const warnings: string[] = [];
   if (withIssues.length > 0) {
     warnings.push(
-      `${withIssues.length} ${withIssues.length === 1 ? "line has a problem and is" : "lines have problems and are"} left out of scope. Fix and add them, or leave them out.`,
+      withIssues.length === 1
+        ? "1 line has a problem and is left out of scope. Fix and add it, or leave it out."
+        : `${withIssues.length} lines have problems and are left out of scope. Fix and add them, or leave them out.`,
     );
   }
-  if (lookAlikes.length > 0) warnings.push(`${lookAlikes.length} lines in scope look the same as another line. Check they are both meant.`);
+  if (lookAlikes.length > 0) {
+    warnings.push(`${lookAlikes.length} ${lookAlikes.length === 1 ? "line in scope looks" : "lines in scope look"} the same as another line. Check they are both meant.`);
+  }
   if (!revision.needBy || !revision.deliveryBasis) {
     warnings.push("Need-by date or delivery basis is not set. You can review now, but each RFQ will need them before it is final.");
   }
@@ -118,7 +123,7 @@ export default async function PackagePage({
         ) : null}
         {added !== null && editable ? (
           <Callout tone="success" role="status" title={`${added} ${added === 1 ? "line" : "lines"} added from the takeoff`}>
-            {count(search, "attention") ? `${count(search, "attention")} need attention and were left out of scope. ` : ""}
+            {attention ? `${attention} ${attention === 1 ? "needs attention and was" : "need attention and were"} left out of scope. ` : ""}
             {count(search, "blank") ? `${count(search, "blank")} blank ${count(search, "blank") === 1 ? "row was" : "rows were"} skipped. ` : ""}
             Nothing else was dropped.
           </Callout>
