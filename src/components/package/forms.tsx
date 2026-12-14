@@ -42,7 +42,7 @@ export function CreatePackageForm({ projectId }: { projectId: string }) {
   const error = state.fieldErrors?.name;
   return (
     <form action={action} className="space-y-4 px-5 py-4" noValidate>
-      <Field label="Package name" name="name" error={error} hint="A group of materials you source together.">
+      <Field label="Package name" name="name" error={error} announceError hint="A group of materials you source together.">
         <input
           id="name"
           name="name"
@@ -96,10 +96,10 @@ export function PackageDetailsForm({
     <form action={action} key={expectedVersion} className="space-y-4 px-5 py-4" noValidate>
       <input type="hidden" name="expectedVersion" value={expectedVersion} />
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Package name" name="name" error={errors.name}>
+        <Field label="Package name" name="name" error={errors.name} announceError>
           <input id="name" name="name" required maxLength={200} defaultValue={value("name")} {...invalid("name")} />
         </Field>
-        <Field label="Currency" name="currency" error={errors.currency} hint="Required before review. Quotes are compared in this currency.">
+        <Field label="Currency" name="currency" error={errors.currency} announceError hint="Required before review. Quotes are compared in this currency.">
           <select id="currency" name="currency" defaultValue={value("currency")} {...invalid("currency")}>
             <option value="">Not set</option>
             {CURRENCIES.map((code) => (
@@ -109,10 +109,10 @@ export function PackageDetailsForm({
             ))}
           </select>
         </Field>
-        <Field label="Need-by date" name="needBy" error={errors.needBy} hint="When materials must be on site. Needed before an RFQ is final.">
+        <Field label="Need-by date" name="needBy" error={errors.needBy} announceError hint="When materials must be on site. Needed before an RFQ is final.">
           <input id="needBy" name="needBy" type="date" defaultValue={value("needBy")} {...invalid("needBy")} />
         </Field>
-        <Field label="Delivery basis" name="deliveryBasis" error={errors.deliveryBasis} hint="Needed before an RFQ is final.">
+        <Field label="Delivery basis" name="deliveryBasis" error={errors.deliveryBasis} announceError hint="Needed before an RFQ is final.">
           <select id="deliveryBasis" name="deliveryBasis" defaultValue={value("deliveryBasis")} {...invalid("deliveryBasis")}>
             <option value="">Not set</option>
             {Object.entries(DELIVERY_BASES).map(([key, label]) => (
@@ -123,7 +123,7 @@ export function PackageDetailsForm({
           </select>
         </Field>
       </div>
-      <Field label="Delivery location" name="deliveryLocation" error={errors.deliveryLocation}>
+      <Field label="Delivery location" name="deliveryLocation" error={errors.deliveryLocation} announceError>
         <input
           id="deliveryLocation"
           name="deliveryLocation"
@@ -133,7 +133,7 @@ export function PackageDetailsForm({
           {...invalid("deliveryLocation")}
         />
       </Field>
-      <Field label="Delivery notes" name="deliveryNotes" error={errors.deliveryNotes}>
+      <Field label="Delivery notes" name="deliveryNotes" error={errors.deliveryNotes} announceError>
         <textarea
           id="deliveryNotes"
           name="deliveryNotes"
@@ -163,6 +163,7 @@ export function UploadTakeoffForm({ projectId, packageId }: { projectId: string;
         label="Takeoff file"
         name="file"
         error={error}
+        announceError
         hint="CSV, UTF-8, first row as headings. Up to 2 MB and 5,000 rows. You choose which column is which on the next screen."
       >
         <input
@@ -243,7 +244,7 @@ export function ReviewScopeForm({
         />
         <span>I have checked the lines in scope and they are ready to send to suppliers for pricing.</span>
       </label>
-      {errors.okToSource ? <p id="review-attestation-error" className="text-xs font-medium text-danger">{errors.okToSource}</p> : null}
+      {errors.okToSource ? <p id="review-attestation-error" role="alert" className="text-xs font-medium text-danger">{errors.okToSource}</p> : null}
       <div className="flex flex-wrap items-center gap-3">
         <button type="submit" className="btn btn-primary" disabled={pending || blockers.length > 0}>
           {pending ? "Locking…" : "Review and lock scope"}

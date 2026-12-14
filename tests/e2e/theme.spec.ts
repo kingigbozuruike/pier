@@ -5,12 +5,14 @@ test("appearance follows system, persists overrides, and applies before hydratio
   await page.goto("/design-system");
 
   const root = page.locator("html");
-  const appearance = page.getByRole("combobox", { name: "Appearance" });
+  const appearance = page.getByRole("complementary", { name: "Workspace" }).getByRole("combobox", { name: "Appearance" });
+  const demoAppearance = page.getByRole("main").getByRole("combobox", { name: "Appearance" });
   await expect(appearance).toBeEnabled();
   await expect(appearance).toHaveValue("system");
   await expect(root).toHaveAttribute("data-theme", "dark");
 
-  await appearance.selectOption("light");
+  await demoAppearance.selectOption("light");
+  await expect(appearance).toHaveValue("light");
   await page.reload();
   await expect(appearance).toHaveValue("light");
   await expect(root).toHaveAttribute("data-theme", "light");
@@ -30,7 +32,7 @@ test("appearance follows system, persists overrides, and applies before hydratio
   await expect(root).toHaveCSS("color-scheme", "dark");
 });
 
-test("dark stays in the preview and returning with Back does not remount the theme script", async ({ page }) => {
+test("appearance persists across workspace routes and Back does not remount the theme script", async ({ page }) => {
   const scriptWarnings: string[] = [];
   page.on("console", (message) => {
     if (message.text().includes("Encountered a script tag while rendering React component")) {
@@ -40,29 +42,37 @@ test("dark stays in the preview and returning with Back does not remount the the
   await page.emulateMedia({ colorScheme: "dark" });
   const root = page.locator("html");
   const projectCard = page.locator("main .card").first();
+  const rail = page.getByRole("complementary", { name: "Workspace" });
+  const appearance = rail.getByRole("combobox", { name: "Appearance" });
   await page.goto("/");
-  await expect(page.getByRole("combobox", { name: "Appearance" })).toHaveCount(0);
-  await expect(root).toHaveCSS("color-scheme", "light");
-  await expect(projectCard).toHaveCSS("background-color", "rgb(255, 255, 255)");
-
-  await page.goto("/design-system");
-  const appearance = page.getByRole("combobox", { name: "Appearance" });
-  await appearance.selectOption("dark");
+  await expect(appearance).toHaveValue("system");
   await expect(root).toHaveCSS("color-scheme", "dark");
+  await expect(projectCard).toHaveCSS("background-color", "rgb(24, 33, 38)");
+  await appearance.selectOption("dark");
+  await page.emulateMedia({ colorScheme: "light" });
 
-  await page.getByRole("link", { name: "Projects", exact: true }).click();
+  await rail.getByRole("link", { name: "Suppliers", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Suppliers", exact: true })).toBeVisible();
+  await expect(root).toHaveCSS("color-scheme", "dark");
+  await expect(page.locator("main .card").first()).toHaveCSS("background-color", "rgb(24, 33, 38)");
+
+  await rail.getByRole("link", { name: "Projects", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Projects", exact: true })).toBeVisible();
-  await expect(root).toHaveCSS("color-scheme", "light");
-  await expect(projectCard).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  await expect(root).toHaveCSS("color-scheme", "dark");
+  await expect(projectCard).toHaveCSS("background-color", "rgb(24, 33, 38)");
   await page.goBack();
+  await expect(page.getByRole("heading", { name: "Suppliers", exact: true })).toBeVisible();
   await expect(appearance).toBeEnabled();
   await expect(appearance).toHaveValue("dark");
   await expect(root).toHaveCSS("color-scheme", "dark");
   expect(scriptWarnings).toEqual([]);
 
   await page.goForward();
-  await expect(root).toHaveCSS("color-scheme", "light");
+  await expect(root).toHaveCSS("color-scheme", "dark");
   await page.reload();
+  await expect(appearance).toHaveValue("dark");
+  await expect(projectCard).toHaveCSS("background-color", "rgb(24, 33, 38)");
+  await appearance.selectOption("light");
   await expect(root).toHaveCSS("color-scheme", "light");
   await expect(projectCard).toHaveCSS("background-color", "rgb(255, 255, 255)");
 });
@@ -85,9 +95,16 @@ for (const theme of ["light", "dark"] as const) {
     await expect(skipLink).toBeFocused();
     await expect(skipLink).toHaveCSS("color", theme === "light" ? "rgb(22, 36, 41)" : "rgb(237, 244, 244)");
     await expect(skipLink).toHaveCSS("background-color", theme === "light" ? "rgb(255, 255, 255)" : "rgb(24, 33, 38)");
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Tab");
+    const tableRegion = page.getByRole("region", { name: "Example package scope table" });
+    await expect(tableRegion).toBeFocused();
+    await expect(tableRegion).toHaveCSS("outline-style", "solid");
+    await expect(tableRegion).toHaveCSS("outline-width", "2px");
+    await expect(tableRegion).toHaveCSS("outline-color", theme === "light" ? "rgb(20, 99, 110)" : "rgb(128, 225, 210)");
 
     const titleField = page.getByRole("textbox", { name: "Package title" });
-    await page.getByRole("combobox", { name: "Appearance" }).focus();
+    await page.getByRole("main").getByRole("combobox", { name: "Appearance" }).focus();
     await page.keyboard.press("Tab");
     await expect(titleField).toBeFocused();
     await expect(titleField).toHaveCSS("outline-style", "solid");

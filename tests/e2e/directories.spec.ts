@@ -20,6 +20,8 @@ test("project and package creation open focused panels and retain rejected submi
   await projectPanel.getByRole("textbox", { name: "Job reference" }).fill("E2E-123");
   await projectPanel.getByRole("button", { name: "Create project" }).click();
   await expect(projectPanel.getByRole("textbox", { name: "Project name" })).toHaveAccessibleDescription("Enter a project name");
+  await expect(projectPanel.getByRole("textbox", { name: "Project name" })).toHaveAttribute("aria-invalid", "true");
+  await expect(projectPanel.getByRole("alert")).toHaveText("Enter a project name");
   await expect(projectPanel.getByRole("textbox", { name: "Job reference" })).toHaveValue("E2E-123");
   const projectName = `Synthetic job ${randomUUID().slice(0, 8)}`;
   await projectPanel.getByRole("textbox", { name: "Project name" }).fill(projectName);
@@ -32,6 +34,8 @@ test("project and package creation open focused panels and retain rejected submi
   const packagePanel = page.getByRole("dialog", { name: "New package" });
   await packagePanel.getByRole("button", { name: "Create package" }).click();
   await expect(packagePanel.getByRole("textbox", { name: "Package name" })).toHaveAccessibleDescription("Enter a package name");
+  await expect(packagePanel.getByRole("textbox", { name: "Package name" })).toHaveAttribute("aria-invalid", "true");
+  await expect(packagePanel.getByRole("alert")).toHaveText("Enter a package name");
   await packagePanel.getByRole("textbox", { name: "Package name" }).fill("Synthetic decking");
   await packagePanel.getByRole("button", { name: "Create package" }).click();
   await expect(page).toHaveURL(/\/packages\/[\w-]+$/);

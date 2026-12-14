@@ -3,7 +3,6 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { QuoteEditor } from "@/components/quote/editor";
 import { ReopenQuoteButton, ReplaceEvidenceForm, ReviewQuoteForm, SubmitForReviewButton } from "@/components/quote/forms";
-import { isThemePreviewEnabled } from "@/components/theme/preview";
 import { Badge, Callout, Card, CardHeader, PageHeader, formatDateTime } from "@/components/ui";
 import { requireActor } from "@/server/auth/session";
 import { AppError } from "@/server/errors";
@@ -237,7 +236,7 @@ export default async function QuotePage({ params }: { params: Promise<{ projectI
   const others = view.revisions.filter((r) => r.id !== view.id);
 
   return (
-    <div data-theme-preview={isThemePreviewEnabled() ? "" : undefined}>
+    <div>
       <PageHeader
         eyebrow={
           <>

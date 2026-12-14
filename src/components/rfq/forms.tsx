@@ -42,6 +42,7 @@ export function CreateRfqForm({
           name="supplierId"
           defaultValue=""
           aria-invalid={error ? true : undefined}
+          aria-describedby={error ? "supplierId-error" : undefined}
           className={`input ${error ? "input-invalid" : ""}`}
         >
           <option value="">Choose a supplier</option>
@@ -56,7 +57,7 @@ export function CreateRfqForm({
         {pending ? "Starting…" : "Start RFQ draft"}
       </button>
       <div className="basis-full">
-        {error ? <p className="text-xs font-medium text-red-700">{error}</p> : <FormMessage state={state} />}
+        {error ? <p id="supplierId-error" role="alert" className="text-xs font-medium text-danger">{error}</p> : <FormMessage state={state} />}
       </div>
     </form>
   );

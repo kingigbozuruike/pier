@@ -1,13 +1,12 @@
 import { notFound } from "next/navigation";
 import { AppearanceSelect } from "@/components/theme/appearance-select";
-import { isThemePreviewEnabled } from "@/components/theme/preview";
 import { Badge, Callout, Card, CardHeader, EmptyState, Field, PageHeader } from "@/components/ui";
 
 export default function DesignSystemPreview() {
-  if (!isThemePreviewEnabled()) notFound();
+  if (process.env.NODE_ENV === "production" || process.env.PIER_MODE !== "local") notFound();
 
   return (
-    <div data-theme-preview="">
+    <div>
       <PageHeader
         eyebrow="PIER DESIGN SYSTEM / LOCAL PREVIEW"
         title="Appearance and components"
@@ -17,7 +16,7 @@ export default function DesignSystemPreview() {
         <div className="space-y-4">
           <Card>
             <CardHeader title="Package scope" description="Line items and review states" />
-            <div className="overflow-x-auto">
+            <div role="region" aria-label="Example package scope table" tabIndex={0} className="overflow-x-auto">
               <table className="table-base">
                 <caption className="sr-only">Example package scope</caption>
                 <thead>

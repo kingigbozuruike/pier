@@ -2,10 +2,9 @@ import { GeistMono } from "geist/font/mono";
 import { GeistSans } from "geist/font/sans";
 import { UserRoundX } from "lucide-react";
 import type { Metadata } from "next";
-import { Fragment, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { IdentitySwitcher } from "@/components/identity-switcher";
 import { AppearanceSelect } from "@/components/theme/appearance-select";
-import { isRedesignedThemePreviewEnabled, isThemePreviewEnabled } from "@/components/theme/preview";
 import { ThemeProvider } from "@/components/theme/provider";
 import { IdentitySummary } from "@/components/workspace/identity";
 import { WorkspaceShell } from "@/components/workspace/shell";
@@ -26,8 +25,6 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
   const local = config.mode === "local";
   const actor = await getSessionProvider().getActor();
   const identities = local ? await listLocalIdentities() : [];
-  const previewEnabled = isThemePreviewEnabled();
-  const AppearanceProvider = previewEnabled ? ThemeProvider : Fragment;
 
   const railFooter = (
     <>
@@ -41,7 +38,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
           }))}
         />
       ) : null}
-      {isRedesignedThemePreviewEnabled() ? <AppearanceSelect /> : null}
+      <AppearanceSelect />
     </>
   );
 
@@ -49,27 +46,29 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
     <html
       lang="en"
       className={`${GeistSans.variable} ${GeistMono.variable}`}
-      suppressHydrationWarning={previewEnabled}
+      suppressHydrationWarning
     >
       <body className="min-h-dvh">
         <a href="#main" className="sr-only text-fg focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-50 focus:rounded focus:bg-panel focus:px-3 focus:py-2">
           Skip to content
         </a>
-        <AppearanceProvider>
+        <ThemeProvider>
           <WorkspaceShell
             workspace={actor?.orgName}
             synthetic={local}
-            railFooter={actor ? railFooter : undefined}
+            railFooter={railFooter}
           >
             {actor ? (
               children
             ) : (
               <StatusPage icon={UserRoundX} title="No buyer identity">
-                Run <code className="font-mono text-fg">npm run db:seed</code> and reload.
+                {local && process.env.NODE_ENV !== "production" ? (
+                  <>Run <code className="font-mono text-fg">npm run db:seed</code> and reload.</>
+                ) : "A buyer identity is required to access this workspace."}
               </StatusPage>
             )}
           </WorkspaceShell>
-        </AppearanceProvider>
+        </ThemeProvider>
       </body>
     </html>
   );

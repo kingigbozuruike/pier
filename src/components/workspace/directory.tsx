@@ -1,11 +1,10 @@
 import { ArrowUpRight, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { isRedesignedThemePreviewEnabled } from "@/components/theme/preview";
 import { Card, EmptyState } from "@/components/ui";
 
 export function DirectorySurface({ children }: { children: ReactNode }) {
-  return <div className="wrap-anywhere" data-theme-preview={isRedesignedThemePreviewEnabled() ? "" : undefined}>{children}</div>;
+  return <div className="wrap-anywhere">{children}</div>;
 }
 
 export function DirectoryLoading({ title, label }: { title: string; label: string }) {

@@ -11,7 +11,6 @@ import {
   UpdateScopeButton,
 } from "@/components/rfq/forms";
 import { RecordReplyForm } from "@/components/quote/forms";
-import { isThemePreviewEnabled } from "@/components/theme/preview";
 import { Badge, Card, CardHeader, Callout, EmptyState, PageHeader, formatDateTime, type Tone } from "@/components/ui";
 import { requireActor } from "@/server/auth/session";
 import { AppError } from "@/server/errors";
@@ -62,7 +61,7 @@ export default async function RfqPage({
   const nextStep = editing ? (blockers.length > 0 ? 0 : 1) : finalised ? 2 : -1;
 
   return (
-    <div data-theme-preview={isThemePreviewEnabled() ? "" : undefined}>
+    <div>
       <PageHeader
         eyebrow={
           <>
