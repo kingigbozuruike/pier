@@ -143,7 +143,19 @@ test("saves, finalises and records an external RFQ, then keeps replies with the 
     await expect(page.getByRole("listitem").filter({ hasText: label })).toBeVisible();
   }
   await status.selectOption("received");
+  await page.setViewportSize({ width: 1280, height: 900 });
   await reply.getByRole("button", { name: "Just now" }).click();
+  const timestamp = reply.getByLabel("When did they reply?");
+  await expect(timestamp).toHaveValue(/T\d{2}:\d{2}$/);
+  expect((await timestamp.boundingBox())!.width).toBeGreaterThanOrEqual(208);
+  const screenshots = process.env.PIER_RFQ_SCREENSHOTS_DIR;
+  if (screenshots) {
+    await reply.screenshot({
+      path: join(screenshots, "reply-timestamp-1280-dark.png"),
+      style: "nextjs-portal { display: none !important; }",
+    });
+  }
+  await page.setViewportSize(DESKTOP);
   await reply.getByRole("radio", { name: /Text pasted/ }).check();
   const pasted = reply.getByLabel("Pasted text");
   await reply.getByRole("button", { name: "Record reply and enter quote" }).click();
@@ -152,14 +164,35 @@ test("saves, finalises and records an external RFQ, then keeps replies with the 
   await checkThemes(page, "record-reply");
   await reply.getByRole("button", { name: "Record reply and enter quote" }).click();
   await expect(page.getByLabel("Pasted text from the supplier")).toContainText("$2.50/LF");
+  const quoteUrl = page.url();
+  await page.goto("/design-system");
+  const appearance = page.getByRole("combobox", { name: "Appearance" });
+  await appearance.selectOption("dark");
+  await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });
+  await page.goto(quoteUrl);
   await page.getByRole("button", { name: "Start with one row per requested line" }).click();
   await page.getByLabel("Unit price", { exact: true }).fill("2.50");
   await page.getByRole("button", { name: "Save quote" }).click();
   await page.getByRole("button", { name: "Send for review" }).click();
-  await page.getByRole("checkbox", { name: /I checked these values/ }).check();
-  await page.getByRole("button", { name: "Mark as reviewed" }).click();
+  const review = page.locator("section.card").filter({ has: page.getByRole("heading", { name: "Review", exact: true }) });
+  await expect(review).toHaveCSS("background-color", "rgb(24, 33, 38)");
+  await expect(page.locator("html")).toHaveCSS("color-scheme", "dark");
+  const confirmation = review.getByRole("checkbox", { name: /I checked these values/ });
+  const markReviewed = review.getByRole("button", { name: "Mark as reviewed" });
+  await markReviewed.click();
+  await expect(confirmation).toHaveAccessibleDescription("Confirm that you checked the values against the evidence");
+  if (screenshots) {
+    await review.screenshot({
+      path: join(screenshots, "quote-review-dark.png"),
+      style: "nextjs-portal { display: none !important; }",
+    });
+  }
+  await confirmation.check();
+  await markReviewed.click();
   await expect(page.getByText("Reviewed and locked")).toBeVisible();
 
+  await page.goto("/design-system");
+  await appearance.selectOption("system");
   await page.goto(rfqUrl);
   await expect(page.getByRole("link", { name: /Quote revision 1.*Reviewed/ })).toBeVisible();
   await checkThemes(page, "reply-history");

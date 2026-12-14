@@ -155,9 +155,9 @@ export function QuoteEditor({ route, view }: { route: QuoteRoute; view: QuoteVie
         aria-describedby={errors[key] ? `q-${key}-error` : undefined}
         className={`input ${errors[key] ? "input-invalid" : ""}`}
       />
-      {opts.hint && !errors[key] ? <p className="mt-1 text-xs text-slate-500">{opts.hint}</p> : null}
+      {opts.hint && !errors[key] ? <p className="mt-1 text-xs text-muted">{opts.hint}</p> : null}
       {errors[key] ? (
-        <p id={`q-${key}-error`} className="mt-1 text-xs font-medium text-red-700">
+        <p id={`q-${key}-error`} className="mt-1 text-xs font-medium text-danger">
           {errors[key]}
         </p>
       ) : null}
@@ -182,7 +182,7 @@ export function QuoteEditor({ route, view }: { route: QuoteRoute; view: QuoteVie
           </option>
         ))}
       </select>
-      {errors[key] ? <p className="mt-1 text-xs font-medium text-red-700">{errors[key]}</p> : null}
+      {errors[key] ? <p className="mt-1 text-xs font-medium text-danger">{errors[key]}</p> : null}
     </div>
   );
 
@@ -192,7 +192,7 @@ export function QuoteEditor({ route, view }: { route: QuoteRoute; view: QuoteVie
       <input type="hidden" name="payload" value={payload} />
 
       <section className="space-y-4" aria-labelledby="q-terms">
-        <h3 id="q-terms" className="text-sm font-semibold text-ink">
+        <h3 id="q-terms" className="text-sm font-semibold text-fg">
           Quote details
         </h3>
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -209,10 +209,10 @@ export function QuoteEditor({ route, view }: { route: QuoteRoute; view: QuoteVie
       <section className="space-y-3" aria-labelledby="q-lines">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
-            <h3 id="q-lines" className="text-sm font-semibold text-ink">
+            <h3 id="q-lines" className="text-sm font-semibold text-fg">
               Quoted lines
             </h3>
-            <p className="text-xs text-slate-500">
+            <p className="text-xs text-muted">
               Enter each line as the supplier wrote it, then say which requested line it answers. Use plain numbers, such as 1250 or 12.5.
             </p>
           </div>
@@ -222,7 +222,7 @@ export function QuoteEditor({ route, view }: { route: QuoteRoute; view: QuoteVie
             </button>
           ) : null}
         </div>
-        {errors.lines ? <p className="text-xs font-medium text-red-700">{errors.lines}</p> : null}
+        {errors.lines ? <p className="text-xs font-medium text-danger">{errors.lines}</p> : null}
         {lines.map((line, i) => {
           const at = (field: string) => errors[`lines.${i}.${field}`];
           const cell = (field: keyof LineState, label: string, opts: { className?: string; numeric?: boolean; placeholder?: string } = {}) => (
@@ -241,7 +241,7 @@ export function QuoteEditor({ route, view }: { route: QuoteRoute; view: QuoteVie
                 className={`input ${opts.numeric ? "text-right tabular-nums" : ""} ${at(field) ? "input-invalid" : ""}`}
               />
               {at(field) ? (
-                <p id={`l-${line.key}-${field}-error`} className="mt-1 text-xs font-medium text-red-700">
+                <p id={`l-${line.key}-${field}-error`} className="mt-1 text-xs font-medium text-danger">
                   {at(field)}
                 </p>
               ) : null}
@@ -249,8 +249,8 @@ export function QuoteEditor({ route, view }: { route: QuoteRoute; view: QuoteVie
           );
           const want = view.requested.find((r) => r.id === line.rfqLineId);
           return (
-            <fieldset key={line.key} className="space-y-3 rounded-md border border-slate-200 bg-slate-50/60 p-4">
-              <legend className="px-1 text-xs font-semibold tracking-wide text-slate-600 uppercase">Line {i + 1}</legend>
+            <fieldset key={line.key} className="space-y-3 rounded-md border border-divider bg-canvas p-4">
+              <legend className="px-1 text-xs font-semibold tracking-wide text-muted uppercase">Line {i + 1}</legend>
               <div className="grid gap-3 sm:grid-cols-6 lg:grid-cols-12">
                 {cell("description", "Description as quoted", { className: "sm:col-span-6 lg:col-span-4" })}
                 {cell("supplierItemRef", "Supplier item no.", { className: "sm:col-span-2" })}
@@ -296,16 +296,16 @@ export function QuoteEditor({ route, view }: { route: QuoteRoute; view: QuoteVie
                         </option>
                       ))}
                     </select>
-                    {at("rfqLineId") ? <p className="mt-1 text-xs font-medium text-red-700">{at("rfqLineId")}</p> : null}
+                    {at("rfqLineId") ? <p className="mt-1 text-xs font-medium text-danger">{at("rfqLineId")}</p> : null}
                   </div>
                 ) : null}
                 {cell("sourceRef", "Where in the quote", { className: "sm:col-span-3 lg:col-span-2", placeholder: "Page 1, row 3" })}
-                <label className="flex items-center gap-2 self-end pb-2 text-sm text-slate-800 sm:col-span-3 lg:col-span-2">
+                <label className="flex items-center gap-2 self-end pb-2 text-sm text-fg sm:col-span-3 lg:col-span-2">
                   <input
                     type="checkbox"
                     checked={line.isAlternate}
                     onChange={(e) => setLine(line.key, { isAlternate: e.target.checked })}
-                    className="size-4 rounded border-slate-300"
+                    className="size-4 accent-primary"
                   />
                   Offered as an alternate
                 </label>
@@ -356,10 +356,10 @@ export function QuoteEditor({ route, view }: { route: QuoteRoute; view: QuoteVie
 
       <section className="space-y-3" aria-labelledby="q-adjust">
         <div>
-          <h3 id="q-adjust" className="text-sm font-semibold text-ink">
+          <h3 id="q-adjust" className="text-sm font-semibold text-fg">
             Freight, tax, fees and discount
           </h3>
-          <p className="text-xs text-slate-500">
+          <p className="text-xs text-muted">
             Leave &quot;Not stated&quot; when the quote does not say. Pier never treats a missing amount as zero; enter 0 only if the quote says
             so.
           </p>
@@ -382,7 +382,7 @@ export function QuoteEditor({ route, view }: { route: QuoteRoute; view: QuoteVie
                     aria-invalid={errors[`${key}Amount`] ? true : undefined}
                     className={`input text-right tabular-nums ${errors[`${key}Amount`] ? "input-invalid" : ""}`}
                   />
-                  {errors[`${key}Amount`] ? <p className="mt-1 text-xs font-medium text-red-700">{errors[`${key}Amount`]}</p> : null}
+                  {errors[`${key}Amount`] ? <p className="mt-1 text-xs font-medium text-danger">{errors[`${key}Amount`]}</p> : null}
                 </div>
               ) : null}
             </div>
@@ -407,7 +407,7 @@ export function QuoteEditor({ route, view }: { route: QuoteRoute; view: QuoteVie
             aria-invalid={errors.remarks ? true : undefined}
             className={`input ${errors.remarks ? "input-invalid" : ""}`}
           />
-          {errors.remarks ? <p className="mt-1 text-xs font-medium text-red-700">{errors.remarks}</p> : null}
+          {errors.remarks ? <p className="mt-1 text-xs font-medium text-danger">{errors.remarks}</p> : null}
         </div>
       </section>
 
@@ -415,7 +415,11 @@ export function QuoteEditor({ route, view }: { route: QuoteRoute; view: QuoteVie
         <button type="submit" className="btn btn-primary" disabled={pending}>
           {pending ? "Saving…" : "Save quote"}
         </button>
-        <FormMessage state={hasErrors && !state.conflict ? { ok: false, message: "Nothing was saved. Check the highlighted fields." } : state} />
+        {state.ok && state.message ? (
+          <p role="status" className="text-sm font-medium text-success">{state.message}</p>
+        ) : (
+          <FormMessage state={hasErrors && !state.conflict ? { ok: false, message: "Nothing was saved. Check the highlighted fields." } : state} />
+        )}
       </div>
     </form>
   );

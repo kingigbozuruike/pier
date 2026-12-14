@@ -31,9 +31,9 @@ const localNow = () => {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 };
 
-function ErrorText({ id, children }: { id?: string; children?: string }) {
+function ErrorText({ id, children }: { id: string; children?: string }) {
   return children ? (
-    <p id={id} className="mt-1 text-xs font-medium text-red-700">
+    <p id={id} className="mt-1 text-xs font-medium text-danger">
       {children}
     </p>
   ) : null;
@@ -117,7 +117,7 @@ export function RecordReplyForm({ route, hasEarlierQuote, openQuote }: { route: 
     <form onSubmit={keepInputs(action)} className="@container min-w-0 space-y-4 px-4 py-4 sm:px-5" aria-labelledby="record-reply-title" noValidate>
       <h3 id="record-reply-title" className="text-sm font-semibold text-fg">Record a reply</h3>
       <input type="hidden" name="repliedAt" value={iso} />
-      <div className="grid gap-4 @min-[27rem]:grid-cols-2">
+      <div className="grid gap-4 @min-[36rem]:grid-cols-2">
         <Field label="What did the supplier reply?" name="reply-status" error={errors.status}>
           <select
             id="reply-status"
@@ -144,7 +144,7 @@ export function RecordReplyForm({ route, hasEarlierQuote, openQuote }: { route: 
               onChange={(e) => setLocal(e.target.value)}
               aria-invalid={errors.repliedAt ? true : undefined}
               aria-describedby={errors.repliedAt ? "reply-at-error" : undefined}
-              className={`input min-w-0 flex-1 basis-36 ${errors.repliedAt ? "input-invalid" : ""}`}
+              className={`input min-w-0 flex-1 basis-52 ${errors.repliedAt ? "input-invalid" : ""}`}
             />
             <button type="button" className="btn btn-ghost btn-sm whitespace-nowrap" onClick={() => setLocal(localNow())}>
               Just now
@@ -264,26 +264,33 @@ export function ReviewQuoteForm({
   return (
     <form action={action} className="space-y-3 px-5 py-4" noValidate>
       <input type="hidden" name="expectedVersion" value={version} />
-      <label className="flex items-start gap-2 text-sm text-slate-800">
-        <input type="checkbox" name="confirmed" className="mt-0.5 size-4 rounded border-slate-300" aria-invalid={errors.confirmed ? true : undefined} />
+      <label className="flex items-start gap-2 text-sm text-fg">
+        <input
+          type="checkbox"
+          name="confirmed"
+          className="mt-0.5 size-4 shrink-0 accent-primary"
+          aria-invalid={errors.confirmed ? true : undefined}
+          aria-describedby={errors.confirmed ? "quote-review-confirmed-error" : undefined}
+        />
         <span>I checked these values against the supplier&apos;s quote.</span>
       </label>
-      <ErrorText>{errors.confirmed}</ErrorText>
+      <ErrorText id="quote-review-confirmed-error">{errors.confirmed}</ErrorText>
       {hasDiscrepancies ? (
         <>
-          <label className="flex items-start gap-2 text-sm text-slate-800">
+          <label className="flex items-start gap-2 text-sm text-fg">
             <input
               type="checkbox"
               name="discrepanciesAcknowledged"
-              className="mt-0.5 size-4 rounded border-slate-300"
+              className="mt-0.5 size-4 shrink-0 accent-primary"
               aria-invalid={errors.discrepanciesAcknowledged ? true : undefined}
+              aria-describedby={errors.discrepanciesAcknowledged ? "quote-review-discrepancies-error" : undefined}
             />
             <span>I have seen the differences between the quoted and computed amounts listed above. Both figures are kept.</span>
           </label>
-          <ErrorText>{errors.discrepanciesAcknowledged}</ErrorText>
+          <ErrorText id="quote-review-discrepancies-error">{errors.discrepanciesAcknowledged}</ErrorText>
         </>
       ) : null}
-      <p className="text-sm text-slate-600">
+      <p className="text-sm text-muted">
         Marking it reviewed locks this revision and makes it the quote used for comparison
         {replacesRevisionNo ? `, replacing revision ${replacesRevisionNo}, which is kept as superseded` : ""}. It does not accept the quote or
         commit you to buy.
