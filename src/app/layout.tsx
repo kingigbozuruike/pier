@@ -4,7 +4,6 @@ import { UserRoundX } from "lucide-react";
 import type { Metadata } from "next";
 import { Fragment, type ReactNode } from "react";
 import { IdentitySwitcher } from "@/components/identity-switcher";
-import { AppearanceSelect } from "@/components/theme/appearance-select";
 import { isThemePreviewEnabled } from "@/components/theme/preview";
 import { ThemeProvider } from "@/components/theme/provider";
 import { IdentitySummary } from "@/components/workspace/identity";
@@ -41,7 +40,6 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
           }))}
         />
       ) : null}
-      {previewEnabled ? <AppearanceSelect /> : null}
     </>
   );
 
@@ -59,7 +57,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
           <WorkspaceShell
             workspace={actor?.orgName}
             synthetic={local}
-            railFooter={actor || previewEnabled ? railFooter : undefined}
+            railFooter={actor ? railFooter : undefined}
           >
             {actor ? (
               children
