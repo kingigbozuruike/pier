@@ -101,7 +101,7 @@ export default async function ComparisonPage({ params }: { params: Promise<{ pro
                   <Link href={`${packageHref}/comparison/${r.snapshotId}`} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 hover:bg-slate-50">
                     <span>
                       <span className="block font-medium text-ink">
-                        {COMPARISON_LABELS.OUTCOMES[r.outcome]}
+                        {COMPARISON_LABELS.MANUAL_DECISION}: {COMPARISON_LABELS.OUTCOMES[r.outcome]}
                         {r.selectedSupplierName ? `: ${r.selectedSupplierName}` : ""}
                       </span>
                       <span className="block text-sm text-slate-500">

@@ -406,6 +406,7 @@ export function csvCell(value: string | number | null | undefined): string {
   return `"${text.replace(/"/g, '""')}"`;
 }
 
+const MANUAL_DECISION = "Manual single-supplier decision";
 const OUTCOMES = { selected: "Supplier chosen", override: "Supplier chosen as an override", insufficient_evidence: "Insufficient evidence to choose" } as const;
 const STATES = { comparable: "Comparable", not_comparable: "Not ranked", no_quote: "No reviewed quote" } as const;
 const CELLS = {
@@ -424,7 +425,7 @@ const CELLS = {
 const REPLIES = { awaiting: "Awaiting reply", declined: "Declined", no_bid: "No bid", received: "Quote received" } as const;
 const EVIDENCE = { artifact: "File", pasted_excerpt: "Pasted text", human_entry: "Entered by a person" } as const;
 export const EXPORT_NOTICE = "Internal only — not an award or purchase order";
-export const COMPARISON_LABELS = { OUTCOMES, STATES, CELLS, REPLIES, EVIDENCE };
+export const COMPARISON_LABELS = { MANUAL_DECISION, OUTCOMES, STATES, CELLS, REPLIES, EVIDENCE };
 
 /** The reviewed snapshot as CSV, built only from its pinned values, so a later rename or edit cannot change it. It never reruns the comparison. */
 export function renderSnapshotCsv(view: SnapshotView): string {
@@ -441,7 +442,7 @@ export function renderSnapshotCsv(view: SnapshotView): string {
   rows.push(["Package", input.packageName], ["Project", input.projectName], ["Scope revision", input.scopeRevisionNo], ["Currency", input.currency]);
   rows.push(["Need-by date", input.needBy], ["Compared as of", view.asOf.toISOString()], ["Comparison rules version", view.comparatorVersion]);
   rows.push(["Snapshot", view.id], ["Input SHA-256", view.inputSha256]);
-  rows.push(["Decision", OUTCOMES[rec.outcome]], ["Chosen supplier", rec.selectedSupplierName], ["Reasons", rec.rationale]);
+  rows.push([MANUAL_DECISION, OUTCOMES[rec.outcome]], ["Chosen supplier", rec.selectedSupplierName], ["Reasons", rec.rationale]);
   rows.push(["Reviewed by", rec.reviewedByName], ["Reviewed at", rec.reviewedAt.toISOString()]);
   rows.push([], ["SUMMARY"]);
   for (const line of [...result.summary.statements, result.summary.schedule]) rows.push([line]);

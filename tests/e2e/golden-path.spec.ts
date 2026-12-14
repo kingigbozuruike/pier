@@ -232,6 +232,10 @@ test("shows the split package plan and uncovered lines in live and saved compari
   const completeSnapshot = await saveSnapshot();
   await page.goto(completeSnapshot);
   await expectSplit();
+  const manualDecision = page.locator("section").filter({ has: page.getByRole("heading", { name: "Manual single-supplier decision" }) });
+  await expect(manualDecision.getByText("Insufficient evidence to choose")).toBeVisible();
+  await page.goto(`${packageUrl}/comparison`);
+  await expect(page.getByRole("link", { name: /Manual single-supplier decision: Insufficient evidence to choose/ }).first()).toBeVisible();
   await page.goto(incompleteSnapshot);
   await expectGap();
 });
