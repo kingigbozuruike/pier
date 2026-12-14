@@ -148,6 +148,8 @@ export interface ComparisonResult {
     lowestCostRfqIds: string[];
     /** Set only when lead times share one stated trigger across every comparable offer. */
     fastestRfqIds: string[];
+    /** In a tradeoff: offers that are faster than the lowest-cost one and not beaten on both cost and time by another. */
+    tradeoffRfqIds: string[];
     /** The one offer Pier can point to on comparable evidence, or null. Never set for a lone comparable offer. */
     suggestedRfqId: string | null;
     statements: string[];
@@ -368,7 +370,7 @@ export function compare(input: ComparatorInput): ComparisonResult {
   const summary = (kind: SummaryKind, statements: string[], extra: Partial<ComparisonResult["summary"]> = {}): ComparisonResult => ({
     comparatorVersion: COMPARATOR_VERSION,
     offers,
-    summary: { kind, comparableRfqIds, lowestCostRfqIds: [], fastestRfqIds: [], suggestedRfqId: null, statements, schedule, ...extra },
+    summary: { kind, comparableRfqIds, lowestCostRfqIds: [], fastestRfqIds: [], tradeoffRfqIds: [], suggestedRfqId: null, statements, schedule, ...extra },
   });
 
   if (comparable.length === 0) {
@@ -417,7 +419,13 @@ export function compare(input: ComparatorInput): ComparisonResult {
   }
   if (faster.length > 0) {
     statements.push("Which matters more is the buyer's call; Pier does not score cost against time.");
-    return summary("tradeoff", statements, { lowestCostRfqIds, fastestRfqIds });
+    const beaten = (o: OfferResult) =>
+      comparable.some((x) => {
+        const cost = compareDecimals(x.landedTotal!, o.landedTotal!);
+        return x !== o && cost <= 0 && x.leadTime.days! <= o.leadTime.days! && (cost < 0 || x.leadTime.days! < o.leadTime.days!);
+      });
+    const tradeoffRfqIds = faster.filter((o) => !beaten(o)).map((o) => o.rfqId);
+    return summary("tradeoff", statements, { lowestCostRfqIds, fastestRfqIds, tradeoffRfqIds });
   }
   if (leadNote) statements.push(leadNote);
   else statements.push(`No comparable offer is faster (${best.leadTime.days} days ${trigger}).`);
@@ -434,6 +442,6 @@ export function classifyChoice(result: ComparisonResult, rfqId: string): "select
   const s = result.summary;
   if (s.suggestedRfqId === rfqId) return "selected";
   if (s.kind === "tie" && s.lowestCostRfqIds.includes(rfqId)) return "selected";
-  if (s.kind === "tradeoff" && (s.lowestCostRfqIds.includes(rfqId) || s.fastestRfqIds.includes(rfqId))) return "selected";
+  if (s.kind === "tradeoff" && (s.lowestCostRfqIds.includes(rfqId) || s.tradeoffRfqIds.includes(rfqId))) return "selected";
   return "override";
 }

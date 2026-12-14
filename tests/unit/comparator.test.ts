@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compare, type ComparatorInput, type OfferInput, type QuoteInput, type QuoteLineInput } from "../../src/server/comparison/comparator";
+import { classifyChoice, compare, type ComparatorInput, type OfferInput, type QuoteInput, type QuoteLineInput } from "../../src/server/comparison/comparator";
 
 /** Everything here is invented. One requested item: 10 EA of a synthetic anchor bolt. */
 const requested = [{ id: "bolt", position: 1, itemRef: "A-1", description: "Anchor bolt", spec: null, quantity: "10", unit: "EA" }];
@@ -172,6 +172,9 @@ describe("offers that are not ranked", () => {
   });
 
   it("lines that were not requested stay visible and out of the total", () => {
+    const alt = one({ lines: [line(), line({ position: 2, isAlternate: true, match: { status: "ambiguous" } })] });
+    expect(alt).toMatchObject({ state: "comparable", landedTotal: "26.00" });
+    expect(one({ lines: [line(), line({ position: 2, match: { status: "ambiguous" } })] }).cells[0]!.state).toBe("unclear");
     const a = one({ lines: [line(), line({ position: 2, description: "Pallet deposit", quantity: "1", unitPrice: "25", match: { status: "unmatched", requestedId: null } })] });
     expect(a).toMatchObject({ state: "comparable", landedTotal: "26.00" });
     expect(a.otherLines).toEqual([{ position: 2, description: "Pallet deposit", amount: "25.00", why: "Not requested" }]);
@@ -219,6 +222,17 @@ describe("summary", () => {
       "A is 9 days faster (5 against 14 days after order) and costs 5.00 USD more.",
       "Which matters more is the buyer's call; Pier does not score cost against time.",
     ]);
+  });
+
+  it("every offer on the cost and time tradeoff is a supported choice; a beaten one is an override", () => {
+    const r = run([
+      offer("cheap", { ...cheaper, leadTimeDays: 30 }),
+      offer("middle", { leadTimeDays: 14 }),
+      offer("fast", { leadTimeDays: 5, lines: [line({ unitPrice: "3" })] }),
+      offer("beaten", { leadTimeDays: 20, lines: [line({ unitPrice: "4" })] }),
+    ]);
+    expect(r.summary).toMatchObject({ kind: "tradeoff", lowestCostRfqIds: ["cheap"], fastestRfqIds: ["fast"], tradeoffRfqIds: ["middle", "fast"] });
+    expect(["cheap", "middle", "fast", "beaten"].map((id) => classifyChoice(r, id))).toEqual(["selected", "selected", "selected", "override"]);
   });
 
   it("lead times with different starting points are not compared", () => {
