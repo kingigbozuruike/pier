@@ -182,6 +182,30 @@ describe("golden path: one package, three RFQs, three quotes, reviewed export", 
   });
 });
 
+describe("which reply counts", () => {
+  it("goes by when the supplier replied: an earlier decline typed in late changes nothing, a later one withdraws the quote", async () => {
+    const pkg = await reviewedPackage();
+    const rfq = await sentRfq(pkg, SUPPLIERS.cascade);
+    const tick = async () => { const now = new Date(); await new Promise((r) => setTimeout(r, 20)); return now; };
+    const before = await tick();
+    await reviewedQuote(rfq, ["1", "2", "3"]);
+    const state = async () => (await previewComparison(avery, pkg)).comparison!.result.offers[0]!.state;
+    expect(await state()).toBe("comparable");
+
+    // The decline came before the quote and is only being logged now.
+    await recordReply(store, avery, rfq, { status: "declined", repliedAt: before });
+    expect(await state()).toBe("comparable");
+
+    // A replacement arrives and waits for review; then a no bid from before it, but after the reviewed quote, is logged.
+    const between = await tick();
+    await recordReply(store, avery, rfq, { status: "received", repliedAt: new Date(), evidence: { sourceKind: "human_entry", sourceRef: "Replacement by phone" } });
+    expect(await state()).toBe("comparable");
+    await recordReply(store, avery, rfq, { status: "no_bid", repliedAt: between });
+    const { result } = (await previewComparison(avery, pkg)).comparison!;
+    expect(result.offers[0]).toMatchObject({ state: "not_comparable", reasons: [expect.stringContaining("no bid")] });
+  });
+});
+
 describe("export safety", () => {
   it("neutralises spreadsheet formulas and quotes every cell", () => {
     expect(csvCell('=HYPERLINK("http://x.example","a")')).toBe(`"'=HYPERLINK(""http://x.example"",""a"")"`);
