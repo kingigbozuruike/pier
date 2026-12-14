@@ -13,6 +13,11 @@ test.use({ reducedMotion: "reduce" });
 async function checkLayouts(page: Page, screen: string) {
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: width === 1440 ? 1000 : 844 });
+    if (width === 390) {
+      const issue = page.getByText(/^Quantity must be a plain positive number/);
+      await expect(issue).toHaveCSS("white-space", "normal");
+      await expect(issue).toHaveCSS("max-width", "160px");
+    }
     for (const theme of ["light", "dark"] as const) {
       await page.emulateMedia({ colorScheme: theme });
       await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
@@ -74,6 +79,11 @@ test("map a takeoff, retain excluded lines, and revisit the locked scope", async
   await expect(page.getByRole("switch", { name: "Line 3 in scope" })).toHaveAttribute("aria-checked", "false");
   await expect(page.getByRole("switch", { name: "Line 2 in scope" })).toHaveAttribute("aria-checked", "true");
   await checkLayouts(page, "package-scope");
+
+  await page.setViewportSize({ width: 1024, height: 844 });
+  await expect(page.locator("#review-scope")).toHaveCSS("position", "sticky");
+  await expect(page.locator("#review-scope")).toHaveCSS("top", "64px");
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(1024);
 
   await page.getByRole("link", { name: "Set package currency" }).click();
   await page.getByLabel("Currency").selectOption("USD");

@@ -86,7 +86,7 @@ function LineRow({ line, ctx, onEdit }: { line: LineView; ctx: Ctx; onEdit: () =
         <td>{line.itemRef}</td>
         <td className="min-w-48 max-w-96 wrap-anywhere">
           {line.description ?? <span className="italic">None</span>}
-          <div className="mt-1 flex flex-wrap gap-1 empty:hidden">
+          <div className="mt-1 flex flex-wrap gap-1 empty:hidden [&>span]:max-w-40 [&>span]:wrap-anywhere [&>span]:whitespace-normal sm:[&>span]:max-w-72">
             {line.issues.map((issue) => (
               <Badge key={issue} tone="danger">
                 {issue}

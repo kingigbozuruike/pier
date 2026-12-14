@@ -103,7 +103,7 @@ export default async function ImportPage({
                   {row.blank ? (
                     <Badge>Blank, skipped</Badge>
                   ) : !usable ? null : (
-                    <span className="flex flex-col items-start gap-1">
+                    <span className="flex flex-col items-start gap-1 [&>span]:max-w-40 [&>span]:wrap-anywhere [&>span]:whitespace-normal sm:[&>span]:max-w-72">
                       {row.issues.length === 0 ? <Badge tone="success">Ready</Badge> : null}
                       {row.issues.map((issue) => (
                         <Badge key={issue} tone="danger">

@@ -160,7 +160,7 @@ export default async function PackagePage({
           </Card>
         </div>
 
-        <div className={editable ? "grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_20rem]" : "space-y-6"}>
+        <div className={editable ? "grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_18rem] xl:grid-cols-[minmax(0,1fr)_20rem]" : "space-y-6"}>
           <div className="min-w-0 space-y-6">
             <section id="takeoff-files" className="card scroll-mt-16">
               <CardHeader title="Takeoff files" description="Originals are stored privately and never changed." />
@@ -233,7 +233,7 @@ export default async function PackagePage({
             </section>
           </div>
           {editable ? (
-            <div id="review-scope" className="scroll-mt-16">
+            <div id="review-scope" className="scroll-mt-16 lg:sticky lg:top-16">
               <Card>
                 <CardHeader title="Review scope" description="Lock what suppliers will be asked to price." />
                 <ReviewScopeForm
