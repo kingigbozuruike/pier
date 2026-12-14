@@ -51,10 +51,11 @@ export function CreatePackageForm({ projectId }: { projectId: string }) {
           defaultValue={state.values?.name}
           placeholder="e.g. Concrete accessories"
           aria-invalid={error ? true : undefined}
-          aria-describedby={error ? "name-error" : undefined}
+          aria-describedby={error ? "name-error" : "name-hint"}
           className={`input ${error ? "input-invalid" : ""}`}
         />
       </Field>
+      {!error ? <FormMessage state={state} /> : null}
       <button type="submit" className="btn btn-primary" disabled={pending}>
         {pending ? "Creating…" : "Create package"}
       </button>
