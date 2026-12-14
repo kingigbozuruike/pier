@@ -48,7 +48,7 @@ export function WorkspaceShell({
           </div>
           <SectionLabel />
         </header>
-        <main id="main" tabIndex={-1} className="flex-1 px-4 py-6 outline-none sm:px-6 lg:px-8 lg:py-8">
+        <main id="main" tabIndex={-1} className="flex-1 scroll-mt-13 px-4 py-6 outline-none sm:px-6 lg:px-8 lg:py-8">
           <div className="mx-auto max-w-7xl">{children}</div>
         </main>
       </div>
