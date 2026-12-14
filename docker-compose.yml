@@ -8,3 +8,8 @@ services:
       POSTGRES_DB: pier_dev
     ports:
       - "127.0.0.1:54329:5432"
+    volumes:
+      - pier_pgdata:/var/lib/postgresql/data
+
+volumes:
+  pier_pgdata:
