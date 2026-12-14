@@ -4,6 +4,7 @@ import { PackageDetailsForm, ReviewScopeForm, StartRevisionButton, UploadTakeoff
 import { CreateRfqForm } from "@/components/rfq/forms";
 import { TakeoffTable } from "@/components/package/takeoff-table";
 import { Badge, Card, CardHeader, Callout, EmptyState, PageHeader, formatDateTime } from "@/components/ui";
+import { TAKEOFF_ERROR_PARAM, TAKEOFF_TOO_LARGE } from "@/server/artifacts/size";
 import { requireActor } from "@/server/auth/session";
 import { AppError } from "@/server/errors";
 import { DELIVERY_BASES } from "@/server/packages/options";
@@ -194,7 +195,11 @@ export default async function PackagePage({
             </ul>
           ) : null}
           {editable ? (
-            <UploadTakeoffForm projectId={pkg.project.id} packageId={pkg.id} />
+            <UploadTakeoffForm
+              projectId={pkg.project.id}
+              packageId={pkg.id}
+              tooLarge={search[TAKEOFF_ERROR_PARAM] === TAKEOFF_TOO_LARGE}
+            />
           ) : imports.length === 0 ? (
             <EmptyState title="No takeoff files" />
           ) : null}

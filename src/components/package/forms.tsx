@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useState, type FormEvent } from "react";
 import {
   createPackageAction,
   reviewScopeAction,
@@ -10,7 +10,7 @@ import {
 } from "@/app/projects/[projectId]/packages/actions";
 import { Callout, Field } from "@/components/ui";
 import { INITIAL_ACTION_STATE, type ActionState } from "@/server/action-state";
-import { fileSizeError, TAKEOFF_MAX_BYTES } from "@/server/artifacts/size";
+import { fileSizeError, TAKEOFF_MAX_BYTES, TAKEOFF_SIZE_ERROR } from "@/server/artifacts/size";
 import { CURRENCIES, DELIVERY_BASES } from "@/server/packages/options";
 
 /** Form-level result: conflicts ask for a reload, other failures show the message. */
@@ -154,19 +154,31 @@ export function PackageDetailsForm({
   );
 }
 
-export function UploadTakeoffForm({ projectId, packageId }: { projectId: string; packageId: string }) {
+export function UploadTakeoffForm({
+  projectId,
+  packageId,
+  tooLarge,
+}: {
+  projectId: string;
+  packageId: string;
+  tooLarge: boolean;
+}) {
+  const [clientError, setClientError] = useState<string>();
   const [state, action, pending] = useActionState(
-    (previous: ActionState, formData: FormData): Promise<ActionState> | ActionState => {
-      const file = formData.get("file");
-      const error = file instanceof File ? fileSizeError(file.size, TAKEOFF_MAX_BYTES) : undefined;
-      if (error) return { ok: false, fieldErrors: { file: error } };
-      return uploadTakeoffAction(projectId, packageId, previous, formData);
-    },
-    INITIAL_ACTION_STATE,
+    uploadTakeoffAction.bind(null, projectId, packageId),
+    tooLarge
+      ? { ok: false, fieldErrors: { file: TAKEOFF_SIZE_ERROR } }
+      : INITIAL_ACTION_STATE,
   );
-  const error = state.fieldErrors?.file;
+  const error = clientError ?? state.fieldErrors?.file;
+  function validateSize(event: FormEvent<HTMLFormElement>) {
+    const file = new FormData(event.currentTarget).get("file");
+    const sizeError = file instanceof File ? fileSizeError(file.size, TAKEOFF_MAX_BYTES) : undefined;
+    setClientError(sizeError);
+    if (sizeError) event.preventDefault();
+  }
   return (
-    <form action={action} className="space-y-3 px-5 py-4" noValidate>
+    <form action={action} onSubmit={validateSize} className="space-y-3 px-5 py-4" noValidate>
       <Field
         label="Takeoff file"
         name="file"
