@@ -7,6 +7,16 @@ export interface ActionState {
   fieldErrors?: FieldErrors;
   /** True when the record changed underneath the form (stale revision). */
   conflict?: boolean;
+  /** Submitted text values, so a rejected form can be re-shown as entered. */
+  values?: Record<string, string>;
+}
+
+export function textValues(formData: FormData): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [key, value] of formData.entries()) {
+    if (typeof value === "string" && !key.startsWith("$")) out[key] = value;
+  }
+  return out;
 }
 
 export const INITIAL_ACTION_STATE: ActionState = { ok: false };

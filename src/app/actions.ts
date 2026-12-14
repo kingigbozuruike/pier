@@ -2,7 +2,7 @@
 
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { toActionState, type ActionState } from "@/server/action-state";
+import { textValues, toActionState, type ActionState } from "@/server/action-state";
 import { LOCAL_IDENTITY_COOKIE, listLocalIdentities, requireActor } from "@/server/auth/session";
 import { getConfig } from "@/server/config";
 import { createProject } from "@/server/projects/service";
@@ -28,7 +28,7 @@ export async function createProjectAction(_prev: ActionState, formData: FormData
     });
     projectId = project.id;
   } catch (error) {
-    return toActionState(error);
+    return { ...toActionState(error), values: textValues(formData) };
   }
   redirect(`/projects/${projectId}`);
 }

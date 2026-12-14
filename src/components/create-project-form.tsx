@@ -16,6 +16,7 @@ export function CreateProjectForm() {
           name="name"
           required
           maxLength={200}
+          defaultValue={state.values?.name}
           placeholder="e.g. Riverside Medical Office Building"
           aria-invalid={errors.name ? true : undefined}
           aria-describedby={errors.name ? "name-error" : undefined}
@@ -23,7 +24,13 @@ export function CreateProjectForm() {
         />
       </Field>
       <Field label="Job reference" name="jobReference" error={errors.jobReference} hint="Optional. Your internal job number.">
-        <input id="jobReference" name="jobReference" maxLength={100} className="input" />
+        <input
+          id="jobReference"
+          name="jobReference"
+          maxLength={100}
+          defaultValue={state.values?.jobReference}
+          className="input"
+        />
       </Field>
       <button type="submit" className="btn btn-primary" disabled={pending}>
         {pending ? "Creating…" : "Create project"}
