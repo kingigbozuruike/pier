@@ -8,7 +8,7 @@ Early stage. We are in customer discovery and have not validated a first workflo
 
 - Commercial construction is the first market we are exploring.
 - Round 1A is a local, synthetic-data baseline for one buyer workspace: takeoff CSV in, supplier RFQ drafts, manually captured quotes, a deterministic comparison, and an internal recommendation. Pier does not send messages, award, order, or spend.
-- Built so far: app shell, database schema, tenancy, private evidence storage, and audit trail. The package, RFQ, quote, and comparison screens follow.
+- Built so far: app shell, database schema, tenancy, private evidence storage, audit trail, package setup, takeoff CSV import with column mapping, and scope review. The RFQ, quote, and comparison screens follow.
 - There is no real sign-in, hosted storage, or deployment. The app refuses to start outside local mode with the local-only adapters.
 
 ## Running locally

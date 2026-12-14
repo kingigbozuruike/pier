@@ -1,0 +1,225 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { PackageDetailsForm, ReviewScopeForm, StartRevisionButton, UploadTakeoffForm } from "@/components/package/forms";
+import { TakeoffTable } from "@/components/package/takeoff-table";
+import { Badge, Card, CardHeader, Callout, EmptyState, PageHeader, formatDateTime } from "@/components/ui";
+import { requireActor } from "@/server/auth/session";
+import { AppError } from "@/server/errors";
+import { DELIVERY_BASES } from "@/server/packages/options";
+import { getPackageView } from "@/server/packages/service";
+
+type Search = Record<string, string | string[] | undefined>;
+const count = (search: Search, key: string) => {
+  const value = Number(typeof search[key] === "string" ? search[key] : NaN);
+  return Number.isInteger(value) && value >= 0 ? value : null;
+};
+
+export default async function PackagePage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ projectId: string; packageId: string }>;
+  searchParams: Promise<Search>;
+}) {
+  const { projectId, packageId } = await params;
+  const search = await searchParams;
+  const actor = await requireActor();
+  const rev = count(search, "rev");
+  const view = await getPackageView(actor, packageId, rev ?? undefined).catch((error) => {
+    if (error instanceof AppError && error.code === "not_found") notFound();
+    throw error;
+  });
+  if (view.pkg.project.id !== projectId) notFound();
+
+  const { pkg, revision, lines, imports } = view;
+  const base = `/projects/${pkg.project.id}/packages/${pkg.id}`;
+  const editable = revision.status === "draft";
+  const selected = lines.filter((l) => l.selected);
+  const withIssues = lines.filter((l) => l.issues.length > 0);
+  const lookAlikes = selected.filter((l) => l.lookAlikePositions.length > 0);
+  const added = count(search, "added");
+
+  const blockers: string[] = [];
+  if (!revision.currency) blockers.push("Choose the package currency in Package details.");
+  if (selected.length === 0) blockers.push(lines.length === 0 ? "Upload a takeoff CSV." : "Put at least one line in scope.");
+  const warnings: string[] = [];
+  if (withIssues.length > 0) {
+    warnings.push(
+      `${withIssues.length} ${withIssues.length === 1 ? "line has a problem and is" : "lines have problems and are"} left out of scope. Fix and add them, or leave them out.`,
+    );
+  }
+  if (lookAlikes.length > 0) warnings.push(`${lookAlikes.length} lines in scope look the same as another line. Check they are both meant.`);
+  if (!revision.needBy || !revision.deliveryBasis) {
+    warnings.push("Need-by date or delivery basis is not set. You can review now, but each RFQ will need them before it is final.");
+  }
+
+  return (
+    <>
+      <PageHeader
+        eyebrow={
+          <>
+            <Link href="/" className="hover:underline">
+              Projects
+            </Link>{" "}
+            /{" "}
+            <Link href={`/projects/${pkg.project.id}`} className="hover:underline">
+              {pkg.project.name}
+            </Link>
+          </>
+        }
+        title={pkg.name}
+        description={
+          <span className="flex flex-wrap items-center gap-2">
+            {editable ? (
+              <Badge tone="warning">Draft · revision {revision.revisionNo}</Badge>
+            ) : (
+              <Badge tone="success">Scope reviewed · revision {revision.revisionNo}</Badge>
+            )}
+            {revision.reviewedAt ? (
+              <span>
+                Reviewed by {revision.reviewedByName} on {formatDateTime(revision.reviewedAt)}
+              </span>
+            ) : null}
+          </span>
+        }
+        actions={!editable && view.isLatest ? <StartRevisionButton projectId={pkg.project.id} packageId={pkg.id} /> : null}
+      />
+
+      <div className="space-y-6">
+        {!view.isLatest ? (
+          <Callout tone="info" title={`You are viewing revision ${revision.revisionNo}, an earlier reviewed scope`}>
+            It is kept exactly as reviewed. <Link href={base} className="font-medium underline">Go to the current revision</Link>.
+          </Callout>
+        ) : null}
+        {search.reviewed === "1" && !editable ? (
+          <Callout tone="success" role="status" title="Scope reviewed and locked">
+            Supplier selection and RFQ drafts are the next step.
+          </Callout>
+        ) : null}
+        {added !== null && editable ? (
+          <Callout tone="success" role="status" title={`${added} ${added === 1 ? "line" : "lines"} added from the takeoff`}>
+            {count(search, "attention") ? `${count(search, "attention")} need attention and were left out of scope. ` : ""}
+            {count(search, "blank") ? `${count(search, "blank")} blank ${count(search, "blank") === 1 ? "row was" : "rows were"} skipped. ` : ""}
+            Nothing else was dropped.
+          </Callout>
+        ) : null}
+        {editable && view.reviewedRevisionNos.length > 0 ? (
+          <Callout tone="info">
+            This draft does not change revision {view.reviewedRevisionNos[0]}, which stays reviewed until you review this one.{" "}
+            <Link href={`${base}?rev=${view.reviewedRevisionNos[0]}`} className="font-medium underline">
+              View revision {view.reviewedRevisionNos[0]}
+            </Link>
+          </Callout>
+        ) : null}
+
+        <Card>
+          <CardHeader title="Package details" description="Currency, timing and delivery that every supplier quotes against." />
+          {editable ? (
+            <PackageDetailsForm
+              projectId={pkg.project.id}
+              packageId={pkg.id}
+              expectedVersion={revision.lockVersion}
+              details={{
+                name: pkg.name,
+                currency: revision.currency,
+                needBy: revision.needBy,
+                deliveryBasis: revision.deliveryBasis,
+                deliveryLocation: revision.deliveryLocation,
+                deliveryNotes: revision.deliveryNotes,
+              }}
+            />
+          ) : (
+            <dl className="grid gap-x-6 gap-y-3 px-5 py-4 text-sm sm:grid-cols-2">
+              {[
+                ["Currency", revision.currency],
+                ["Need-by date", revision.needBy],
+                ["Delivery basis", revision.deliveryBasis ? DELIVERY_BASES[revision.deliveryBasis] : null],
+                ["Delivery location", revision.deliveryLocation],
+                ["Delivery notes", revision.deliveryNotes],
+              ].map(([label, value]) => (
+                <div key={label}>
+                  <dt className="text-slate-500">{label}</dt>
+                  <dd className="text-ink">{value ?? <span className="text-slate-400">Not set</span>}</dd>
+                </div>
+              ))}
+            </dl>
+          )}
+        </Card>
+
+        <Card>
+          <CardHeader title="Takeoff files" description="Originals are stored privately and never changed." />
+          {imports.length > 0 ? (
+            <ul className="divide-y divide-slate-100 border-b border-slate-200">
+              {imports.map((i) => (
+                <li key={i.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 text-sm">
+                  <span>
+                    <span className="font-medium text-ink">{i.filename}</span>
+                    <span className="block text-slate-500">
+                      {i.rowCount} rows · uploaded by {i.createdByName} on {formatDateTime(i.createdAt)}
+                      {i.blankRowCount ? ` · ${i.blankRowCount} blank skipped` : ""}
+                    </span>
+                  </span>
+                  <span className="flex items-center gap-3">
+                    {i.mapped ? (
+                      <Badge tone="success">Imported</Badge>
+                    ) : (
+                      <Link href={`${base}/imports/${i.id}`} className="font-medium text-pier-700 underline">
+                        {editable ? "Choose columns" : "Not imported"}
+                      </Link>
+                    )}
+                    <a href={`/artifacts/${i.artifactId}`} className="text-pier-700 underline">
+                      Download original
+                    </a>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          {editable ? (
+            <UploadTakeoffForm projectId={pkg.project.id} packageId={pkg.id} />
+          ) : imports.length === 0 ? (
+            <EmptyState title="No takeoff files" />
+          ) : null}
+        </Card>
+
+        <Card>
+          <CardHeader
+            title="Scope lines"
+            description={
+              lines.length === 0
+                ? "Lines appear here after you upload a takeoff and choose its columns."
+                : `${selected.length} of ${lines.length} in scope. Every source row is listed; nothing is merged or removed.`
+            }
+          />
+          {lines.length === 0 ? (
+            <EmptyState title="No lines yet" />
+          ) : (
+            <TakeoffTable
+              lines={lines}
+              projectId={pkg.project.id}
+              packageId={pkg.id}
+              expectedVersion={revision.lockVersion}
+              editable={editable}
+            />
+          )}
+        </Card>
+
+        {editable ? (
+          <Card>
+            <CardHeader title="Review scope" description="Lock what suppliers will be asked to price." />
+            <ReviewScopeForm
+              key={revision.lockVersion}
+              projectId={pkg.project.id}
+              packageId={pkg.id}
+              expectedVersion={revision.lockVersion}
+              blockers={blockers}
+              warnings={warnings}
+              selectedCount={selected.length}
+              excludedCount={lines.length - selected.length}
+            />
+          </Card>
+        ) : null}
+      </div>
+    </>
+  );
+}
