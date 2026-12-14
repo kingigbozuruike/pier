@@ -10,6 +10,7 @@ import {
 } from "@/app/projects/[projectId]/packages/actions";
 import { Callout, Field } from "@/components/ui";
 import { INITIAL_ACTION_STATE, type ActionState } from "@/server/action-state";
+import { fileSizeError, TAKEOFF_MAX_BYTES } from "@/server/artifacts/size";
 import { CURRENCIES, DELIVERY_BASES } from "@/server/packages/options";
 
 /** Form-level result: conflicts ask for a reload, other failures show the message. */
@@ -154,7 +155,15 @@ export function PackageDetailsForm({
 }
 
 export function UploadTakeoffForm({ projectId, packageId }: { projectId: string; packageId: string }) {
-  const [state, action, pending] = useActionState(uploadTakeoffAction.bind(null, projectId, packageId), INITIAL_ACTION_STATE);
+  const [state, action, pending] = useActionState(
+    (previous: ActionState, formData: FormData): Promise<ActionState> | ActionState => {
+      const file = formData.get("file");
+      const error = file instanceof File ? fileSizeError(file.size, TAKEOFF_MAX_BYTES) : undefined;
+      if (error) return { ok: false, fieldErrors: { file: error } };
+      return uploadTakeoffAction(projectId, packageId, previous, formData);
+    },
+    INITIAL_ACTION_STATE,
+  );
   const error = state.fieldErrors?.file;
   return (
     <form action={action} className="space-y-3 px-5 py-4" noValidate>
