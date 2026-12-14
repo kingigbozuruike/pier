@@ -16,7 +16,7 @@ import { CURRENCIES, DELIVERY_BASES } from "@/server/packages/options";
 export function FormMessage({ state }: { state: ActionState }) {
   if (state.ok) {
     return state.message ? (
-      <p role="status" className="text-sm font-medium text-emerald-700">
+      <p role="status" className="text-sm font-medium text-success">
         {state.message}
       </p>
     ) : null;
@@ -172,12 +172,12 @@ export function UploadTakeoffForm({ projectId, packageId }: { projectId: string;
           accept=".csv,text/csv"
           required
           aria-invalid={error ? true : undefined}
-          aria-describedby={error ? "file-error" : undefined}
-          className="block w-full text-sm text-slate-700 file:mr-3 file:rounded-md file:border file:border-slate-300 file:bg-white file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-slate-800 hover:file:bg-slate-50"
+          aria-describedby={error ? "file-error" : "file-hint"}
+          className="input file:me-3 file:border-0 file:bg-transparent file:font-semibold file:text-link"
         />
       </Field>
       <div className="flex items-center gap-3">
-        <button type="submit" className="btn btn-secondary" disabled={pending}>
+        <button type="submit" className="btn btn-primary" disabled={pending}>
           {pending ? "Uploading…" : "Upload takeoff"}
         </button>
         {!error ? <FormMessage state={state} /> : null}
@@ -217,14 +217,14 @@ export function ReviewScopeForm({
           </ul>
         </Callout>
       ) : (
-        <p className="text-sm text-slate-700">
+        <p className="text-sm text-muted">
           <strong>{selectedCount}</strong> {selectedCount === 1 ? "line" : "lines"} in scope
           {excludedCount > 0 ? `, ${excludedCount} left out` : ""}. Reviewing locks this scope so every RFQ quotes the same
           thing. To change it later you start a new revision; this one stays as it is.
         </p>
       )}
       {warnings.length > 0 ? (
-        <Callout tone="info">
+        <Callout tone="info" title="Before you lock">
           <ul className="list-disc pl-5">
             {warnings.map((w) => (
               <li key={w}>{w}</li>
@@ -232,18 +232,19 @@ export function ReviewScopeForm({
           </ul>
         </Callout>
       ) : null}
-      <label className="flex items-start gap-2 text-sm text-slate-800">
+      <label className="flex items-start gap-2 text-sm text-fg">
         <input
           type="checkbox"
           name="okToSource"
-          className="mt-0.5 size-4 rounded border-slate-300"
+          className="mt-0.5 size-4 shrink-0 accent-primary"
           disabled={blockers.length > 0}
           aria-invalid={errors.okToSource ? true : undefined}
+          aria-describedby={errors.okToSource ? "review-attestation-error" : undefined}
         />
         <span>I have checked the lines in scope and they are ready to send to suppliers for pricing.</span>
       </label>
-      {errors.okToSource ? <p className="text-xs font-medium text-red-700">{errors.okToSource}</p> : null}
-      <div className="flex items-center gap-3">
+      {errors.okToSource ? <p id="review-attestation-error" className="text-xs font-medium text-danger">{errors.okToSource}</p> : null}
+      <div className="flex flex-wrap items-center gap-3">
         <button type="submit" className="btn btn-primary" disabled={pending || blockers.length > 0}>
           {pending ? "Locking…" : "Review and lock scope"}
         </button>
