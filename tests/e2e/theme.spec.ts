@@ -30,7 +30,13 @@ test("appearance follows system, persists overrides, and applies before hydratio
   await expect(root).toHaveCSS("color-scheme", "dark");
 });
 
-test("Projects stays light with a dark system preference and a saved dark preview", async ({ page }) => {
+test("dark stays in the preview and returning with Back does not remount the theme script", async ({ page }) => {
+  const scriptWarnings: string[] = [];
+  page.on("console", (message) => {
+    if (message.text().includes("Encountered a script tag while rendering React component")) {
+      scriptWarnings.push(message.text());
+    }
+  });
   await page.emulateMedia({ colorScheme: "dark" });
   const root = page.locator("html");
   const projectCard = page.locator("main .card").first();
@@ -39,13 +45,22 @@ test("Projects stays light with a dark system preference and a saved dark previe
   await expect(projectCard).toHaveCSS("background-color", "rgb(255, 255, 255)");
 
   await page.goto("/design-system");
-  await page.getByRole("combobox", { name: "Appearance" }).selectOption("dark");
+  const appearance = page.getByRole("combobox", { name: "Appearance" });
+  await appearance.selectOption("dark");
   await expect(root).toHaveCSS("color-scheme", "dark");
 
   await page.getByRole("link", { name: "Projects", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Projects", exact: true })).toBeVisible();
   await expect(root).toHaveCSS("color-scheme", "light");
   await expect(projectCard).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  await page.goBack();
+  await expect(appearance).toBeEnabled();
+  await expect(appearance).toHaveValue("dark");
+  await expect(root).toHaveCSS("color-scheme", "dark");
+  expect(scriptWarnings).toEqual([]);
+
+  await page.goForward();
+  await expect(root).toHaveCSS("color-scheme", "light");
   await page.reload();
   await expect(root).toHaveCSS("color-scheme", "light");
   await expect(projectCard).toHaveCSS("background-color", "rgb(255, 255, 255)");

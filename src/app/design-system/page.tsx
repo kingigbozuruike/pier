@@ -1,14 +1,13 @@
 import { notFound } from "next/navigation";
 import { AppearanceSelect } from "@/components/theme/appearance-select";
 import { isThemePreviewEnabled } from "@/components/theme/preview";
-import { ThemeProvider } from "@/components/theme/provider";
 import { Badge, Callout, Card, CardHeader, EmptyState, Field, PageHeader } from "@/components/ui";
 
 export default function DesignSystemPreview() {
   if (!isThemePreviewEnabled()) notFound();
 
   return (
-    <ThemeProvider>
+    <div data-theme-preview="">
       <PageHeader
         eyebrow="PIER DESIGN SYSTEM / LOCAL PREVIEW"
         title="Appearance and components"
@@ -86,6 +85,6 @@ export default function DesignSystemPreview() {
           </Callout>
         </div>
       </div>
-    </ThemeProvider>
+    </div>
   );
 }

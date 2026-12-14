@@ -11,7 +11,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       storageKey="pier-appearance"
       enableColorScheme={false}
     >
-      <div data-theme-preview="">{children}</div>
+      {children}
     </NextThemesProvider>
   );
 }
