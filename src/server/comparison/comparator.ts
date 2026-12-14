@@ -77,6 +77,9 @@ export interface OfferInput {
 }
 
 export interface ComparatorInput {
+  /** Names as they were when compared. Labels only; they play no part in the comparison. */
+  packageName: string;
+  projectName: string;
   /** Calendar date (UTC) used to decide whether a quote has expired. */
   asOfDate: string;
   scopeRevisionNo: number;

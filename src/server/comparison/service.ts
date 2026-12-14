@@ -45,7 +45,8 @@ async function currentPins(db: Db, actor: Actor, packageId: string) {
 }
 
 /** Reads every reviewed input for the package and shapes it for the comparator. Null until a scope is reviewed. */
-async function build(db: Db, actor: Actor, packageId: string): Promise<Built | null> {
+async function build(db: Db, actor: Actor, pkg: PackageRef): Promise<Built | null> {
+  const packageId = pkg.id;
   const { revision, rfqs } = await currentPins(db, actor, packageId);
   if (!revision) return null;
   const { rows: requested } = await db.query(
@@ -130,6 +131,8 @@ async function build(db: Db, actor: Actor, packageId: string): Promise<Built | n
   };
 
   const input: ComparatorInput = {
+    packageName: pkg.name,
+    projectName: pkg.project.name,
     asOfDate: today(),
     scopeRevisionNo: revision.revision_no,
     currency: revision.currency,
@@ -232,7 +235,7 @@ export interface ComparisonPreview {
 export async function previewComparison(actor: Actor, packageId: string): Promise<ComparisonPreview> {
   const db = getPool();
   const pkg = await requirePackage(db, actor, packageId);
-  const built = await build(db, actor, pkg.id);
+  const built = await build(db, actor, pkg);
   const now = await currentPins(db, actor, pkg.id);
   const { rows } = await db.query(
     `select count(*)::int as n from rfqs r where r.org_id = $1 and r.package_id = $2 and not exists (
@@ -277,7 +280,7 @@ export async function reviewRecommendation(
     const d = parsed.data;
     // Serialise decisions on one package, then recompute from what is reviewed right now.
     await tx.query(`select 1 from packages where org_id = $1 and id = $2 for update`, [actor.orgId, pkg.id]);
-    const built = await build(tx, actor, pkg.id);
+    const built = await build(tx, actor, pkg);
     if (!built) throw conflict("Review the package scope before recording a decision.");
     if (built.inputVersion !== inputVersion) {
       throw conflict("The quotes or scope changed after this comparison was shown. Reload to see the current comparison before deciding.");
@@ -401,7 +404,7 @@ const EVIDENCE = { artifact: "File", pasted_excerpt: "Pasted text", human_entry:
 export const EXPORT_NOTICE = "Internal only — not an award or purchase order";
 export const COMPARISON_LABELS = { OUTCOMES, STATES, CELLS, REPLIES, EVIDENCE };
 
-/** The reviewed snapshot as CSV, built only from its pinned values. It never reruns the comparison. */
+/** The reviewed snapshot as CSV, built only from its pinned values, so a later rename or edit cannot change it. It never reruns the comparison. */
 export function renderSnapshotCsv(view: SnapshotView): string {
   const { input, result, recommendation: rec } = view;
   const rows: (string | number | null)[][] = [];
@@ -413,7 +416,7 @@ export function renderSnapshotCsv(view: SnapshotView): string {
   };
 
   rows.push([EXPORT_NOTICE]);
-  rows.push(["Package", view.pkg.name], ["Project", view.pkg.project.name], ["Scope revision", input.scopeRevisionNo], ["Currency", input.currency]);
+  rows.push(["Package", input.packageName], ["Project", input.projectName], ["Scope revision", input.scopeRevisionNo], ["Currency", input.currency]);
   rows.push(["Need-by date", input.needBy], ["Compared as of", view.asOf.toISOString()], ["Comparison rules version", view.comparatorVersion]);
   rows.push(["Snapshot", view.id], ["Input SHA-256", view.inputSha256]);
   rows.push(["Decision", OUTCOMES[rec.outcome]], ["Chosen supplier", rec.selectedSupplierName], ["Reasons", rec.rationale]);
@@ -486,7 +489,7 @@ export async function downloadReviewedSnapshot(
       packageId: view.pkg.id,
       metadata: { recommendationId: view.recommendation.id, inputSha256: view.inputSha256, sha256: sha256(text) },
     });
-    const slug = view.pkg.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "package";
+    const slug = view.input.packageName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "package";
     return { filename: `comparison-${slug}-${view.asOf.toISOString().slice(0, 10)}-internal.csv`, text };
   });
 }

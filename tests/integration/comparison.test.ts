@@ -3,7 +3,7 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { csvCell, downloadReviewedSnapshot, getSnapshot, previewComparison, reviewRecommendation } from "../../src/server/comparison/service";
 import { closePool, getPool } from "../../src/server/db/pool";
-import { applyMapping, createPackage, getImport, getPackageView, reviewScope, savePackage, uploadTakeoff } from "../../src/server/packages/service";
+import { startRevision, applyMapping, createPackage, getImport, getPackageView, reviewScope, savePackage, uploadTakeoff } from "../../src/server/packages/service";
 import { getQuoteView, recordReply, reviewQuote, saveQuoteRevision, submitQuoteForReview } from "../../src/server/quotes/service";
 import { attestSent, createRfq, finaliseRfq, getRfqView } from "../../src/server/rfqs/service";
 import { suggestMapping } from "../../src/server/takeoff/lines";
@@ -164,12 +164,19 @@ describe("golden path: one package, three RFQs, three quotes, reviewed export", 
     ]);
     expect((await getSnapshot(avery, first.snapshotId)).replaced).toBe(true);
 
+    // Renaming the package later does not change what was reviewed.
+    await startRevision(avery, pkg);
+    await savePackage(avery, pkg, (await getPackageView(avery, pkg)).revision.lockVersion, { name: "Renamed package", currency: "USD", needBy: "2027-02-15", deliveryBasis: "supplier_pickup" });
+    const renamed = await downloadReviewedSnapshot(avery, first.snapshotId);
+    expect(renamed.text).toBe(csv);
+    expect(renamed.filename).toBe(exported.filename);
+
     const db = getPool();
     await expect(db.query(`update recommendations set rationale = 'x' where id = $1`, [first.recommendationId])).rejects.toThrow();
     await expect(db.query(`update comparison_snapshots set result = '{}' where id = $1`, [first.snapshotId])).rejects.toThrow();
     await expect(db.query(`delete from comparison_snapshot_inputs where snapshot_id = $1`, [first.snapshotId])).rejects.toThrow();
     const audit = await db.query(`select event_type, metadata from audit_events where package_id = $1 and event_type in ('recommendation.reviewed', 'comparison.exported') order by occurred_at`, [pkg]);
-    expect(audit.rows.map((r) => r.event_type)).toEqual(["recommendation.reviewed", "comparison.exported", "comparison.exported", "recommendation.reviewed", "recommendation.reviewed"]);
+    expect(audit.rows.map((r) => r.event_type)).toEqual(["recommendation.reviewed", "comparison.exported", "comparison.exported", "recommendation.reviewed", "recommendation.reviewed", "comparison.exported"]);
     // Audit metadata carries ids and hashes, never the reasons or prices.
     expect(JSON.stringify(audit.rows)).not.toMatch(/Lowest landed|1766/);
   });

@@ -63,7 +63,7 @@ const offer = (name: string, q: Partial<QuoteInput> | null = {}, patch: Partial<
 });
 
 const run = (offers: OfferInput[], patch: Partial<ComparatorInput> = {}) =>
-  compare({ asOfDate: "2026-12-14", scopeRevisionNo: 1, currency: "USD", needBy: "2027-02-15", requested, offers, ...patch });
+  compare({ packageName: "Package", projectName: "Project", asOfDate: "2026-12-14", scopeRevisionNo: 1, currency: "USD", needBy: "2027-02-15", requested, offers, ...patch });
 const one = (q: Partial<QuoteInput>, patch: Partial<OfferInput> = {}) => run([offer("A", q, patch)]).offers[0]!;
 const cheaper = { lines: [line({ unitPrice: "1.50" })] };
 
