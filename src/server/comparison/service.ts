@@ -32,7 +32,7 @@ async function currentPins(db: Db, actor: Actor, packageId: string) {
   const { rows } = await db.query(
     `select r.id, r.reference, s.name, v.id as rfq_revision_id, v.revision_no, v.package_revision_id,
             coalesce((select p.status from rfq_replies p where p.org_id = r.org_id and p.rfq_id = r.id
-                       order by p.created_at desc, p.id limit 1), 'awaiting') as reply_status,
+                       order by p.stated_replied_at desc, p.created_at desc, p.id limit 1), 'awaiting') as reply_status,
             (select q.id from quote_revisions q where q.org_id = r.org_id and q.rfq_id = r.id and q.is_active) as quote_id
        from rfqs r
        join suppliers s on s.org_id = r.org_id and s.id = r.supplier_id
