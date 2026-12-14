@@ -16,7 +16,7 @@ import { CURRENCIES, DELIVERY_BASES } from "@/server/packages/options";
 export function FormMessage({ state }: { state: ActionState }) {
   if (state.ok) {
     return state.message ? (
-      <p role="status" className="text-sm font-medium text-emerald-700">
+      <p role="status" className="text-sm font-medium text-success">
         {state.message}
       </p>
     ) : null;
@@ -42,7 +42,7 @@ export function CreatePackageForm({ projectId }: { projectId: string }) {
   const error = state.fieldErrors?.name;
   return (
     <form action={action} className="space-y-4 px-5 py-4" noValidate>
-      <Field label="Package name" name="name" error={error} hint="A group of materials you source together.">
+      <Field label="Package name" name="name" error={error} announceError hint="A group of materials you source together.">
         <input
           id="name"
           name="name"
@@ -51,10 +51,11 @@ export function CreatePackageForm({ projectId }: { projectId: string }) {
           defaultValue={state.values?.name}
           placeholder="e.g. Concrete accessories"
           aria-invalid={error ? true : undefined}
-          aria-describedby={error ? "name-error" : undefined}
+          aria-describedby={error ? "name-error" : "name-hint"}
           className={`input ${error ? "input-invalid" : ""}`}
         />
       </Field>
+      {!error ? <FormMessage state={state} /> : null}
       <button type="submit" className="btn btn-primary" disabled={pending}>
         {pending ? "Creating…" : "Create package"}
       </button>
@@ -95,10 +96,10 @@ export function PackageDetailsForm({
     <form action={action} key={expectedVersion} className="space-y-4 px-5 py-4" noValidate>
       <input type="hidden" name="expectedVersion" value={expectedVersion} />
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Package name" name="name" error={errors.name}>
+        <Field label="Package name" name="name" error={errors.name} announceError>
           <input id="name" name="name" required maxLength={200} defaultValue={value("name")} {...invalid("name")} />
         </Field>
-        <Field label="Currency" name="currency" error={errors.currency} hint="Required before review. Quotes are compared in this currency.">
+        <Field label="Currency" name="currency" error={errors.currency} announceError hint="Required before review. Quotes are compared in this currency.">
           <select id="currency" name="currency" defaultValue={value("currency")} {...invalid("currency")}>
             <option value="">Not set</option>
             {CURRENCIES.map((code) => (
@@ -108,10 +109,10 @@ export function PackageDetailsForm({
             ))}
           </select>
         </Field>
-        <Field label="Need-by date" name="needBy" error={errors.needBy} hint="When materials must be on site. Needed before an RFQ is final.">
+        <Field label="Need-by date" name="needBy" error={errors.needBy} announceError hint="When materials must be on site. Needed before an RFQ is final.">
           <input id="needBy" name="needBy" type="date" defaultValue={value("needBy")} {...invalid("needBy")} />
         </Field>
-        <Field label="Delivery basis" name="deliveryBasis" error={errors.deliveryBasis} hint="Needed before an RFQ is final.">
+        <Field label="Delivery basis" name="deliveryBasis" error={errors.deliveryBasis} announceError hint="Needed before an RFQ is final.">
           <select id="deliveryBasis" name="deliveryBasis" defaultValue={value("deliveryBasis")} {...invalid("deliveryBasis")}>
             <option value="">Not set</option>
             {Object.entries(DELIVERY_BASES).map(([key, label]) => (
@@ -122,7 +123,7 @@ export function PackageDetailsForm({
           </select>
         </Field>
       </div>
-      <Field label="Delivery location" name="deliveryLocation" error={errors.deliveryLocation}>
+      <Field label="Delivery location" name="deliveryLocation" error={errors.deliveryLocation} announceError>
         <input
           id="deliveryLocation"
           name="deliveryLocation"
@@ -132,7 +133,7 @@ export function PackageDetailsForm({
           {...invalid("deliveryLocation")}
         />
       </Field>
-      <Field label="Delivery notes" name="deliveryNotes" error={errors.deliveryNotes}>
+      <Field label="Delivery notes" name="deliveryNotes" error={errors.deliveryNotes} announceError>
         <textarea
           id="deliveryNotes"
           name="deliveryNotes"
@@ -162,6 +163,7 @@ export function UploadTakeoffForm({ projectId, packageId }: { projectId: string;
         label="Takeoff file"
         name="file"
         error={error}
+        announceError
         hint="CSV, UTF-8, first row as headings. Up to 2 MB and 5,000 rows. You choose which column is which on the next screen."
       >
         <input
@@ -171,12 +173,12 @@ export function UploadTakeoffForm({ projectId, packageId }: { projectId: string;
           accept=".csv,text/csv"
           required
           aria-invalid={error ? true : undefined}
-          aria-describedby={error ? "file-error" : undefined}
-          className="block w-full text-sm text-slate-700 file:mr-3 file:rounded-md file:border file:border-slate-300 file:bg-white file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-slate-800 hover:file:bg-slate-50"
+          aria-describedby={error ? "file-error" : "file-hint"}
+          className="input file:me-3 file:border-0 file:bg-transparent file:font-semibold file:text-link"
         />
       </Field>
       <div className="flex items-center gap-3">
-        <button type="submit" className="btn btn-secondary" disabled={pending}>
+        <button type="submit" className="btn btn-primary" disabled={pending}>
           {pending ? "Uploading…" : "Upload takeoff"}
         </button>
         {!error ? <FormMessage state={state} /> : null}
@@ -216,14 +218,14 @@ export function ReviewScopeForm({
           </ul>
         </Callout>
       ) : (
-        <p className="text-sm text-slate-700">
+        <p className="text-sm text-muted">
           <strong>{selectedCount}</strong> {selectedCount === 1 ? "line" : "lines"} in scope
           {excludedCount > 0 ? `, ${excludedCount} left out` : ""}. Reviewing locks this scope so every RFQ quotes the same
           thing. To change it later you start a new revision; this one stays as it is.
         </p>
       )}
       {warnings.length > 0 ? (
-        <Callout tone="info">
+        <Callout tone="info" title="Before you lock">
           <ul className="list-disc pl-5">
             {warnings.map((w) => (
               <li key={w}>{w}</li>
@@ -231,18 +233,19 @@ export function ReviewScopeForm({
           </ul>
         </Callout>
       ) : null}
-      <label className="flex items-start gap-2 text-sm text-slate-800">
+      <label className="flex items-start gap-2 text-sm text-fg">
         <input
           type="checkbox"
           name="okToSource"
-          className="mt-0.5 size-4 rounded border-slate-300"
+          className="mt-0.5 size-4 shrink-0 accent-primary"
           disabled={blockers.length > 0}
           aria-invalid={errors.okToSource ? true : undefined}
+          aria-describedby={errors.okToSource ? "review-attestation-error" : undefined}
         />
         <span>I have checked the lines in scope and they are ready to send to suppliers for pricing.</span>
       </label>
-      {errors.okToSource ? <p className="text-xs font-medium text-red-700">{errors.okToSource}</p> : null}
-      <div className="flex items-center gap-3">
+      {errors.okToSource ? <p id="review-attestation-error" role="alert" className="text-xs font-medium text-danger">{errors.okToSource}</p> : null}
+      <div className="flex flex-wrap items-center gap-3">
         <button type="submit" className="btn btn-primary" disabled={pending || blockers.length > 0}>
           {pending ? "Locking…" : "Review and lock scope"}
         </button>

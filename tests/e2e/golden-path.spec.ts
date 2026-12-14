@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 
 /**
@@ -19,14 +20,14 @@ async function justNow(page: Page, field: string) {
 
 async function sendRfq(page: Page, packageUrl: string, supplier: string) {
   await page.goto(packageUrl);
-  await page.getByLabel("Supplier").selectOption({ label: supplier });
+  await page.getByLabel("Add a supplier to quote this package").selectOption({ label: supplier });
   await page.getByRole("button", { name: "Start RFQ draft" }).click();
   await page.waitForURL(/\/rfqs\/[0-9a-f-]{36}/);
   await page.getByRole("button", { name: "Finalise wording" }).click();
   await justNow(page, "#sentAtLocal");
-  await page.getByRole("checkbox").last().check();
+  await page.getByRole("checkbox", { name: /I sent this exact wording to/ }).check();
   await page.getByRole("button", { name: "Mark as sent" }).click();
-  await expect(page.getByRole("heading", { name: "Supplier reply" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Supplier replies" })).toBeVisible();
   return page.url().split("?")[0]!;
 }
 
@@ -54,12 +55,30 @@ async function recordQuote(page: Page, rfqUrl: string, unitPrice: string, freigh
   await page.getByRole("button", { name: "Send for review" }).click();
   await page.getByLabel("I checked these values against the supplier's quote.").check();
   await page.getByRole("button", { name: "Mark as reviewed" }).click();
-  await expect(page.getByText("Reviewed", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("Reviewed and locked", { exact: true })).toBeVisible();
+}
+
+async function checkComparisonThemes(page: Page, screen: string) {
+  const header = page.getByRole("table", { name: "Suppliers side by side" }).getByRole("row").first();
+  const appearance = page.getByRole("complementary", { name: "Workspace" }).getByRole("combobox", { name: "Appearance" });
+  for (const [theme, background] of [["light", "rgb(247, 248, 250)"], ["dark", "rgb(16, 22, 25)"]] as const) {
+    await appearance.selectOption(theme);
+    await expect(header).toHaveCSS("background-color", background);
+    if (process.env.PIER_SCREENSHOT_DIR) {
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await page.screenshot({
+        path: join(process.env.PIER_SCREENSHOT_DIR, `${screen}-${theme}.png`),
+        fullPage: true,
+        style: "nextjs-portal { display: none }",
+      });
+    }
+  }
 }
 
 test("takeoff to reviewed comparison, decision and internal export", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("link", { name: /Riverside/ }).first().click();
+  await page.getByRole("button", { name: "New package" }).click();
   await page.getByLabel("Package name").fill(`Golden path ${Date.now()}`);
   await page.getByRole("button", { name: "Create package" }).click();
   await page.waitForURL(/\/packages\/[0-9a-f-]{36}/);
@@ -86,11 +105,14 @@ test("takeoff to reviewed comparison, decision and internal export", async ({ pa
   await recordQuote(page, rfqs[2]!, "1", null);
 
   await page.goto(packageUrl);
+  await page.getByRole("navigation", { name: "Package sections" }).getByRole("link", { name: "Quote comparison" }).click();
+  await expect(page).toHaveURL(/#quote-comparison$/);
   await page.getByRole("link", { name: "Compare quotes" }).click();
   await expect(page.getByRole("heading", { name: "Compare quotes" })).toBeVisible();
   await expect(page.getByText("Ironline Building Materials (synthetic) has the lowest landed total, at 2112.75 USD.")).toBeVisible();
   await expect(page.getByText("Not stated: freight. An unknown amount is not treated as zero.", { exact: true })).toBeVisible();
   await expect(page.getByText("Lowest landed total", { exact: true })).toHaveCount(1);
+  await checkComparisonThemes(page, "comparison");
 
   // Nothing on the page can send, order or award.
   for (const name of [/send/i, /order/i, /award/i, /purchase/i, /email/i]) {
@@ -108,6 +130,7 @@ test("takeoff to reviewed comparison, decision and internal export", async ({ pa
   await expect(page.getByText("Decision recorded")).toBeVisible();
   await expect(page.getByText("Supplier chosen: Ironline Building Materials (synthetic)")).toBeVisible();
   await expect(page.getByText("Internal only — not an award or purchase order.")).toBeVisible();
+  await checkComparisonThemes(page, "recorded-decision");
 
   const download = async () => {
     const [file] = await Promise.all([page.waitForEvent("download"), page.getByRole("link", { name: "Download internal export (CSV)" }).click()]);
@@ -134,7 +157,7 @@ test("takeoff to reviewed comparison, decision and internal export", async ({ pa
   await page.getByRole("button", { name: "Send for review" }).click();
   await page.getByLabel("I checked these values against the supplier's quote.").check();
   await page.getByRole("button", { name: "Mark as reviewed" }).click();
-  await expect(page.getByText("Reviewed", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("Reviewed and locked", { exact: true })).toBeVisible();
 
   await page.goto(`${packageUrl}/comparison`);
   await expect(page.getByText("The last recorded decision is out of date")).toBeVisible();
@@ -146,9 +169,9 @@ test("takeoff to reviewed comparison, decision and internal export", async ({ pa
   expect(await download()).toBe(csv);
 
   // Another organisation cannot see the decision or its export.
-  const other = await page.locator("#identity option").filter({ hasText: "Southgate" }).getAttribute("value");
-  await page.locator("#identity").selectOption(other!);
-  await expect(page.getByRole("banner").getByText("Southgate Construction (synthetic)", { exact: true })).toBeVisible();
+  const rail = page.getByRole("complementary", { name: "Workspace" });
+  await rail.getByRole("combobox", { name: "Synthetic buyer" }).selectOption({ label: "Sam Okafor · Southgate Construction (synthetic)" });
+  await expect(rail.getByRole("link", { name: /Pier/ })).toContainText("Southgate Construction (synthetic)");
   await page.goto(snapshotUrl);
   await expect(page.getByRole("heading", { name: "Not found" })).toBeVisible();
   expect((await page.request.get(`${snapshotUrl}/download`)).status()).toBe(404);

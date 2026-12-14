@@ -29,27 +29,27 @@ export function RecommendationForm({ route, inputVersion, choices }: { route: Co
         <legend className="label">Your decision</legend>
         <div className="mt-1 space-y-2">
           {choices.map((c) => (
-            <label key={c.rfqId} className="flex items-start gap-2 text-sm text-slate-800">
-              <input type="radio" name="choice" value={c.rfqId} checked={choice === c.rfqId} onChange={() => setChoice(c.rfqId)} className="mt-0.5 size-4 border-slate-300" />
+            <label key={c.rfqId} className="flex items-start gap-2 text-sm text-fg">
+              <input type="radio" name="choice" value={c.rfqId} checked={choice === c.rfqId} onChange={() => setChoice(c.rfqId)} className="mt-0.5 size-4 accent-primary" />
               <span>
                 <span className="font-medium">Recommend {c.supplierName}</span>
-                <span className="block text-xs text-slate-600">
+                <span className="block text-xs text-muted">
                   {c.detail}
                   {c.kind === "override" ? " Recorded as an override." : ""}
                 </span>
               </span>
             </label>
           ))}
-          <label className="flex items-start gap-2 text-sm text-slate-800">
-            <input type="radio" name="choice" value="none" checked={choice === "none"} onChange={() => setChoice("none")} className="mt-0.5 size-4 border-slate-300" />
+          <label className="flex items-start gap-2 text-sm text-fg">
+            <input type="radio" name="choice" value="none" checked={choice === "none"} onChange={() => setChoice("none")} className="mt-0.5 size-4 accent-primary" />
             <span>
               <span className="font-medium">Not enough evidence to recommend anyone</span>
-              <span className="block text-xs text-slate-600">Records that no supplier is recommended on what has been reviewed so far.</span>
+              <span className="block text-xs text-muted">Records that no supplier is recommended on what has been reviewed so far.</span>
             </span>
           </label>
         </div>
         {choiceError ? (
-          <p id="choice-error" className="mt-1 text-xs font-medium text-red-700">
+          <p id="choice-error" className="mt-1 text-xs font-medium text-danger">
             {choiceError}
           </p>
         ) : null}
@@ -70,12 +70,12 @@ export function RecommendationForm({ route, inputVersion, choices }: { route: Co
           aria-describedby={errors.rationale ? "rationale-error" : undefined}
         />
         {errors.rationale ? (
-          <p id="rationale-error" className="mt-1 text-xs font-medium text-red-700">
+          <p id="rationale-error" className="mt-1 text-xs font-medium text-danger">
             {errors.rationale}
           </p>
         ) : null}
       </div>
-      <p className="text-sm text-slate-600">
+      <p className="text-sm text-muted">
         This saves an internal record with a locked copy of the comparison above. It does not award the work, place an order, or tell any supplier anything.
       </p>
       <div className="flex items-center gap-3">
@@ -83,7 +83,7 @@ export function RecommendationForm({ route, inputVersion, choices }: { route: Co
           {pending ? "Saving…" : "Record decision"}
         </button>
         {state.message && Object.keys(errors).length === 0 ? (
-          <p role="alert" className="text-sm font-medium text-red-700">
+          <p role="alert" className="text-sm font-medium text-danger">
             {state.message}
           </p>
         ) : null}

@@ -7,6 +7,10 @@ export default defineConfig({
   expect: { timeout: 15_000 },
   workers: 1,
   reporter: "list",
-  use: { baseURL: "http://localhost:3000", trace: "retain-on-failure", timezoneId: "UTC" },
-  webServer: { command: "npm run dev", url: "http://localhost:3000", reuseExistingServer: true, timeout: 120_000 },
+  use: { baseURL: "http://127.0.0.1:3100", trace: "retain-on-failure", timezoneId: "UTC" },
+  webServer: {
+    command: "npm run dev -- --hostname 127.0.0.1 --port 3100",
+    url: "http://127.0.0.1:3100/design-system",
+    timeout: 120_000,
+  },
 });

@@ -73,21 +73,21 @@ export default async function SnapshotPage({
           <CardHeader title="Decision" />
           <dl className="grid gap-x-8 gap-y-3 px-5 py-4 text-sm sm:grid-cols-2">
             <div>
-              <dt className="text-slate-500">Outcome</dt>
-              <dd className="font-medium text-ink">
+              <dt className="text-muted">Outcome</dt>
+              <dd className="font-medium text-fg">
                 {COMPARISON_LABELS.OUTCOMES[rec.outcome]}
                 {rec.selectedSupplierName ? `: ${rec.selectedSupplierName}` : ""}
               </dd>
             </div>
             <div>
-              <dt className="text-slate-500">Recorded by</dt>
-              <dd className="text-ink">
+              <dt className="text-muted">Recorded by</dt>
+              <dd className="text-fg">
                 {rec.reviewedByName} · {formatDateTime(rec.reviewedAt)}
               </dd>
             </div>
             <div className="sm:col-span-2">
-              <dt className="text-slate-500">Reasons</dt>
-              <dd className="whitespace-pre-wrap text-ink">{rec.rationale}</dd>
+              <dt className="text-muted">Reasons</dt>
+              <dd className="whitespace-pre-wrap text-fg">{rec.rationale}</dd>
             </div>
           </dl>
         </Card>
@@ -97,7 +97,7 @@ export default async function SnapshotPage({
             description={`Scope revision ${view.input.scopeRevisionNo} · ${view.input.currency ?? "no currency"} · as of ${formatDateTime(view.asOf)} · rules ${view.comparatorVersion}`}
           />
           <ComparisonTables packageHref={packageHref} input={view.input} result={view.result} />
-          <p className="border-t border-slate-200 px-5 py-3 text-xs break-all text-slate-500">Input SHA-256 {view.inputSha256}</p>
+          <p className="border-t border-divider px-5 py-3 text-xs break-all text-muted">Input SHA-256 {view.inputSha256}</p>
         </Card>
       </div>
     </>

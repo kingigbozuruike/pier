@@ -1,5 +1,6 @@
 "use client";
 
+import { useId } from "react";
 import { switchLocalIdentity } from "@/app/actions";
 
 export interface IdentityOption {
@@ -9,20 +10,23 @@ export interface IdentityOption {
 
 /** Local-only: swaps between seeded synthetic buyers. Not a sign-in flow. */
 export function IdentitySwitcher({ options, current }: { options: IdentityOption[]; current: string }) {
+  const id = useId();
+  const currentLabel = options.find((o) => o.value === current)?.label;
   return (
     <form action={switchLocalIdentity}>
-      <label htmlFor="identity" className="sr-only">
+      <label htmlFor={id} className="mb-1 block text-xs font-medium text-muted">
         Synthetic buyer
       </label>
       <select
-        id="identity"
+        id={id}
         name="identity"
         defaultValue={current}
+        title={currentLabel}
         onChange={(event) => event.currentTarget.form?.requestSubmit()}
-        className="rounded-md border border-white/20 bg-white/10 px-2 py-1.5 text-sm text-white focus:outline-2 focus:outline-white"
+        className="input truncate pr-8"
       >
         {options.map((o) => (
-          <option key={o.value} value={o.value} className="text-ink">
+          <option key={o.value} value={o.value}>
             {o.label}
           </option>
         ))}

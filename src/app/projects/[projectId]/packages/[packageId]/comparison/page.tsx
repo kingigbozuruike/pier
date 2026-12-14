@@ -93,23 +93,23 @@ export default async function ComparisonPage({ params }: { params: Promise<{ pro
         {view.recommendations.length > 0 ? (
           <Card>
             <CardHeader title="Recorded decisions" description="Each is kept exactly as recorded, with the comparison it was based on." />
-            <ul className="divide-y divide-slate-100">
+            <ul className="divide-y divide-divider">
               {view.recommendations.map((r, index) => (
                 <li key={r.id}>
-                  <Link href={`${packageHref}/comparison/${r.snapshotId}`} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 hover:bg-slate-50">
+                  <Link href={`${packageHref}/comparison/${r.snapshotId}`} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 hover:bg-hover">
                     <span>
-                      <span className="block font-medium text-ink">
+                      <span className="block font-medium text-fg">
                         {COMPARISON_LABELS.OUTCOMES[r.outcome]}
                         {r.selectedSupplierName ? `: ${r.selectedSupplierName}` : ""}
                       </span>
-                      <span className="block text-sm text-slate-500">
+                      <span className="block text-sm text-muted">
                         {r.reviewedByName} · {formatDateTime(r.reviewedAt)}
                       </span>
                     </span>
                     <span className="flex items-center gap-2">
                       {index === 0 ? <Badge tone="info">Latest</Badge> : <Badge>Replaced</Badge>}
                       {r.staleReasons.length > 0 ? <Badge tone="warning">Out of date</Badge> : index === 0 ? <Badge tone="success">Current</Badge> : null}
-                      <span aria-hidden className="text-slate-400">
+                      <span aria-hidden className="text-muted">
                         →
                       </span>
                     </span>
