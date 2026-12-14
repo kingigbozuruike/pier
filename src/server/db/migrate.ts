@@ -70,8 +70,14 @@ export async function recreateDatabase(databaseUrl: string): Promise<void> {
   if (host !== "127.0.0.1" && host !== "localhost") {
     throw new Error("Refusing to recreate a database that is not on localhost");
   }
-  url.pathname = "/postgres";
-  const admin = new pg.Client({ connectionString: url.toString() });
+  // Connect with explicit fields so URL options such as ?host= cannot redirect the drop.
+  const admin = new pg.Client({
+    host,
+    port: url.port ? Number(url.port) : 5432,
+    user: decodeURIComponent(url.username),
+    password: decodeURIComponent(url.password),
+    database: "postgres",
+  });
   await admin.connect();
   try {
     await admin.query(`drop database if exists ${name} with (force)`);
