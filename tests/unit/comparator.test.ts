@@ -57,6 +57,7 @@ const offer = (name: string, q: Partial<QuoteInput> | null = {}, patch: Partial<
   supplierName: name,
   deliveryBasis: "delivered_to_site",
   deliveryLocation: "Gate 2",
+  deliveryNotes: null,
   scopeCurrent: true,
   askedIds: ["bolt"],
   replyStatus: q ? "received" : "awaiting",
@@ -200,7 +201,8 @@ describe("tax basis", () => {
     expect(classifyChoice(pickup, "B")).toBe("override");
     expect(run([offer("A"), offer("B", cheaper, { deliveryLocation: "Yard 9" })]).summary.kind).toBe("mixed_delivery_basis");
     expect(run([offer("A", {}, { deliveryBasis: "other" }), offer("B", cheaper, { deliveryBasis: "other" })]).summary.kind).toBe("mixed_delivery_basis");
-    expect(run([offer("A", {}, { deliveryLocation: " gate 2 " }), offer("B", cheaper)]).summary).toMatchObject({ kind: "lowest_cost", suggestedRfqId: "B" });
+    expect(run([offer("A"), offer("B", cheaper, { deliveryNotes: "Supplier unloads" })]).summary.kind).toBe("mixed_delivery_basis");
+    expect(run([offer("A", {}, { deliveryLocation: " gate   2\n" }), offer("B", cheaper)]).summary).toMatchObject({ kind: "lowest_cost", suggestedRfqId: "B" });
     // An offer that is not comparable anyway does not block the rest.
     expect(run([offer("A"), offer("B", cheaper), offer("C", null, { deliveryBasis: "supplier_pickup" })]).summary.kind).toBe("lowest_cost");
   });

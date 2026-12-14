@@ -31,7 +31,7 @@ async function currentPins(db: Db, actor: Actor, packageId: string) {
     [actor.orgId, packageId],
   );
   const { rows } = await db.query(
-    `select r.id, r.reference, s.name, v.id as rfq_revision_id, v.revision_no, v.package_revision_id, v.delivery_basis, v.delivery_location,
+    `select r.id, r.reference, s.name, v.id as rfq_revision_id, v.revision_no, v.package_revision_id, v.delivery_basis, v.delivery_location, v.delivery_notes,
             -- A decline or no bid the supplier gave after the reply behind the active quote withdraws that quote,
             -- whatever was typed in first and even if a replacement is waiting for review.
             coalesce(
@@ -165,6 +165,7 @@ async function build(db: Db, actor: Actor, pkg: PackageRef): Promise<Built | nul
       supplierName: r.name,
       deliveryBasis: r.delivery_basis,
       deliveryLocation: r.delivery_location,
+      deliveryNotes: r.delivery_notes,
       scopeCurrent: r.package_revision_id === revision.id,
       askedIds: asked.filter((a) => a.rfq_revision_id === r.rfq_revision_id).map((a) => a.takeoff_line_id),
       replyStatus: r.reply_status,
@@ -452,7 +453,7 @@ export function renderSnapshotCsv(view: SnapshotView): string {
       o.landedTotal, o.coveredSubtotal, adj(o, "freight"), adj(o, "tax"), adj(o, "fees"), adj(o, "discount"),
       o.taxTreatment === "included" ? "Yes" : o.taxTreatment === "excluded" ? "No" : "Not known",
       q?.validUntil ?? null, o.leadTime.days, q ? LEAD_TIME_TRIGGERS[o.leadTime.trigger] : null, o.leadTime.source,
-      q?.paymentTerms ?? null, [DELIVERY_BASES[i.deliveryBasis], i.deliveryLocation].filter(Boolean).join(" — "), q?.deliveryTerms ?? null,
+      q?.paymentTerms ?? null, [DELIVERY_BASES[i.deliveryBasis], i.deliveryLocation, i.deliveryNotes].filter(Boolean).join(" — "), q?.deliveryTerms ?? null,
       q ? [EVIDENCE[q.evidence.kind], q.evidence.filename, q.evidence.sourceRef].filter(Boolean).join(": ") : null,
       q?.reviewedByName ?? null, o.reasons.join(" "), o.cautions.join(" "),
     ]);

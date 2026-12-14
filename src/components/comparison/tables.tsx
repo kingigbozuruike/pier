@@ -170,7 +170,7 @@ export function ComparisonTables({ packageHref, input, result }: { packageHref: 
                     {i.quote ? (
                       <>
                         <span className="block">Payment: {i.quote.paymentTerms ?? "not stated"}</span>
-                        <span className="block">Asked for: {[DELIVERY_BASES[i.deliveryBasis], i.deliveryLocation].filter(Boolean).join(" — ")}</span>
+                        <span className="block">Asked for: {[DELIVERY_BASES[i.deliveryBasis], i.deliveryLocation, i.deliveryNotes].filter(Boolean).join(" — ")}</span>
                         <span className="block">Delivery: {i.quote.deliveryTerms ?? "not stated"}</span>
                       </>
                     ) : (

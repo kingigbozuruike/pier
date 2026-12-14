@@ -70,6 +70,7 @@ export interface OfferInput {
   /** What the sent RFQ asked the supplier to price: delivered, pickup, or something described in words. */
   deliveryBasis: "delivered_to_site" | "supplier_pickup" | "other";
   deliveryLocation: string | null;
+  deliveryNotes: string | null;
   /** False when the sent RFQ asked for an earlier scope revision than the one being compared. */
   scopeCurrent: boolean;
   /** Ids of the requested items this supplier was asked to price. */
@@ -390,10 +391,12 @@ export function compare(input: ComparatorInput): ComparisonResult {
   }
   // A pickup price leaves out transport the buyer still pays, so it is not set against a delivered price.
   const asked = comparable.map((o) => input.offers.find((i) => i.rfqId === o.rfqId)!);
-  const deliveries = new Set(asked.map((i) => `${i.deliveryBasis}|${(i.deliveryLocation ?? "").trim().toLowerCase()}`));
+  // Compared as the supplier read them: the sent RFQ collapses runs of spaces.
+  const flat = (text: string | null) => (text ?? "").replace(/\s+/g, " ").trim().toLowerCase();
+  const deliveries = new Set(asked.map((i) => JSON.stringify([i.deliveryBasis, flat(i.deliveryLocation), flat(i.deliveryNotes)])));
   if (deliveries.size > 1 || asked.some((i) => i.deliveryBasis === "other")) {
     return summary("mixed_delivery_basis", [
-      "The comparable offers were not all asked for the same delivery (delivered, pickup, or a different place), so their totals are not ranked against each other. Each RFQ shows what it asked for.",
+      "The comparable offers were not all asked for the same delivery (delivered, pickup, a different place, or different delivery notes), so their totals are not ranked against each other. Each RFQ shows what it asked for.",
     ]);
   }
   if (new Set(comparable.map((o) => o.taxTreatment)).size > 1) {
