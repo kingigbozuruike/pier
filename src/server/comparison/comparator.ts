@@ -210,7 +210,8 @@ function cellFor(item: RequestedItem, asked: boolean, quote: QuoteInput): LineCe
   };
   if (m.substitution === "pending") return { ...cell, state: "substitution_pending" };
   if (m.substitution === "rejected") return { ...cell, state: "substitution_rejected" };
-  if (pointing.some((l) => l.match!.status === "ambiguous")) return { ...cell, state: "unclear" };
+  // An unclear alternate is not part of the price, so it does not cast doubt on the matched line.
+  if (pointing.some((l) => l.match!.status === "ambiguous" && !l.isAlternate)) return { ...cell, state: "unclear" };
   const order = compareDecimals(normalizedQuantity, item.quantity);
   return { ...cell, state: order === 0 ? "covered" : order < 0 ? "partial" : "excess" };
 }
