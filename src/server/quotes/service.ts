@@ -469,7 +469,7 @@ export async function replaceEvidence(store: ObjectStore, actor: Actor, quoteId:
  * Validates what the buyer typed from the supplier's quote. Amounts stay
  * decimal strings exactly as entered; nothing is rounded or defaulted to zero.
  */
-function parseQuoteInput(input: unknown, requestedIds: Set<string>) {
+function parseQuoteInput(input: unknown, requestedIds: Set<string>, savedLineCount: number) {
   const raw = (input ?? {}) as Record<string, unknown>;
   const errors: FieldErrors = {};
   const text = (source: Record<string, unknown>, key: string, max: number, errorKey = key): string | null => {
@@ -528,7 +528,8 @@ function parseQuoteInput(input: unknown, requestedIds: Set<string>) {
 
   const rawLines = Array.isArray(raw.lines) ? (raw.lines as unknown[]) : [];
   // Room for every requested line plus extras the supplier added, so a line-for-line answer always fits.
-  const maxLines = requestedIds.size + MAX_EXTRA_QUOTE_LINES;
+  // Lines copied from an earlier revision always fit too, even if the RFQ now asks for fewer.
+  const maxLines = Math.max(requestedIds.size + MAX_EXTRA_QUOTE_LINES, savedLineCount);
   if (rawLines.length > maxLines) errors.lines = `This quote can have at most ${maxLines} lines`;
   const lines = rawLines.slice(0, maxLines).map((line, i) => {
     const at = (field: string) => `lines.${i}.${field}`;
@@ -617,7 +618,11 @@ export async function saveQuoteRevision(actor: Actor, quoteId: string, expectedV
       actor.orgId,
       quote.row.rfq_revision_id,
     ]);
-    const { header: h, lines } = parseQuoteInput(input, new Set(requested.map((r) => r.id)));
+    const { rows: saved } = await tx.query(`select count(*)::int as n from quote_lines where org_id = $1 and quote_revision_id = $2`, [
+      actor.orgId,
+      quote.id,
+    ]);
+    const { header: h, lines } = parseQuoteInput(input, new Set(requested.map((r) => r.id)), saved[0].n);
     const a = h.adjustments;
     await tx.query(
       `update quote_revisions set (${HEADER_COLUMNS}) =
