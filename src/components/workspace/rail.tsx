@@ -6,7 +6,7 @@ import { PrimaryNav } from "./nav";
 export function RailContents({ workspace, footer }: { workspace?: string; footer?: ReactNode }) {
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex h-13 shrink-0 items-center px-4 pr-12 lg:pr-4">
+      <div className="flex min-h-13 shrink-0 items-center px-4 py-2 pr-12 lg:pr-4">
         <Brand workspace={workspace} />
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto pt-2">

@@ -11,6 +11,7 @@ export interface IdentityOption {
 /** Local-only: swaps between seeded synthetic buyers. Not a sign-in flow. */
 export function IdentitySwitcher({ options, current }: { options: IdentityOption[]; current: string }) {
   const id = useId();
+  const currentLabel = options.find((o) => o.value === current)?.label;
   return (
     <form action={switchLocalIdentity}>
       <label htmlFor={id} className="mb-1 block text-xs font-medium text-muted">
@@ -20,6 +21,7 @@ export function IdentitySwitcher({ options, current }: { options: IdentityOption
         id={id}
         name="identity"
         defaultValue={current}
+        title={currentLabel}
         onChange={(event) => event.currentTarget.form?.requestSubmit()}
         className="input truncate pr-8"
       >

@@ -9,7 +9,7 @@ export function Brand({ workspace }: { workspace?: string }) {
       </span>
       <span className="min-w-0 leading-tight">
         <span className="block text-sm font-semibold tracking-tight text-fg">Pier</span>
-        {workspace ? <span className="block truncate text-xs text-muted">{workspace}</span> : null}
+        {workspace ? <span title={workspace} className="line-clamp-2 text-xs text-muted">{workspace}</span> : null}
       </span>
     </Link>
   );
