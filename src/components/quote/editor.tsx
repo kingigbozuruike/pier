@@ -383,9 +383,12 @@ export function QuoteEditor({ route, view }: { route: QuoteRoute; view: QuoteVie
                     placeholder="Amount"
                     onChange={(e) => set(`${key}Amount`, e.target.value)}
                     aria-invalid={errors[`${key}Amount`] ? true : undefined}
+                    aria-describedby={errors[`${key}Amount`] ? `q-${key}Amount-error` : undefined}
                     className={`input text-right tabular-nums ${errors[`${key}Amount`] ? "input-invalid" : ""}`}
                   />
-                  {errors[`${key}Amount`] ? <p className="mt-1 text-xs font-medium text-danger">{errors[`${key}Amount`]}</p> : null}
+                  {errors[`${key}Amount`] ? (
+                    <p id={`q-${key}Amount-error`} className="mt-1 text-xs font-medium text-danger">{errors[`${key}Amount`]}</p>
+                  ) : null}
                 </div>
               ) : null}
             </div>

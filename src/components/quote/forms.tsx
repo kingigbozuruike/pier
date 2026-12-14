@@ -262,7 +262,7 @@ export function ReviewQuoteForm({
   const [state, action, pending] = useActionState(reviewQuoteAction.bind(null, route, quoteId), INITIAL_ACTION_STATE);
   const errors = state.fieldErrors ?? {};
   return (
-    <form action={action} className="space-y-4 p-4 sm:p-5" noValidate>
+    <form onSubmit={keepInputs(action)} className="space-y-4 p-4 sm:p-5" noValidate>
       <input type="hidden" name="expectedVersion" value={version} />
       <div className="space-y-3 rounded-lg border border-divider bg-canvas p-3">
         <label className="flex cursor-pointer items-start gap-3 text-sm text-fg">

@@ -32,9 +32,11 @@ test("saves, finalises and records an external RFQ, then keeps replies with the 
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   const project = `Riverside improvements (synthetic) ${randomUUID().slice(0, 6)}`;
   await page.goto("/");
+  await page.getByRole("button", { name: "New project" }).click();
   await page.getByLabel("Project name").fill(project);
   await page.getByRole("button", { name: "Create project" }).click();
   await expect(page.getByRole("heading", { name: project })).toBeVisible();
+  await page.getByRole("button", { name: "New package" }).click();
   await page.getByLabel("Package name").fill("Level 1 reinforcement");
   await page.getByRole("button", { name: "Create package" }).click();
   await expect(page.getByRole("heading", { name: "Level 1 reinforcement" })).toBeVisible();
@@ -172,10 +174,14 @@ test("saves, finalises and records an external RFQ, then keeps replies with the 
   await page.getByRole("button", { name: "Start with one row per requested line" }).click();
   const firstLine = page.getByRole("group", { name: "Line 1", exact: true });
   await firstLine.getByLabel("Line total stated").fill("3010");
+  const freight = page.getByLabel("Freight", { exact: true });
+  await freight.selectOption("known");
   await page.getByRole("button", { name: "Save quote" }).click();
   const price = firstLine.getByLabel("Unit price", { exact: true });
   await expect(price).toHaveAccessibleDescription("Enter the unit price quoted");
+  await expect(page.getByLabel("Freight amount")).toHaveAccessibleDescription("Enter the amount stated, or 0 if the quote says there is none");
   await expect(firstLine.getByLabel("Line total stated")).toHaveValue("3010");
+  await freight.selectOption("unknown");
   await page.getByLabel("Unit price", { exact: true }).fill("2.50");
   await firstLine.getByLabel("Substitution", { exact: true }).selectOption("pending");
   await page.getByRole("button", { name: "Add a line" }).click();
@@ -217,6 +223,19 @@ test("saves, finalises and records an external RFQ, then keeps replies with the 
       style: "nextjs-portal { display: none !important; }",
     });
   }
+  await confirmation.check();
+  await markReviewed.click();
+  await expect(confirmation).not.toHaveAttribute("aria-invalid", "true");
+  await expect(discrepancies).toHaveAccessibleDescription("Confirm that you have seen the differences between quoted and computed amounts");
+  await expect(confirmation).toBeChecked();
+
+  await confirmation.uncheck();
+  await discrepancies.check();
+  await markReviewed.click();
+  await expect(confirmation).toHaveAccessibleDescription("Confirm that you checked the values against the evidence");
+  await expect(discrepancies).not.toHaveAttribute("aria-invalid", "true");
+  await expect(discrepancies).toBeChecked();
+
   await confirmation.check();
   await discrepancies.check();
   await markReviewed.click();
