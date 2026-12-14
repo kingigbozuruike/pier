@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { QuoteEditor } from "@/components/quote/editor";
 import { ReopenQuoteButton, ReplaceEvidenceForm, ReviewQuoteForm, SubmitForReviewButton } from "@/components/quote/forms";
+import { isThemePreviewEnabled } from "@/components/theme/preview";
 import { Badge, Callout, Card, CardHeader, PageHeader, formatDateTime } from "@/components/ui";
 import { requireActor } from "@/server/auth/session";
 import { AppError } from "@/server/errors";
@@ -22,8 +23,8 @@ const SUBSTITUTION = { none: null, pending: "Substitute, not decided", approved:
 function Term({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div>
-      <dt className="text-xs font-medium text-slate-500">{label}</dt>
-      <dd className="mt-0.5 text-sm text-slate-900">{children ?? <span className="text-slate-400">Not stated</span>}</dd>
+      <dt className="text-xs font-medium text-muted">{label}</dt>
+      <dd className="mt-0.5 text-sm text-fg">{children ?? <span className="text-muted">Not stated</span>}</dd>
     </div>
   );
 }
@@ -46,12 +47,12 @@ function ReadOnlyQuote({ view }: { view: QuoteView }) {
           {h.leadTimeDays === null ? null : (
             <>
               {h.leadTimeDays} days · {LEAD_TIME_TRIGGERS[h.leadTimeTrigger].toLowerCase()}
-              {h.leadTimeSource ? <span className="block text-xs text-slate-500">{h.leadTimeSource}</span> : null}
+              {h.leadTimeSource ? <span className="block text-xs text-muted">{h.leadTimeSource}</span> : null}
             </>
           )}
         </Term>
       </dl>
-      <div className="overflow-x-auto rounded-md border border-slate-200">
+      <div className="overflow-x-auto rounded-md border border-divider">
         <table className="table-base">
           <thead>
             <tr>
@@ -82,20 +83,20 @@ function ReadOnlyQuote({ view }: { view: QuoteView }) {
                   <td className="tabular-nums">{l.position}</td>
                   <td>
                     {l.description}
-                    {l.supplierItemRef ? <span className="block text-xs text-slate-500">{l.supplierItemRef}</span> : null}
+                    {l.supplierItemRef ? <span className="block text-xs text-muted">{l.supplierItemRef}</span> : null}
                     {l.isAlternate ? (
                       <span className="mt-1 block">
-                        <Badge tone="info">Alternate</Badge> {l.alternateNote ? <span className="text-xs text-slate-600">{l.alternateNote}</span> : null}
+                        <Badge tone="info">Alternate</Badge> {l.alternateNote ? <span className="text-xs text-muted">{l.alternateNote}</span> : null}
                       </span>
                     ) : null}
-                    {l.sourceRef ? <span className="block text-xs text-slate-500">Source: {l.sourceRef}</span> : null}
+                    {l.sourceRef ? <span className="block text-xs text-muted">Source: {l.sourceRef}</span> : null}
                   </td>
                   <td className="num">{l.quantity}</td>
                   <td>{l.unit}</td>
                   <td className="num">{l.unitPrice}</td>
                   <td className="num">{l.computedLineTotal}</td>
                   <td className="num">
-                    {l.quotedLineTotal ?? <span className="text-slate-400">—</span>}
+                    {l.quotedLineTotal ?? <span className="text-muted">—</span>}
                     {differs ? (
                       <span className="mt-1 block">
                         <Badge tone="warning">Differs</Badge>
@@ -107,17 +108,17 @@ function ReadOnlyQuote({ view }: { view: QuoteView }) {
                       <>
                         <Badge tone={l.match.status === "matched" ? "success" : "warning"}>{MATCH[l.match.status]}</Badge>
                         {want ? (
-                          <span className="mt-1 block text-xs text-slate-700">
+                          <span className="mt-1 block text-xs text-muted">
                             {want.position}. {want.description} · {want.quantity} {want.unit}
                           </span>
                         ) : null}
                         {l.match.conversionFactor ? (
-                          <span className="block text-xs text-slate-500">
+                          <span className="block text-xs text-muted">
                             1 {l.unit} = {l.match.conversionFactor} {want?.unit} ({l.match.conversionEvidence})
                           </span>
                         ) : null}
                         {SUBSTITUTION[l.match.substitution] ? (
-                          <span className="block text-xs text-slate-700">
+                          <span className="block text-xs text-muted">
                             {SUBSTITUTION[l.match.substitution]}
                             {l.match.substitutionDecidedBy ? ` by ${l.match.substitutionDecidedBy}` : ""}
                             {l.match.substitutionNote ? `: ${l.match.substitutionNote}` : ""}
@@ -136,7 +137,7 @@ function ReadOnlyQuote({ view }: { view: QuoteView }) {
       </div>
       <dl className="ml-auto max-w-sm space-y-1 text-sm">
         <div className="flex justify-between gap-6">
-          <dt className="text-slate-600">Lines (alternates excluded)</dt>
+          <dt className="text-muted">Lines (alternates excluded)</dt>
           <dd className="tabular-nums">
             {view.totals.lines} {cur}
           </dd>
@@ -145,25 +146,25 @@ function ReadOnlyQuote({ view }: { view: QuoteView }) {
           const a = h.adjustments[key];
           return (
             <div key={key} className="flex justify-between gap-6">
-              <dt className="text-slate-600">
+              <dt className="text-muted">
                 {ADJUSTMENT_LABELS[key]}
                 {key === "tax" && a.status === "known" && h.taxBasis === "inclusive" ? " (already in the prices, not added)" : ""}
               </dt>
               <dd className="tabular-nums">
-                {a.status === "known" ? `${key === "discount" ? "−" : ""}${a.amount} ${cur}` : <span className="text-slate-500">{ADJUSTMENT_STATUSES[a.status]}</span>}
+                {a.status === "known" ? `${key === "discount" ? "−" : ""}${a.amount} ${cur}` : <span className="text-muted">{ADJUSTMENT_STATUSES[a.status]}</span>}
               </dd>
             </div>
           );
         })}
-        <div className="flex justify-between gap-6 border-t border-slate-200 pt-1 font-medium">
+        <div className="flex justify-between gap-6 border-t border-divider pt-1 font-medium">
           <dt>Computed total</dt>
           <dd className="tabular-nums">
-            {view.totals.computed !== null ? `${view.totals.computed} ${cur}` : <span className="font-normal text-slate-500">Not known</span>}
+            {view.totals.computed !== null ? `${view.totals.computed} ${cur}` : <span className="font-normal text-muted">Not known</span>}
           </dd>
         </div>
         <div className="flex justify-between gap-6">
-          <dt className="text-slate-600">Total stated on the quote</dt>
-          <dd className="tabular-nums">{h.quotedTotal !== null ? `${h.quotedTotal} ${cur}` : <span className="text-slate-500">Not stated</span>}</dd>
+          <dt className="text-muted">Total stated on the quote</dt>
+          <dd className="tabular-nums">{h.quotedTotal !== null ? `${h.quotedTotal} ${cur}` : <span className="text-muted">Not stated</span>}</dd>
         </div>
       </dl>
       {h.remarks ? (
@@ -189,7 +190,7 @@ function Findings({ view }: { view: QuoteView }) {
       </Callout>
     ) : null;
   if (view.blockers.length + view.discrepancies.length + view.warnings.length === 0) {
-    return <p className="text-sm text-slate-600">Nothing to flag. Every requested line is answered, and the stated and computed amounts agree.</p>;
+    return <p className="text-sm text-muted">Nothing to flag. Every requested line is answered, and the stated and computed amounts agree.</p>;
   }
   return (
     <div className="space-y-3">
@@ -217,7 +218,7 @@ export default async function QuotePage({ params }: { params: Promise<{ projectI
   const others = view.revisions.filter((r) => r.id !== view.id);
 
   return (
-    <>
+    <div data-theme-preview={isThemePreviewEnabled() ? "" : undefined}>
       <PageHeader
         eyebrow={
           <>
@@ -255,10 +256,10 @@ export default async function QuotePage({ params }: { params: Promise<{ projectI
           </Callout>
         ) : null}
         {others.length > 0 ? (
-          <p className="text-sm text-slate-600">
+          <p className="text-sm text-muted">
             Other revisions:{" "}
             {others.map((r) => (
-              <Link key={r.id} href={`${rfqHref}/quotes/${r.id}`} className="mr-3 font-medium text-pier-700 underline">
+              <Link key={r.id} href={`${rfqHref}/quotes/${r.id}`} className="mr-3 font-medium text-link underline">
                 rev {r.revisionNo} ({STATUS[r.status].label.toLowerCase()})
               </Link>
             ))}
@@ -273,10 +274,10 @@ export default async function QuotePage({ params }: { params: Promise<{ projectI
           <div className="space-y-3 px-5 py-4 text-sm">
             {view.source.artifact ? (
               <p>
-                <a href={`/artifacts/${view.source.artifact.id}`} className="font-medium text-pier-700 underline">
+                <a href={`/artifacts/${view.source.artifact.id}`} className="font-medium text-link underline">
                   Download {view.source.artifact.filename}
                 </a>{" "}
-                <span className="text-slate-500">
+                <span className="text-muted">
                   ({Math.max(1, Math.round(view.source.artifact.byteSize / 1024))} KB · SHA-256 {view.source.artifact.sha256.slice(0, 12)}…)
                 </span>
               </p>
@@ -285,16 +286,16 @@ export default async function QuotePage({ params }: { params: Promise<{ projectI
               <pre
                 tabIndex={0}
                 aria-label="Pasted text from the supplier"
-                className="max-h-72 overflow-auto rounded-md border border-slate-200 bg-slate-50 p-3 font-mono text-[13px] whitespace-pre-wrap text-slate-900"
+                className="max-h-72 overflow-auto rounded-md border border-divider bg-canvas p-3 font-mono text-[13px] whitespace-pre-wrap text-fg"
               >
                 {view.source.pastedExcerpt}
               </pre>
             ) : null}
-            {view.source.sourceRef ? <p className="text-slate-700">Source note: {view.source.sourceRef}</p> : null}
-            {view.reply.note ? <p className="text-slate-700">Reply note: {view.reply.note}</p> : null}
+            {view.source.sourceRef ? <p className="text-muted">Source note: {view.source.sourceRef}</p> : null}
+            {view.reply.note ? <p className="text-muted">Reply note: {view.reply.note}</p> : null}
             {view.status === "captured" ? (
               <details>
-                <summary className="cursor-pointer font-medium text-pier-700">Wrong evidence? Replace it</summary>
+                <summary className="cursor-pointer font-medium text-link">Wrong evidence? Replace it</summary>
                 <div className="mt-3">
                   <ReplaceEvidenceForm key={view.lockVersion} route={route} quoteId={view.id} version={view.lockVersion} />
                 </div>
@@ -328,7 +329,7 @@ export default async function QuotePage({ params }: { params: Promise<{ projectI
             {view.status === "captured" ? (
               <div className="flex flex-wrap items-center gap-3">
                 <SubmitForReviewButton route={route} quoteId={view.id} version={view.lockVersion} disabled={view.blockers.length > 0} />
-                <span className="text-sm text-slate-600">Save any changes first. Sending for review closes the form until it is reopened.</span>
+                <span className="text-sm text-muted">Save any changes first. Sending for review closes the form until it is reopened.</span>
               </div>
             ) : null}
             {view.status === "needs_review" ? <ReopenQuoteButton route={route} quoteId={view.id} version={view.lockVersion} /> : null}
@@ -348,6 +349,6 @@ export default async function QuotePage({ params }: { params: Promise<{ projectI
           </Card>
         ) : null}
       </div>
-    </>
+    </div>
   );
 }
