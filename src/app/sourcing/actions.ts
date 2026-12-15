@@ -9,7 +9,7 @@ import { getRunWorkspace, recordTouchpoint } from "@/server/sourcing/workspace";
 import { startSourcingFromTakeoff } from "@/server/sourcing/service";
 import { recordRunReview, type ReviewKind } from "@/server/sourcing/reviews";
 import { getObjectStore } from "@/server/storage/object-store";
-import { AppError } from "@/server/errors";
+import { AppError, invalid } from "@/server/errors";
 import { nativeNotFound } from "@/server/not-found";
 
 const text = (data: FormData, key: string) => String(data.get(key) ?? "");
@@ -26,6 +26,7 @@ export async function startRunAction(_previous: ActionState, data: FormData): Pr
   try {
     const file = data.get("file");
     if (!(file instanceof File) || !file.size) return { ok: false, message: "Choose a CSV file", fieldErrors: { file: "Choose a CSV file" }, values: textValues(data) };
+    if (!text(data, "responseDue").trim()) throw invalid("Check the job dates", { responseDue: "Choose a quote deadline so Pier knows when to stop waiting" });
     const result = await startSourcingFromTakeoff(getObjectStore(), actor, {
       jobReference: text(data, "jobReference"), currency: text(data, "currency") as "USD",
       needBy: text(data, "needBy"), responseDue: text(data, "responseDue"),
