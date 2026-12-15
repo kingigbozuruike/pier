@@ -165,7 +165,7 @@ export async function startSourcingFromTakeoff(
       `select r.id, r.status, r.package_id, r.package_revision_id, r.import_id, p.name as package_name, v.revision_no,
               v.currency, to_char(v.need_by, 'YYYY-MM-DD') as need_by, v.delivery_basis, v.delivery_location,
               v.delivery_notes, r.delivery_postal_code, to_char(r.response_due, 'YYYY-MM-DD') as response_due,
-              r.status = 'blocked' and r.output is null as planning_failed
+              r.input_sha256, r.status = 'blocked' and r.output is null as planning_failed
          from sourcing_runs r
          join packages p on p.org_id = r.org_id and p.id = r.package_id
          join package_revisions v on v.org_id = r.org_id and v.id = r.package_revision_id
@@ -180,7 +180,14 @@ export async function startSourcingFromTakeoff(
       const changed = changedJobContext(same, job);
       // A run whose planning failed has no plan to replay; resubmitting is how the buyer retries it.
       const retry = changed.length === 0 && same.planning_failed === true;
-      if (changed.length === 0 && !retry) {
+      // Planned against facts that have since changed (a supplier directory fix): plan again rather than replay.
+      const stale =
+        changed.length === 0 &&
+        !retry &&
+        same.input_sha256 !== null &&
+        canonicalHash(await loadPlanningInput(tx, actor.orgId, same.id)) !== same.input_sha256 &&
+        (await isReplaceable(tx, actor.orgId, same.package_id, same.status));
+      if (changed.length === 0 && !retry && !stale) {
         return {
           runId: same.id,
           projectId: project.id,
@@ -191,7 +198,7 @@ export async function startSourcingFromTakeoff(
           rows: counts,
         };
       }
-      // Same takeoff, different job details: re-plan the same scope under the new details.
+      // Same takeoff, different job details or planning facts: re-plan the same scope.
       const replacing = { id: same.id as string, status: same.status as RunStatus };
       const pkg: PackageRef = { id: same.package_id, name: same.package_name, project };
       if (!(await isReplaceable(tx, actor.orgId, pkg.id, replacing.status))) {
@@ -208,8 +215,14 @@ export async function startSourcingFromTakeoff(
         replacing,
         reason: retry
           ? "Planning failed; re-planned the same takeoff when it was submitted again"
-          : `Job details changed (${changed.join(", ")}); re-planned the same takeoff`,
-        auditMetadata: retry ? { retryAfterPlanningFailure: true } : { jobDetailsChanged: changed },
+          : stale
+            ? "Supplier directory changed since this plan; re-planned the same takeoff when it was submitted again"
+            : `Job details changed (${changed.join(", ")}); re-planned the same takeoff`,
+        auditMetadata: retry
+          ? { retryAfterPlanningFailure: true }
+          : stale
+            ? { planningFactsChanged: true }
+            : { jobDetailsChanged: changed },
         rows: counts,
       });
     }

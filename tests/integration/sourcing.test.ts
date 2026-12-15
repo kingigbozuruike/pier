@@ -24,6 +24,16 @@ const lot = (view: RunView, code: string) => view.plan!.lots.find((l) => l.categ
 const countRows = async (table: string, where = "true", params: unknown[] = []) =>
   (await getPool().query(`select count(*)::int as n from ${table} where ${where}`, params)).rows[0].n as number;
 
+const markSent = async (packageId: string, supplierId: string) => {
+  const { id } = await createRfq(avery, packageId, supplierId);
+  const exp = async () => {
+    const { revision } = await getRfqView(avery, id);
+    return { revisionNo: revision.revisionNo, version: revision.lockVersion };
+  };
+  await finaliseRfq(avery, id, await exp());
+  await attestSent(avery, id, await exp(), { sentAt: new Date(), confirmed: true });
+};
+
 beforeAll(async () => {
   store = await tempStore();
   await importSupplierDirectory(avery, electricalDirectory());
@@ -260,16 +270,6 @@ describe("same takeoff, changed job details", () => {
 });
 
 describe("replacing a run", () => {
-  const markSent = async (packageId: string, supplierId: string) => {
-    const { id } = await createRfq(avery, packageId, supplierId);
-    const exp = async () => {
-      const { revision } = await getRfqView(avery, id);
-      return { revisionNo: revision.revisionNo, version: revision.lockVersion };
-    };
-    await finaliseRfq(avery, id, await exp());
-    await attestSent(avery, id, await exp(), { sentAt: new Date(), confirmed: true });
-  };
-
   it("refuses once an RFQ for the package was sent by hand, though the run never dispatched", async () => {
     const job = electricalJob({ jobReference: "NB-MANUAL-SENT" });
     const started = await startSourcingFromTakeoff(store, avery, job, electricalTakeoff(), opts);
@@ -441,6 +441,56 @@ describe("durable planning jobs", () => {
     await drainJobs(JOB_DEFINITIONS);
     expect((await getSourcingRun(avery, retried.runId)).status).toBe("needs_batch_approval");
     expect(await startSourcingFromTakeoff(store, avery, job, electricalTakeoff(), opts)).toMatchObject({ runId: retried.runId, replay: true });
+  });
+});
+
+describe("directory fixes after planning", () => {
+  const addSupplier = (name: string, email: string, categories: string[]) =>
+    importSupplierDirectory(avery, {
+      categories: [],
+      suppliers: [
+        {
+          name,
+          contacts: [{ name: "Fran Reach", email }],
+          capabilities: categories.map((category) => ({ category })),
+          servicePostalPrefixes: ["999"],
+        },
+      ],
+    });
+
+  it("re-plans an unchanged upload against the fixed directory, and replays once nothing changed", async () => {
+    const job = electricalJob({ jobReference: "NB-DIR-FIX", deliveryPostalCode: "99999" });
+    const first = await startSourcingFromTakeoff(store, avery, job, electricalTakeoff(), opts);
+    await drainJobs(JOB_DEFINITIONS);
+    expect((await getSourcingRun(avery, first.runId)).status).toBe("blocked");
+    expect(await startSourcingFromTakeoff(store, avery, job, electricalTakeoff(), opts)).toMatchObject({ runId: first.runId, replay: true });
+
+    await addSupplier("Far Reach Electric (synthetic)", "fran@farreach.example", ["electrical.wire", "electrical.lighting", "electrical.devices"]);
+    const replanned = await startSourcingFromTakeoff(store, avery, job, electricalTakeoff(), opts);
+    expect(replanned).toMatchObject({ replay: false, revisionNo: 2, supersededRunId: first.runId, packageId: first.packageId });
+    const old = await getSourcingRun(avery, first.runId);
+    expect(old.status).toBe("superseded");
+    expect(old.plan).not.toBeNull();
+    expect(old.events.at(-1)?.reason).toMatch(/^Supplier directory changed/);
+    await drainJobs(JOB_DEFINITIONS);
+    const view = await getSourcingRun(avery, replanned.runId);
+    expect(view.status).toBe("needs_batch_approval");
+    expect(view.plan!.lots.every((l) => l.candidates.some((c) => c.supplierName.startsWith("Far Reach") && c.decision === "invited"))).toBe(true);
+    expect(await startSourcingFromTakeoff(store, avery, job, electricalTakeoff(), opts)).toMatchObject({ runId: replanned.runId, replay: true });
+  });
+
+  it("replays instead of re-planning once an RFQ for the package was sent", async () => {
+    const job = electricalJob({ jobReference: "NB-DIR-FIX-SENT", deliveryPostalCode: "99998" });
+    const first = await startSourcingFromTakeoff(store, avery, job, electricalTakeoff(), opts);
+    await drainJobs(JOB_DEFINITIONS);
+    const view = await getSourcingRun(avery, first.runId);
+    expect(view.status).toBe("needs_batch_approval");
+    await markSent(first.packageId, view.plan!.proposedRequests[0]!.supplierId);
+
+    await addSupplier("Second Reach Electric (synthetic)", "sid@secondreach.example", ["electrical.wire"]);
+    expect(await startSourcingFromTakeoff(store, avery, job, electricalTakeoff(), opts)).toMatchObject({ runId: first.runId, replay: true });
+    expect(await countRows("sourcing_runs", "package_id = $1", [first.packageId])).toBe(1);
+    expect((await getSourcingRun(avery, first.runId)).status).toBe("needs_batch_approval");
   });
 });
 
