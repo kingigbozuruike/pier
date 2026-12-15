@@ -286,7 +286,7 @@ async function insertReply(tx: pg.PoolClient, actor: Actor, rfq: RfqRef, input: 
     packageId: rfq.pkg.id,
     metadata: { rfqId: rfq.id, rfqRevisionNo: sent.revision_no, status: d.status },
   });
-  return { id: rows[0].id as string, rfqRevisionId: sent.id, status: d.status };
+  return { id: rows[0].id as string, rfqRevisionId: sent.id, status: d.status, repliedAt: d.repliedAt };
 }
 
 /**
@@ -401,6 +401,22 @@ export async function recordReply(
         for no key update of r`, [actor.orgId, rfq.id],
     );
     const reply = await insertReply(tx, actor, rfq, input);
+    if (run?.rfq_revision_id === reply.rfqRevisionId) {
+      const { rowCount } = await tx.query(
+        `update sourcing_rfq_tracking t set status = $4, latest_inbound_id = null, latest_reply_id = $5,
+                reply_count = reply_count + 1, updated_at = now()
+           where t.org_id = $1 and t.run_id = $2 and t.rfq_id = $3
+             and (t.latest_reply_id is null or $6 >= (
+               select stated_replied_at from rfq_replies where org_id = t.org_id and id = t.latest_reply_id))`,
+        [actor.orgId, run.id, rfq.id, reply.status === "received" ? "needs_review" : "no_bid", reply.id, reply.repliedAt],
+      );
+      if (!rowCount) {
+        await tx.query(
+          `update sourcing_rfq_tracking set reply_count = reply_count + 1, updated_at = now()
+            where org_id = $1 and run_id = $2 and rfq_id = $3`, [actor.orgId, run.id, rfq.id],
+        );
+      }
+    }
     if (reply.status !== "received") {
       if (run?.rfq_revision_id === reply.rfqRevisionId && (run.status === "awaiting_quotes" || run.status === "recommendation_ready")) {
         await enqueueJob(tx, { orgId: actor.orgId, runId: run.id, kind: "evaluate_sourcing_run", idempotencyKey: "evaluate:reply:" + reply.id });

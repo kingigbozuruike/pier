@@ -149,13 +149,30 @@ it("marks only genuinely unanswered RFQs overdue when a buyer records replies ma
     actor: avery, store, mailbox, cycle, jobReference: "AUTO-MANUAL-ANSWER-DEADLINE", now, dueInDays: 2,
   });
   const { rows: [declined, offered] } = await getPool().query(
-    `select rfq_id, id from outbound_messages where org_id = $1 and run_id = $2
+    `select rfq_id, id, accepted_at from outbound_messages where org_id = $1 and run_id = $2
         and id = any($3::uuid[]) order by array_position($3::uuid[], id)`,
     [avery.orgId, run.runId, run.sent.slice(0, 2).map(({ id }) => id)],
   );
-  await recordReply(store, avery, declined.rfq_id, { status: "declined", repliedAt: new Date() });
-  const { quoteId } = await recordReply(store, avery, offered.rfq_id, {
+  const tracking = async (rfqId: string) => (await getPool().query(
+    `select status, latest_reply_id, latest_inbound_id, reply_count from sourcing_rfq_tracking
+      where org_id = $1 and run_id = $2 and rfq_id = $3`,
+    [avery.orgId, run.runId, rfqId],
+  )).rows[0];
+  const { replyId: declinedId } = await recordReply(store, avery, declined.rfq_id, {
+    status: "declined", repliedAt: new Date(declined.accepted_at.getTime() + 1_000),
+  });
+  expect(await tracking(declined.rfq_id)).toEqual({
+    status: "no_bid", latest_reply_id: declinedId, latest_inbound_id: null, reply_count: 1,
+  });
+  await expectAppError(recordReply(store, avery, offered.rfq_id, {
+    status: "received", repliedAt: new Date(), evidence: { sourceKind: "human_entry" },
+  }), "validation");
+  expect(await tracking(offered.rfq_id)).toMatchObject({ status: "awaiting_reply", latest_reply_id: null, reply_count: 0 });
+  const { replyId, quoteId } = await recordReply(store, avery, offered.rfq_id, {
     status: "received", repliedAt: new Date(), evidence: { sourceKind: "human_entry", sourceRef: "Supplier phone call" },
+  });
+  expect(await tracking(offered.rfq_id)).toEqual({
+    status: "needs_review", latest_reply_id: replyId, latest_inbound_id: null, reply_count: 1,
   });
   const view = await getQuoteView(avery, quoteId!);
   await saveQuoteRevision(avery, quoteId!, view.lockVersion, {
@@ -168,7 +185,16 @@ it("marks only genuinely unanswered RFQs overdue when a buyer records replies ma
   });
   await submitQuoteForReview(avery, quoteId!, view.lockVersion + 1);
   await reviewQuote(avery, quoteId!, view.lockVersion + 2, { confirmed: true, discrepanciesAcknowledged: true });
+  expect(await tracking(offered.rfq_id)).toEqual({
+    status: "quote_received", latest_reply_id: replyId, latest_inbound_id: null, reply_count: 1,
+  });
+  adapter.pushInbound(mailbox, {
+    ...run.quote(run.sent[0]!, 5, new Date(declined.accepted_at.getTime() + 500)), envelopeKind: "bounce",
+  });
   await cycle();
+  expect(await tracking(declined.rfq_id)).toEqual({
+    status: "no_bid", latest_reply_id: declinedId, latest_inbound_id: null, reply_count: 2,
+  });
   expect(await getSourcingRun(avery, run.runId)).toMatchObject({ status: "awaiting_quotes", recommendations: [] });
   now = new Date(day(base, 3) + "T00:00:00Z");
   await cycle();
@@ -368,7 +394,13 @@ it.each(["declined", "no_bid"])("versions a recommendation after the buyer recor
   const best = before.recommendations[0]!.result.sourcingPlan!.best!;
   expect(best.landedTotal).toBe("51.00");
   const rfqId = best.offers[0]!.rfqId;
-  await recordReply(store, avery, rfqId, { status, repliedAt: new Date(offeredAt.getTime() + 1_000) });
+  const { replyId } = await recordReply(store, avery, rfqId, { status, repliedAt: new Date(offeredAt.getTime() + 1_000) });
+  const { rows: [tracking] } = await getPool().query(
+    `select status, latest_reply_id, latest_inbound_id, reply_count from sourcing_rfq_tracking
+      where org_id = $1 and run_id = $2 and rfq_id = $3`,
+    [avery.orgId, run.runId, rfqId],
+  );
+  expect(tracking).toEqual({ status: "no_bid", latest_reply_id: replyId, latest_inbound_id: null, reply_count: 2 });
   await cycle();
   await cycle();
   const after = await getSourcingRun(avery, run.runId);

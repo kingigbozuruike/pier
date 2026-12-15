@@ -341,8 +341,8 @@ export async function ingestInboundMessage(
         `update sourcing_rfq_tracking t set status = $4, latest_inbound_id = $5, latest_reply_id = $6,
                reply_count = reply_count + 1, updated_at = now()
           where t.org_id = $1 and t.run_id = $2 and t.rfq_id = $3
-            and (t.latest_inbound_id is null or $7 >= (
-              select received_at from inbound_messages where org_id = t.org_id and id = t.latest_inbound_id))`,
+            and (t.latest_reply_id is null or $7 >= (
+              select stated_replied_at from rfq_replies where org_id = t.org_id and id = t.latest_reply_id))`,
         [orgId, candidate.run_id, candidate.rfq_id, status, inboundId, replyId, raw.receivedAt],
       );
       if (tracking.rowCount) {
