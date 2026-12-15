@@ -5,7 +5,7 @@ import type { Actor } from "../actor";
 import { recordAudit } from "../audit";
 import { isUuid, withTx } from "../db/pool";
 import { conflict, invalid, notFound } from "../errors";
-import type { MailAdapter, Mailbox, RawInboundMessage } from "../mail/adapter";
+import { MAX_INBOUND_ATTACHMENT_BYTES, omitOversizedAttachments, type MailAdapter, type Mailbox, type RawInboundMessage } from "../mail/adapter";
 import type { ObjectStore } from "../storage/object-store";
 import { lockSourcingMailbox, mailboxIdentity, mayUseMailbox } from "./approval";
 import { canonicalHash } from "./canonical";
@@ -127,8 +127,9 @@ const inboundSchema = z.object({
   receivedAt: z.date(),
   attachments: z.array(z.object({
     filename: z.string().min(1).max(255), contentType: z.string().min(1).max(255),
-    bytes: z.instanceof(Buffer).refine((bytes) => bytes.length <= 10 * 1024 * 1024),
+    bytes: z.instanceof(Buffer).refine((bytes) => bytes.length <= MAX_INBOUND_ATTACHMENT_BYTES),
   })).optional(),
+  oversizedAttachmentBytes: z.number().int().gt(MAX_INBOUND_ATTACHMENT_BYTES).optional(),
   envelopeKind: z.literal("bounce").optional(),
 });
 
@@ -153,11 +154,14 @@ export async function ingestInboundMessage(
       replyKind: replay.reply_kind as ReplyKind | null,
     };
 
-    const parsed = inboundSchema.safeParse(rawMessage);
+    const parsed = inboundSchema.safeParse(omitOversizedAttachments(rawMessage));
     if (!parsed.success || JSON.stringify(parsed.data.rawHeaders ?? {}).length > 64 * 1024
       || Buffer.byteLength(parsed.data.bodyText) > 10 * 1024 * 1024) throw invalid("Invalid inbound message");
     const raw = parsed.data;
-    const correlation = await correlate(tx, mailbox, raw);
+    const matched = await correlate(tx, mailbox, raw);
+    const correlation: Correlation = raw.oversizedAttachmentBytes === undefined ? matched : {
+      reason: "attachment_too_large", scopedRunId: matched.candidate ? matched.candidate.run_id : matched.scopedRunId,
+    };
     const candidate = correlation.candidate;
     const actor = await recordingActor(tx, orgId, recordedByUserId ?? candidate?.approved_by ?? createdBy);
     const projectId = candidate?.project_id ?? null;
@@ -244,7 +248,9 @@ export async function ingestInboundMessage(
       await tx.query(
         `insert into sourcing_run_exceptions (org_id,run_id,inbound_message_id,kind,severity,message,detail)
          values ($1,$2,$3,'inbound_quarantined','warning','A sourcing mailbox message was quarantined',$4)`,
-        [orgId, correlation.scopedRunId ?? null, inboundId, { reason: quarantineReason, mailboxId }],
+        [orgId, correlation.scopedRunId ?? null, inboundId, {
+          reason: quarantineReason, mailboxId, oversizedAttachmentBytes: raw.oversizedAttachmentBytes,
+        }],
       );
     }
     await recordAudit(tx, actor, {

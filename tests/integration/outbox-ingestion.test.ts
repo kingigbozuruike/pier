@@ -289,6 +289,51 @@ describe("approved sourcing mail", () => {
     );
   });
 
+  it("quarantines an over-limit attachment without blocking a subsequent valid reply on either poll", async () => {
+    const runId = await plan("OUTBOX-OVERSIZE-THEN-VALID");
+    const adapter = new SyntheticMailAdapter();
+    await approve(runId, await prepareApprovalBatch(avery, runId));
+    await drainJobs(definitions(adapter));
+    const [first, second] = await messages(runId);
+    expect(first.supplier_id).not.toBe(second.supplier_id);
+    const bytes = Buffer.alloc(10 * 1024 * 1024 + 1);
+    const oversized = {
+      ...reply(first, "oversize-inbound"), bodyText: "Quote attached.",
+      attachments: [{ filename: "large-quote.pdf", contentType: "application/pdf", bytes }],
+    };
+    const valid = {
+      ...reply(second, "valid-after-oversize"), bodyText: "Quote: SYN-23\nUnit price: USD 25\nTotal: USD 225",
+      attachments: [],
+    };
+    expect(await pollSourcingMailbox(store, adapter, avery.orgId, mailbox.id)).toEqual([]);
+    adapter.pushInbound(mailbox, oversized);
+    adapter.pushInbound(mailbox, valid);
+
+    const firstPoll = await pollSourcingMailbox(store, adapter, avery.orgId, mailbox.id);
+    expect(firstPoll).toMatchObject([
+      { replay: false, correlationStatus: "quarantined", quarantineReason: "attachment_too_large", replyId: null },
+      { replay: false, correlationStatus: "correlated", replyKind: "quote_received", replyId: expect.any(String) },
+    ]);
+    const secondPoll = await pollSourcingMailbox(store, adapter, avery.orgId, mailbox.id);
+    expect(secondPoll).toEqual(firstPoll.map((result) => ({ ...result, replay: true })));
+
+    const db = getPool();
+    const { rows: [evidence] } = await db.query(
+      `select i.body_artifact_id, count(a.id)::int as attachment_count
+         from inbound_messages i left join inbound_attachments a on a.org_id = i.org_id and a.inbound_message_id = i.id
+        where i.id = $1 group by i.id`,
+      [firstPoll[0]!.inboundId],
+    );
+    expect(evidence.attachment_count).toBe(0);
+    expect((await getArtifact(store, avery, evidence.body_artifact_id)).bytes.toString()).toBe(oversized.bodyText);
+    expect((await getReplyState(avery, first.rfq_id)).replies).toEqual([]);
+    expect((await getReplyState(avery, second.rfq_id)).replies).toMatchObject([
+      { id: firstPoll[1]!.replyId, status: "received" },
+    ]);
+    expect((await getSourcingRun(avery, runId)).exceptions.filter((entry) => entry.kind === "inbound_quarantined"))
+      .toHaveLength(1);
+  });
+
   it("quarantines reference-only bounces without changing outbound status or raising bounce warnings", async () => {
     const runId = await plan("OUTBOX-REF-ONLY-DSN");
     await approve(runId, await prepareApprovalBatch(avery, runId));
