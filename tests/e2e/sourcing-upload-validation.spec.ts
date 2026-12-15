@@ -22,7 +22,7 @@ for (const javaScriptEnabled of [true, false]) {
         "Item,Description,Spec,Qty,UOM,Notes\nW-01,THHN copper building wire,UL 83,10,FT,Synthetic only\n",
       ) });
       await page.getByRole("button", { name: "Start sourcing", exact: true }).click();
-      await expect(page.getByRole("alert")).toContainText("Check the job dates");
+      await expect(page.getByRole("button", { name: "Start sourcing", exact: true }).locator("..").getByRole("alert")).toContainText("Check the job dates");
       await expect(page.getByText("Choose a quote deadline so Pier knows when to stop waiting", { exact: true })).toBeVisible();
       await expect(page.getByLabel("Job reference")).toHaveValue(reference);
       await expect(page.getByLabel("Need-by date")).toHaveValue("2099-03-15");
