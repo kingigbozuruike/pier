@@ -15,6 +15,7 @@ afterAll(closePool);
 it("refreshes a changed draft recipient, rejects the old approval and does not prepare unchanged drafts repeatedly", async () => {
   await importSupplierDirectory(avery, electricalDirectory());
   const mailbox = await configureSourcingMailbox(avery, { address: `${randomUUID()}@batch-recovery.example`, displayName: "Synthetic batch recovery", enabled: true });
+  const otherMailbox = await configureSourcingMailbox(avery, { address: `${randomUUID()}@other-batch.example`, displayName: "Other synthetic mailbox", enabled: true });
   try {
     const run = await startSourcingFromTakeoff(await tempStore(), avery, electricalJob({ jobReference: `RECIPIENT-${randomUUID()}` }), {
       filename: "wire.csv", bytes: Buffer.from("Item,Description,Spec,Qty,UOM,Notes\nW-1,THHN copper building wire,UL 83,10,FT,Synthetic only\n"),
@@ -30,6 +31,7 @@ it("refreshes a changed draft recipient, rejects the old approval and does not p
     expect((await getPool().query("select status from sourcing_batch_approvals where id = $1", [initial.approvalId])).rows[0]?.status).toBe("invalidated");
     const current = await prepareApprovalBatch(avery, run.runId, { mailboxId: mailbox.id });
     expect(current.batchVersion).toBe(initial.batchVersion + 1);
+    expect(current.mailbox.id).toBe(mailbox.id);
     expect(current.items.find((i) => i.contact_id === item.contact_id)?.contact_email).toBe(newEmail);
     expect((await getSourcingRun(avery, run.runId)).status).toBe("needs_batch_approval");
     expect((await getPool().query("select id from outbound_messages where run_id = $1", [run.runId])).rows).toEqual([]);
@@ -39,5 +41,7 @@ it("refreshes a changed draft recipient, rejects the old approval and does not p
     await expectAppError(approve(initial), "conflict");
     await approve(current);
     expect((await getPool().query("select status from sourcing_batch_approvals where id = $1", [current.approvalId])).rows[0]?.status).toBe("approved");
-  } finally { await configureSourcingMailbox(avery, { id: mailbox.id, address: mailbox.address, displayName: mailbox.displayName, enabled: false }); }
+  } finally {
+    for (const mb of [mailbox, otherMailbox]) await configureSourcingMailbox(avery, { id: mb.id, address: mb.address, displayName: mb.displayName, enabled: false });
+  }
 });
