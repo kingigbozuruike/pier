@@ -1,9 +1,10 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { csvCell, downloadReviewedSnapshot, getSnapshot, previewComparison, reviewRecommendation } from "../../src/server/comparison/service";
 import { COMPARATOR_VERSION } from "../../src/server/comparison/comparator";
 import { solveSourcingPlan } from "../../src/server/comparison/sourcing-plan";
+import * as comparisonWorker from "../../src/server/comparison/worker";
 import { closePool, getPool } from "../../src/server/db/pool";
 import { startRevision, applyMapping, createPackage, getImport, getPackageView, reviewScope, savePackage, uploadTakeoff } from "../../src/server/packages/service";
 import { getQuoteView, recordReply, reviewQuote, saveQuoteRevision, submitQuoteForReview } from "../../src/server/quotes/service";
@@ -85,8 +86,11 @@ describe("golden path: one package, three RFQs, three quotes, reviewed export", 
     // Summit: cheapest on paper, but freight is not stated, so it is not ranked.
     await reviewedQuote(summit, ["0.5", "1", "1"], { freightStatus: "unknown", freightAmount: "" });
 
+    const solve = vi.spyOn(comparisonWorker, "compareInWorker");
+    onTestFinished(() => { solve.mockRestore(); });
     const beforePreview = Date.now();
     const [preview, concurrent] = await Promise.all([previewComparison(avery, pkg), previewComparison(avery, pkg)]);
+    expect(solve).toHaveBeenCalledTimes(1);
     const { input, result, inputVersion } = preview.comparison!;
     expect(input.requested.map((r) => [r.position, r.quantity, r.unit])).toEqual([[1, "1200", "LF"], [2, "48", "EA"], [3, "48", "EA"], [5, "12.5", "GAL"]]);
     const by = (rfqId: string) => result.offers.find((o) => o.rfqId === rfqId)!;
@@ -96,12 +100,16 @@ describe("golden path: one package, three RFQs, three quotes, reviewed export", 
     expect(result.summary).toMatchObject({ kind: "lowest_cost", comparableRfqIds: [cascade, ironline], lowestCostRfqIds: [ironline], suggestedRfqId: ironline });
     expect(result.sourcingPlan).toMatchObject({ status: "no_complete_plan", best: null, notices: ["delivery_commitments_pending", "unresolved_quote"] });
     expect(result.sourcingPlan!.offers.find((o) => o.rfqId === ironline)?.issues).toEqual(["need_by_unverified"]);
-    // Concurrent and repeated previews share the same solve and pinned evaluation instant.
-    expect(concurrent.comparison?.result).toBe(result);
-    const again = (await previewComparison(avery, pkg)).comparison!;
-    expect(again.inputVersion).toBe(inputVersion);
-    expect(again.result).toEqual(result);
-    expect(again.input).toEqual(input);
+    expect(concurrent.comparison).toEqual({ input, result, inputVersion });
+
+    // Both requests arrive after the first solve has populated the packed cache.
+    const replays = await Promise.all([previewComparison(avery, pkg), previewComparison(avery, pkg)]);
+    for (const { comparison } of replays) {
+      expect(comparison?.inputVersion).toBe(inputVersion);
+      expect(comparison?.result).toEqual(result);
+      expect(comparison?.input).toEqual(input);
+    }
+    expect(solve).toHaveBeenCalledTimes(1);
 
     // Decisions validate their input and never run on a comparison the buyer has not seen.
     await expect(reviewRecommendation(avery, pkg, inputVersion, { decision: "choose", rfqId: ironline, rationale: " " })).rejects.toMatchObject({ fieldErrors: { rationale: expect.any(String) } });
