@@ -205,6 +205,10 @@ describe("planSourcing", () => {
     for (const e of out.exceptions) expect(e.message.length).toBeLessThanOrEqual(1000);
     const unclassified = out.exceptions.find((e) => e.kind === "unclassified_line")!;
     expect(unclassified.message).toMatch(/^Line 1 .*"Unmatched widget .*…" matches no material category/);
+    const emoji = planSourcing(input({ lines: [line(1, `${"x".repeat(118)}🔌 unmatched`)] }));
+    const quotedEmoji = emoji.exceptions.find((e) => e.kind === "unclassified_line")!.message;
+    expect(quotedEmoji).toContain(`"${"x".repeat(118)}🔌…"`);
+    expect(quotedEmoji).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/);
     const lookAlike = out.exceptions.find((e) => e.kind === "look_alike_lines")!;
     expect(lookAlike.message).toMatch(/^5000 lines \(2, 3, 4, 5, 6, 7, 8, 9, 10, 11 and 4990 more\) look the same/);
     expect(lookAlike.detail.lineIds).toHaveLength(5000);

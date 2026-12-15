@@ -343,8 +343,13 @@ function routeLot(
 const MESSAGE_MAX = 1000;
 const QUOTE_MAX = 120;
 const LISTED_POSITIONS = 10;
-const quoted = (value: string) => `"${value.length > QUOTE_MAX ? `${value.slice(0, QUOTE_MAX - 1)}…` : value}"`;
-const capped = (message: string) => (message.length > MESSAGE_MAX ? `${message.slice(0, MESSAGE_MAX - 1)}…` : message);
+/** Cuts by code point: a lone surrogate half would make the plan's JSON invalid for Postgres. */
+const clip = (value: string, max: number) => {
+  const chars = Array.from(value);
+  return chars.length > max ? `${chars.slice(0, max - 1).join("")}…` : value;
+};
+const quoted = (value: string) => `"${clip(value, QUOTE_MAX)}"`;
+const capped = (message: string) => clip(message, MESSAGE_MAX);
 
 const rowLabel = (l: { position: number; sourceRowNumber: number | null }) =>
   l.sourceRowNumber === null ? `Line ${l.position}` : `Line ${l.position} (source row ${l.sourceRowNumber})`;
