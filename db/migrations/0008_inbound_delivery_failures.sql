@@ -2,7 +2,7 @@ alter table sourcing_run_exceptions drop constraint sourcing_run_exceptions_kind
 alter table sourcing_run_exceptions add constraint sourcing_run_exceptions_kind_check check (kind in (
   'incomplete_line', 'unclassified_line', 'ambiguous_category', 'no_eligible_supplier', 'thin_coverage',
   'look_alike_lines', 'planning_failed', 'outbound_bounced', 'outbound_failed', 'outbound_uncertain',
-  'inbound_quarantined', 'rfq_overdue', 'quote_extraction_needs_review', 'inbound_processing_failed'));
+  'inbound_quarantined', 'rfq_overdue', 'inbound_processing_failed'));
 
 create table inbound_delivery_failures (
   id uuid not null default gen_random_uuid() unique,
