@@ -185,6 +185,43 @@ it("marks only genuinely unanswered RFQs overdue when a buyer records replies ma
   for (const reply of [declined, offered]) expect(overdue).not.toContainEqual({ rfq_id: reply.rfq_id });
 });
 
+it("marks unanswered RFQs overdue after an early recommendation without issuing another version", async () => {
+  let now = base;
+  const adapter = new SyntheticMailAdapter();
+  const cycle = () => runSourcingWorkerCycle({ store, adapter, clock: () => now });
+  const run = await openSyntheticRecommendationRun({
+    actor: avery, store, mailbox, cycle, jobReference: "AUTO-EARLY-THEN-DEADLINE", now, dueInDays: 2,
+  });
+  const read = () => getSourcingRun(avery, run.runId);
+  const unanswered = run.sent.slice(2);
+  expect(unanswered.length).toBeGreaterThan(0);
+  adapter.pushInbound(mailbox, run.quote(run.sent[0]!, 10));
+  adapter.pushInbound(mailbox, run.quote(run.sent[1]!, 11));
+  await cycle();
+  const early = await read();
+  expect(early).toMatchObject({ status: "recommendation_ready", recommendations: [{ triggerKind: "sufficient_evidence" }] });
+  expect(early.exceptions.filter(({ kind }) => kind === "rfq_overdue")).toEqual([]);
+
+  now = new Date(day(base, 3) + "T00:00:00Z");
+  await cycle();
+  await cycle();
+  const after = await read();
+  expect(after.status).toBe("recommendation_ready");
+  expect(after.recommendations).toEqual(early.recommendations);
+  const warnings = after.exceptions.filter(({ kind }) => kind === "rfq_overdue");
+  expect(warnings).toHaveLength(unanswered.length);
+  for (const message of unanswered) {
+    expect(warnings).toContainEqual(expect.objectContaining({ message: expect.stringContaining(message.rfq_reference) }));
+  }
+  const { rows: overdue } = await getPool().query<{ rfq_reference: string }>(
+    `select o.rfq_reference from sourcing_rfq_tracking t
+      join outbound_messages o on o.org_id = t.org_id and o.run_id = t.run_id and o.rfq_id = t.rfq_id
+      where t.org_id = $1 and t.run_id = $2 and t.status = 'overdue'`,
+    [avery.orgId, run.runId],
+  );
+  expect(overdue.map(({ rfq_reference }) => rfq_reference).sort()).toEqual(unanswered.map(({ rfq_reference }) => rfq_reference).sort());
+});
+
 it.each([1, 2, 3])("records the unreadable reply in the deadline recommendation on failed attempt %i", async (attempt) => {
   let now = base;
   let blockedBody: string | undefined;

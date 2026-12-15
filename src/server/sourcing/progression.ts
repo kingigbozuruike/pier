@@ -51,6 +51,11 @@ export function createEvaluateSourcingRunJob(clock: () => Date = () => new Date(
       );
       if (!outbound.length) return;
 
+      // A date-only response window closes at the end of its UTC day.
+      const deadlinePassed = run.response_due !== null && run.response_due < now.toISOString().slice(0, 10);
+      if (deadlinePassed) await markOverdueRfqs(tx, orgId, runId, now);
+      const deadline = run.status === "awaiting_quotes" && deadlinePassed;
+
       const minimum = run.min_comparable_offers_per_lot;
       const built = await buildComparison(tx, orgId, { id: run.package_id, name: run.package_name, project: { name: run.project_name } }, {
         scope: { runId, packageRevisionId: run.package_revision_id, rfqRevisionIds: outbound.map((o) => o.rfq_revision_id) },
@@ -73,8 +78,6 @@ export function createEvaluateSourcingRunJob(clock: () => Date = () => new Date(
         if (!withdrawn && !newQuote) return;
         revisionTrigger = withdrawn ? "supplier_withdrawal" : "late_quote";
       }
-      // A date-only response window closes at the end of its UTC day.
-      const deadline = run.status === "awaiting_quotes" && run.response_due !== null && run.response_due < built.input.asOfDate;
       if (!latest && !deadline && !built.pins.some((pin) => pin.quoteRevisionId)) return;
 
       const { rows: lots } = await tx.query<LotScope>(
@@ -100,8 +103,6 @@ export function createEvaluateSourcingRunJob(clock: () => Date = () => new Date(
         plan.status = "provisional";
       }
       const trigger: Trigger = revisionTrigger ?? (deadline ? "response_deadline" : "sufficient_evidence");
-      if (deadline) await markOverdueRfqs(tx, orgId, runId, now);
-
       const versionNo = (latest?.version_no ?? 0) + 1;
       const factsVersion = canonicalHash({ comparison: built.factsVersion, lots, minimum });
       const { rows: [recommendation] } = await tx.query<{ id: string }>(

@@ -486,7 +486,7 @@ export async function markOverdueRfqs(tx: pg.PoolClient, orgId: string, runId: s
        update sourcing_rfq_tracking t set status = 'overdue', updated_at = now()
          from sourcing_runs r
         where t.org_id = $1 and t.run_id = $2 and t.status = 'awaiting_reply'
-          and r.org_id = t.org_id and r.id = t.run_id and r.status = 'awaiting_quotes'
+          and r.org_id = t.org_id and r.id = t.run_id and r.status in ('awaiting_quotes', 'recommendation_ready')
           and r.response_due < ($3::timestamptz at time zone 'UTC')::date
           and not exists (
             select 1 from rfq_replies p
