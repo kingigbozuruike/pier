@@ -1,15 +1,15 @@
 /**
  * Durable, recoverable background jobs on Postgres. A worker leases one job
  * at a time (FOR UPDATE SKIP LOCKED); if it dies, the lease expires and
- * another worker runs the job again. A handler runs inside the transaction
- * that marks the job succeeded, so its writes and the success commit together
- * or not at all, and it must be a no-op when its work is already done.
+ * another worker runs the job again. Transactional handlers commit their work
+ * with job success. Handlers with external effects checkpoint under the lease
+ * and recover from those checkpoints when another worker takes over.
  */
 import { hostname } from "node:os";
 import type pg from "pg";
 import { getPool, withTx } from "../db/pool";
 
-export type JobKind = "plan_sourcing_run";
+export type JobKind = "plan_sourcing_run" | "dispatch_outbox";
 
 export interface JobContext {
   jobId: string;
@@ -19,11 +19,18 @@ export interface JobContext {
   attempt: number;
 }
 
-export interface JobDefinition {
+export type WithJobLease = <T>(fn: (tx: pg.PoolClient) => Promise<T>) => Promise<T>;
+
+export type JobDefinition = ({
   run(tx: pg.PoolClient, job: JobContext): Promise<void>;
+  runExternal?: never;
+} | {
+  run?: never;
+  runExternal(lease: WithJobLease, job: JobContext): Promise<void>;
+}) & {
   /** Runs in the transaction that marks the job failed for good, to surface the failure on its run. */
   onFinalFailure?(tx: pg.PoolClient, job: JobContext, message: string): Promise<void>;
-}
+};
 
 export type JobDefinitions = Record<JobKind, JobDefinition>;
 
@@ -92,9 +99,19 @@ async function runClaimed(job: ClaimedJob, workerId: string, definitions: JobDef
     error = new Error("The worker stopped during the last allowed attempt");
   } else {
     try {
+      const lease: WithJobLease = (fn) => withTx(async (tx) => {
+        if (!(await holdLease(tx, job, workerId))) throw new LeaseLost();
+        const result = await fn(tx);
+        await tx.query(
+          "update workflow_jobs set locked_until = clock_timestamp() + make_interval(secs => $2) where id = $1",
+          [job.jobId, JOB_LEASE_SECONDS],
+        );
+        return result;
+      });
+      if (definition.runExternal) await definition.runExternal(lease, job);
       await withTx(async (tx) => {
         if (!(await holdLease(tx, job, workerId))) throw new LeaseLost();
-        await definition.run(tx, job);
+        await definition.run?.(tx, job);
         await tx.query(
           `update workflow_jobs
               set status = 'succeeded', locked_by = null, locked_until = null, last_error = null,

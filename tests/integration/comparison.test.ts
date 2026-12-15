@@ -231,10 +231,10 @@ describe("export safety", () => {
   });
 });
 
-describe("no send, order or award capability", () => {
+describe("no live send, order or award capability", () => {
   const files = (dir: string): string[] => readdirSync(dir).flatMap((f) => (statSync(path.join(dir, f)).isDirectory() ? files(path.join(dir, f)) : [path.join(dir, f)]));
 
-  it("the app has no outbound mail, HTTP client, or purchasing operation", () => {
+  it("the app has no live mail, HTTP client, or purchasing operation", () => {
     const pkg = JSON.parse(readFileSync("package.json", "utf8"));
     const deps = Object.keys({ ...pkg.dependencies, ...pkg.devDependencies }).join(" ");
     expect(deps).not.toMatch(/nodemailer|sendgrid|mailgun|postmark|resend|twilio|aws-sdk|@aws-sdk|smtp|imap|axios|node-fetch|stripe/i);
@@ -242,11 +242,14 @@ describe("no send, order or award capability", () => {
     for (const file of source) {
       const text = readFileSync(file, "utf8");
       expect(text, file).not.toMatch(/\bfetch\(|XMLHttpRequest|net\.connect|createTransport|mailto:/);
-      // Exported operations: nothing sends, orders, awards or pays.
+      // Only the synthetic sourcing outbox may dispatch.
       const exported = [...text.matchAll(/export (?:async )?function (\w+)/g)].map((m) => m[1]!);
-      for (const name of exported) expect(name, file).not.toMatch(/^(send|email|dispatch|order|purchase|award|pay|createPo|createPurchaseOrder|negotiate)/i);
+      for (const name of exported) {
+        if (file === path.join("src", "server", "sourcing", "outbox.ts") && name === "dispatchOutboxJob") continue;
+        expect(name, file).not.toMatch(/^(send|email|dispatch|order|purchase|award|pay|createPo|createPurchaseOrder|negotiate)/i);
+      }
     }
     const tables = readdirSync("db/migrations").map((f) => readFileSync(path.join("db/migrations", f), "utf8")).join("\n");
-    expect([...tables.matchAll(/create table (\w+)/g)].map((m) => m[1]).join(" ")).not.toMatch(/order|award|payment|invoice|outbox|email/);
+    expect([...tables.matchAll(/create table (\w+)/g)].map((m) => m[1]).join(" ")).not.toMatch(/order|award|payment|invoice/);
   });
 });

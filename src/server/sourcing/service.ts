@@ -22,6 +22,7 @@ import { FIELD_LABELS, REQUIRED_FIELDS, isBlankRow, lineIssues, lookAlikeKey, no
 import { fieldErrorsFrom } from "../validation";
 import { enqueueJob, type JobContext, type JobDefinition } from "../workflow/jobs";
 import { canonicalHash } from "./canonical";
+import { lockSourcingJob } from "./job-lock";
 import {
   DEFAULT_ROUTING_POLICY,
   PLANNER_VERSION,
@@ -155,7 +156,7 @@ export async function startSourcingFromTakeoff(
 
   return withTx(async (tx) => {
     // Serialize submissions for one job so concurrent identical uploads resolve to one run.
-    await tx.query(`select pg_advisory_xact_lock(hashtext($1))`, [`sourcing:${actor.orgId}:${job.jobReference.toLowerCase()}`]);
+    await lockSourcingJob(tx, actor.orgId, job.jobReference);
     const project = await findOrCreateProject(tx, actor, job.jobReference, job.projectName);
 
     const { rows: replayRows } = await tx.query(
@@ -273,6 +274,12 @@ async function createRun(
     await tx.query(
       `update sourcing_runs set status = 'superseded', superseded_by = $3, updated_at = now() where org_id = $1 and id = $2`,
       [actor.orgId, replacing.id, runId],
+    );
+    await tx.query(
+      `update sourcing_batch_approvals
+          set status = 'invalidated', invalidated_reason = 'run_superseded', updated_at = now()
+        where org_id = $1 and run_id = $2 and status = 'draft'`,
+      [actor.orgId, replacing.id],
     );
     await recordRunEvent(tx, actor.orgId, replacing.id, replacing.status, "superseded", { userId: actor.userId }, args.reason);
   }
@@ -727,7 +734,7 @@ async function persistPlan(tx: pg.PoolClient, orgId: string, runId: string, outp
   );
 }
 
-export const planSourcingRunJob: JobDefinition = {
+export const planSourcingRunJob: Extract<JobDefinition, { run: unknown }> = {
   run: planSourcingRun,
   async onFinalFailure(tx, job, message) {
     const { rows } = await tx.query(`select status from sourcing_runs where org_id = $1 and id = $2 for update`, [job.orgId, job.runId]);

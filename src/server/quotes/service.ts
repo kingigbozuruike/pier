@@ -138,9 +138,12 @@ type RfqRef = Awaited<ReturnType<typeof requireRfq>>;
 
 async function sentRevision(db: Db, actor: Actor, rfqId: string): Promise<{ id: string; revision_no: number; stated_sent_at: Date } | null> {
   const { rows } = await db.query(
-    `select v.id, v.revision_no, a.stated_sent_at
-       from rfq_revisions v join rfq_sent_attestations a on a.org_id = v.org_id and a.rfq_revision_id = v.id
-      where v.org_id = $1 and v.rfq_id = $2 and v.status = 'marked_sent'`,
+    `select v.id, v.revision_no, coalesce(a.stated_sent_at, o.accepted_at) as stated_sent_at
+       from rfq_revisions v
+       left join rfq_sent_attestations a on a.org_id = v.org_id and a.rfq_revision_id = v.id
+       left join outbound_messages o on o.org_id = v.org_id and o.rfq_revision_id = v.id
+      where v.org_id = $1 and v.rfq_id = $2 and v.status = 'marked_sent'
+        and coalesce(a.stated_sent_at, o.accepted_at) is not null`,
     [actor.orgId, rfqId],
   );
   return rows[0] ?? null;

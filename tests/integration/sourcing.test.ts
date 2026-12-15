@@ -367,7 +367,7 @@ describe("durable planning jobs", () => {
   it("retries with backoff and, after the last attempt, blocks the run with a visible exception", async () => {
     const { runId } = await startSourcingFromTakeoff(store, avery, electricalJob({ jobReference: "NB-FAIL" }), electricalTakeoff(), opts);
     await getPool().query(`update workflow_jobs set max_attempts = 2 where run_id = $1`, [runId]);
-    const failing = { plan_sourcing_run: { ...planSourcingRunJob, run: async () => Promise.reject(new Error("simulated outage")) } };
+    const failing = { ...JOB_DEFINITIONS, plan_sourcing_run: { ...planSourcingRunJob, run: async () => Promise.reject(new Error("simulated outage")) } };
     expect(await drainJobs(failing)).toMatchObject({ retry: 1 });
     const queued = await getPool().query(`select status, run_after > now() as later, last_error from workflow_jobs where run_id = $1`, [runId]);
     expect(queued.rows[0]).toMatchObject({ status: "queued", later: true, last_error: "simulated outage" });

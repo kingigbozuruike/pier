@@ -242,12 +242,14 @@ export default async function PackagePage({
                         <span className="block text-sm text-slate-500">
                           <span className="font-mono">{q.reference}</span> · rev {q.revisionNo} · {q.lineCount}{" "}
                           {q.lineCount === 1 ? "line" : "lines"}
-                          {q.sent ? ` · rev ${q.sent.revisionNo} sent to ${q.sent.recipientName} on ${formatDateTime(q.sent.statedSentAt)}` : ""}
+                          {q.sent ? ` · rev ${q.sent.revisionNo} ${q.sent.source === "provider" ? "accepted by provider for" : "sent to"} ${q.sent.recipientName} on ${formatDateTime(q.sent.statedSentAt)}` : ""}
                         </span>
                       </span>
                       <span className="flex items-center gap-2">
                         {q.sent ? <ReplyBadge reply={replyStatuses.get(q.id)} /> : null}
-                        {q.status === "marked_sent" ? (
+                        {q.outboundStatus ? (
+                          <Badge>{q.outboundStatus === "provider_accepted" ? "Provider accepted" : q.outboundStatus.replace(/^./, (c) => c.toUpperCase())}</Badge>
+                        ) : q.status === "marked_sent" ? (
                           <Badge tone="success">Marked sent</Badge>
                         ) : q.finalised ? (
                           <Badge tone="info">Ready to send</Badge>
