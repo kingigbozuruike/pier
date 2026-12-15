@@ -235,7 +235,7 @@ export interface RecommendationSummary {
 }
 
 /** Derived, never stored: what has changed since a snapshot was taken. */
-function staleReasons(snapshot: { packageRevisionId: string; input: ComparatorInput; pins: Pin[]; selectedRfqId: string | null }, now: Awaited<ReturnType<typeof currentPins>>): string[] {
+function staleReasons(snapshot: { packageRevisionId: string; input: ComparatorInput; pins: Pin[]; selectedRfqId: string | null; planRfqIds: string[] }, now: Awaited<ReturnType<typeof currentPins>>): string[] {
   const reasons: string[] = [];
   if (now.revision && now.revision.id !== snapshot.packageRevisionId) reasons.push(`The scope was reviewed again (now revision ${now.revision.revision_no}).`);
   const name = new Map(snapshot.input.offers.map((o) => [o.rfqId, o.supplierName]));
@@ -248,8 +248,13 @@ function staleReasons(snapshot: { packageRevisionId: string; input: ComparatorIn
     else if (cur.reply_status !== pin.replyStatus) reasons.push(`${who}: a new reply has been recorded since.`);
   }
   for (const cur of now.rfqs) if (!snapshot.pins.some((p) => p.rfqId === cur.id)) reasons.push(`${cur.name}: an RFQ has been sent since.`);
-  const chosen = snapshot.input.offers.find((o) => o.rfqId === snapshot.selectedRfqId);
-  if (chosen?.quote?.validUntil && chosen.quote.validUntil < today()) reasons.push(`The chosen quote expired on ${chosen.quote.validUntil}.`);
+  const asOfDate = today();
+  const planRfqIds = new Set(snapshot.planRfqIds);
+  for (const { rfqId, quote, supplierName } of snapshot.input.offers) {
+    if (!quote?.validUntil || quote.validUntil >= asOfDate) continue;
+    if (rfqId === snapshot.selectedRfqId) reasons.push(`The chosen quote expired on ${quote.validUntil}.`);
+    else if (planRfqIds.has(rfqId)) reasons.push(`${supplierName}: a package-plan quote expired on ${quote.validUntil}.`);
+  }
   return reasons;
 }
 
@@ -257,6 +262,10 @@ async function history(db: Db, actor: Actor, packageId: string, now: Awaited<Ret
   const { rows } = await db.query(
     `select c.id, c.snapshot_id, c.outcome, c.selected_rfq_id, c.rationale, c.reviewed_at, u.display_name,
             s.package_revision_id, s.input,
+            array(select jsonb_array_elements(
+              coalesce(s.result #> '{sourcingPlan,best,offers}', '[]'::jsonb) ||
+              coalesce(s.result #> '{sourcingPlan,fasterAlternative,plan,offers}', '[]'::jsonb)
+            ) ->> 'rfqId') as plan_rfq_ids,
             (select coalesce(json_agg(json_build_object('rfqId', i.rfq_id, 'rfqRevisionId', i.rfq_revision_id,
                       'replyStatus', i.reply_status, 'quoteRevisionId', i.quote_revision_id)), '[]'::json)
                from comparison_snapshot_inputs i where i.org_id = s.org_id and i.snapshot_id = s.id) as pins
@@ -277,7 +286,7 @@ async function history(db: Db, actor: Actor, packageId: string, now: Awaited<Ret
       rationale: r.rationale,
       reviewedByName: r.display_name,
       reviewedAt: r.reviewed_at,
-      staleReasons: staleReasons({ packageRevisionId: r.package_revision_id, input, pins: r.pins, selectedRfqId: r.selected_rfq_id }, now),
+      staleReasons: staleReasons({ packageRevisionId: r.package_revision_id, input, pins: r.pins, selectedRfqId: r.selected_rfq_id, planRfqIds: r.plan_rfq_ids }, now),
     };
   });
 }
