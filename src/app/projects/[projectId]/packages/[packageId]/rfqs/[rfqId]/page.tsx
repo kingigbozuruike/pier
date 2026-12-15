@@ -16,6 +16,7 @@ import { AppError } from "@/server/errors";
 import { getReplyState } from "@/server/quotes/service";
 import { getRfqView } from "@/server/rfqs/service";
 import { captureCorrelatedReplyAction } from "./quotes/actions";
+import { attestSentAction, finaliseRfqAction, reopenRfqAction, saveRfqDraftAction, startRfqRevisionAction, updateRfqScopeAction } from "../actions";
 
 export default async function RfqPage({
   params,
@@ -73,7 +74,7 @@ export default async function RfqPage({
             {editing ? <Badge tone="warning">Draft</Badge> : null}
           </span>
         }
-        actions={r.status === "marked_sent" && view.isLatest ? <StartRfqRevisionButton route={route} /> : null}
+        actions={r.status === "marked_sent" && view.isLatest ? <StartRfqRevisionButton submitAction={startRfqRevisionAction.bind(null, route)} /> : null}
       />
 
       <div className="space-y-6">
@@ -118,7 +119,7 @@ export default async function RfqPage({
             </p>
             {editing ? (
               <div className="mt-3">
-                <UpdateScopeButton route={route} view={view} />
+                <UpdateScopeButton submitAction={updateRfqScopeAction.bind(null, route)} view={view} />
               </div>
             ) : null}
           </Callout>
@@ -134,7 +135,7 @@ export default async function RfqPage({
                   : "Who it goes to, delivery details and which lines this supplier is asked for."
               }
             />
-            <RfqDraftForm key={`${r.revisionNo}-${r.packageRevisionNo}`} route={route} view={view} />
+            <RfqDraftForm key={`${r.revisionNo}-${r.packageRevisionNo}`} submitAction={saveRfqDraftAction.bind(null, route)} view={view} />
           </Card>
         ) : null}
 
@@ -171,13 +172,13 @@ export default async function RfqPage({
             ) : null}
             {editing ? (
               <div className="flex flex-wrap items-center gap-3">
-                <FinaliseButton route={route} view={view} />
+                <FinaliseButton submitAction={finaliseRfqAction.bind(null, route)} view={view} />
                 <span className="text-sm text-slate-600">
                   Save any changes first. Finalising fixes this wording so you can copy or download it.
                 </span>
               </div>
             ) : null}
-            {finalised ? <ReopenButton route={route} view={view} /> : null}
+            {finalised ? <ReopenButton submitAction={reopenRfqAction.bind(null, route)} view={view} /> : null}
           </div>
         </Card>
 
@@ -247,7 +248,7 @@ export default async function RfqPage({
               title="Send it yourself, then mark it sent"
               description="Pier does not email suppliers. Copy or download the text, send it from your own email, then record that here."
             />
-            <MarkSentForm route={route} view={view} />
+            <MarkSentForm submitAction={attestSentAction.bind(null, route)} view={view} />
           </Card>
         ) : null}
       </div>

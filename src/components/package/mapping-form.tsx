@@ -2,24 +2,20 @@
 
 import { usePathname, useRouter } from "next/navigation";
 import { useActionState, useTransition } from "react";
-import { applyMappingAction } from "@/app/projects/[projectId]/packages/actions";
-import { FormMessage } from "@/components/package/forms";
+
+import { FormMessage, type FormAction } from "@/components/package/forms";
 import { INITIAL_ACTION_STATE } from "@/server/action-state";
 import { FIELD_LABELS, REQUIRED_FIELDS, TAKEOFF_FIELDS, type ColumnMapping, type TakeoffField } from "@/server/takeoff/lines";
 
 export function MappingForm({
-  projectId,
-  packageId,
-  importId,
+  submitAction,
   expectedVersion,
   header,
   mapping,
   mappingErrors,
   lineCount,
 }: {
-  projectId: string;
-  packageId: string;
-  importId: string;
+  submitAction: FormAction;
   expectedVersion: number;
   header: string[];
   mapping: ColumnMapping;
@@ -29,10 +25,7 @@ export function MappingForm({
   const router = useRouter();
   const pathname = usePathname();
   const [refreshing, startTransition] = useTransition();
-  const [state, action, pending] = useActionState(
-    applyMappingAction.bind(null, projectId, packageId, importId),
-    INITIAL_ACTION_STATE,
-  );
+  const [state, action, pending] = useActionState(submitAction, INITIAL_ACTION_STATE);
   const errors = { ...mappingErrors, ...(state.fieldErrors ?? {}) };
   const blocked = Object.keys(mappingErrors).length > 0;
 

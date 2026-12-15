@@ -5,6 +5,7 @@ import { Badge, Card, CardHeader, Callout, PageHeader, formatDateTime } from "@/
 import { requireActor } from "@/server/auth/session";
 import { AppError } from "@/server/errors";
 import { getImport, previewMapping } from "@/server/packages/service";
+import { applyMappingAction } from "../../../actions";
 import {
   FIELD_LABELS,
   TAKEOFF_FIELDS,
@@ -107,9 +108,7 @@ export default async function ImportPage({
               description="We suggested a match from the headings. Check each one; nothing is imported until you confirm."
             />
             <MappingForm
-              projectId={projectId}
-              packageId={packageId}
-              importId={imp.id}
+              submitAction={applyMappingAction.bind(null, projectId, packageId, imp.id)}
               expectedVersion={imp.draftLockVersion}
               header={imp.header}
               mapping={mapping}

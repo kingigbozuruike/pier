@@ -3,6 +3,7 @@ import { ArchiveContactButton, ContactForm, CreateSupplierForm } from "@/compone
 import { Badge, Card, CardHeader, EmptyState, PageHeader } from "@/components/ui";
 import { requireActor } from "@/server/auth/session";
 import { listSuppliers } from "@/server/suppliers/service";
+import { saveContactAction, setContactArchivedAction } from "./actions";
 
 export const metadata: Metadata = { title: "Suppliers" };
 
@@ -41,13 +42,13 @@ export default async function SuppliersPage() {
                               {c.phone ? ` · ${c.phone}` : ""}
                             </span>
                           </div>
-                          <ArchiveContactButton contact={c} />
+                          <ArchiveContactButton submitAction={setContactArchivedAction.bind(null, c.id, !c.archived)} contact={c} />
                         </div>
                         {!c.archived ? (
                           <details className="mt-2">
                             <summary className="cursor-pointer text-sm font-medium text-pier-700">Edit</summary>
                             <div className="mt-3">
-                              <ContactForm supplierId={s.id} contact={c} />
+                              <ContactForm submitAction={saveContactAction.bind(null, s.id, c.id)} supplierId={s.id} contact={c} />
                             </div>
                           </details>
                         ) : null}
@@ -58,7 +59,7 @@ export default async function SuppliersPage() {
                 <details className="border-t border-slate-100 px-5 py-3" open={s.contacts.length === 0}>
                   <summary className="cursor-pointer text-sm font-medium text-pier-700">Add a contact</summary>
                   <div className="mt-3">
-                    <ContactForm supplierId={s.id} />
+                    <ContactForm submitAction={saveContactAction.bind(null, s.id, null)} supplierId={s.id} />
                   </div>
                 </details>
               </Card>

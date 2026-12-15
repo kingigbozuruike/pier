@@ -1,8 +1,8 @@
 "use client";
 
 import { useActionState } from "react";
-import { createSupplierAction, saveContactAction, setContactArchivedAction } from "@/app/suppliers/actions";
-import { FormMessage } from "@/components/package/forms";
+import { createSupplierAction } from "@/app/suppliers/actions";
+import { FormMessage, type FormAction } from "@/components/package/forms";
 import { INITIAL_ACTION_STATE } from "@/server/action-state";
 import type { ContactView } from "@/server/suppliers/service";
 
@@ -76,11 +76,8 @@ export function CreateSupplierForm() {
 }
 
 /** Adds a contact, or edits one when `contact` is given. */
-export function ContactForm({ supplierId, contact }: { supplierId: string; contact?: ContactView }) {
-  const [state, action, pending] = useActionState(
-    saveContactAction.bind(null, supplierId, contact?.id ?? null),
-    INITIAL_ACTION_STATE,
-  );
+export function ContactForm({ submitAction, supplierId, contact }: { submitAction: FormAction; supplierId: string; contact?: ContactView }) {
+  const [state, action, pending] = useActionState(submitAction, INITIAL_ACTION_STATE);
   const errors = state.fieldErrors ?? {};
   const key = contact?.id ?? `new-${supplierId}`;
   const value = (field: "name" | "email" | "phone" | "roleTitle") =>
@@ -110,11 +107,8 @@ export function ContactForm({ supplierId, contact }: { supplierId: string; conta
   );
 }
 
-export function ArchiveContactButton({ contact }: { contact: ContactView }) {
-  const [state, action, pending] = useActionState(
-    setContactArchivedAction.bind(null, contact.id, !contact.archived),
-    INITIAL_ACTION_STATE,
-  );
+export function ArchiveContactButton({ submitAction, contact }: { submitAction: FormAction; contact: ContactView }) {
+  const [state, action, pending] = useActionState(submitAction, INITIAL_ACTION_STATE);
   return (
     <form action={action} className="flex flex-col items-end gap-1">
       <button type="submit" className="btn btn-ghost btn-sm" disabled={pending}>

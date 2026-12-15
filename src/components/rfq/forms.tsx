@@ -2,33 +2,21 @@
 
 import Link from "next/link";
 import { useActionState, useState } from "react";
-import {
-  attestSentAction,
-  createRfqAction,
-  finaliseRfqAction,
-  recordRfqCopiedAction,
-  reopenRfqAction,
-  saveRfqDraftAction,
-  startRfqRevisionAction,
-  updateRfqScopeAction,
-  type RfqRoute,
-} from "@/app/projects/[projectId]/packages/[packageId]/rfqs/actions";
-import { FormMessage } from "@/components/package/forms";
+import { recordRfqCopiedAction } from "@/app/projects/[projectId]/packages/[packageId]/rfqs/actions";
+import { FormMessage, type FormAction } from "@/components/package/forms";
 import { Field } from "@/components/ui";
 import { INITIAL_ACTION_STATE } from "@/server/action-state";
 import { DELIVERY_BASES } from "@/server/packages/options";
 import type { RfqView } from "@/server/rfqs/service";
 
 export function CreateRfqForm({
-  projectId,
-  packageId,
+  submitAction,
   suppliers,
 }: {
-  projectId: string;
-  packageId: string;
+  submitAction: FormAction;
   suppliers: { id: string; name: string }[];
 }) {
-  const [state, action, pending] = useActionState(createRfqAction.bind(null, projectId, packageId), INITIAL_ACTION_STATE);
+  const [state, action, pending] = useActionState(submitAction, INITIAL_ACTION_STATE);
   const error = state.fieldErrors?.supplierId;
   return (
     <form action={action} className="flex flex-wrap items-end gap-3 px-5 py-4" noValidate>
@@ -70,8 +58,8 @@ function Hidden({ view }: { view: RfqView }) {
   );
 }
 
-export function RfqDraftForm({ route, view }: { route: RfqRoute; view: RfqView }) {
-  const [state, action, pending] = useActionState(saveRfqDraftAction.bind(null, route), INITIAL_ACTION_STATE);
+export function RfqDraftForm({ submitAction, view }: { submitAction: FormAction; view: RfqView }) {
+  const [state, action, pending] = useActionState(submitAction, INITIAL_ACTION_STATE);
   const rev = view.revision;
   // Held in state so a rejected save keeps the buyer's selection instead of resetting to the saved one.
   const [requested, setRequested] = useState(() => new Set(view.lines.filter((l) => l.included).map((l) => l.takeoffLineId)));
@@ -226,7 +214,7 @@ function VersionedButton({
   className = "btn btn-secondary",
   disabled,
 }: {
-  action: (prev: typeof INITIAL_ACTION_STATE, formData: FormData) => Promise<typeof INITIAL_ACTION_STATE>;
+  action: FormAction;
   view: RfqView;
   label: string;
   pendingLabel: string;
@@ -245,10 +233,10 @@ function VersionedButton({
   );
 }
 
-export function FinaliseButton({ route, view }: { route: RfqRoute; view: RfqView }) {
+export function FinaliseButton({ submitAction, view }: { submitAction: FormAction; view: RfqView }) {
   return (
     <VersionedButton
-      action={finaliseRfqAction.bind(null, route)}
+      action={submitAction}
       view={view}
       label="Finalise wording"
       pendingLabel="Finalising…"
@@ -258,14 +246,14 @@ export function FinaliseButton({ route, view }: { route: RfqRoute; view: RfqView
   );
 }
 
-export function ReopenButton({ route, view }: { route: RfqRoute; view: RfqView }) {
-  return <VersionedButton action={reopenRfqAction.bind(null, route)} view={view} label="Reopen to edit" pendingLabel="Reopening…" />;
+export function ReopenButton({ submitAction, view }: { submitAction: FormAction; view: RfqView }) {
+  return <VersionedButton action={submitAction} view={view} label="Reopen to edit" pendingLabel="Reopening…" />;
 }
 
-export function UpdateScopeButton({ route, view }: { route: RfqRoute; view: RfqView }) {
+export function UpdateScopeButton({ submitAction, view }: { submitAction: FormAction; view: RfqView }) {
   return (
     <VersionedButton
-      action={updateRfqScopeAction.bind(null, route)}
+      action={submitAction}
       view={view}
       label={`Update to scope revision ${view.latestReviewedPackageRevisionNo}`}
       pendingLabel="Updating…"
@@ -273,8 +261,8 @@ export function UpdateScopeButton({ route, view }: { route: RfqRoute; view: RfqV
   );
 }
 
-export function StartRfqRevisionButton({ route }: { route: RfqRoute }) {
-  const [state, action, pending] = useActionState(startRfqRevisionAction.bind(null, route), INITIAL_ACTION_STATE);
+export function StartRfqRevisionButton({ submitAction }: { submitAction: FormAction }) {
+  const [state, action, pending] = useActionState(submitAction, INITIAL_ACTION_STATE);
   return (
     <form action={action} className="flex flex-col items-end gap-2">
       <button type="submit" className="btn btn-secondary" disabled={pending}>
@@ -320,8 +308,8 @@ const localNow = () => {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 };
 
-export function MarkSentForm({ route, view }: { route: RfqRoute; view: RfqView }) {
-  const [state, action, pending] = useActionState(attestSentAction.bind(null, route), INITIAL_ACTION_STATE);
+export function MarkSentForm({ submitAction, view }: { submitAction: FormAction; view: RfqView }) {
+  const [state, action, pending] = useActionState(submitAction, INITIAL_ACTION_STATE);
   // The buyer enters their local time; the server stores the instant in UTC.
   const [local, setLocal] = useState("");
   const parsed = local ? new Date(local) : null;

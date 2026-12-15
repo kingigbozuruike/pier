@@ -1,11 +1,13 @@
 "use client";
 
 import { useActionState, useEffect, useState } from "react";
-import { setLineSelectedAction, updateLineAction } from "@/app/projects/[projectId]/packages/actions";
-import { FormMessage } from "@/components/package/forms";
+import { updateLineAction } from "@/app/projects/[projectId]/packages/actions";
+import { FormMessage, type FormAction } from "@/components/package/forms";
 import { Badge } from "@/components/ui";
 import { INITIAL_ACTION_STATE } from "@/server/action-state";
 import type { LineView } from "@/server/packages/service";
+
+const noAction = async () => INITIAL_ACTION_STATE;
 
 interface Ctx {
   projectId: string;
@@ -14,7 +16,7 @@ interface Ctx {
   editable: boolean;
 }
 
-export function TakeoffTable({ lines, ...ctx }: Ctx & { lines: LineView[] }) {
+export function TakeoffTable({ lines, selectActions, ...ctx }: Ctx & { lines: LineView[]; selectActions: Record<string, FormAction> }) {
   const [editingId, setEditingId] = useState<string | null>(null);
   return (
     <div className="overflow-x-auto">
@@ -44,7 +46,7 @@ export function TakeoffTable({ lines, ...ctx }: Ctx & { lines: LineView[] }) {
             ctx.editable && editingId === line.id ? (
               <EditRow key={line.id} line={line} ctx={ctx} onDone={() => setEditingId(null)} />
             ) : (
-              <LineRow key={line.id} line={line} ctx={ctx} onEdit={() => setEditingId(line.id)} />
+              <LineRow key={line.id} line={line} ctx={ctx} submitAction={selectActions[line.id]} onEdit={() => setEditingId(line.id)} />
             ),
           )}
         </tbody>
@@ -53,11 +55,8 @@ export function TakeoffTable({ lines, ...ctx }: Ctx & { lines: LineView[] }) {
   );
 }
 
-function LineRow({ line, ctx, onEdit }: { line: LineView; ctx: Ctx; onEdit: () => void }) {
-  const [state, action, pending] = useActionState(
-    setLineSelectedAction.bind(null, ctx.projectId, ctx.packageId, line.id, !line.selected),
-    INITIAL_ACTION_STATE,
-  );
+function LineRow({ line, ctx, submitAction, onEdit }: { line: LineView; ctx: Ctx; submitAction?: FormAction; onEdit: () => void }) {
+  const [state, action, pending] = useActionState(submitAction ?? noAction, INITIAL_ACTION_STATE);
   const hasIssues = line.issues.length > 0;
   return (
     <>
