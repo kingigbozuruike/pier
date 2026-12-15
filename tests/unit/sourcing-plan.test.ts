@@ -1,9 +1,10 @@
 import { performance } from "node:perf_hooks";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { ComparatorInput, OfferInput, QuoteInput, RequestedItem } from "../../src/server/comparison/comparator";
 import { classifyChoice, compare } from "../../src/server/comparison/comparator";
+import { PreviewCache } from "../../src/server/comparison/preview-cache";
 import { DEFAULT_PLAN_POLICY, solveSourcingPlan } from "../../src/server/comparison/sourcing-plan";
-import { ComparisonUnavailable, compareInWorker } from "../../src/server/comparison/worker";
+import { ComparisonBusy, ComparisonUnavailable, compareInWorker, decodeComparison } from "../../src/server/comparison/worker";
 
 const item = (id: string, position: number): RequestedItem => ({
   id, position, itemRef: id, description: `Synthetic ${id}`, spec: "As specified", quantity: "1", unit: "EA",
@@ -252,17 +253,21 @@ it("explains unranked offers when overlapping bundles exhaust the default search
   expect(unranked.every((o) => o.issues.includes("search_limit_hit"))).toBe(true);
 });
 
-it("keeps the event loop responsive during a cold overlapping comparison", async () => {
+function largeOverlappingComparison() {
   const requested = Array.from({ length: 40 }, (_, i) => item(`worker-${i}`, i + 1));
   const singles = requested.flatMap((line, i) => Array.from({ length: 4 }, (_, j) =>
     bid(`worker-single-${i}-${j}`, [line], String(10 + j), "0")));
   const bundles = requested.slice(1).flatMap((line, i) => Array.from({ length: 2 }, (_, j) =>
     bid(`worker-pair-${i}-${j}`, [requested[i]!, line], String(9 + j), "0")));
   const whole = bid("worker-whole", requested, "12", "0");
-  const input = runInput([...singles, ...bundles, whole], requested);
+  return runInput([...singles, ...bundles, whole], requested);
+}
+
+it("keeps the event loop responsive during a cold overlapping comparison", async () => {
+  const input = largeOverlappingComparison();
   let finished = false;
   const started = performance.now();
-  const result = compareInWorker(input).finally(() => { finished = true; });
+  const result = compareInWorker("tenant-a", input).then(decodeComparison).finally(() => { finished = true; });
   await new Promise((resolve) => setTimeout(resolve, 30));
   const delay = performance.now() - started;
   const finishedBeforeTimer = finished;
@@ -274,7 +279,54 @@ it("keeps the event loop responsive during a cold overlapping comparison", async
 });
 
 it("reports worker failure without returning a partial comparison", async () => {
-  await expect(compareInWorker(runInput([], [wire, wire]))).rejects.toBeInstanceOf(ComparisonUnavailable);
+  await expect(compareInWorker("tenant-a", runInput([], [wire, wire]))).rejects.toMatchObject({
+    constructor: ComparisonUnavailable, message: "The comparison could not be completed. Reload to try again.",
+  });
+});
+
+it("keeps an org burst from taking the second worker and rejects excess work as busy", async () => {
+  const input = runInput(wholePlan());
+  const active = compareInWorker("tenant-a", largeOverlappingComparison());
+  const waiting = compareInWorker("tenant-a", input);
+  const rejected = expect(compareInWorker("tenant-a", input)).rejects.toBeInstanceOf(ComparisonBusy);
+  const secondTenant = compareInWorker("tenant-b", input);
+  const order: string[] = [];
+  await Promise.all([
+    rejected, active,
+    waiting.then(() => order.push("tenant-a queued")),
+    secondTenant.then(() => order.push("tenant-b")),
+  ]);
+  expect(order).toEqual(["tenant-b", "tenant-a queued"]);
+});
+
+it("reports a queued comparison as busy after three seconds rather than a worker failure", async () => {
+  const input = runInput(wholePlan());
+  vi.useFakeTimers();
+  const active = compareInWorker("tenant-a", input);
+  try {
+    const waiting = expect(compareInWorker("tenant-a", input)).rejects.toBeInstanceOf(ComparisonBusy);
+    vi.advanceTimersByTime(3_000);
+    await waiting;
+  } finally {
+    vi.useRealTimers();
+    await active;
+  }
+});
+
+it("charges the packed backing bytes, evicts least recently used previews and rejects oversize entries", () => {
+  const cache = new PreviewCache(2_000);
+  const packed = new Uint8Array(400);
+  const time = "2026-12-14T11:00:00.000Z";
+  const first = cache.set("first", time, packed, 0);
+  cache.set("second", time, packed, 0);
+  expect(cache.get("first", 1)).toBe(first);
+  expect(cache.set("too-large", time, new Uint8Array(2_000).subarray(0, 1), 2)).toBeUndefined();
+  expect(cache.get("second", 3)).toBeDefined();
+  cache.get("first", 4);
+  expect(cache.set("third", time, packed, 5)).toBeDefined();
+  expect(cache.get("second", 6)).toBeUndefined();
+  expect(cache.get("first", 6)).toBe(first);
+  expect(cache.get("first", 15 * 60_000)).toBeUndefined();
 });
 
 describe("package quote eligibility", () => {

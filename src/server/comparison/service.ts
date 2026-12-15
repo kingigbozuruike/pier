@@ -9,8 +9,9 @@ import { trimDecimal } from "../packages/service";
 import { DELIVERY_BASES } from "../packages/options";
 import { ADJUSTMENTS, LEAD_TIME_TRIGGERS, type AdjustmentKey } from "../quotes/options";
 import { classifyChoice, COMPARATOR_VERSION, type ComparatorInput, type ComparisonResult, type OfferInput, type QuoteInput } from "./comparator";
+import { PreviewCache } from "./preview-cache";
 import { DEFAULT_PLAN_POLICY, SOURCING_PLAN_VERSION } from "./sourcing-plan";
-import { ComparisonUnavailable, compareInWorker } from "./worker";
+import { ComparisonUnavailable, compareInWorker, decodeComparison } from "./worker";
 
 type Pin = { rfqId: string; rfqRevisionId: string; replyStatus: OfferInput["replyStatus"]; quoteRevisionId: string | null };
 
@@ -191,35 +192,27 @@ async function build(db: Db, actor: Actor, pkg: PackageRef): Promise<Built | nul
   };
 }
 
-type ReadyPreview = Built & { result: ComparisonResult; inputVersion: string; expiresAt: number };
-const PREVIEW_LIMIT = 64;
-const PREVIEW_TTL_MS = 15 * 60_000;
+type PreviewResult = { input: Built["input"]; result: ComparisonResult; inputVersion: string };
 const shared = globalThis as typeof globalThis & {
-  pierComparisonPreviews?: { ready: Map<string, ReadyPreview>; pending: Map<string, Promise<ReadyPreview>> };
+  pierPackedComparisonPreviews?: { ready: PreviewCache; pending: Map<string, Promise<PreviewResult>> };
 };
-const previews = shared.pierComparisonPreviews ??= { ready: new Map(), pending: new Map() };
+const previews = shared.pierPackedComparisonPreviews ??= { ready: new PreviewCache(), pending: new Map() };
 
-function savedPreview(factsVersion: string): ReadyPreview | undefined {
-  const preview = previews.ready.get(factsVersion);
-  if (!preview) return;
-  previews.ready.delete(factsVersion);
-  if (preview.expiresAt <= Date.now()) return;
-  previews.ready.set(factsVersion, preview);
-  return preview;
-}
-
-async function preparePreview(built: Built): Promise<ReadyPreview> {
-  const cached = savedPreview(built.factsVersion) ?? previews.pending.get(built.factsVersion);
-  if (cached) return cached;
-  const pending = compareInWorker(built.input).then((result) => {
-    const preview = {
-      ...built, result, expiresAt: Date.now() + PREVIEW_TTL_MS,
-      inputVersion: sha256(JSON.stringify([built.factsVersion, built.input.evaluatedAt])),
+async function preparePreview(orgId: string, built: Built): Promise<PreviewResult> {
+  const existing = previews.pending.get(built.factsVersion);
+  if (existing) return existing;
+  const pending = (async () => {
+    const cached = previews.ready.get(built.factsVersion);
+    if (cached) return {
+      input: { ...built.input, evaluatedAt: cached.evaluatedAt },
+      result: await decodeComparison(cached.packedResult), inputVersion: cached.inputVersion,
     };
-    previews.ready.set(built.factsVersion, preview);
-    if (previews.ready.size > PREVIEW_LIMIT) previews.ready.delete(previews.ready.keys().next().value!);
-    return preview;
-  });
+    const packed = await compareInWorker(orgId, built.input);
+    const result = await decodeComparison(packed);
+    const saved = previews.ready.set(built.factsVersion, built.input.evaluatedAt, packed);
+    if (!saved) throw new ComparisonUnavailable("This comparison is too large to retain for review.");
+    return { input: built.input, result, inputVersion: saved.inputVersion };
+  })();
   previews.pending.set(built.factsVersion, pending);
   try {
     return await pending;
@@ -291,7 +284,7 @@ async function history(db: Db, actor: Actor, packageId: string, now: Awaited<Ret
 export interface ComparisonPreview {
   pkg: PackageRef;
   /** Null until the package has a reviewed scope, or if the comparison could not complete. */
-  comparison: Pick<ReadyPreview, "input" | "result" | "inputVersion"> | null;
+  comparison: PreviewResult | null;
   comparisonUnavailable: string | null;
   /** RFQs that exist but have not been marked sent, so are not part of the comparison. */
   unsentRfqs: number;
@@ -314,8 +307,7 @@ export async function previewComparison(actor: Actor, packageId: string): Promis
   let comparisonUnavailable = null;
   if (built) {
     try {
-      const { input, result, inputVersion } = await preparePreview(built);
-      comparison = { input, result, inputVersion };
+      comparison = await preparePreview(actor.orgId, built);
     } catch (error) {
       if (!(error instanceof ComparisonUnavailable)) throw error;
       comparisonUnavailable = error.message;
@@ -362,11 +354,11 @@ export async function reviewRecommendation(
     await tx.query(`select 1 from packages where org_id = $1 and id = $2 for update`, [actor.orgId, pkg.id]);
     const built = await build(tx, actor, pkg);
     if (!built) throw conflict("Review the package scope before recording a decision.");
-    const reviewed = savedPreview(built.factsVersion);
+    const reviewed = previews.ready.get(built.factsVersion);
     if (!reviewed || reviewed.inputVersion !== inputVersion) {
       throw conflict("This comparison is no longer current or available. Reload to review it before recording a decision.");
     }
-    const { result } = reviewed;
+    const result = await decodeComparison(reviewed.packedResult);
 
     let outcome: RecommendationSummary["outcome"] = "insufficient_evidence";
     let selectedRfqId: string | null = null;
@@ -377,15 +369,15 @@ export async function reviewRecommendation(
       selectedRfqId = d.rfqId!;
     }
 
-    const pinnedInput = JSON.stringify(reviewed.input);
+    const pinnedInput = JSON.stringify({ ...built.input, evaluatedAt: reviewed.evaluatedAt });
     const inputSha256 = sha256(pinnedInput);
     const { rows: snap } = await tx.query(
       `insert into comparison_snapshots (org_id, package_id, package_revision_id, comparator_version, as_of, input, input_sha256, result, created_by)
        values ($1, $2, $3, $4, $5, $6, $7, $8, $9) returning id`,
-      [actor.orgId, pkg.id, reviewed.packageRevisionId, result.comparatorVersion, reviewed.input.evaluatedAt, pinnedInput, inputSha256, JSON.stringify(result), actor.userId],
+      [actor.orgId, pkg.id, built.packageRevisionId, result.comparatorVersion, reviewed.evaluatedAt, pinnedInput, inputSha256, JSON.stringify(result), actor.userId],
     );
     const snapshotId: string = snap[0].id;
-    for (const pin of reviewed.pins) {
+    for (const pin of built.pins) {
       await tx.query(
         `insert into comparison_snapshot_inputs (org_id, snapshot_id, rfq_id, rfq_revision_id, reply_status, quote_revision_id)
          values ($1, $2, $3, $4, $5, $6)`,

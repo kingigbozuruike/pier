@@ -100,8 +100,8 @@ describe("golden path: one package, three RFQs, three quotes, reviewed export", 
     expect(concurrent.comparison?.result).toBe(result);
     const again = (await previewComparison(avery, pkg)).comparison!;
     expect(again.inputVersion).toBe(inputVersion);
-    expect(again.result).toBe(result);
-    expect(again.input).toBe(input);
+    expect(again.result).toEqual(result);
+    expect(again.input).toEqual(input);
 
     // Decisions validate their input and never run on a comparison the buyer has not seen.
     await expect(reviewRecommendation(avery, pkg, inputVersion, { decision: "choose", rfqId: ironline, rationale: " " })).rejects.toMatchObject({ fieldErrors: { rationale: expect.any(String) } });
