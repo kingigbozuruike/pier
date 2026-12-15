@@ -299,16 +299,29 @@ describe("approved sourcing mail", () => {
     await drainJobs(definitions(new SyntheticMailAdapter()));
     const sent = (await messages(runId)).slice(0, 2);
     expect(sent).toHaveLength(2);
+    const quote = await ingestInboundMessage(store, avery.orgId, mailbox.id, reply(sent[0], "quote-before-dsn"));
+    expect(quote.replyId).toEqual(expect.any(String));
     for (const [index, message] of sent.entries()) {
       const result = await ingestInboundMessage(store, avery.orgId, mailbox.id, {
         ...reply(message, "linked-dsn-" + index),
         envelopeKind: "bounce", senderEmail: "mailer-daemon@mx.round1a.example",
         providerThreadId: index === 0 ? undefined : message.provider_thread_id,
         inReplyTo: index === 1 ? undefined : "<" + message.provider_message_id + ">",
-        subject: "Delivery failed", bodyText: "", attachments: [],
+        subject: "Delivery failed", bodyText: "", attachments: [], receivedAt: new Date("2027-02-19T12:00:00Z"),
       });
-      expect(result).toMatchObject({ correlationStatus: "correlated", replyKind: "bounce" });
+      expect(result).toMatchObject({ correlationStatus: "correlated", replyKind: "bounce", replyId: null });
+      const { rows: [tracking] } = await getPool().query(
+        `select status, latest_inbound_id, latest_reply_id, reply_count
+           from sourcing_rfq_tracking where org_id = $1 and run_id = $2 and rfq_id = $3`,
+        [avery.orgId, runId, message.rfq_id],
+      );
+      expect(tracking).toEqual({
+        status: "bounced", latest_inbound_id: result.inboundId,
+        latest_reply_id: index === 0 ? quote.replyId : null, reply_count: index === 0 ? 1 : 0,
+      });
     }
+    expect((await getReplyState(avery, sent[0].rfq_id)).replies).toMatchObject([{ id: quote.replyId, status: "received" }]);
+    expect((await getReplyState(avery, sent[1].rfq_id)).replies).toEqual([]);
     expect((await messages(runId)).slice(0, 2).map((message) => message.status)).toEqual(["bounced", "bounced"]);
     expect((await getSourcingRun(avery, runId)).exceptions).toContainEqual(
       expect.objectContaining({ kind: "outbound_bounced", severity: "warning" }),

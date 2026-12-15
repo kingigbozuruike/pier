@@ -265,12 +265,12 @@ export async function ingestInboundMessage(
     });
     const replyKind = candidate ? classifyReply(raw) : null;
     let replyId: string | null = null;
-    if (candidate) {
+    if (candidate && replyKind !== "bounce") {
       const { rows: [reply] } = await tx.query(
         `insert into rfq_replies (org_id, rfq_id, rfq_revision_id, status, stated_replied_at, recorded_by)
          values ($1,$2,$3,$4,$5,$6) returning id`,
         [orgId, candidate.rfq_id, candidate.rfq_revision_id,
-          replyKind === "bounce" ? "declined" : replyKind === "no_bid" ? "no_bid" : "received", raw.receivedAt, actor.userId],
+          replyKind === "no_bid" ? "no_bid" : "received", raw.receivedAt, actor.userId],
       );
       replyId = reply.id;
     }
@@ -299,8 +299,9 @@ export async function ingestInboundMessage(
       const status = replyKind === "bounce" ? "bounced" : replyKind;
       // A delayed replay of an older message is retained but does not reset the latest signal.
       const tracking = await tx.query(
-        `update sourcing_rfq_tracking t set status = $4, latest_inbound_id = $5, latest_reply_id = $6,
-               reply_count = reply_count + 1, updated_at = now()
+        `update sourcing_rfq_tracking t set status = $4, latest_inbound_id = $5,
+               latest_reply_id = coalesce($6::uuid, t.latest_reply_id),
+               reply_count = reply_count + case when $6 is null then 0 else 1 end, updated_at = now()
           where t.org_id = $1 and t.run_id = $2 and t.rfq_id = $3
             and (t.latest_inbound_id is null or $7 >= (
               select received_at from inbound_messages where org_id = t.org_id and id = t.latest_inbound_id))`,
@@ -312,7 +313,7 @@ export async function ingestInboundMessage(
             where org_id = $1 and id = $2`,
           [orgId, candidate.id, replyKind === "bounce" ? "bounced" : "replied"],
         );
-      } else {
+      } else if (replyId) {
         await tx.query(
           `update sourcing_rfq_tracking set reply_count = reply_count + 1, updated_at = now()
             where org_id = $1 and run_id = $2 and rfq_id = $3`, [orgId, candidate.run_id, candidate.rfq_id],
