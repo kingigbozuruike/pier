@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { inspect } from "node:util";
 import type pg from "pg";
 import { z } from "zod";
 import { storeArtifact } from "../artifacts/service";
@@ -8,7 +10,7 @@ import { conflict, invalid, notFound } from "../errors";
 import { MAX_INBOUND_ATTACHMENT_BYTES, omitOversizedAttachments, type MailAdapter, type Mailbox, type RawInboundMessage } from "../mail/adapter";
 import type { ObjectStore } from "../storage/object-store";
 import { lockSourcingMailbox, mailboxIdentity, mayUseMailbox } from "./approval";
-import { canonicalHash } from "./canonical";
+import { canonicalHash, sha256Hex } from "./canonical";
 
 type ReplyKind = "quote_received" | "no_bid" | "needs_review" | "bounce";
 
@@ -114,34 +116,79 @@ async function recordingActor(tx: pg.PoolClient, orgId: string, userId: string):
   return { orgId, userId, displayName: row.display_name, orgName: row.name, role: row.role };
 }
 
+const unsafeText = /[\u0000\uD800-\uDFFF]/u;
+const databaseText = z.string().refine((value) => !unsafeText.test(value));
+const requiredText = (max: number) => z.string().max(max).refine((value) => value.trim() !== "" && !unsafeText.test(value));
+const providerIdSchema = z.string().transform((value) => messageId(value).trim()).pipe(requiredText(500));
+const receivedAtSchema = z.date().refine((date) => date.getUTCFullYear() >= -4712);
 const inboundSchema = z.object({
-  providerMessageId: z.string().min(1).max(500),
-  providerThreadId: z.string().min(1).max(500).optional(),
-  inReplyTo: z.string().min(1).max(500).optional(),
-  senderEmail: z.string().min(1).max(320),
-  senderName: z.string().max(500).optional(),
-  recipientEmail: z.string().min(1).max(320),
-  subject: z.string().max(1000),
+  providerMessageId: providerIdSchema,
+  providerThreadId: requiredText(500).optional(),
+  inReplyTo: requiredText(500).optional(),
+  senderEmail: requiredText(320),
+  senderName: z.string().max(500).pipe(databaseText).optional(),
+  recipientEmail: requiredText(320),
+  subject: z.string().max(1000).pipe(databaseText),
   bodyText: z.string().max(10 * 1024 * 1024),
-  rawHeaders: z.record(z.string(), z.string()).optional(),
-  receivedAt: z.date(),
+  rawHeaders: z.record(databaseText, databaseText).optional(),
+  receivedAt: receivedAtSchema,
   attachments: z.array(z.object({
-    filename: z.string().min(1).max(255), contentType: z.string().min(1).max(255),
+    filename: requiredText(255), contentType: requiredText(255),
     bytes: z.instanceof(Buffer).refine((bytes) => bytes.length <= MAX_INBOUND_ATTACHMENT_BYTES),
   })).optional(),
   oversizedAttachmentBytes: z.number().int().gt(MAX_INBOUND_ATTACHMENT_BYTES).optional(),
   envelopeKind: z.literal("bounce").optional(),
 });
 
+function malformedPayloadHash(message: RawInboundMessage): string {
+  const { attachments, ...envelope } = message ?? {};
+  const parts = Array.isArray(attachments) ? attachments.map((part) => {
+    if (!Buffer.isBuffer(part?.bytes)) return part;
+    const { bytes, ...metadata } = part;
+    return {
+      ...metadata, byteSize: bytes.length,
+      sha256: bytes.length <= MAX_INBOUND_ATTACHMENT_BYTES ? createHash("sha256").update(bytes).digest("hex") : undefined,
+    };
+  }) : attachments;
+  return sha256Hex(inspect([envelope, parts], {
+    sorted: true, getters: false, customInspect: false, depth: null, maxArrayLength: null, maxStringLength: null,
+  }));
+}
+
+function quarantineEnvelope(message: RawInboundMessage, id: string): z.output<typeof inboundSchema> {
+  const safeText = (value: unknown, max: number) => typeof value === "string"
+    ? value.slice(0, max).replace(/[\u0000\uD800-\uDFFF]/gu, "") : "";
+  const receivedAt = receivedAtSchema.safeParse(message?.receivedAt);
+  return {
+    providerMessageId: id,
+    providerThreadId: safeText(message?.providerThreadId, 500) || undefined,
+    inReplyTo: safeText(message?.inReplyTo, 500) || undefined,
+    senderEmail: safeText(message?.senderEmail, 320),
+    senderName: safeText(message?.senderName, 500) || undefined,
+    recipientEmail: safeText(message?.recipientEmail, 320),
+    subject: safeText(message?.subject, 1000),
+    bodyText: "",
+    receivedAt: receivedAt.success ? receivedAt.data : new Date(),
+  };
+}
+
 export async function ingestInboundMessage(
   store: ObjectStore, orgId: string, mailboxId: string, rawMessage: RawInboundMessage, recordedByUserId?: string,
 ) {
-  const providerId = z.string().trim().min(1).max(500).safeParse(rawMessage.providerMessageId);
-  if (!providerId.success) throw invalid("Missing or invalid inbound message ID");
+  return recordInboundMessage(store, orgId, mailboxId, rawMessage, recordedByUserId);
+}
+
+async function recordInboundMessage(
+  store: ObjectStore, orgId: string, mailboxId: string, rawMessage: RawInboundMessage, recordedByUserId?: string,
+  processingFailure = false,
+) {
   return withTx(async (tx) => {
     const { mailbox, createdBy } = await lockSourcingMailbox(tx, orgId, mailboxId);
     if (!mayUseMailbox(mailbox)) throw conflict("The sourcing mailbox is not authorized");
-    const id = messageId(providerId.data);
+    const providerId = providerIdSchema.safeParse(rawMessage?.providerMessageId);
+    const message = omitOversizedAttachments(rawMessage);
+    const fallbackHash = providerId.success ? null : malformedPayloadHash(message);
+    const id = providerId.success ? providerId.data : "malformed:" + fallbackHash;
     await tx.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", ["inbound:" + orgId + ":" + mailboxId + ":" + id]);
     const { rows: [replay] } = await tx.query(
       `select id, correlation_status, quarantine_reason, rfq_reply_id, reply_kind from inbound_messages
@@ -154,14 +201,20 @@ export async function ingestInboundMessage(
       replyKind: replay.reply_kind as ReplyKind | null,
     };
 
-    const parsed = inboundSchema.safeParse(omitOversizedAttachments(rawMessage));
-    if (!parsed.success || JSON.stringify(parsed.data.rawHeaders ?? {}).length > 64 * 1024
-      || Buffer.byteLength(parsed.data.bodyText) > 10 * 1024 * 1024) throw invalid("Invalid inbound message");
-    const raw = parsed.data;
-    const matched = await correlate(tx, mailbox, raw);
-    const correlation: Correlation = raw.oversizedAttachmentBytes === undefined ? matched : {
-      reason: "attachment_too_large", scopedRunId: matched.candidate ? matched.candidate.run_id : matched.scopedRunId,
-    };
+    const parsed = processingFailure ? undefined : inboundSchema.safeParse(message);
+    const valid = providerId.success && parsed?.success
+      && Buffer.byteLength(JSON.stringify(parsed.data.rawHeaders ?? {})) <= 64 * 1024
+      && Buffer.byteLength(parsed.data.bodyText) <= 10 * 1024 * 1024;
+    const raw = valid ? parsed.data : quarantineEnvelope(message, id);
+    let correlation: Correlation;
+    if (!valid) {
+      correlation = { reason: processingFailure ? "inbound_processing_failed" : "invalid_inbound_message" };
+    } else {
+      const matched = await correlate(tx, mailbox, raw);
+      correlation = raw.oversizedAttachmentBytes === undefined ? matched : {
+        reason: "attachment_too_large", scopedRunId: matched.candidate ? matched.candidate.run_id : matched.scopedRunId,
+      };
+    }
     const candidate = correlation.candidate;
     const actor = await recordingActor(tx, orgId, recordedByUserId ?? candidate?.approved_by ?? createdBy);
     const projectId = candidate?.project_id ?? null;
@@ -174,8 +227,8 @@ export async function ingestInboundMessage(
         part, artifact: await storeArtifact(tx, store, actor, { projectId, kind: "inbound_attachment", ...part }),
       });
     }
-    const rawHash = canonicalHash({
-      ...raw, receivedAt: raw.receivedAt.toISOString(),
+    const rawHash = !valid ? fallbackHash ?? malformedPayloadHash(message) : canonicalHash({
+      ...raw, providerMessageId: rawMessage.providerMessageId, receivedAt: raw.receivedAt.toISOString(),
       rawHeaders: Object.entries(raw.rawHeaders ?? {}).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0),
       attachments: attachments.map(({ part, artifact }) => ({
         filename: part.filename, contentType: part.contentType, sha256: artifact.sha256, byteSize: artifact.byteSize,
@@ -269,7 +322,18 @@ export async function pollSourcingMailbox(store: ObjectStore, adapter: MailAdapt
     return adapter.pollInbound(mailbox);
   });
   const results = [];
-  for (const message of messages) results.push(await ingestInboundMessage(store, orgId, mailboxId, message));
+  for (const message of messages) {
+    try {
+      results.push(await ingestInboundMessage(store, orgId, mailboxId, message));
+    } catch {
+      try {
+        results.push(await recordInboundMessage(store, orgId, mailboxId, message, undefined, true));
+      } catch {
+        results.push({ correlationStatus: "failed" as const, replay: false, inboundId: null,
+          quarantineReason: "inbound_processing_failed", replyId: null, replyKind: null });
+      }
+    }
+  }
   return results;
 }
 
