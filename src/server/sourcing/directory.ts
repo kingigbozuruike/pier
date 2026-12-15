@@ -74,6 +74,9 @@ export interface DirectoryImportResult {
   contactsCreated: number;
 }
 
+/** Held exclusively by directory imports and shared by planning, so a plan never reads half an import. */
+export const directoryLockKey = (orgId: string) => `supplier-directory:${orgId}`;
+
 /**
  * Upserts categories by code and suppliers by name. For each listed supplier,
  * capabilities, service areas and preferences are replaced; contacts are
@@ -98,6 +101,7 @@ export async function importSupplierDirectory(actor: Actor, input: unknown): Pro
   }
 
   return withTx(async (tx) => {
+    await tx.query(`select pg_advisory_xact_lock(hashtext($1))`, [directoryLockKey(actor.orgId)]);
     const categoryIds = new Map<string, string>();
     for (const c of d.categories) {
       const { rows } = await tx.query(

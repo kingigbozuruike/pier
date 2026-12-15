@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { closePool, getPool, withTx } from "../../src/server/db/pool";
-import { importSupplierDirectory } from "../../src/server/sourcing/directory";
+import { createPackage } from "../../src/server/packages/service";
+import { attestSent, createRfq, finaliseRfq, getRfqView } from "../../src/server/rfqs/service";
+import { directoryLockKey, importSupplierDirectory } from "../../src/server/sourcing/directory";
 import {
   getSourcingRun,
   planSourcingRunJob,
@@ -257,6 +259,45 @@ describe("same takeoff, changed job details", () => {
   });
 });
 
+describe("replacing a run", () => {
+  const markSent = async (packageId: string, supplierId: string) => {
+    const { id } = await createRfq(avery, packageId, supplierId);
+    const exp = async () => {
+      const { revision } = await getRfqView(avery, id);
+      return { revisionNo: revision.revisionNo, version: revision.lockVersion };
+    };
+    await finaliseRfq(avery, id, await exp());
+    await attestSent(avery, id, await exp(), { sentAt: new Date(), confirmed: true });
+  };
+
+  it("refuses once an RFQ for the package was sent by hand, though the run never dispatched", async () => {
+    const job = electricalJob({ jobReference: "NB-MANUAL-SENT" });
+    const started = await startSourcingFromTakeoff(store, avery, job, electricalTakeoff(), opts);
+    await drainJobs(JOB_DEFINITIONS);
+    const view = await getSourcingRun(avery, started.runId);
+    await markSent(started.packageId, view.plan!.proposedRequests[0]!.supplierId);
+    expect(view.status).toBe("needs_batch_approval");
+
+    await expectAppError(startSourcingFromTakeoff(store, avery, { ...job, needBy: "2027-05-01" }, electricalTakeoff(), opts), "conflict");
+    const changed = csv(electricalTakeoff().bytes.toString().replace("5000", "5200"));
+    await expectAppError(startSourcingFromTakeoff(store, avery, job, changed, opts), "conflict");
+    expect(await countRows("sourcing_runs", "package_id = $1", [started.packageId])).toBe(1);
+    expect((await getSourcingRun(avery, started.runId)).status).toBe("needs_batch_approval");
+  });
+
+  it("refuses a new takeoff when the job has two packages with its name", async () => {
+    const job = electricalJob({ jobReference: "NB-DUP-NAME" });
+    const started = await startSourcingFromTakeoff(store, avery, job, electricalTakeoff(), opts);
+    await drainJobs(JOB_DEFINITIONS);
+    const view = await getSourcingRun(avery, started.runId);
+    await createPackage(avery, started.projectId, { name: view.packageName.toUpperCase() });
+
+    const changed = csv(electricalTakeoff().bytes.toString().replace("5000", "5200"));
+    await expectAppError(startSourcingFromTakeoff(store, avery, job, changed, opts), "conflict");
+    expect((await getSourcingRun(avery, started.runId)).status).toBe("needs_batch_approval");
+  });
+});
+
 describe("input validation", () => {
   it("rejects files not in the documented format, and stores nothing", async () => {
     const before = await countRows("artifacts");
@@ -289,6 +330,10 @@ describe("input validation", () => {
   it("requires complete job context", async () => {
     const file = electricalTakeoff();
     await expectAppError(startSourcingFromTakeoff(store, avery, electricalJob({ deliveryPostalCode: null }), file, opts), "validation");
+    await expectAppError(
+      startSourcingFromTakeoff(store, avery, electricalJob({ deliveryBasis: "other", deliveryNotes: "Crane lift (synthetic)", deliveryPostalCode: null }), file, opts),
+      "validation",
+    );
     await expectAppError(startSourcingFromTakeoff(store, avery, electricalJob({ needBy: "2026-12-01" }), file, opts), "validation");
     await expectAppError(startSourcingFromTakeoff(store, avery, electricalJob({ responseDue: "2027-04-01" }), file, opts), "validation");
     await expectAppError(startSourcingFromTakeoff(store, avery, electricalJob({ currency: "BTC" as "USD" }), file, opts), "validation");
@@ -377,6 +422,44 @@ describe("durable planning jobs", () => {
     expect(view.status).toBe("blocked");
     expect(view.exceptions.map((e) => e.kind)).toEqual(["planning_failed"]);
     expect(view.events.at(-1)).toMatchObject({ from: "planning", to: "blocked", actor: "Pier (system)" });
+  });
+
+  it("re-plans a run whose planning failed when the same takeoff is submitted again", async () => {
+    const job = electricalJob({ jobReference: "NB-FAIL-RETRY" });
+    const { runId, packageId } = await startSourcingFromTakeoff(store, avery, job, electricalTakeoff(), opts);
+    await getPool().query(`update workflow_jobs set max_attempts = 1 where run_id = $1`, [runId]);
+    const failing = { ...JOB_DEFINITIONS, plan_sourcing_run: { ...planSourcingRunJob, run: async () => Promise.reject(new Error("simulated outage")) } };
+    expect(await drainJobs(failing)).toMatchObject({ failed: 1 });
+    expect((await getSourcingRun(avery, runId)).status).toBe("blocked");
+
+    const retried = await startSourcingFromTakeoff(store, avery, job, electricalTakeoff(), opts);
+    expect(retried).toMatchObject({ replay: false, revisionNo: 2, supersededRunId: runId, packageId });
+    expect((await getSourcingRun(avery, runId)).events.at(-1)).toMatchObject({
+      to: "superseded",
+      reason: "Planning failed; re-planned the same takeoff when it was submitted again",
+    });
+    await drainJobs(JOB_DEFINITIONS);
+    expect((await getSourcingRun(avery, retried.runId)).status).toBe("needs_batch_approval");
+    expect(await startSourcingFromTakeoff(store, avery, job, electricalTakeoff(), opts)).toMatchObject({ runId: retried.runId, replay: true });
+  });
+});
+
+describe("directory changes during planning", () => {
+  it("plans from one directory version: planning waits for an import in progress", async () => {
+    const { runId } = await startSourcingFromTakeoff(store, avery, electricalJob({ jobReference: "NB-DIR-LOCK" }), electricalTakeoff(), opts);
+    const importer = await getPool().connect();
+    try {
+      await importer.query("begin");
+      await importer.query(`select pg_advisory_xact_lock(hashtext($1))`, [directoryLockKey(avery.orgId)]);
+      const draining = drainJobs(JOB_DEFINITIONS);
+      await new Promise((r) => setTimeout(r, 300));
+      expect((await getSourcingRun(avery, runId)).status).toBe("planning");
+      await importer.query("commit");
+      expect(await draining).toMatchObject({ succeeded: 1, failed: 0 });
+    } finally {
+      importer.release();
+    }
+    expect((await getSourcingRun(avery, runId)).status).toBe("needs_batch_approval");
   });
 });
 

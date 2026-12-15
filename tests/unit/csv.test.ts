@@ -8,6 +8,7 @@ import {
   normalizeRow,
   normalizedLineIssues,
   parseQuantity,
+  rowShapeOf,
   suggestMapping,
   validateMapping,
 } from "../../src/server/takeoff/lines";
@@ -77,7 +78,7 @@ describe("mapping and normalization", () => {
   });
 
   it("keeps raw values and flags rows that are not complete", () => {
-    const lines = parsed.rows.map((r) => normalizeRow(r.cells, mapping, parsed.header.length));
+    const lines = parsed.rows.map((r) => normalizeRow(r.cells, mapping, rowShapeOf(parsed.header, parsed.rows)));
     expect(lines[0]).toMatchObject({ description: "Rebar #5, grade 60", quantity: "1200", unit: "LF" });
     expect(lineIssues({ ...lines[0]!, rawQuantity: lines[0]!.raw.quantity })).toEqual([]);
     // Invalid quantity: raw text kept, normalized value empty, reason names the source value.
@@ -97,7 +98,7 @@ describe("mapping and normalization", () => {
 
   it("warns about look-alike lines without merging them", () => {
     const lines = parsed.rows
-      .map((r) => normalizeRow(r.cells, mapping, parsed.header.length))
+      .map((r) => normalizeRow(r.cells, mapping, rowShapeOf(parsed.header, parsed.rows)))
       .map((l, i) => ({ ...l, id: `line-${i + 1}`, position: i + 1 }));
     const lookAlikes = findLookAlikes(lines);
     expect(lookAlikes.get("line-2")).toEqual({ count: 1, positions: [3] });
@@ -119,11 +120,34 @@ describe("mapping and normalization", () => {
     expect(lookAlikes.get("l5000")).toEqual({ count: 4999, positions: [1, 2, 3, 4, 5] });
   });
 
+  it("flags a row wider than the rest of its file, even when the overflow cell is empty", () => {
+    const shapeIssues = (text: string) => {
+      const csv = parseCsv(Buffer.from(text));
+      const map = suggestMapping(csv.header);
+      const shape = rowShapeOf(csv.header, csv.rows);
+      return csv.rows.map((r) => normalizeRow(r.cells, map, shape).shapeIssue);
+    };
+    // "1,000" shifts FT into Notes and the empty Notes past the headings.
+    expect(shapeIssues("Description,Quantity,Unit,Notes\nTHHN wire,1,000,FT,\nConduit,10,EA,ok\n")).toEqual([
+      expect.stringMatching(/^Row has 5 cells under 4 headings, so values may have shifted columns\. Check/),
+      null,
+    ]);
+    // A trailing delimiter on every row is the file's format, not a shift...
+    expect(shapeIssues("Description,Quantity,Unit\nConduit,10,EA,\nBox,5,EA,\n")).toEqual([null, null]);
+    // ...but a row wider than those rows is still flagged.
+    expect(shapeIssues("Description,Quantity,Unit,Notes\nConduit,10,EA,ok,\nTHHN wire,1,000,FT,,\n")).toEqual([
+      null,
+      expect.stringMatching(/Row has 6 cells under 4 headings/),
+    ]);
+    // One row cannot establish a format.
+    expect(shapeIssues("Description,Quantity,Unit\nConduit,10,EA,\n")).toEqual([expect.stringMatching(/4 cells under 3 headings/)]);
+  });
+
   it("keeps a line out of scope when an optional value was too long to import", () => {
     const mapping = { itemRef: null, description: 0, spec: 1, quantity: 2, unit: 3, notes: null };
-    const line = normalizeRow(["Pipe", "s".repeat(1001), "1", "EA"], mapping, 4);
+    const line = normalizeRow(["Pipe", "s".repeat(1001), "1", "EA"], mapping, { headerWidth: 4, maxWidth: 4 });
     expect(line.spec).toBeNull();
     expect(normalizedLineIssues(line)).toEqual([expect.stringMatching(/Specification in the file is over 1000 characters/)]);
-    expect(normalizedLineIssues(normalizeRow(["Pipe", "ASTM", "1", "EA"], mapping, 4))).toEqual([]);
+    expect(normalizedLineIssues(normalizeRow(["Pipe", "ASTM", "1", "EA"], mapping, { headerWidth: 4, maxWidth: 4 }))).toEqual([]);
   });
 });

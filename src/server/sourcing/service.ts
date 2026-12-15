@@ -18,10 +18,11 @@ import { CURRENCIES, DELIVERY_BASES, type DeliveryBasis } from "../packages/opti
 import { addImportLines, freezeDraft, insertImport, insertPackage, trimDecimal } from "../packages/service";
 import type { ObjectStore } from "../storage/object-store";
 import { parseCsv } from "../takeoff/csv";
-import { FIELD_LABELS, REQUIRED_FIELDS, isBlankRow, lineIssues, lookAlikeKey, normalizeRow, normalizedLineIssues, suggestMapping, validateMapping } from "../takeoff/lines";
+import { FIELD_LABELS, REQUIRED_FIELDS, isBlankRow, lineIssues, lookAlikeKey, normalizeRow, normalizedLineIssues, rowShapeOf, suggestMapping, validateMapping } from "../takeoff/lines";
 import { fieldErrorsFrom } from "../validation";
 import { enqueueJob, type JobContext, type JobDefinition } from "../workflow/jobs";
 import { canonicalHash } from "./canonical";
+import { directoryLockKey } from "./directory";
 import { lockSourcingJob } from "./job-lock";
 import {
   DEFAULT_ROUTING_POLICY,
@@ -81,7 +82,8 @@ const jobContextSchema = z
     if (v.deliveryBasis !== "supplier_pickup") {
       if (!v.deliveryLocation) ctx.addIssue({ code: "custom", path: ["deliveryLocation"], message: "Enter where the materials are delivered" });
     }
-    if (v.deliveryBasis === "delivered_to_site" && !v.deliveryPostalCode) {
+    // Suppliers are routed by service area, so anything delivered needs the postal code.
+    if (v.deliveryBasis !== "supplier_pickup" && !v.deliveryPostalCode) {
       ctx.addIssue({ code: "custom", path: ["deliveryPostalCode"], message: "Enter the delivery postal code so suppliers can be matched to the site" });
     }
     if (v.deliveryBasis === "other" && !v.deliveryNotes) {
@@ -146,7 +148,8 @@ export async function startSourcingFromTakeoff(
     );
   }
   const nonBlank = csv.rows.filter((r) => !isBlankRow(r.cells));
-  const usable = nonBlank.filter((r) => normalizedLineIssues(normalizeRow(r.cells, mapping, csv.header.length)).length === 0).length;
+  const shape = rowShapeOf(csv.header, csv.rows);
+  const usable = nonBlank.filter((r) => normalizedLineIssues(normalizeRow(r.cells, mapping, shape)).length === 0).length;
   if (usable === 0) {
     throw invalid("No row in this takeoff has a description, quantity and unit, so there is nothing to source.", {
       file: "Every row needs a description, a numeric quantity and a unit",
@@ -162,7 +165,8 @@ export async function startSourcingFromTakeoff(
     const { rows: replayRows } = await tx.query(
       `select r.id, r.status, r.package_id, r.package_revision_id, r.import_id, p.name as package_name, v.revision_no,
               v.currency, to_char(v.need_by, 'YYYY-MM-DD') as need_by, v.delivery_basis, v.delivery_location,
-              v.delivery_notes, r.delivery_postal_code, to_char(r.response_due, 'YYYY-MM-DD') as response_due
+              v.delivery_notes, r.delivery_postal_code, to_char(r.response_due, 'YYYY-MM-DD') as response_due,
+              r.status = 'blocked' and r.output is null as planning_failed
          from sourcing_runs r
          join packages p on p.org_id = r.org_id and p.id = r.package_id
          join package_revisions v on v.org_id = r.org_id and v.id = r.package_revision_id
@@ -175,7 +179,9 @@ export async function startSourcingFromTakeoff(
     const same = replayRows[0];
     if (same) {
       const changed = changedJobContext(same, job);
-      if (changed.length === 0) {
+      // A run whose planning failed has no plan to replay; resubmitting is how the buyer retries it.
+      const retry = changed.length === 0 && same.planning_failed === true;
+      if (changed.length === 0 && !retry) {
         return {
           runId: same.id,
           projectId: project.id,
@@ -189,7 +195,7 @@ export async function startSourcingFromTakeoff(
       // Same takeoff, different job details: re-plan the same scope under the new details.
       const replacing = { id: same.id as string, status: same.status as RunStatus };
       const pkg: PackageRef = { id: same.package_id, name: same.package_name, project };
-      if (!REPLACEABLE.includes(replacing.status)) {
+      if (!(await isReplaceable(tx, actor.orgId, pkg.id, replacing.status))) {
         throw conflict(
           `Requests for package "${pkg.name}" have already gone to suppliers, so its job details (${changed.join(", ")}) can no longer be changed.`,
         );
@@ -201,8 +207,10 @@ export async function startSourcingFromTakeoff(
         importId: same.import_id,
         sha256,
         replacing,
-        reason: `Job details changed (${changed.join(", ")}); re-planned the same takeoff`,
-        auditMetadata: { jobDetailsChanged: changed },
+        reason: retry
+          ? "Planning failed; re-planned the same takeoff when it was submitted again"
+          : `Job details changed (${changed.join(", ")}); re-planned the same takeoff`,
+        auditMetadata: retry ? { retryAfterPlanningFailure: true } : { jobDetailsChanged: changed },
         rows: counts,
       });
     }
@@ -411,6 +419,27 @@ async function findOrCreateProject(tx: pg.PoolClient, actor: Actor, jobReference
 }
 
 /**
+ * A run can be replaced until its requests start going out, including RFQs
+ * the buyer sent by hand and marked sent. Locks the package's RFQs so a
+ * concurrent mark-sent waits for the replacement.
+ */
+async function isReplaceable(tx: pg.PoolClient, orgId: string, packageId: string, status: RunStatus): Promise<boolean> {
+  if (!REPLACEABLE.includes(status)) return false;
+  const { rows } = await tx.query(
+    `select exists (
+              select 1 from rfq_revisions v
+                join rfq_sent_attestations a on a.org_id = v.org_id and a.rfq_revision_id = v.id
+               where v.org_id = q.org_id and v.rfq_id = q.id
+            ) as sent
+       from rfqs q
+      where q.org_id = $1 and q.package_id = $2
+        for share of q`,
+    [orgId, packageId],
+  );
+  return !rows.some((r) => r.sent);
+}
+
+/**
  * A new package, or a fresh empty revision of the package a previous takeoff
  * created, replacing its run. A run that has gone to suppliers is never replaced.
  */
@@ -419,6 +448,9 @@ async function openDraftForTakeoff(tx: pg.PoolClient, actor: Actor, project: Pro
     `select id, name from packages where org_id = $1 and project_id = $2 and lower(btrim(name)) = lower($3) for update`,
     [actor.orgId, project.id, packageName],
   );
+  if (rows.length > 1) {
+    throw conflict(`This job has more than one package named "${packageName}". Use a package name that is unique in the job.`);
+  }
   if (!rows[0]) {
     const { id } = await insertPackage(tx, actor, project.id, packageName);
     const { rows: rev } = await tx.query(`select id, revision_no from package_revisions where org_id = $1 and package_id = $2`, [actor.orgId, id]);
@@ -437,7 +469,7 @@ async function openDraftForTakeoff(tx: pg.PoolClient, actor: Actor, project: Pro
     throw conflict(`Package "${pkg.name}" in this job was set up by hand. Use a different package name for this takeoff.`);
   }
   const replacing = { id: live[0].id as string, status: live[0].status as RunStatus };
-  if (!REPLACEABLE.includes(replacing.status)) {
+  if (!(await isReplaceable(tx, actor.orgId, pkg.id, replacing.status))) {
     throw conflict(`Requests for package "${pkg.name}" have already gone to suppliers, so its takeoff can no longer be replaced.`);
   }
   const { rows: prior } = await tx.query(`select 1 from csv_imports where org_id = $1 and package_id = $2 and content_sha256 = $3`, [
@@ -491,6 +523,7 @@ async function recordRunEvent(
 
 /** Reads every fact planning depends on, in a canonical order, so the input hash is stable. */
 export async function loadPlanningInput(db: Db, orgId: string, runId: string): Promise<PlanningInput> {
+  await db.query(`select pg_advisory_xact_lock_shared(hashtext($1))`, [directoryLockKey(orgId)]);
   const { rows: runRows } = await db.query(
     `select r.package_revision_id, r.delivery_postal_code, r.response_due,
             v.currency, v.need_by, v.delivery_basis, v.delivery_location
@@ -513,11 +546,8 @@ export async function loadPlanningInput(db: Db, orgId: string, runId: string): P
     const key = lookAlikeKey({ itemRef: l.item_ref, description: l.description, spec: l.spec, unit: l.unit });
     lookAlikeGroups.set(key, [...(lookAlikeGroups.get(key) ?? []), l.id]);
   }
-  const lookAlikes: Record<string, string[]> = {};
-  for (const ids of lookAlikeGroups.values()) {
-    if (ids.length < 2) continue;
-    for (const id of ids) lookAlikes[id] = ids.filter((other) => other !== id);
-  }
+  const lookAlikes = [...lookAlikeGroups.values()].filter((ids) => ids.length > 1);
+
 
   const { rows: categoryRows } = await db.query(
     `select c.id, c.code, c.name, coalesce(array_agg(t.term order by t.term) filter (where t.term is not null), '{}') as terms

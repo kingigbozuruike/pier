@@ -262,14 +262,13 @@ describe("takeoff upload regressions", () => {
   it("keeps a row wider than its headings out of scope until the buyer checks it", async () => {
     // QA baseline: "1,000" split into quantity 1 and unit 000, with FT hidden, and went into scope.
     const { id } = await createPackage(avery, PROJECT_A, { name: "Ragged takeoff" });
-    const bytes = Buffer.from("Description,Quantity,Unit\nTHHN copper wire,1,000,FT\nConduit,10,EA,\n");
+    const bytes = Buffer.from("Description,Quantity,Unit\nTHHN copper wire,1,000,FT\nConduit,10,EA\n");
     const upload = await uploadTakeoff(store, avery, id, { filename: "ragged-takeoff.csv", bytes });
     const imp = await getImport(avery, upload.importId);
     const mapping = suggestMapping(imp.header);
     const preview = await previewMapping(avery, upload.importId, mapping);
     expect(preview.totals).toMatchObject({ needsAttention: 1, ready: 1 });
     expect(preview.rows[0]!.issues).toEqual([expect.stringMatching(/Row has 4 cells under 3 headings.*extra "FT"/)]);
-    // A trailing empty cell is not a shape problem.
     expect(preview.rows[1]!.issues).toEqual([]);
 
     await applyMapping(avery, upload.importId, imp.draftLockVersion!, mapping);

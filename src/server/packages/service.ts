@@ -19,6 +19,7 @@ import {
   normalizedLineIssues,
   normalizeRow,
   parseQuantity,
+  rowShapeOf,
   validateMapping,
   type ColumnMapping,
 } from "../takeoff/lines";
@@ -539,10 +540,11 @@ export async function previewMapping(actor: Actor, importId: string, mapping: Co
   const { row } = await requireImport(db, actor, importId);
   const usable = validateMapping(mapping, (row.header as string[]).length) === null;
   const raw = await loadRawRows(db, actor, row.id);
+  const shape = rowShapeOf(row.header as string[], raw);
   const rows = raw.map((r) => {
     const blank = isBlankRow(r.cells);
     if (blank || !usable) return { rowNumber: r.rowNumber, cells: r.cells, blank, issues: [] };
-    const n = normalizeRow(r.cells, mapping, (row.header as string[]).length);
+    const n = normalizeRow(r.cells, mapping, shape);
     return {
       rowNumber: r.rowNumber,
       cells: r.cells,
@@ -610,9 +612,10 @@ export async function addImportLines(
   let position: number = maxRows[0].max;
   let needsAttention = 0;
   const payload = [];
+  const shape = rowShapeOf(current[0].header as string[], raw);
   for (const r of raw) {
     if (isBlankRow(r.cells)) continue;
-    const n = normalizeRow(r.cells, mapping, (current[0].header as string[]).length);
+    const n = normalizeRow(r.cells, mapping, shape);
     const complete = normalizedLineIssues(n).length === 0;
     if (!complete) needsAttention++;
     payload.push({
