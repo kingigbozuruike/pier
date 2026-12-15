@@ -8,6 +8,7 @@
 import { hostname } from "node:os";
 import type pg from "pg";
 import { getPool, withTx } from "../db/pool";
+import { clipText } from "../text";
 
 export type JobKind = "plan_sourcing_run";
 
@@ -109,7 +110,7 @@ async function runClaimed(job: ClaimedJob, workerId: string, definitions: JobDef
       error = caught;
     }
   }
-  const message = (error instanceof Error ? error.message : String(error)).slice(0, 1000) || "Unknown error";
+  const message = clipText(error instanceof Error ? error.message : String(error), 1000) || "Unknown error";
   const final = job.attempt >= job.maxAttempts;
   const recorded = await withTx(async (tx) => {
     if (!(await holdLease(tx, job, workerId))) return false;

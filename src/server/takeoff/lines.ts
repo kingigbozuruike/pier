@@ -1,3 +1,5 @@
+import { clipText } from "../text";
+
 /** Bump when mapping or normalization rules change; stored on every import. */
 export const MAPPING_VERSION = "map-1";
 
@@ -201,7 +203,7 @@ export function lineIssues(line: LineValues): string[] {
 }
 
 const tooLong = (raw: string | null | undefined, max: number) => (raw?.trim().length ?? 0) > max;
-const truncate = (text: string) => (text.length > 40 ? `${text.slice(0, 40)}…` : text);
+const truncate = (text: string) => clipText(text, 41);
 
 export const normalizedLineIssues = (n: NormalizedLine): string[] =>
   lineIssues({

@@ -426,7 +426,7 @@ describe("durable planning jobs", () => {
   it("retries with backoff and, after the last attempt, blocks the run with a visible exception", async () => {
     const { runId } = await startSourcingFromTakeoff(store, avery, electricalJob({ jobReference: "NB-FAIL" }), electricalTakeoff(), opts);
     await getPool().query(`update workflow_jobs set max_attempts = 2 where run_id = $1`, [runId]);
-    const failing = { plan_sourcing_run: { ...planSourcingRunJob, run: async () => Promise.reject(new Error("simulated outage")) } };
+    const failing = { ...JOB_DEFINITIONS, plan_sourcing_run: { ...planSourcingRunJob, run: async () => Promise.reject(new Error("simulated outage")) } };
     expect(await drainJobs(failing)).toMatchObject({ retry: 1 });
     const queued = await getPool().query(`select status, run_after > now() as later, last_error from workflow_jobs where run_id = $1`, [runId]);
     expect(queued.rows[0]).toMatchObject({ status: "queued", later: true, last_error: "simulated outage" });
@@ -442,7 +442,7 @@ describe("durable planning jobs", () => {
     const job = electricalJob({ jobReference: "NB-FAIL-RETRY" });
     const { runId, packageId } = await startSourcingFromTakeoff(store, avery, job, electricalTakeoff(), opts);
     await getPool().query(`update workflow_jobs set max_attempts = 1 where run_id = $1`, [runId]);
-    const failing = { plan_sourcing_run: { ...planSourcingRunJob, run: async () => Promise.reject(new Error("simulated outage")) } };
+    const failing = { ...JOB_DEFINITIONS, plan_sourcing_run: { ...planSourcingRunJob, run: async () => Promise.reject(new Error("simulated outage")) } };
     expect(await drainJobs(failing)).toMatchObject({ failed: 1 });
     expect((await getSourcingRun(avery, runId)).status).toBe("blocked");
 
@@ -505,6 +505,28 @@ describe("directory fixes after planning", () => {
     expect(await startSourcingFromTakeoff(store, avery, job, electricalTakeoff(), opts)).toMatchObject({ runId: first.runId, replay: true });
     expect(await countRows("sourcing_runs", "package_id = $1", [first.packageId])).toBe(1);
     expect((await getSourcingRun(avery, first.runId)).status).toBe("needs_batch_approval");
+  });
+});
+
+describe("text bounds on whole characters", () => {
+  it("plans the rest of the takeoff when a bad quantity has an emoji at the quoted cutoff", async () => {
+    const takeoff = csv(`Description,Qty,Unit\nTHHN copper building wire 12 AWG,500,FT\nProblem,${"x".repeat(39)}🔌,EA\n`);
+    const { runId } = await startSourcingFromTakeoff(store, avery, electricalJob({ jobReference: "NB-EMOJI-QTY" }), takeoff, opts);
+    await drainJobs(JOB_DEFINITIONS);
+    const view = await getSourcingRun(avery, runId);
+    expect(view.status).toBe("needs_batch_approval");
+    expect(lot(view, "electrical.wire").lines).toHaveLength(1);
+    const problem = view.plan!.exceptions.find((e) => e.kind === "incomplete_line")!;
+    expect(problem.message).toContain(`(source value "${"x".repeat(39)}🔌")`);
+  });
+
+  it("stores a failed job's error when an emoji sits at the 1,000-character cutoff", async () => {
+    const { runId } = await startSourcingFromTakeoff(store, avery, electricalJob({ jobReference: "NB-EMOJI-ERR" }), electricalTakeoff(), opts);
+    await getPool().query(`update workflow_jobs set max_attempts = 1 where run_id = $1`, [runId]);
+    const failing = { ...JOB_DEFINITIONS, plan_sourcing_run: { ...planSourcingRunJob, run: async () => Promise.reject(new Error(`${"x".repeat(998)}🔌 tail`)) } };
+    expect(await drainJobs(failing)).toMatchObject({ failed: 1 });
+    const { rows } = await getPool().query(`select last_error from workflow_jobs where run_id = $1`, [runId]);
+    expect(rows[0].last_error).toBe(`${"x".repeat(998)}🔌…`);
   });
 });
 
