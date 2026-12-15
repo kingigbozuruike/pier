@@ -5,8 +5,9 @@ import { closePool, getPool, withTx } from "../../src/server/db/pool";
 import { AppError } from "../../src/server/errors";
 import type { Mailbox, RawInboundMessage } from "../../src/server/mail/adapter";
 import { SyntheticMailAdapter } from "../../src/server/mail/synthetic";
-import { captureCorrelatedReply, getQuoteView, getReplyState, reopenQuote, reviewQuote, saveQuoteRevision, submitQuoteForReview } from "../../src/server/quotes/service";
-import { listRfqs } from "../../src/server/rfqs/service";
+import { captureCorrelatedReply, getQuoteView, getReplyState, recordReply, reopenQuote, reviewQuote, saveQuoteRevision, submitQuoteForReview } from "../../src/server/quotes/service";
+import { validatePackageOffer } from "../../src/server/quotes/validation";
+import { attestSent, finaliseRfq, getRfqView, listRfqs, startRfqRevision } from "../../src/server/rfqs/service";
 import { approveBatch, configureSourcingMailbox, prepareApprovalBatch } from "../../src/server/sourcing/approval";
 import { importSupplierDirectory } from "../../src/server/sourcing/directory";
 import { evaluateRunDeadline, ingestInboundMessage, pollSourcingMailbox } from "../../src/server/sourcing/ingestion";
@@ -293,6 +294,43 @@ describe("approved sourcing mail", () => {
     await expect(captureCorrelatedReply(avery, sent.rfq_id, next.replyId!, nextEvidence.id))
       .resolves.toMatchObject({ replyId: next.replyId });
     expect((await state()).hasOpenQuote).toBe(true);
+  });
+
+  it("keeps the active current-revision quote when manually reviewing a late old-thread quote", async () => {
+    const runId = await plan("OUTBOX-LATE-OLD-QUOTE");
+    await approve(runId, await prepareApprovalBatch(avery, runId));
+    await drainJobs(definitions(new SyntheticMailAdapter()));
+    const [sent] = await messages(runId);
+    await startRfqRevision(avery, sent.rfq_id);
+    const expected = async () => {
+      const { revision } = await getRfqView(avery, sent.rfq_id);
+      return { revisionNo: revision.revisionNo, version: revision.lockVersion };
+    };
+    await finaliseRfq(avery, sent.rfq_id, await expected());
+    await attestSent(avery, sent.rfq_id, await expected(), { sentAt: new Date(), confirmed: true });
+    const repliedAt = new Date();
+    const { quoteId: activeId } = await recordReply(store, avery, sent.rfq_id, {
+      status: "received", repliedAt, evidence: { sourceKind: "human_entry", sourceRef: "Supplier quote on revision 2" },
+    });
+    const { view, confirm: confirmCurrent } = await readyManualQuote(activeId!);
+    await confirmCurrent();
+    expect(view.rfq.revisionNo).toBe(2);
+
+    const late = await ingestInboundMessage(store, avery.orgId, mailbox.id, {
+      ...reply(sent, "late-old-quote"), receivedAt: new Date(repliedAt.getTime() + 1000),
+    });
+    const state = () => getReplyState(avery, sent.rfq_id);
+    const oldReply = (await state()).replies.find((p) => p.id === late.replyId)!;
+    expect(oldReply).toMatchObject({ rfqRevisionNo: 1 });
+    const draft = await captureCorrelatedReply(avery, sent.rfq_id, oldReply.id, oldReply.retainedEvidence[0]!.id);
+    const { confirm } = await readyManualQuote(draft.quoteId);
+    await expect(confirm()).rejects.toMatchObject({ code: "conflict", message: expect.stringContaining("superseded RFQ revision") });
+    expect((await state()).hasOpenQuote).toBe(false);
+    const { comparison } = await previewComparison(avery, view.pkg.id);
+    const input = comparison!.input;
+    const offer = input.offers.find((o) => o.rfqId === sent.rfq_id)!;
+    expect(validatePackageOffer(input, offer, new Map()).issues).not.toContain("stale_revision");
+    expect(offer.quote).toMatchObject({ id: activeId, answersCurrentRfqRevision: true });
   });
 
   it("serializes approval and takeoff resubmission, returning a conflict to the loser", async () => {

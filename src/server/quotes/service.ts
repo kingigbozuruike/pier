@@ -178,10 +178,16 @@ async function openQuoteForCapture(db: Db, actor: Actor, rfqId: string) {
       where q.org_id = $1 and q.rfq_id = $2 and q.status in ('captured', 'needs_review')
         and not exists (
           select 1 from inbound_messages i
-          join quote_revisions a on a.org_id = q.org_id and a.rfq_id = q.rfq_id and a.is_active
-          join rfq_replies ar on ar.org_id = a.org_id and ar.id = a.reply_id
           where i.org_id = p.org_id and i.rfq_reply_id = p.id and i.correlation_status = 'correlated'
-            and (ar.stated_replied_at, ar.created_at) > (p.stated_replied_at, p.created_at)
+            and (exists (
+              select 1 from rfq_revisions v where v.org_id = q.org_id and v.id = q.rfq_revision_id and v.status = 'superseded'
+            ) or exists (
+              select 1 from quote_revisions a
+              join rfq_replies ar on ar.org_id = a.org_id and ar.id = a.reply_id
+              where a.org_id = q.org_id and a.rfq_id = q.rfq_id and a.is_active
+                and a.rfq_revision_id = q.rfq_revision_id
+                and (ar.stated_replied_at, ar.created_at) > (p.stated_replied_at, p.created_at)
+            ))
         )
       order by q.revision_no desc limit 1`,
     [actor.orgId, rfqId],
@@ -1028,6 +1034,14 @@ async function activateQuote(
   tx: pg.PoolClient, actor: Actor, quote: Awaited<ReturnType<typeof lockQuote>>, discrepanciesAcknowledged: number,
   automaticParser: string | null = null,
 ) {
+    const { rows: [supersededRfq] } = await tx.query(
+      `select 1 from quote_revisions q
+        join rfq_revisions v on v.org_id = q.org_id and v.id = q.rfq_revision_id
+        join inbound_messages i on i.org_id = q.org_id and i.rfq_reply_id = q.reply_id and i.correlation_status = 'correlated'
+       where q.org_id = $1 and q.id = $2 and v.status = 'superseded'`,
+      [actor.orgId, quote.id],
+    );
+    if (supersededRfq) throw conflict("This quote answers a superseded RFQ revision and cannot be used for comparison.");
     const { rows: [previous] } = await tx.query(
       `with active as (
          select q.id, exists (
@@ -1037,6 +1051,7 @@ async function activateQuote(
               and i.correlation_status = 'correlated'
             join rfq_replies active_reply on active_reply.org_id = q.org_id and active_reply.id = q.reply_id
            where draft.org_id = q.org_id and draft.id = $3
+             and draft.rfq_revision_id = q.rfq_revision_id
              and (active_reply.stated_replied_at, active_reply.created_at) >
                  (incoming_reply.stated_replied_at, incoming_reply.created_at)
          ) as is_newer
