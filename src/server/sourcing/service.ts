@@ -507,11 +507,8 @@ export async function loadPlanningInput(db: Db, orgId: string, runId: string): P
     const key = lookAlikeKey({ itemRef: l.item_ref, description: l.description, spec: l.spec, unit: l.unit });
     lookAlikeGroups.set(key, [...(lookAlikeGroups.get(key) ?? []), l.id]);
   }
-  const lookAlikes: Record<string, string[]> = {};
-  for (const ids of lookAlikeGroups.values()) {
-    if (ids.length < 2) continue;
-    for (const id of ids) lookAlikes[id] = ids.filter((other) => other !== id);
-  }
+  const lookAlikes = [...lookAlikeGroups.values()].filter((ids) => ids.length > 1);
+
 
   const { rows: categoryRows } = await db.query(
     `select c.id, c.code, c.name, coalesce(array_agg(t.term order by t.term) filter (where t.term is not null), '{}') as terms

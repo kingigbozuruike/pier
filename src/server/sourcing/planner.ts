@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import type { DeliveryBasis } from "../packages/options";
 
 /** Bump when classification, lot or routing rules change. Pinned on every run. */
-export const PLANNER_VERSION = "planner-1";
+export const PLANNER_VERSION = "planner-2";
 
 export interface RoutingPolicy {
   version: string;
@@ -74,8 +74,8 @@ export interface PlanningInput {
   };
   lines: PlanningLine[];
   excludedLines: ExcludedLine[];
-  /** Line id -> ids of the other lines that look the same. Repeats are kept, never merged. */
-  lookAlikes: Record<string, string[]>;
+  /** Groups of two or more line ids that look the same. Repeats are kept, never merged. */
+  lookAlikes: string[][];
   categories: PlanningCategory[];
   suppliers: PlanningSupplier[];
 }
@@ -339,6 +339,13 @@ function routeLot(
   };
 }
 
+/** Stored exception messages are capped at 1000 characters; values from the file are quoted short. */
+const MESSAGE_MAX = 1000;
+const QUOTE_MAX = 120;
+const LISTED_POSITIONS = 10;
+const quoted = (value: string) => `"${value.length > QUOTE_MAX ? `${value.slice(0, QUOTE_MAX - 1)}…` : value}"`;
+const capped = (message: string) => (message.length > MESSAGE_MAX ? `${message.slice(0, MESSAGE_MAX - 1)}…` : message);
+
 const rowLabel = (l: { position: number; sourceRowNumber: number | null }) =>
   l.sourceRowNumber === null ? `Line ${l.position}` : `Line ${l.position} (source row ${l.sourceRowNumber})`;
 
@@ -378,7 +385,7 @@ export function planSourcing(input: PlanningInput): PlanningOutput {
         severity: "blocking",
         lineId: line.id,
         lotNo: null,
-        message: `${rowLabel(line)} "${line.description}" matches no material category, so no supplier was chosen for it.`,
+        message: `${rowLabel(line)} ${quoted(line.description)} matches no material category, so no supplier was chosen for it.`,
         detail: {},
       });
     } else {
@@ -387,7 +394,7 @@ export function planSourcing(input: PlanningInput): PlanningOutput {
         severity: "blocking",
         lineId: line.id,
         lotNo: null,
-        message: `${rowLabel(line)} "${line.description}" matches more than one category equally (${result.matches
+        message: `${rowLabel(line)} ${quoted(line.description)} matches more than one category equally (${result.matches
           .map((m) => m.code)
           .join(", ")}), so Pier did not pick one.`,
         detail: { matches: result.matches },
@@ -438,18 +445,20 @@ export function planSourcing(input: PlanningInput): PlanningOutput {
   }
 
   const positionById = new Map(lines.map((l) => [l.id, l.position]));
-  const reported = new Set<string>();
-  for (const line of lines) {
-    const others = (input.lookAlikes[line.id] ?? []).filter((id) => positionById.has(id));
-    if (others.length === 0 || reported.has(line.id)) continue;
-    const group = [line.id, ...others].sort((a, b) => positionById.get(a)! - positionById.get(b)!);
-    group.forEach((id) => reported.add(id));
+  const lookAlikeGroups = input.lookAlikes
+    .map((ids) => ids.filter((id) => positionById.has(id)).sort((a, b) => positionById.get(a)! - positionById.get(b)!))
+    .filter((group) => group.length > 1)
+    .sort((a, b) => positionById.get(a[0]!)! - positionById.get(b[0]!)!);
+  for (const group of lookAlikeGroups) {
+    const positions = group.map((id) => positionById.get(id)!);
+    const shown = positions.slice(0, LISTED_POSITIONS).join(", ");
+    const rest = positions.length - LISTED_POSITIONS;
     exceptions.push({
       kind: "look_alike_lines",
       severity: "warning",
-      lineId: line.id,
+      lineId: group[0]!,
       lotNo: null,
-      message: `Lines ${group.map((id) => positionById.get(id)).join(", ")} look the same. All are requested as separate quantities; check this is intended.`,
+      message: `${rest > 0 ? `${positions.length} lines (${shown} and ${rest} more)` : `Lines ${shown}`} look the same. All are requested as separate quantities; check this is intended.`,
       detail: { lineIds: group },
     });
   }
@@ -480,7 +489,7 @@ export function planSourcing(input: PlanningInput): PlanningOutput {
     policyVersion: policy.version,
     lots,
     proposedRequests,
-    exceptions,
+    exceptions: exceptions.map((e) => ({ ...e, message: capped(e.message) })),
     summary: {
       linesInScope: lines.length,
       linesInLots,

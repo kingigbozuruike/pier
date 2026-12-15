@@ -50,7 +50,7 @@ const input = (over: Partial<PlanningInput> = {}): PlanningInput => ({
   },
   lines: [line(1, "THHN building wire 12 AWG")],
   excludedLines: [],
-  lookAlikes: {},
+  lookAlikes: [],
   categories: [WIRE, DEVICES],
   suppliers: [supplier(1), supplier(2)],
   ...over,
@@ -182,7 +182,7 @@ describe("planSourcing", () => {
     const out = planSourcing(
       input({
         lines: [line(1, "Building wire"), line(2, "Building wire"), line(3, "Building wire")],
-        lookAlikes: { [id(1)]: [id(2), id(3)], [id(2)]: [id(1), id(3)], [id(3)]: [id(1), id(2)] },
+        lookAlikes: [[id(3), id(1), id(2)]],
       }),
     );
     expect(out.lots[0]!.lines).toHaveLength(3);
@@ -190,6 +190,24 @@ describe("planSourcing", () => {
     const warnings = out.exceptions.filter((e) => e.kind === "look_alike_lines");
     expect(warnings).toHaveLength(1);
     expect(warnings[0]!.detail).toEqual({ lineIds: [id(1), id(2), id(3)] });
+  });
+
+  it("keeps exception messages within the stored limit for long values and large look-alike groups", () => {
+    const desc = "Unmatched widget ".repeat(70);
+    const many = Array.from({ length: 5000 }, (_, i) => line(i + 2, "Building wire"));
+    const out = planSourcing(
+      input({
+        lines: [line(1, desc), ...many],
+        excludedLines: [{ id: id(9001), position: 9001, sourceRowNumber: 9002, issues: Array(40).fill("Unit is missing ".repeat(5)) }],
+        lookAlikes: [many.map((l) => l.id)],
+      }),
+    );
+    for (const e of out.exceptions) expect(e.message.length).toBeLessThanOrEqual(1000);
+    const unclassified = out.exceptions.find((e) => e.kind === "unclassified_line")!;
+    expect(unclassified.message).toMatch(/^Line 1 .*"Unmatched widget .*…" matches no material category/);
+    const lookAlike = out.exceptions.find((e) => e.kind === "look_alike_lines")!;
+    expect(lookAlike.message).toMatch(/^5000 lines \(2, 3, 4, 5, 6, 7, 8, 9, 10, 11 and 4990 more\) look the same/);
+    expect(lookAlike.detail.lineIds).toHaveLength(5000);
   });
 
   it("skips the service-area check for pickup and requires a postal code otherwise", () => {
