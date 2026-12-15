@@ -6,7 +6,7 @@ import { ARTIFACT_LIMITS, storeArtifact } from "../artifacts/service";
 import type { Actor } from "../actor";
 import { recordAudit } from "../audit";
 import { isUuid, withTx } from "../db/pool";
-import { conflict, invalid, notFound } from "../errors";
+import { AppError, conflict, invalid, notFound } from "../errors";
 import { MAX_INBOUND_ATTACHMENT_BYTES, omitOversizedAttachments, type MailAdapter, type Mailbox, type RawInboundMessage } from "../mail/adapter";
 import type { ObjectStore } from "../storage/object-store";
 import { lockSourcingMailbox, mailboxIdentity, mayUseMailbox } from "./approval";
@@ -156,6 +156,24 @@ function malformedPayloadHash(message: RawInboundMessage): string {
   }));
 }
 
+function identifyInbound(raw: RawInboundMessage) {
+  const providerId = providerIdSchema.safeParse(raw?.providerMessageId);
+  const message = omitOversizedAttachments(raw);
+  const fallbackHash = providerId.success ? null : malformedPayloadHash(message);
+  return { message, fallbackHash, id: providerId.success ? providerId.data : "malformed:" + fallbackHash };
+}
+
+function parseInbound(message: RawInboundMessage) {
+  const parsed = inboundSchema.safeParse(message);
+  return parsed.success
+    && Buffer.byteLength(JSON.stringify(parsed.data.rawHeaders ?? {})) <= 64 * 1024
+    && Buffer.byteLength(parsed.data.bodyText) <= bodyLimit ? parsed.data : null;
+}
+
+async function lockInboundDelivery(tx: pg.PoolClient, orgId: string, mailboxId: string, id: string) {
+  await tx.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", ["inbound:" + orgId + ":" + mailboxId + ":" + id]);
+}
+
 function quarantineEnvelope(message: RawInboundMessage, id: string): z.output<typeof inboundSchema> {
   const safeText = (value: unknown, max: number) => typeof value === "string"
     ? value.slice(0, max).replace(/[\u0000\uD800-\uDFFF]/gu, "") : "";
@@ -194,11 +212,8 @@ export async function ingestInboundMessage(
   return withTx(async (tx) => {
     const { mailbox, createdBy } = await lockSourcingMailbox(tx, orgId, mailboxId);
     if (!mayUseMailbox(mailbox)) throw conflict("The sourcing mailbox is not authorized");
-    const providerId = providerIdSchema.safeParse(rawMessage?.providerMessageId);
-    const message = omitOversizedAttachments(rawMessage);
-    const fallbackHash = providerId.success ? null : malformedPayloadHash(message);
-    const id = providerId.success ? providerId.data : "malformed:" + fallbackHash;
-    await tx.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", ["inbound:" + orgId + ":" + mailboxId + ":" + id]);
+    const { message, fallbackHash, id } = identifyInbound(rawMessage);
+    await lockInboundDelivery(tx, orgId, mailboxId, id);
     const { rows: [replay] } = await tx.query(
       `select id, correlation_status, quarantine_reason, rfq_reply_id, reply_kind from inbound_messages
         where org_id = $1 and mailbox_id = $2 and provider_message_id = $3`,
@@ -210,11 +225,8 @@ export async function ingestInboundMessage(
       replyKind: replay.reply_kind as ReplyKind | null,
     };
 
-    const parsed = inboundSchema.safeParse(message);
-    const valid = providerId.success && parsed.success
-      && Buffer.byteLength(JSON.stringify(parsed.data.rawHeaders ?? {})) <= 64 * 1024
-      && Buffer.byteLength(parsed.data.bodyText) <= bodyLimit;
-    const raw = valid ? parsed.data : quarantineEnvelope(message, id);
+    const valid = parseInbound(message);
+    const raw = valid ?? quarantineEnvelope(message, id);
     let correlation: Correlation;
     if (!valid) {
       correlation = { reason: "invalid_inbound_message" };
@@ -320,7 +332,70 @@ export async function ingestInboundMessage(
       entityType: "inbound_message", entityId: inboundId, projectId, packageId: candidate?.package_id,
       metadata: { mailboxId, rawHash, replyId, replyKind, quarantineReason },
     });
+    await tx.query("delete from inbound_delivery_failures where org_id = $1 and mailbox_id = $2 and provider_message_id = $3",
+      [orgId, mailboxId, id]);
     return { replay: false, inboundId, correlationStatus, quarantineReason, replyId, replyKind };
+  });
+}
+
+const PERSISTENT_INBOUND_FAILURE_THRESHOLD = 3;
+
+function inboundErrorDiagnostic(error: unknown): string {
+  if (error instanceof AppError) return `Inbound processing error (${error.code})`;
+  const code = (error as { code?: unknown } | null)?.code;
+  if (typeof code === "string" && /^(?:[0-9A-Z]{5}|E[A-Z0-9_]{1,30})$/.test(code)) {
+    return `Inbound processing error (${code})`;
+  }
+  return "Unexpected inbound processing error";
+}
+
+async function recordInboundFailure(orgId: string, mailboxId: string, raw: RawInboundMessage, error: unknown) {
+  await withTx(async (tx) => {
+    const { mailbox, createdBy } = await lockSourcingMailbox(tx, orgId, mailboxId);
+    if (!mayUseMailbox(mailbox)) return;
+    const { message, id } = identifyInbound(raw);
+    await lockInboundDelivery(tx, orgId, mailboxId, id);
+    const ingested = await tx.query(
+      "select 1 from inbound_messages where org_id = $1 and mailbox_id = $2 and provider_message_id = $3",
+      [orgId, mailboxId, id],
+    );
+    if (ingested.rowCount) return;
+
+    const valid = parseInbound(message);
+    const candidate = valid && valid.oversizedAttachmentBytes === undefined
+      ? (await correlate(tx, mailbox, valid)).candidate : undefined;
+    const { rows: [failure] } = await tx.query<{ id: string; attempts: number; exception_recorded_at: Date | null }>(
+      `insert into inbound_delivery_failures
+         (org_id, mailbox_id, provider_message_id, attempts, last_error, correlated_run_id, correlated_rfq_id)
+       values ($1,$2,$3,1,$4,$5,$6)
+       on conflict (org_id, mailbox_id, provider_message_id) do update
+         set attempts = inbound_delivery_failures.attempts + 1, last_error = excluded.last_error, last_failed_at = now(),
+             correlated_run_id = excluded.correlated_run_id, correlated_rfq_id = excluded.correlated_rfq_id
+       returning id, attempts, exception_recorded_at`,
+      [orgId, mailboxId, id, inboundErrorDiagnostic(error), candidate?.run_id, candidate?.rfq_id],
+    );
+    if (!failure || failure.attempts < PERSISTENT_INBOUND_FAILURE_THRESHOLD || failure.exception_recorded_at) return;
+
+    let exceptionId: string | null = null;
+    if (candidate) {
+      const { rows } = await tx.query<{ id: string }>(
+        `insert into sourcing_run_exceptions (org_id, run_id, kind, severity, message, detail)
+         values ($1,$2,'inbound_processing_failed','warning',$3,$4) returning id`,
+        [orgId, candidate.run_id, `A reply to ${candidate.rfq_reference} could not be processed and will be retried`,
+          { failureId: failure.id, mailboxId, rfqId: candidate.rfq_id }],
+      );
+      exceptionId = rows[0]!.id;
+    } else {
+      await recordAudit(tx, await recordingActor(tx, orgId, createdBy), {
+        eventType: "sourcing.inbound_processing_failed", entityType: "inbound_delivery_failure", entityId: failure.id,
+        metadata: { mailboxId, attempts: failure.attempts },
+      });
+    }
+    await tx.query(
+      `update inbound_delivery_failures set exception_recorded_at = now(), exception_id = $3
+        where org_id = $1 and id = $2`,
+      [orgId, failure.id, exceptionId],
+    );
   });
 }
 
@@ -331,14 +406,21 @@ export async function pollSourcingMailbox(store: ObjectStore, adapter: MailAdapt
     return adapter.pollInbound(mailbox);
   });
   const results = [];
+  let failureRecordingUnavailable = false;
   for (const message of messages) {
     try {
       results.push(await ingestInboundMessage(store, orgId, mailboxId, message));
-    } catch {
+    } catch (error) {
+      try {
+        await recordInboundFailure(orgId, mailboxId, message, error);
+      } catch {
+        failureRecordingUnavailable = true;
+      }
       results.push({ correlationStatus: "failed" as const, replay: false, inboundId: null,
         quarantineReason: "inbound_processing_failed", replyId: null, replyKind: null });
     }
   }
+  if (failureRecordingUnavailable) console.error("Could not record inbound delivery failures for mailbox", mailboxId);
   return results;
 }
 

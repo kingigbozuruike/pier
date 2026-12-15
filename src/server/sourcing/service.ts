@@ -799,7 +799,12 @@ export async function getSourcingRun(actor: Actor, runId: string): Promise<RunVi
       [actor.orgId, r.package_revision_id],
     ),
     db.query(
-      `select kind, severity, takeoff_line_id, lot_id, message from sourcing_run_exceptions where org_id = $1 and run_id = $2 order by id`,
+      `select e.kind, e.severity, e.takeoff_line_id, e.lot_id, e.message
+         from sourcing_run_exceptions e
+        where e.org_id = $1 and e.run_id = $2
+          and (e.kind <> 'inbound_processing_failed' or exists (
+            select 1 from inbound_delivery_failures f where f.org_id = e.org_id and f.exception_id = e.id))
+        order by e.id`,
       [actor.orgId, runId],
     ),
     db.query(
