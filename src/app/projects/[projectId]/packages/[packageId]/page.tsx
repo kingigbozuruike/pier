@@ -18,8 +18,8 @@ const count = (search: Search, key: string) => {
   return Number.isInteger(value) && value >= 0 ? value : null;
 };
 
-function ReplyBadge({ reply }: { reply?: RfqReplySummary }) {
-  if (!reply || reply.status === "awaiting") return <Badge>Awaiting reply</Badge>;
+function ReplyBadge({ reply, revisionNo }: { reply?: RfqReplySummary; revisionNo: number }) {
+  if (!reply || reply.status === "awaiting") return <Badge>Awaiting reply to rev {revisionNo}</Badge>;
   if (reply.status === "declined") return <Badge tone="warning">Declined</Badge>;
   if (reply.status === "no_bid") return <Badge tone="warning">No bid</Badge>;
   if (reply.openQuoteId) return <Badge tone="info">Quote to review</Badge>;
@@ -246,7 +246,8 @@ export default async function PackagePage({
                         </span>
                       </span>
                       <span className="flex items-center gap-2">
-                        {q.sent ? <ReplyBadge reply={replyStatuses.get(q.id)} /> : null}
+                        {q.sent ? <ReplyBadge reply={replyStatuses.get(q.id)} revisionNo={q.sent.revisionNo} /> : null}
+                        {replyStatuses.get(q.id)?.hasEarlierReply ? <Badge>Earlier replies · history</Badge> : null}
                         {q.outboundStatus ? (
                           <Badge>{q.outboundStatus === "provider_accepted" ? "Provider accepted" : q.outboundStatus.replace(/^./, (c) => c.toUpperCase())}</Badge>
                         ) : q.status === "marked_sent" ? (

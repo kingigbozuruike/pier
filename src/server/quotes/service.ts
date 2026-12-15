@@ -93,6 +93,7 @@ export interface QuoteView {
   revisionNo: number;
   status: QuoteStatus;
   isActive: boolean;
+  answersSupersededRevision: boolean;
   lockVersion: number;
   header: {
     supplierQuoteRef: string | null;
@@ -201,7 +202,7 @@ async function openQuoteForCapture(db: Db, actor: Actor, rfqId: string) {
   return rows[0] ?? null;
 }
 
-/** Replies and quotes recorded for one RFQ. With no reply it is awaiting; otherwise the latest reply decides. */
+/** Current sent-revision status and the full reply and quote history. */
 export async function getReplyState(actor: Actor, rfqId: string): Promise<RfqReplyState> {
   const db = getPool();
   const rfq = await requireRfq(db, actor, rfqId);
@@ -224,7 +225,7 @@ export async function getReplyState(actor: Actor, rfqId: string): Promise<RfqRep
     [actor.orgId, rfq.id],
   );
   return {
-    status: rows[0]?.status ?? "awaiting",
+    status: rows.find((r) => r.revision_no === sent?.revision_no)?.status ?? "awaiting",
     sentRevisionNo: sent?.revision_no ?? null,
     hasOpenQuote: Boolean(await openQuoteForCapture(db, actor, rfq.id)),
     replies: rows.map((r) => ({
@@ -245,6 +246,7 @@ export interface RfqReplySummary {
   status: ReplyStatus;
   activeQuoteId: string | null;
   openQuoteId: string | null;
+  hasEarlierReply: boolean;
 }
 
 /** Reply status and quotes per RFQ of a package, for the package overview. */
@@ -253,15 +255,21 @@ export async function listReplyStatuses(actor: Actor, packageId: string): Promis
   const pkg = await requirePackage(db, actor, packageId);
   const { rows } = await db.query(
     `select r.id,
-            (select p.status from rfq_replies p where p.org_id = r.org_id and p.rfq_id = r.id
+            (select p.status from rfq_replies p where p.org_id = r.org_id and p.rfq_revision_id = sent.id
               order by p.stated_replied_at desc, p.created_at desc, p.id limit 1) as status,
-            (select q.id from quote_revisions q where q.org_id = r.org_id and q.rfq_id = r.id and q.is_active) as active_id,
-            (select q.id ${actionableQuoteDrafts} and q.org_id = r.org_id and q.rfq_id = r.id
-               order by q.revision_no desc limit 1) as open_id
-       from rfqs r where r.org_id = $1 and r.package_id = $2`,
+            (select q.id from quote_revisions q where q.org_id = r.org_id and q.rfq_revision_id = sent.id and q.is_active) as active_id,
+            (select q.id ${actionableQuoteDrafts} and q.org_id = r.org_id and q.rfq_revision_id = sent.id
+               order by q.revision_no desc limit 1) as open_id,
+            exists (select 1 from rfq_replies p where p.org_id = r.org_id and p.rfq_id = r.id
+               and p.rfq_revision_id <> sent.id) as has_earlier_reply
+       from rfqs r
+       left join rfq_revisions sent on sent.org_id = r.org_id and sent.rfq_id = r.id and sent.status = 'marked_sent'
+      where r.org_id = $1 and r.package_id = $2`,
     [actor.orgId, pkg.id],
   );
-  return new Map(rows.map((r) => [r.id, { status: r.status ?? "awaiting", activeQuoteId: r.active_id, openQuoteId: r.open_id }]));
+  return new Map(rows.map((r) => [r.id, {
+    status: r.status ?? "awaiting", activeQuoteId: r.active_id, openQuoteId: r.open_id, hasEarlierReply: r.has_earlier_reply,
+  }]));
 }
 
 const clean = (v: unknown): string => (typeof v === "string" ? v.replace(/\u0000/g, "").trim() : "");
@@ -795,7 +803,7 @@ async function loadQuote(db: Db, actor: Actor, quoteId: string): Promise<QuoteVi
   const { rows } = await db.query(
     `select q.*, q.quote_date::text as quote_date_text, q.valid_until::text as valid_until_text,
             q.delivery_latest_date::text as delivery_latest_date_text,
-            v.revision_no as rfq_revision_no, pr.currency as package_currency,
+            v.revision_no as rfq_revision_no, (${supersededRfqRevision}) as answers_superseded_revision, pr.currency as package_currency,
             p.stated_replied_at, p.note as reply_note,
             eu.display_name as entered_by_name, ru.display_name as reviewed_by_name,
             a.original_filename, a.sha256 as artifact_sha256, a.byte_size
@@ -939,6 +947,7 @@ async function loadQuote(db: Db, actor: Actor, quoteId: string): Promise<QuoteVi
     revisionNo: q.revision_no,
     status: q.status,
     isActive: q.is_active,
+    answersSupersededRevision: q.answers_superseded_revision,
     lockVersion: q.lock_version,
     header: {
       supplierQuoteRef: q.supplier_quote_ref,

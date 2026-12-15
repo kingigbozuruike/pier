@@ -187,7 +187,7 @@ export default async function RfqPage({
               description={`Manually record what ${view.supplier.name} replied to revision ${replies.sentRevisionNo}.`}
               actions={
                 replies.status === "awaiting" ? (
-                  <Badge>Awaiting reply</Badge>
+                  <Badge>Awaiting reply to rev {replies.sentRevisionNo}</Badge>
                 ) : replies.status === "received" ? (
                   <Badge tone="success">Quote received</Badge>
                 ) : (
@@ -207,10 +207,14 @@ export default async function RfqPage({
                         </span>
                       </span>
                       <span className="flex items-center gap-2">
-                        {q.isActive ? <Badge tone="success">Reviewed · used for comparison</Badge> : null}
-                        {q.status === "captured" ? <Badge tone="warning">Being entered</Badge> : null}
-                        {q.status === "needs_review" ? <Badge tone="info">Needs review</Badge> : null}
-                        {q.status === "superseded" ? <Badge>Superseded</Badge> : null}
+                        {q.rfqRevisionNo !== replies.sentRevisionNo ? <Badge>Earlier revision · history</Badge> : (
+                          <>
+                            {q.isActive ? <Badge tone="success">Reviewed · used for comparison</Badge> : null}
+                            {q.status === "captured" ? <Badge tone="warning">Being entered</Badge> : null}
+                            {q.status === "needs_review" ? <Badge tone="info">Needs review</Badge> : null}
+                            {q.status === "superseded" ? <Badge>Superseded</Badge> : null}
+                          </>
+                        )}
                         <span aria-hidden className="text-slate-400">
                           →
                         </span>
@@ -228,7 +232,8 @@ export default async function RfqPage({
                     {p.note ? ` — ${p.note}` : ""}{" "}
                     <span className="text-slate-500">
                       (to rev {p.rfqRevisionNo}, recorded by {p.recordedByName})
-                    </span>
+                    </span>{" "}
+                    {p.answersSupersededRevision ? <Badge>Earlier revision · history</Badge> : null}
                     {p.status === "received" && p.retainedEvidence.length > 0 ? (
                       p.answersSupersededRevision ? (
                         <p className="mt-2 text-sm text-slate-500">This reply answers a superseded RFQ revision and cannot become a quote.</p>
