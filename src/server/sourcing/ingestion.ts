@@ -17,6 +17,7 @@ type ReplyKind = "quote_received" | "no_bid" | "needs_review" | "bounce";
 type Candidate = {
   id: string; run_id: string; rfq_id: string; rfq_revision_id: string; rfq_reference: string; revision_no: number;
   recipient_email: string; provider_thread_id: string | null; provider_message_id: string | null;
+  has_inbound_parent: boolean;
   project_id: string; package_id: string; approved_by: string; mailbox_snapshot: unknown; batch_item_id: string;
 };
 
@@ -57,7 +58,13 @@ async function correlate(tx: pg.PoolClient, mailbox: Mailbox, raw: RawInboundMes
   const refs = [...(raw.subject + "\n" + raw.bodyText).matchAll(/\b(RFQ-[A-Z0-9]{4}-[A-Z0-9]{4})(?:[ \t]+rev[ \t]+(\d+))?\b/gi)];
   const tokens = [...new Set(refs.map((ref) => ref[1]!.toLowerCase()))];
   const { rows } = await tx.query<Candidate>(
-    `select o.*, r.project_id, r.package_id, a.approved_by, a.mailbox_snapshot, v.revision_no
+    `select o.*, r.project_id, r.package_id, a.approved_by, a.mailbox_snapshot, v.revision_no,
+            exists (
+              select 1 from inbound_messages i
+               where i.org_id = o.org_id and i.mailbox_id = o.mailbox_id
+                 and i.provider_message_id = $4 and i.provider_thread_id = $3
+                 and i.correlation_status = 'correlated' and i.correlated_outbound_id = o.id
+            ) as has_inbound_parent
        from outbound_messages o
        join sourcing_runs r on r.org_id = o.org_id and r.id = o.run_id
        join sourcing_batch_approvals a on a.org_id = o.org_id and a.id = o.approval_id
@@ -75,7 +82,8 @@ async function correlate(tx: pg.PoolClient, mailbox: Mailbox, raw: RawInboundMes
 
   const matching = rows.filter((row) =>
     (!thread || row.provider_thread_id === thread)
-    && (!parent || row.provider_message_id === parent)
+    && (!parent || row.provider_message_id === parent
+      || (thread && raw.envelopeKind !== "bounce" && row.has_inbound_parent))
     && refs.every((ref) => ref[1]!.toLowerCase() === row.rfq_reference.toLowerCase()
       && (!ref[2] || Number(ref[2]) === row.revision_no)),
   );

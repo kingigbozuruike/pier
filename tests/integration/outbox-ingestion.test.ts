@@ -267,6 +267,32 @@ describe("approved sourcing mail", () => {
     );
   });
 
+  it("accepts supplier follow-ups to a correlated parent only in the same RFQ thread", async () => {
+    const runId = await plan("OUTBOX-SUPPLIER-FOLLOWUP");
+    await approve(runId, await prepareApprovalBatch(avery, runId));
+    await drainJobs(definitions(new SyntheticMailAdapter()));
+    const [first, second] = await messages(runId);
+    const parent = reply(first, "supplier-first-reply");
+    const initial = await ingestInboundMessage(store, avery.orgId, mailbox.id, parent);
+    expect(initial).toMatchObject({ correlationStatus: "correlated", replyId: expect.any(String) });
+    const followup = {
+      ...reply(first, "supplier-followup"), inReplyTo: "<" + parent.providerMessageId + ">",
+      bodyText: "Revised total: USD 475", receivedAt: new Date("2027-02-19T12:00:00Z"),
+    };
+    const result = await ingestInboundMessage(store, avery.orgId, mailbox.id, followup);
+    expect(result).toMatchObject({ correlationStatus: "correlated", replyKind: "quote_received", replyId: expect.any(String) });
+    expect(result.replyId).not.toBe(initial.replyId);
+
+    for (const invalidParent of [
+      { ...followup, providerMessageId: "unknown-parent", inReplyTo: "<not-seen>" },
+      { ...followup, providerMessageId: "no-thread", providerThreadId: undefined },
+      { ...reply(second, "wrong-thread-parent"), inReplyTo: followup.inReplyTo },
+    ]) {
+      expect(await ingestInboundMessage(store, avery.orgId, mailbox.id, invalidParent))
+        .toMatchObject({ correlationStatus: "quarantined", quarantineReason: "conflicting_conversation_identifiers", replyId: null });
+    }
+  });
+
   it("records a mailer-daemon bounce linked by the original message ID or provider thread", async () => {
     const runId = await plan("OUTBOX-LINKED-DSN");
     await approve(runId, await prepareApprovalBatch(avery, runId));
