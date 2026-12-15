@@ -76,9 +76,10 @@ async function build(db: Db, actor: Actor, pkg: PackageRef): Promise<Built | nul
   const quoteIds = rfqs.map((r) => r.quote_id).filter(Boolean);
   const { rows: quotes } = await db.query(
     `select q.*, q.quote_date::text as quote_date_text, q.valid_until::text as valid_until_text,
+            q.delivery_latest_date::text as delivery_latest_date_text,
             u.display_name as reviewed_by_name, a.original_filename
        from quote_revisions q
-       join users u on u.id = q.reviewed_by
+       left join users u on u.id = q.reviewed_by
        left join artifacts a on a.org_id = q.org_id and a.id = q.artifact_id
       where q.org_id = $1 and q.id = any($2::uuid[])`,
     [actor.orgId, quoteIds],
@@ -115,10 +116,13 @@ async function build(db: Db, actor: Actor, pkg: PackageRef): Promise<Built | nul
       leadTimeDays: q.lead_time_days,
       leadTimeTrigger: q.lead_time_trigger,
       leadTimeSource: q.lead_time_source,
+      ...(q.delivery_latest_date_text && q.delivery_commitment_source && {
+        deliveryCommitment: { latestDate: q.delivery_latest_date_text, sourceRef: q.delivery_commitment_source },
+      }),
       paymentTerms: q.payment_terms,
       deliveryTerms: q.delivery_terms,
       evidence: { kind: q.source_kind, artifactId: q.artifact_id, filename: q.original_filename, sourceRef: q.source_ref },
-      reviewedByName: q.reviewed_by_name,
+      reviewedByName: q.automatic_parser ? "Pier (validated extraction)" : q.reviewed_by_name,
       lines: lines
         .filter((l) => l.quote_revision_id === q.id)
         .map((l) => ({

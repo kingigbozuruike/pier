@@ -11,7 +11,7 @@ export interface AuditInput {
   metadata?: Record<string, unknown>;
 }
 
-export async function recordAudit(db: Db, actor: Actor, input: AuditInput): Promise<void> {
+export async function recordAudit(db: Db, actor: Actor | { orgId: string; userId: null }, input: AuditInput): Promise<void> {
   await db.query(
     `insert into audit_events
        (org_id, actor_user_id, event_type, entity_type, entity_id, project_id, package_id, metadata)

@@ -9,12 +9,13 @@ import {
   StartRfqRevisionButton,
   UpdateScopeButton,
 } from "@/components/rfq/forms";
-import { RecordReplyForm } from "@/components/quote/forms";
+import { CaptureCorrelatedReplyForm, RecordReplyForm } from "@/components/quote/forms";
 import { Badge, Card, CardHeader, Callout, PageHeader, formatDateTime } from "@/components/ui";
 import { requireActor } from "@/server/auth/session";
 import { AppError } from "@/server/errors";
 import { getReplyState } from "@/server/quotes/service";
 import { getRfqView } from "@/server/rfqs/service";
+import { captureCorrelatedReplyAction } from "./quotes/actions";
 
 export default async function RfqPage({
   params,
@@ -229,6 +230,9 @@ export default async function RfqPage({
                     <span className="text-slate-500">
                       (to rev {p.rfqRevisionNo}, recorded by {p.recordedByName})
                     </span>
+                    {p.status === "received" && p.retainedEvidence.length > 0 && !openQuote ? (
+                      <CaptureCorrelatedReplyForm evidence={p.retainedEvidence} capture={captureCorrelatedReplyAction.bind(null, route, p.id)} />
+                    ) : null}
                   </li>
                 ))}
               </ul>

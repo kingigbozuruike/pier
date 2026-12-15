@@ -112,6 +112,24 @@ function EvidenceFields({ errors, idPrefix }: { errors: Record<string, string>; 
   );
 }
 
+export function CaptureCorrelatedReplyForm({ evidence, capture }: {
+  evidence: { id: string; filename: string }[];
+  capture: (state: ActionState, data: FormData) => Promise<ActionState>;
+}) {
+  const [state, action, pending] = useActionState(capture, INITIAL_ACTION_STATE);
+  return (
+    <form action={action} className="mt-2 flex flex-wrap items-center gap-2">
+      {evidence.length === 1 ? <input type="hidden" name="artifactId" value={evidence[0]!.id} /> : (
+        <select name="artifactId" aria-label="Retained quote evidence" className="input">
+          {evidence.map((item) => <option key={item.id} value={item.id}>{item.filename}</option>)}
+        </select>
+      )}
+      <button type="submit" className="btn btn-secondary" disabled={pending}>Enter quote from retained reply</button>
+      <FormMessage state={state} />
+    </form>
+  );
+}
+
 export function RecordReplyForm({ route, hasEarlierQuote, openQuote }: { route: QuoteRoute; hasEarlierQuote: boolean; openQuote: boolean }) {
   const [state, action, pending] = useActionState(recordReplyAction.bind(null, route), INITIAL_ACTION_STATE);
   const [status, setStatus] = useState(openQuote ? "declined" : "received");

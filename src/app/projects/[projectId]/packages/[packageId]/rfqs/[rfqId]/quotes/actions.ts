@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { toActionState, type ActionState } from "@/server/action-state";
 import { requireActor } from "@/server/auth/session";
 import {
+  captureCorrelatedReply,
   recordReply,
   reopenQuote,
   replaceEvidence,
@@ -60,6 +61,18 @@ export async function recordReplyAction(route: QuoteRoute, _prev: ActionState, f
   refresh(route);
   if (quoteId) redirect(quotePath(route, quoteId));
   return { ok: true, message: "Reply recorded" };
+}
+
+export async function captureCorrelatedReplyAction(route: QuoteRoute, replyId: string, _prev: ActionState, formData: FormData): Promise<ActionState> {
+  const actor = await requireActor();
+  let quoteId: string;
+  try {
+    ({ quoteId } = await captureCorrelatedReply(actor, route.rfqId, replyId, text(formData, "artifactId")));
+  } catch (error) {
+    return toActionState(error);
+  }
+  refresh(route, quoteId);
+  redirect(quotePath(route, quoteId));
 }
 
 export async function replaceEvidenceAction(route: QuoteRoute, quoteId: string, _prev: ActionState, formData: FormData): Promise<ActionState> {

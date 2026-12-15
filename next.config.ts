@@ -10,7 +10,7 @@ const devOrigins = (process.env.PIER_DEV_ALLOWED_ORIGINS ?? "")
 const nextConfig: NextConfig = {
   poweredByHeader: false,
   agentRules: false,
-  serverExternalPackages: ["pg"],
+  serverExternalPackages: ["pg", "pdfjs-dist"],
   allowedDevOrigins: devOrigins,
   experimental: {
     agentUpgrade: false,

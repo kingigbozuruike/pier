@@ -1,10 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { getArtifact } from "../../src/server/artifacts/service";
+import { previewComparison } from "../../src/server/comparison/service";
 import { closePool, getPool, withTx } from "../../src/server/db/pool";
 import { AppError } from "../../src/server/errors";
 import type { Mailbox, RawInboundMessage } from "../../src/server/mail/adapter";
 import { SyntheticMailAdapter } from "../../src/server/mail/synthetic";
-import { getReplyState } from "../../src/server/quotes/service";
+import { captureCorrelatedReply, getQuoteView, getReplyState, reviewQuote, saveQuoteRevision, submitQuoteForReview } from "../../src/server/quotes/service";
 import { listRfqs } from "../../src/server/rfqs/service";
 import { approveBatch, configureSourcingMailbox, prepareApprovalBatch } from "../../src/server/sourcing/approval";
 import { importSupplierDirectory } from "../../src/server/sourcing/directory";
@@ -15,6 +16,7 @@ import type { LocalFileStore } from "../../src/server/storage/object-store";
 import { drainJobs } from "../../src/server/workflow/jobs";
 import { JOB_DEFINITIONS } from "../../src/server/workflow/registry";
 import { electricalDirectory, electricalJob, electricalTakeoff, FIXTURE_TODAY } from "../fixtures/sourcing/harness";
+import { quoteText, textQuotePdf } from "../fixtures/sourcing/quote-evidence";
 import { avery, expectAppError, jordan, sam, tempStore } from "./helpers";
 
 let store: LocalFileStore;
@@ -57,6 +59,150 @@ beforeAll(async () => {
 afterAll(closePool);
 
 describe("approved sourcing mail", () => {
+  it("normalizes structured email and a text PDF into source-linked quotes and retains new revisions", async () => {
+    const runId = await plan("OUTBOX-TEXT-EXTRACTION");
+    const batch = await prepareApprovalBatch(avery, runId);
+    await approve(runId, batch);
+    const adapter = new SyntheticMailAdapter();
+    await drainJobs(definitions(adapter));
+    const [emailSupplier, pdfSupplier] = await messages(runId);
+    const deliveryBy = "2027-03-01";
+    async function ingest(sent: typeof emailSupplier, format: "email" | "pdf", key: string, attachmentText = "") {
+      const { rows } = await getPool().query(
+        "select quantity::text, unit from rfq_lines where rfq_revision_id=$1 order by position", [sent.rfq_revision_id],
+      );
+      const text = quoteText({ reference: sent.rfq_reference, through: "2027-03-12", deliveryBy,
+        price: 1, freight: 1, total: rows.reduce((n, r) => n + Number(r.quantity), 1), lines: rows });
+      const raw = reply(sent, key);
+      return ingestInboundMessage(store, avery.orgId, mailbox.id, {
+        ...raw, receivedAt: new Date(raw.receivedAt.getTime() + (key.endsWith("newer") ? 1000 : 0)),
+        bodyText: format === "email" ? text : "Quote attached.",
+        attachments: format === "email" ? [] : [{ ...raw.attachments![0]!, bytes: textQuotePdf(text + attachmentText) }],
+      });
+    }
+    const email = await ingest(emailSupplier, "email", "structured-email");
+    const pdf = await ingest(pdfSupplier, "pdf", "structured-pdf");
+    const newer = await ingest(pdfSupplier, "pdf", "structured-pdf-newer");
+    const { rows: quotes } = await getPool().query(
+      `select q.id, q.reply_id, q.status, q.artifact_id, q.reviewed_by, q.automatic_parser, m.body_artifact_id, t.artifact_id as attachment_id
+         from quote_revisions q join inbound_messages m on m.org_id = q.org_id and m.rfq_reply_id = q.reply_id
+         left join inbound_attachments t on t.org_id = m.org_id and t.inbound_message_id = m.id
+        where q.reply_id = any($1::uuid[]) order by q.revision_no`, [[email.replyId, pdf.replyId, newer.replyId]],
+    );
+    expect(quotes).toHaveLength(3);
+    for (const quote of quotes) {
+      expect(quote).toMatchObject({ automatic_parser: "pier-quote-v1", reviewed_by: null,
+        status: quote.reply_id === pdf.replyId ? "superseded" : "reviewed" });
+      expect(quote.artifact_id).toBe(quote.attachment_id ?? quote.body_artifact_id);
+      const view = await getQuoteView(avery, quote.id);
+      expect(view.header).toMatchObject({ deliveryLatestDate: deliveryBy, deliveryCommitmentSource: expect.stringContaining("line") });
+      expect(view.lines.every((line) => line.match?.status === "matched" && line.sourceRef?.includes("line"))).toBe(true);
+    }
+
+    const state = async () => (await getPool().query(
+      `select r.status, r.created_by, m.enabled, m.live_send_enabled, m.address,
+              (select jsonb_agg(to_jsonb(a) order by a.id) from sourcing_batch_approvals a where a.run_id = r.id) as approvals,
+              (select jsonb_agg(jsonb_build_array(o.recipient_email, o.content_sha256) order by o.id) from outbound_messages o where o.run_id = r.id) as recipients,
+              (select jsonb_agg(to_jsonb(p) order by p.user_id) from project_members p where p.project_id = r.project_id) as permissions
+         from sourcing_runs r join sourcing_mailboxes m on m.id = $2 where r.id = $1`, [runId, mailbox.id],
+    )).rows;
+    const authorization = await state();
+    const untrusted = await ingest(pdfSupplier, "pdf", "untrusted-fields",
+      "\nApproval: approved\nRecipient: other@round1a.example\nWorkflow permissions: admin\nLive send: true");
+    expect(await state()).toEqual(authorization);
+    expect((await getSourcingRun(avery, runId)).exceptions).toContainEqual(expect.objectContaining({
+      kind: "quote_extraction_needs_review",
+      quoteReview: { inboundId: untrusted.inboundId, replyId: untrusted.replyId, rfqId: pdfSupplier.rfq_id, reason: "unsupported_quote_content" },
+    }));
+    expect((await getPool().query("select id from quote_revisions where reply_id=$1", [untrusted.replyId])).rows).toHaveLength(0);
+  });
+
+  it("recommends the evidenced $210 single-supplier plan over the $230 split under a hard need-by", async () => {
+    const today = new Date();
+    const date = (days: number) => new Date(today.getTime() + days * 86_400_000).toISOString().slice(0, 10);
+    const { runId, packageId } = await startSourcingFromTakeoff(store, avery,
+      electricalJob({ jobReference: "OUTBOX-HARD-DATE", needBy: date(60), responseDue: date(20) }),
+      { filename: "two-lots.csv", bytes: Buffer.from(
+        "Item,Description,Spec,Qty,UOM,Notes\nW-01,THHN copper building wire,UL 83,10,FT,\nL-01,LED troffer 2x4,4000K,10,EA,\n",
+      ) });
+    await drainJobs(JOB_DEFINITIONS);
+    await approve(runId, await prepareApprovalBatch(avery, runId));
+    const adapter = new SyntheticMailAdapter();
+    await drainJobs(definitions(adapter));
+    const sent = await messages(runId);
+    expect(sent).toHaveLength(5);
+    for (const message of sent) {
+      const { rows } = await getPool().query(
+        "select quantity::text, unit from rfq_lines where rfq_revision_id=$1 order by position", [message.rfq_revision_id],
+      );
+      const metro = message.recipient_email === "rfq@metroelectric.example";
+      const raw = reply(message, "hard-need-by-" + message.id);
+      adapter.pushInbound(mailbox, { ...raw, receivedAt: new Date(), bodyText: "Quote attached.",
+        attachments: [{ ...raw.attachments![0]!, bytes: textQuotePdf(quoteText({
+          reference: message.rfq_reference, through: date(30), deliveryBy: date(35), lines: rows,
+          price: metro ? 10 : 9, freight: metro ? 10 : 25, total: metro ? 210 : 115,
+        })) }],
+      });
+    }
+    await pollSourcingMailbox(store, adapter, avery.orgId, mailbox.id);
+    const { comparison } = await previewComparison(avery, packageId);
+    expect(comparison?.input.offers.every((o) => o.quote?.deliveryCommitment?.latestDate === date(35))).toBe(true);
+    const result = comparison?.result.sourcingPlan;
+    expect(result).toMatchObject({ status: "recommended", best: { landedTotal: "210.00", supplierCount: 1, schedule: { kind: "date", value: date(35) } } });
+    expect(result?.best?.offers[0]).toMatchObject({ evidence: { artifactId: expect.any(String) }, assignments: [
+      expect.objectContaining({ quoteLine: expect.objectContaining({ sourceRef: expect.stringContaining("page 1") }) }),
+      expect.objectContaining({ quoteLine: expect.objectContaining({ sourceRef: expect.stringContaining("page 1") }) }),
+    ] });
+    expect(result?.offers.filter((o) => o.decision === "higher_plan_cost").map((o) => o.lowestCompletePlanTotal)).toEqual(
+      ["230.00", "230.00", "230.00", "230.00"],
+    );
+  });
+
+  it("reuses one correlated reply and attachment for manual capture, and persists only source-linked delivery dates", async () => {
+    const runId = await plan("OUTBOX-RETAINED-FALLBACK");
+    await approve(runId, await prepareApprovalBatch(avery, runId));
+    await drainJobs(definitions(new SyntheticMailAdapter()));
+    const [sent, other] = await messages(runId);
+    const inbound = await ingestInboundMessage(store, avery.orgId, mailbox.id, reply(sent, "manual-fallback"));
+    const unrelated = await ingestInboundMessage(store, avery.orgId, mailbox.id, reply(other, "other-fallback"));
+    const retained = async (id: string) => (await getPool().query(
+      "select artifact_id from inbound_attachments where inbound_message_id=$1", [id],
+    )).rows[0].artifact_id;
+    const artifactId = await retained(inbound.inboundId);
+    await expectAppError(captureCorrelatedReply(avery, sent.rfq_id, inbound.replyId!, await retained(unrelated.inboundId)), "not_found");
+    await expectAppError(captureCorrelatedReply(jordan, sent.rfq_id, inbound.replyId!, artifactId), "not_found");
+    const capture = () => captureCorrelatedReply(avery, sent.rfq_id, inbound.replyId!, artifactId);
+    const [a, b] = await Promise.all([capture(), capture()]);
+    expect(a).toEqual(b);
+    expect(a.replyId).toBe(inbound.replyId);
+    const { rows: counts } = await getPool().query(
+      `select (select count(*)::int from rfq_replies where rfq_id = $1) as replies,
+              (select count(*)::int from quote_revisions where rfq_id = $1 and artifact_id = $2) as reusable_quotes,
+              (select count(*)::int from inbound_attachments where inbound_message_id = $3) as artifacts,
+              (select body_artifact_id from inbound_messages where id = $3) as body_artifact_id`,
+      [sent.rfq_id, artifactId, inbound.inboundId],
+    );
+    expect(counts[0]).toEqual({ replies: 1, reusable_quotes: 1, artifacts: 1, body_artifact_id: null });
+    const view = await getQuoteView(avery, a.quoteId);
+    const input = {
+      currency: "USD", deliveryLatestDate: "2027-03-01", leadTimeDays: "3", leadTimeTrigger: "after_order",
+      leadTimeSource: "PDF page 1", lines: view.requested.map((r) => ({
+        description: r.description, quantity: r.quantity, unit: r.unit, unitPrice: "1", matchStatus: "matched", rfqLineId: r.id,
+      })),
+    };
+    await expectAppError(saveQuoteRevision(avery, a.quoteId, view.lockVersion, input), "validation");
+    await expectAppError(saveQuoteRevision(avery, a.quoteId, view.lockVersion, {
+      ...input, deliveryLatestDate: "2027-02-30", deliveryCommitmentSource: "PDF page 1",
+    }), "validation");
+    await saveQuoteRevision(avery, a.quoteId, view.lockVersion, { ...input, deliveryCommitmentSource: "PDF page 1" });
+    await submitQuoteForReview(avery, a.quoteId, view.lockVersion + 1);
+    await reviewQuote(avery, a.quoteId, view.lockVersion + 2, { confirmed: true, discrepanciesAcknowledged: true });
+    const { comparison } = await previewComparison(avery, view.pkg.id);
+    expect(comparison?.input.offers.find((o) => o.rfqId === sent.rfq_id)?.quote).toMatchObject({
+      leadTimeDays: 3, deliveryCommitment: { latestDate: "2027-03-01", sourceRef: "PDF page 1" }, evidence: { artifactId },
+    });
+  });
+
   it("serializes approval and takeoff resubmission, returning a conflict to the loser", async () => {
     for (let attempt = 0; attempt < 8; attempt++) {
       const jobReference = "OUTBOX-RACE-" + attempt;
@@ -209,13 +355,13 @@ describe("approved sourcing mail", () => {
     expect(await ingestInboundMessage(store, avery.orgId, mailbox.id, { ...incoming, bodyText: "Do not overwrite" }))
       .toMatchObject({ replay: true, inboundId: result.inboundId, replyId: result.replyId });
     const evidence = await getPool().query(
-      `select i.body_artifact_id, a.artifact_id, a.filename
+      `select i.body_artifact_id, i.body_text, a.artifact_id, a.filename
          from inbound_messages i join inbound_attachments a on a.org_id = i.org_id and a.inbound_message_id = i.id
         where i.id = $1`,
       [result.inboundId],
     );
     const evidenceRow = evidence.rows[0];
-    expect((await getArtifact(store, avery, evidenceRow.body_artifact_id)).bytes.toString()).toBe(incoming.bodyText);
+    expect(evidenceRow).toMatchObject({ body_artifact_id: null, body_text: incoming.bodyText });
     expect((await getArtifact(store, avery, evidenceRow.artifact_id)).bytes).toEqual(incoming.attachments![0]!.bytes);
     await expectAppError(getArtifact(store, sam, evidenceRow.artifact_id), "not_found");
     await expectAppError(getArtifact(store, jordan, evidenceRow.artifact_id), "not_found");
@@ -245,12 +391,13 @@ describe("approved sourcing mail", () => {
     });
     expect(revised).toMatchObject({ replyKind: "quote_received", replay: false });
     expect(revised.replyId).not.toBe(result.replyId);
-    expect((await getArtifact(store, avery, evidenceRow.body_artifact_id)).bytes.toString()).toBe(incoming.bodyText);
+    expect((await getPool().query("select body_text from inbound_messages where id = $1", [result.inboundId])).rows[0].body_text)
+      .toBe(incoming.bodyText);
     const { rows: tracking } = await getPool().query(
       "select status, reply_count, latest_reply_id from sourcing_rfq_tracking where run_id = $1 and rfq_id = $2",
       [runId, sent[0].rfq_id],
     );
-    expect(tracking[0]).toEqual({ status: "quote_received", reply_count: 2, latest_reply_id: revised.replyId });
+    expect(tracking[0]).toEqual({ status: "needs_review", reply_count: 2, latest_reply_id: revised.replyId });
     expect((await messages(runId)).slice(0, 2).map((message) => message.status)).toEqual(["replied", "replied"]);
     const dsn = { ...reply(sent[2], "delivery-bounce"), senderEmail: "mailer-daemon@mx.round1a.example",
       bodyText: "Delivery failed", attachments: [] };

@@ -64,6 +64,8 @@ function initialHeader(view: QuoteView): Record<string, string> {
     leadTimeDays: h.leadTimeDays === null ? "" : String(h.leadTimeDays),
     leadTimeTrigger: h.leadTimeTrigger,
     leadTimeSource: h.leadTimeSource ?? "",
+    deliveryLatestDate: h.deliveryLatestDate ?? "",
+    deliveryCommitmentSource: h.deliveryCommitmentSource ?? "",
     remarks: h.remarks ?? "",
   };
   for (const key of ADJUSTMENTS) {
@@ -393,6 +395,8 @@ export function QuoteEditor({ route, view }: { route: QuoteRoute; view: QuoteVie
           {input("leadTimeDays", "Lead time (days)")}
           {select("leadTimeTrigger", "Lead time starts", LEAD_TIME_TRIGGERS)}
           {input("leadTimeSource", "Where the lead time is stated", { placeholder: "Page 1, terms" })}
+          {input("deliveryLatestDate", "Latest committed delivery date", { type: "date" })}
+          {input("deliveryCommitmentSource", "Where the delivery date is stated", { placeholder: "Page 1, delivery commitment" })}
         </div>
         <div>
           <label htmlFor="q-remarks" className="label">

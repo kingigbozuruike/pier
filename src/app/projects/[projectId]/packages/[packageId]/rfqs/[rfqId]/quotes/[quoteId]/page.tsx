@@ -50,6 +50,14 @@ function ReadOnlyQuote({ view }: { view: QuoteView }) {
             </>
           )}
         </Term>
+        <Term label="Latest committed delivery date">
+          {h.deliveryLatestDate ? (
+            <>
+              {h.deliveryLatestDate}
+              <span className="block text-xs text-slate-500">{h.deliveryCommitmentSource}</span>
+            </>
+          ) : null}
+        </Term>
       </dl>
       <div className="overflow-x-auto rounded-md border border-slate-200">
         <table className="table-base">

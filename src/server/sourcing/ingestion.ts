@@ -6,6 +6,8 @@ import { recordAudit } from "../audit";
 import { isUuid, withTx } from "../db/pool";
 import { conflict, invalid, notFound } from "../errors";
 import type { MailAdapter, Mailbox, RawInboundMessage } from "../mail/adapter";
+import { currentEmailText, parseInboundQuote, QUOTE_PARSER_VERSION, readQuotePdf } from "../quotes/inbound-format";
+import { materializeInboundQuote } from "../quotes/service";
 import type { ObjectStore } from "../storage/object-store";
 import { lockSourcingMailbox, mailboxIdentity, mayUseMailbox } from "./approval";
 import { canonicalHash } from "./canonical";
@@ -35,8 +37,8 @@ const wholeRfqDecline = new RegExp([
 export function classifyReply(raw: RawInboundMessage): ReplyKind {
   if (raw.envelopeKind === "bounce") return "bounce";
   // Ignore quoted history and keep the unparsed original as evidence.
-  const text = raw.bodyText.split(/^\s*(?:>|On .+ wrote:|-----Original Message-----)/mi, 1)[0] ?? "";
-  if (raw.attachments?.some((part) => part.bytes.subarray(0, 5).equals(Buffer.from("%PDF-")))
+  const text = currentEmailText(raw.bodyText);
+  if (text.trimStart().startsWith("PIER QUOTE 1") || raw.attachments?.some((part) => part.bytes.subarray(0, 5).equals(Buffer.from("%PDF-")))
     || /(?:\b(?:price|unit price|total)\s*:\s*(?:\$|[A-Z]{3}\s*)?\s*\d|\$\s*\d)/i.test(text)) {
     return "quote_received";
   }
@@ -161,9 +163,11 @@ export async function ingestInboundMessage(
     const candidate = correlation.candidate;
     const actor = await recordingActor(tx, orgId, recordedByUserId ?? candidate?.approved_by ?? createdBy);
     const projectId = candidate?.project_id ?? null;
-    const body = await storeArtifact(tx, store, actor, {
-      projectId, kind: "inbound_email", filename: "message.txt", bytes: Buffer.from(raw.bodyText),
-    });
+    const body = !raw.attachments?.length || raw.bodyText.includes("\u0000") || Buffer.from(raw.bodyText).toString() !== raw.bodyText
+      ? await storeArtifact(tx, store, actor, {
+          projectId, kind: "inbound_email", filename: "message.txt", bytes: Buffer.from(raw.bodyText),
+        })
+      : null;
     const attachments = [];
     for (const part of raw.attachments ?? []) {
       attachments.push({
@@ -197,7 +201,7 @@ export async function ingestInboundMessage(
         correlated_outbound_id,reply_kind,rfq_reply_id)
        values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22) returning id`,
       [orgId, mailboxId, id, raw.providerThreadId ?? null, raw.inReplyTo ?? null, raw.senderEmail,
-        raw.senderName ?? null, raw.recipientEmail, raw.subject, raw.bodyText.replaceAll("\u0000", ""), body.id, raw.rawHeaders ?? {},
+        raw.senderName ?? null, raw.recipientEmail, raw.subject, raw.bodyText.replaceAll("\u0000", ""), body?.id ?? null, raw.rawHeaders ?? {},
         rawHash, raw.receivedAt, correlationStatus, quarantineReason, candidate?.run_id, candidate?.rfq_id,
         candidate?.rfq_revision_id, candidate?.id, replyKind, replyId],
     );
@@ -210,7 +214,44 @@ export async function ingestInboundMessage(
       );
     }
     if (candidate) {
-      const status = replyKind === "bounce" ? "bounced" : replyKind;
+      let reviewReason: string | null = null;
+      if (replyKind === "quote_received" || replyKind === "needs_review") {
+        const email = currentEmailText(raw.bodyText);
+        const [attachment] = attachments;
+        const usePdf = attachments.length === 1 && (!email.trim() || /^quote attached\.?$/i.test(email.trim()));
+        const text = !attachments.length ? email : usePdf ? await readQuotePdf(attachment!.part.bytes) : null;
+        const artifactId = !attachments.length ? body?.id : usePdf ? attachment!.artifact.id : null;
+        const sourceRef = usePdf ? "Retained PDF, page 1" : "Retained email body";
+        if (!text || !artifactId) {
+          reviewReason = "unsupported_or_unreadable_quote_evidence";
+        } else {
+          const { rows: [scope] } = await tx.query(
+            `select pr.currency, pr.need_by::text
+               from rfq_revisions v join package_revisions pr on pr.org_id = v.org_id and pr.id = v.package_revision_id
+              where v.org_id = $1 and v.id = $2`,
+            [orgId, candidate.rfq_revision_id],
+          );
+          const { rows: requested } = await tx.query(
+            `select id, row_number() over (order by position)::int as position, description, quantity::text, unit from rfq_lines
+              where org_id = $1 and rfq_revision_id = $2 order by position`,
+            [orgId, candidate.rfq_revision_id],
+          );
+          const extraction = parseInboundQuote(text, sourceRef, {
+            reference: candidate.rfq_reference, currency: scope.currency, needBy: scope.need_by,
+            requested: requested as Parameters<typeof parseInboundQuote>[2]["requested"],
+          });
+          reviewReason = "reason" in extraction ? extraction.reason : await materializeInboundQuote(tx, actor, candidate.rfq_id,
+            { id: replyId!, rfqRevisionId: candidate.rfq_revision_id }, { artifactId, sourceRef }, extraction.input);
+        }
+        if (reviewReason) {
+          await tx.query(
+            `insert into sourcing_run_exceptions (org_id,run_id,inbound_message_id,kind,severity,message,detail)
+             values ($1,$2,$3,'quote_extraction_needs_review','warning','Check the retained supplier quote and enter any unverified fields',$4)`,
+            [orgId, candidate.run_id, inboundId, { reason: reviewReason, rfqId: candidate.rfq_id, replyId, parserVersion: QUOTE_PARSER_VERSION }],
+          );
+        }
+      }
+      const status = reviewReason ? "needs_review" : replyKind === "bounce" ? "bounced" : replyKind;
       // A delayed replay of an older message is retained but does not reset the latest signal.
       const tracking = await tx.query(
         `update sourcing_rfq_tracking t set status = $4, latest_inbound_id = $5, latest_reply_id = $6,

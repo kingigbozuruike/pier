@@ -767,7 +767,10 @@ export interface RunView {
   createdAt: Date;
   plan: PlanningOutput | null;
   lines: { id: string; position: number; sourceRowNumber: number | null; itemRef: string | null; description: string | null; quantity: string | null; unit: string | null; selected: boolean }[];
-  exceptions: { kind: string; severity: "blocking" | "warning"; lineId: string | null; lotId: string | null; message: string }[];
+  exceptions: {
+    kind: string; severity: "blocking" | "warning"; lineId: string | null; lotId: string | null; message: string;
+    quoteReview?: { inboundId: string; replyId: string; rfqId: string; reason: string };
+  }[];
   events: { from: RunStatus | null; to: RunStatus; actor: string; reason: string; occurredAt: Date }[];
   jobs: { kind: string; status: string; attempts: number; lastError: string | null }[];
 }
@@ -799,7 +802,8 @@ export async function getSourcingRun(actor: Actor, runId: string): Promise<RunVi
       [actor.orgId, r.package_revision_id],
     ),
     db.query(
-      `select kind, severity, takeoff_line_id, lot_id, message from sourcing_run_exceptions where org_id = $1 and run_id = $2 order by id`,
+      `select kind, severity, takeoff_line_id, lot_id, message, inbound_message_id, detail
+         from sourcing_run_exceptions where org_id = $1 and run_id = $2 order by id`,
       [actor.orgId, runId],
     ),
     db.query(
@@ -847,7 +851,12 @@ export async function getSourcingRun(actor: Actor, runId: string): Promise<RunVi
       unit: l.unit,
       selected: l.selected,
     })),
-    exceptions: exceptions.rows.map((e) => ({ kind: e.kind, severity: e.severity, lineId: e.takeoff_line_id, lotId: e.lot_id, message: e.message })),
+    exceptions: exceptions.rows.map((e) => ({
+      kind: e.kind, severity: e.severity, lineId: e.takeoff_line_id, lotId: e.lot_id, message: e.message,
+      ...(e.kind === "quote_extraction_needs_review" && {
+        quoteReview: { inboundId: e.inbound_message_id, replyId: e.detail.replyId, rfqId: e.detail.rfqId, reason: e.detail.reason },
+      }),
+    })),
     events: events.rows.map((e) => ({
       from: e.from_status,
       to: e.to_status,
