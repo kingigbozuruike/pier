@@ -1,7 +1,10 @@
 "use client";
 
 import { useActionState } from "react";
-import { uploadTakeoffAction } from "@/app/projects/[projectId]/packages/actions";
+import {
+  startRevisionAction,
+  uploadTakeoffAction,
+} from "@/app/projects/[projectId]/packages/actions";
 import { Callout, Field } from "@/components/ui";
 import { INITIAL_ACTION_STATE, type ActionState } from "@/server/action-state";
 import { CURRENCIES, DELIVERY_BASES } from "@/server/packages/options";
@@ -244,7 +247,7 @@ export function ReviewScopeForm({
   );
 }
 
-export function StartRevisionButton({ submitAction }: { submitAction: FormAction }) {
+export function StartRevisionButton({ submitAction }: { submitAction: () => ReturnType<typeof startRevisionAction> }) {
   const [state, action, pending] = useActionState(submitAction, INITIAL_ACTION_STATE);
   return (
     <form action={action} className="flex flex-col items-end gap-2">
