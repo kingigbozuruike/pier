@@ -18,7 +18,7 @@ import { CURRENCIES, DELIVERY_BASES, type DeliveryBasis } from "../packages/opti
 import { addImportLines, freezeDraft, insertImport, insertPackage, trimDecimal } from "../packages/service";
 import type { ObjectStore } from "../storage/object-store";
 import { parseCsv } from "../takeoff/csv";
-import { FIELD_LABELS, REQUIRED_FIELDS, isBlankRow, lineIssues, lookAlikeKey, normalizeRow, normalizedLineIssues, suggestMapping, validateMapping } from "../takeoff/lines";
+import { FIELD_LABELS, REQUIRED_FIELDS, isBlankRow, lineIssues, lookAlikeKey, normalizeRow, normalizedLineIssues, rowShapeOf, suggestMapping, validateMapping } from "../takeoff/lines";
 import { fieldErrorsFrom } from "../validation";
 import { enqueueJob, type JobContext, type JobDefinition } from "../workflow/jobs";
 import { canonicalHash } from "./canonical";
@@ -145,7 +145,8 @@ export async function startSourcingFromTakeoff(
     );
   }
   const nonBlank = csv.rows.filter((r) => !isBlankRow(r.cells));
-  const usable = nonBlank.filter((r) => normalizedLineIssues(normalizeRow(r.cells, mapping, csv.header.length)).length === 0).length;
+  const shape = rowShapeOf(csv.header, csv.rows);
+  const usable = nonBlank.filter((r) => normalizedLineIssues(normalizeRow(r.cells, mapping, shape)).length === 0).length;
   if (usable === 0) {
     throw invalid("No row in this takeoff has a description, quantity and unit, so there is nothing to source.", {
       file: "Every row needs a description, a numeric quantity and a unit",

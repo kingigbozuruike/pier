@@ -98,18 +98,36 @@ export interface NormalizedLine {
   quantity: string | null;
   unit: string | null;
   notes: string | null;
-  /** Set when the row has more filled cells than the file has headings: its values may have shifted columns. */
+  /** Set when the row is wider than the file's rows (see RowShape): its values may have shifted columns. */
   shapeIssue: string | null;
 }
 
-/** A row wider than the heading row cannot be mapped safely: the extra delimiter may sit inside any value. */
-export function rowShapeIssue(cells: string[], headerWidth: number): string | null {
-  const extra = cells.slice(headerWidth).filter((cell) => cell.trim() !== "");
-  if (extra.length === 0) return null;
+/**
+ * How wide a row may be before it is treated as shifted. Extra empty cells are
+ * only a file's format when every filled row carries them (a trailing delimiter
+ * on each line); one row wider than the rest may hide a delimiter inside a value.
+ */
+export interface RowShape {
+  headerWidth: number;
+  maxWidth: number;
+}
+
+export function rowShapeOf(header: string[], rows: { cells: string[] }[]): RowShape {
+  const headerWidth = header.length;
+  const filled = rows.filter((r) => !isBlankRow(r.cells));
+  const minWidth = Math.min(...filled.map((r) => r.cells.length));
+  return { headerWidth, maxWidth: filled.length >= 2 && minWidth > headerWidth ? minWidth : headerWidth };
+}
+
+/** A row wider than its file's rows cannot be mapped safely: the extra delimiter may sit inside any value. */
+export function rowShapeIssue(cells: string[], shape: RowShape): string | null {
+  const extra = cells.slice(shape.headerWidth).filter((cell) => cell.trim() !== "");
+  if (extra.length === 0 && cells.length <= shape.maxWidth) return null;
   const shown = extra.slice(0, 3).map((cell) => `"${truncate(cell.trim())}"`).join(", ");
   return (
-    `Row has ${cells.length} cells under ${headerWidth} headings, so values may have shifted columns ` +
-    `(extra ${shown}${extra.length > 3 ? ", …" : ""}). Check the line against the file and save it`
+    `Row has ${cells.length} cells under ${shape.headerWidth} headings, so values may have shifted columns` +
+    (extra.length > 0 ? ` (extra ${shown}${extra.length > 3 ? ", …" : ""})` : "") +
+    `. Check the line against the file and save it`
   );
 }
 
@@ -119,7 +137,7 @@ const clean = (value: string | null): string | null => {
 };
 
 /** Maps one source row. Raw values are kept exactly; normalized values are trimmed and validated. */
-export function normalizeRow(cells: string[], mapping: ColumnMapping, headerWidth: number): NormalizedLine {
+export function normalizeRow(cells: string[], mapping: ColumnMapping, shape: RowShape): NormalizedLine {
   const raw = emptyMapping() as unknown as Record<TakeoffField, string | null>;
   for (const field of TAKEOFF_FIELDS) {
     const index = mapping[field];
@@ -138,7 +156,7 @@ export function normalizeRow(cells: string[], mapping: ColumnMapping, headerWidt
     quantity: quantity && "value" in quantity ? quantity.value : null,
     unit: text("unit"),
     notes: text("notes"),
-    shapeIssue: rowShapeIssue(cells, headerWidth),
+    shapeIssue: rowShapeIssue(cells, shape),
   };
 }
 
