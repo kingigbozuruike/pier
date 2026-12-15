@@ -70,10 +70,15 @@ export async function getRunWorkspace(actor: Actor, runId: string) {
   return { run, activeExceptions, resolvedExceptions, batch: batches.rows[0] ?? null, messages: messages.rows, inputs: recommendations.rows, touchpoints: touchpoints.rows, reviews: reviews.rows };
 }
 
-export async function listSourcingRuns(actor: Actor) {
-  return (await getPool().query<{ id: string; name: string; status: string }>(
+export async function listSourcingRuns(actor: Actor, before?: string) {
+  const { rows } = await getPool().query<{ id: string; name: string; status: string }>(
     `select r.id, p.name, r.status from sourcing_runs r join projects p on p.org_id = r.org_id and p.id = r.project_id
      where r.org_id = $1 and ($2 = 'admin' or exists (select 1 from project_members m where m.org_id = r.org_id and m.project_id = r.project_id and m.user_id = $3))
-     order by r.created_at desc limit 30`, [actor.orgId, actor.role, actor.userId],
-  )).rows;
+       and ($4::uuid is null or (r.created_at, r.id) < (
+         select c.created_at, c.id from sourcing_runs c where c.org_id = $1 and c.id = $4
+           and ($2 = 'admin' or exists (select 1 from project_members cm where cm.org_id = c.org_id and cm.project_id = c.project_id and cm.user_id = $3))))
+     order by r.created_at desc, r.id desc limit 31`, [actor.orgId, actor.role, actor.userId, before && isUuid(before) ? before : null],
+  );
+  const runs = rows.slice(0, 30);
+  return { runs, nextCursor: rows.length > runs.length ? runs.at(-1)!.id : null };
 }
