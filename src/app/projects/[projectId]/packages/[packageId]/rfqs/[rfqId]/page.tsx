@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { nativeNotFound as notFound } from "@/server/not-found";
 import {
   CopyDownload,
   FinaliseButton,

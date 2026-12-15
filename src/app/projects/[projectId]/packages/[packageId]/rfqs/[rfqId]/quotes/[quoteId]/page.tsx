@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { nativeNotFound as notFound } from "@/server/not-found";
 import { QuoteEditor } from "@/components/quote/editor";
 import { ReopenQuoteButton, ReplaceEvidenceForm, ReviewQuoteForm, SubmitForReviewButton } from "@/components/quote/forms";
 import { Badge, Callout, Card, CardHeader, PageHeader, formatDateTime } from "@/components/ui";

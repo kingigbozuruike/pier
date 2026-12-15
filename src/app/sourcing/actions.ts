@@ -9,9 +9,16 @@ import { getRunWorkspace, recordTouchpoint } from "@/server/sourcing/workspace";
 import { startSourcingFromTakeoff } from "@/server/sourcing/service";
 import { recordRunReview, type ReviewKind } from "@/server/sourcing/reviews";
 import { getObjectStore } from "@/server/storage/object-store";
+import { AppError } from "@/server/errors";
+import { nativeNotFound } from "@/server/not-found";
 
 const text = (data: FormData, key: string) => String(data.get(key) ?? "");
-const failed = (error: unknown, data: FormData) => ({ ...toActionState(error), values: textValues(data) });
+const failed = (error: unknown, data: FormData) => {
+  // Redirect inside the action (303 -> GET), not during its later page render
+  // (307 -> another POST). Never return private form state after identity changes.
+  if (error instanceof AppError && error.code === "not_found") nativeNotFound();
+  return { ...toActionState(error), values: textValues(data) };
+};
 
 export async function startRunAction(_previous: ActionState, data: FormData): Promise<ActionState> {
   const actor = await requireActor();
@@ -64,7 +71,7 @@ export async function changeRunAction(runId: string, kind: ReviewKind, _previous
     });
   } catch (error) {
     const state = failed(error, data);
-    return { ...state, message: state.conflict ? `${state.message} Reload and review the latest recommendation before trying again. Your attempted reason is kept below.` : state.message,
+    return { ...state, message: state.conflict ? `${state.message?.replace(/ Reload and try again\.$/, "")} Reload and review the latest recommendation. Your attempted reason is kept below.` : state.message,
       values: { ...state.values, rfqIds: JSON.stringify(data.getAll("rfqIds")) } };
   }
   revalidatePath(`/sourcing/${runId}`);

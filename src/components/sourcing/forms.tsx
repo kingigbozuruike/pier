@@ -96,7 +96,6 @@ export function RunChangeForm({ action: serverAction, requestId: initialRequestI
   const override = offers !== undefined;
   return <form action={action} className="space-y-4 px-5 py-4" noValidate>
     <Timing requestId={state.values?.requestId ?? draft.requestId} /><FormMessage state={state} />
-    {state.conflict && <a className="underline text-sm" href={permalink}>Reload and review the latest recommendation</a>}
     <input type="hidden" name="recommendationId" value={state.values?.recommendationId ?? draft.recommendationId} />
     <input type="hidden" name="expectedOverrideVersion" value={state.values?.expectedOverrideVersion ?? draft.expectedOverrideVersion} />
     {offers && <fieldset className="space-y-2"><legend className="mb-2 font-medium">Complete supplier offers</legend>

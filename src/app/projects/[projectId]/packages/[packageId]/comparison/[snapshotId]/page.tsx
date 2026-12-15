@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { nativeNotFound as notFound } from "@/server/not-found";
 import { ComparisonTables } from "@/components/comparison/tables";
 import { Callout, Card, CardHeader, PageHeader, formatDateTime } from "@/components/ui";
 import { requireActor } from "@/server/auth/session";

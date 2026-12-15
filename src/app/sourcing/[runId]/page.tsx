@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import Link from "next/link";
-import { redirect } from "next/navigation";
+import { nativeNotFound as notFound } from "@/server/not-found";
 import { ComparisonTables } from "@/components/comparison/tables";
 import { RunBoundaryForm, RunChangeForm, RunRefresh } from "@/components/sourcing/forms";
 import { Badge, Callout, Card, CardHeader, PageHeader } from "@/components/ui";
@@ -36,10 +36,10 @@ export default async function RunPage({ params, searchParams }: { params: Promis
   const formKey = review ?? "initial";
   const permalink = `/sourcing/${runId}${review ? `?review=${encodeURIComponent(review)}` : ""}`;
   const actor = await requireActor();
-  const data = await getRunWorkspace(actor, runId).catch((e) => { if (e instanceof AppError && e.code === "not_found") redirect("/sourcing/not-found"); throw e; });
+  const data = await getRunWorkspace(actor, runId).catch((e) => { if (e instanceof AppError && e.code === "not_found") notFound(); throw e; });
   const { run, batch, messages, touchpoints, activeExceptions, resolvedExceptions, reviews } = data;
   const recommendation = version ? run.recommendations.find((r) => String(r.versionNo) === version) : run.recommendations.at(-1);
-  if (version && !recommendation) redirect("/sourcing/not-found");
+  if (version && !recommendation) notFound();
   const input = data.inputs.find((i) => i.id === recommendation?.id)?.input;
   const override = reviews.filter((r) => r.recommendation_id === recommendation?.id && r.kind === "package_override").at(-1);
   const currentVersion = recommendation?.id === run.recommendations.at(-1)?.id;

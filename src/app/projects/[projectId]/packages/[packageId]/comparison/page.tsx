@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { nativeNotFound as notFound } from "@/server/not-found";
 import { RecommendationForm, type Choice } from "@/components/comparison/forms";
 import { ComparisonTables } from "@/components/comparison/tables";
 import { Badge, Callout, Card, CardHeader, PageHeader, formatDateTime } from "@/components/ui";

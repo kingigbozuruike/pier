@@ -55,6 +55,10 @@ for (const javaScriptEnabled of [true, false]) {
         const overrideForm = stale.getByRole("button", { name: "Save package override", exact: true }).locator("..");
         await expect(overrideForm.getByRole("alert").filter({ hasText: /changed since you opened|newer/ })).toBeVisible();
         await expect(overrideForm.getByRole("alert")).toContainText(/Reload.*review/i);
+        await expect(overrideForm.getByRole("alert")).not.toContainText("Reload and try again");
+        expect((await overrideForm.getByRole("alert").innerText()).match(/Reload and review the latest recommendation/g)).toHaveLength(1);
+        await expect(overrideForm.getByRole("link")).toHaveCount(1);
+        await expect(overrideForm.getByRole("link", { name: "Reload", exact: true })).toBeVisible();
         await expect(stale.getByLabel("Override reason", { exact: true })).toHaveValue(reason);
         await expect(stale.getByLabel(/Birch split wire/)).toBeChecked();
         await expect(stale.getByLabel(/Oak split lighting/)).toBeChecked();
