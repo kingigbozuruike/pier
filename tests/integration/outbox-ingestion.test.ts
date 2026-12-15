@@ -290,6 +290,7 @@ describe("approved sourcing mail", () => {
       ...reply(sent, "next-manual-quote"), receivedAt: new Date(original.receivedAt.getTime() + 2000),
     });
     const nextEvidence = (await state()).replies.find((p) => p.id === next.replyId)!.retainedEvidence[0]!;
+    expect((await state()).replies.find((p) => p.id === next.replyId)?.answersSupersededRevision).toBe(false);
     expect((await state()).hasOpenQuote).toBe(false);
     const summary = async () => (await listReplyStatuses(avery, view.pkg.id)).get(sent.rfq_id);
     expect(await summary()).toMatchObject({ status: "received", activeQuoteId: expect.any(String), openQuoteId: null });
@@ -299,11 +300,12 @@ describe("approved sourcing mail", () => {
     expect(await summary()).toMatchObject({ openQuoteId: expect.any(String) });
   });
 
-  async function currentQuoteOnRevisedRfq(jobReference: string) {
+  async function currentQuoteOnRevisedRfq(jobReference: string, beforeRevision?: (sent: Awaited<ReturnType<typeof messages>>[number]) => Promise<void>) {
     const runId = await plan(jobReference);
     await approve(runId, await prepareApprovalBatch(avery, runId));
     await drainJobs(definitions(new SyntheticMailAdapter()));
     const [sent] = await messages(runId);
+    await beforeRevision?.(sent);
     await startRfqRevision(avery, sent.rfq_id);
     const expected = async () => {
       const { revision } = await getRfqView(avery, sent.rfq_id);
@@ -321,24 +323,35 @@ describe("approved sourcing mail", () => {
     return { sent, packageId: view.pkg.id, activeId, lateAt: new Date(repliedAt.getTime() + 1000) };
   }
 
-  it("keeps the active current-revision quote when manually reviewing a late old-thread quote", async () => {
-    const { sent, packageId, activeId, lateAt } = await currentQuoteOnRevisedRfq("OUTBOX-LATE-OLD-QUOTE");
-    const late = await ingestInboundMessage(store, avery.orgId, mailbox.id, {
-      ...reply(sent, "late-old-quote"), receivedAt: lateAt,
+  it("keeps the active quote when reviewing a draft captured before its RFQ revision was superseded", async () => {
+    let draft: Awaited<ReturnType<typeof readyManualQuote>> | undefined;
+    const { sent, packageId, activeId } = await currentQuoteOnRevisedRfq("OUTBOX-LATE-OLD-QUOTE", async (sent) => {
+      const inbound = await ingestInboundMessage(store, avery.orgId, mailbox.id, reply(sent, "old-quote-before-new-rfq"));
+      const original = (await getReplyState(avery, sent.rfq_id)).replies.find((p) => p.id === inbound.replyId)!;
+      const { quoteId } = await captureCorrelatedReply(avery, sent.rfq_id, original.id, original.retainedEvidence[0]!.id);
+      draft = await readyManualQuote(quoteId);
     });
-    const state = () => getReplyState(avery, sent.rfq_id);
-    const oldReply = (await state()).replies.find((p) => p.id === late.replyId)!;
-    expect(oldReply).toMatchObject({ rfqRevisionNo: 1 });
-    const draft = await captureCorrelatedReply(avery, sent.rfq_id, oldReply.id, oldReply.retainedEvidence[0]!.id);
-    const { confirm } = await readyManualQuote(draft.quoteId);
-    await expect(confirm()).rejects.toMatchObject({ code: "conflict", message: expect.stringContaining("superseded RFQ revision") });
-    expect((await state()).hasOpenQuote).toBe(false);
+    await expect(draft!.confirm()).rejects.toMatchObject({ code: "conflict", message: expect.stringContaining("superseded RFQ revision") });
+    expect((await getReplyState(avery, sent.rfq_id)).hasOpenQuote).toBe(false);
     expect((await listReplyStatuses(avery, packageId)).get(sent.rfq_id)).toMatchObject({ activeQuoteId: activeId, openQuoteId: null });
     const { comparison } = await previewComparison(avery, packageId);
     const input = comparison!.input;
     const offer = input.offers.find((o) => o.rfqId === sent.rfq_id)!;
     expect(validatePackageOffer(input, offer, new Map()).issues).not.toContain("stale_revision");
     expect(offer.quote).toMatchObject({ id: activeId, answersCurrentRfqRevision: true });
+  });
+
+  it("retains late old-thread evidence but refuses to start a quote from it", async () => {
+    const { sent, lateAt } = await currentQuoteOnRevisedRfq("OUTBOX-STALE-CAPTURE");
+    const late = await ingestInboundMessage(store, avery.orgId, mailbox.id, {
+      ...reply(sent, "late-old-quote"), receivedAt: lateAt,
+    });
+    const state = () => getReplyState(avery, sent.rfq_id);
+    const oldReply = (await state()).replies.find((p) => p.id === late.replyId)!;
+    expect(oldReply).toMatchObject({ rfqRevisionNo: 1, answersSupersededRevision: true });
+    await expect(captureCorrelatedReply(avery, sent.rfq_id, oldReply.id, oldReply.retainedEvidence[0]!.id))
+      .rejects.toMatchObject({ code: "conflict", message: expect.stringContaining("superseded RFQ revision") });
+    expect((await state()).quotes).toHaveLength(1);
   });
 
   it("does not withdraw the current-revision quote on a late no-bid to the old thread", async () => {

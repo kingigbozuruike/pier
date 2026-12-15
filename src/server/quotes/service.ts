@@ -28,6 +28,7 @@ export interface ReplyView {
   note: string | null;
   recordedByName: string;
   rfqRevisionNo: number;
+  answersSupersededRevision: boolean;
   retainedEvidence: { id: string; filename: string }[];
 }
 
@@ -171,6 +172,8 @@ async function quoteSummaries(db: Db, actor: Actor, rfqId: string): Promise<Quot
   }));
 }
 
+const supersededRfqRevision = "v.status = 'superseded'";
+
 const actionableQuoteDrafts = `from quote_revisions q
        join rfq_replies p on p.org_id = q.org_id and p.id = q.reply_id
       where q.status in ('captured', 'needs_review')
@@ -178,7 +181,7 @@ const actionableQuoteDrafts = `from quote_revisions q
           select 1 from inbound_messages i
           where i.org_id = p.org_id and i.rfq_reply_id = p.id and i.correlation_status = 'correlated'
             and (exists (
-              select 1 from rfq_revisions v where v.org_id = q.org_id and v.id = q.rfq_revision_id and v.status = 'superseded'
+              select 1 from rfq_revisions v where v.org_id = q.org_id and v.id = q.rfq_revision_id and ${supersededRfqRevision}
             ) or exists (
               select 1 from quote_revisions a
               join rfq_replies ar on ar.org_id = a.org_id and ar.id = a.reply_id
@@ -205,6 +208,7 @@ export async function getReplyState(actor: Actor, rfqId: string): Promise<RfqRep
   const sent = await sentRevision(db, actor, rfq.id);
   const { rows } = await db.query(
     `select p.id, p.status, p.stated_replied_at, p.note, u.display_name, v.revision_no,
+            (${supersededRfqRevision}) as answers_superseded_revision,
             (select jsonb_agg(jsonb_build_object('id', a.id, 'filename', a.original_filename) order by a.original_filename, a.id)
                from inbound_messages i
                join artifacts a on a.org_id = i.org_id and (a.id = i.body_artifact_id or exists (
@@ -230,6 +234,7 @@ export async function getReplyState(actor: Actor, rfqId: string): Promise<RfqRep
       note: r.note,
       recordedByName: r.display_name,
       rfqRevisionNo: r.revision_no,
+      answersSupersededRevision: r.answers_superseded_revision,
       retainedEvidence: r.retained_evidence ?? [],
     })),
     quotes: await quoteSummaries(db, actor, rfq.id),
@@ -465,8 +470,9 @@ export async function captureCorrelatedReply(actor: Actor, rfqId: string, replyI
     const rfq = await requireRfq(tx, actor, rfqId);
     await tx.query(`select 1 from rfqs where org_id = $1 and id = $2 for update`, [actor.orgId, rfq.id]);
     const { rows: [reply] } = await tx.query(
-      `select p.rfq_revision_id, a.kind
+      `select p.rfq_revision_id, a.kind, (${supersededRfqRevision}) as answers_superseded_revision
          from rfq_replies p
+         join rfq_revisions v on v.org_id = p.org_id and v.id = p.rfq_revision_id
          join inbound_messages i on i.org_id = p.org_id and i.rfq_reply_id = p.id and i.correlation_status = 'correlated'
          join artifacts a on a.org_id = i.org_id and a.id = $4 and (a.id = i.body_artifact_id or exists (
            select 1 from inbound_attachments t where t.org_id = i.org_id and t.inbound_message_id = i.id and t.artifact_id = a.id))
@@ -474,6 +480,7 @@ export async function captureCorrelatedReply(actor: Actor, rfqId: string, replyI
       [actor.orgId, rfq.id, replyId, artifactId],
     );
     if (!reply) throw notFound("Retained reply evidence");
+    if (reply.answers_superseded_revision) throw conflict("This reply answers a superseded RFQ revision and cannot become a quote.");
     const { rows: [existing] } = await tx.query(
       `select id from quote_revisions where org_id = $1 and rfq_id = $2 and reply_id = $3 order by revision_no desc limit 1`,
       [actor.orgId, rfq.id, replyId],
@@ -1041,7 +1048,7 @@ async function activateQuote(
       `select 1 from quote_revisions q
         join rfq_revisions v on v.org_id = q.org_id and v.id = q.rfq_revision_id
         join inbound_messages i on i.org_id = q.org_id and i.rfq_reply_id = q.reply_id and i.correlation_status = 'correlated'
-       where q.org_id = $1 and q.id = $2 and v.status = 'superseded'`,
+       where q.org_id = $1 and q.id = $2 and ${supersededRfqRevision}`,
       [actor.orgId, quote.id],
     );
     if (supersededRfq) throw conflict("This quote answers a superseded RFQ revision and cannot be used for comparison.");

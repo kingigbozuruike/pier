@@ -229,8 +229,12 @@ export default async function RfqPage({
                     <span className="text-slate-500">
                       (to rev {p.rfqRevisionNo}, recorded by {p.recordedByName})
                     </span>
-                    {p.status === "received" && p.retainedEvidence.length > 0 && !replies.hasOpenQuote ? (
-                      <CaptureCorrelatedReplyForm evidence={p.retainedEvidence} capture={captureCorrelatedReplyAction.bind(null, route, p.id)} />
+                    {p.status === "received" && p.retainedEvidence.length > 0 ? (
+                      p.answersSupersededRevision ? (
+                        <p className="mt-2 text-sm text-slate-500">This reply answers a superseded RFQ revision and cannot become a quote.</p>
+                      ) : !replies.hasOpenQuote ? (
+                        <CaptureCorrelatedReplyForm evidence={p.retainedEvidence} capture={captureCorrelatedReplyAction.bind(null, route, p.id)} />
+                      ) : null
                     ) : null}
                   </li>
                 ))}
