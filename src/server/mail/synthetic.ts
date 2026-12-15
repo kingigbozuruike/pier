@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { MailAdapter, Mailbox, RawInboundMessage, SendOutcome, SendRequest } from "./adapter";
+import { omitOversizedAttachments, type MailAdapter, type Mailbox, type RawInboundMessage, type SendOutcome, type SendRequest } from "./adapter";
 
 type Status = SendOutcome["status"];
 
@@ -48,7 +48,7 @@ export class SyntheticMailAdapter implements MailAdapter {
     if (mailbox.provider !== "synthetic") throw new Error("Not a synthetic mailbox");
     const key = mailbox.orgId + ":" + mailbox.id;
     const messages = this.inbound.get(key) ?? [];
-    messages.push(copyMessage(message));
+    messages.push(copyMessage(omitOversizedAttachments(message)));
     this.inbound.set(key, messages);
   }
 

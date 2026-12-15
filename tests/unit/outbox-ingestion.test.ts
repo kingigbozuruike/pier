@@ -51,6 +51,21 @@ describe("mail adapter and reply classification", () => {
     expect(transport.pollInbound).not.toHaveBeenCalled();
   });
 
+  it("returns only an oversize indicator for over-limit parts, leaving exact-limit parts intact", async () => {
+    const adapter = new SyntheticMailAdapter();
+    const limit = 10 * 1024 * 1024;
+    const attachment = { filename: "quote.pdf", contentType: "application/pdf" };
+    adapter.pushInbound(mailbox, { ...inbound, attachments: [{ ...attachment, bytes: Buffer.alloc(limit + 1) }] });
+    adapter.pushInbound(mailbox, {
+      ...inbound, providerMessageId: "at-limit", attachments: [{ ...attachment, bytes: Buffer.alloc(limit) }],
+    });
+    const [oversized, atLimit] = await adapter.pollInbound(mailbox);
+    expect(oversized?.oversizedAttachmentBytes).toBe(limit + 1);
+    expect(oversized?.attachments).toBeUndefined();
+    expect(atLimit?.oversizedAttachmentBytes).toBeUndefined();
+    expect(atLimit?.attachments?.[0]?.bytes.length).toBe(limit);
+  });
+
   it("classifies only current reply content; a bounce requires the adapter envelope", () => {
     expect(classifyReply(inbound)).toBe("needs_review");
     expect(classifyReply({ ...inbound, bodyText: "Can you clarify the scope?\n> Total: $400" })).toBe("needs_review");

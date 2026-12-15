@@ -24,6 +24,8 @@ export type SendOutcome =
   | { status: "provider_accepted"; messageId: string; threadId: string; receipt?: Record<string, unknown> }
   | { status: "bounced" | "failed" | "uncertain"; reason: string; receipt?: Record<string, unknown> };
 
+export const MAX_INBOUND_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+
 export interface RawInboundMessage {
   providerMessageId: string;
   providerThreadId?: string;
@@ -36,7 +38,15 @@ export interface RawInboundMessage {
   rawHeaders?: Record<string, string>;
   receivedAt: Date;
   attachments?: { filename: string; contentType: string; bytes: Buffer }[];
+  /** Size of an oversized part omitted by the adapter before handing off the message. */
+  oversizedAttachmentBytes?: number;
   envelopeKind?: "bounce";
+}
+
+export function omitOversizedAttachments(message: RawInboundMessage): RawInboundMessage {
+  const oversizedAttachmentBytes = message.oversizedAttachmentBytes
+    ?? message.attachments?.find((part) => part.bytes.length > MAX_INBOUND_ATTACHMENT_BYTES)?.bytes.length;
+  return oversizedAttachmentBytes === undefined ? message : { ...message, oversizedAttachmentBytes, attachments: undefined };
 }
 
 export interface MailAdapter {
