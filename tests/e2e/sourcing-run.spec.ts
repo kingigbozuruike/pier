@@ -16,6 +16,9 @@ test.afterAll(() => { worker?.kill("SIGTERM"); });
 async function upload(page: Page, unknown = false) {
   await page.goto("/sourcing");
   await expect(page.getByText(/Local synthetic workspace/)).toBeVisible();
+  const [sample] = await Promise.all([page.waitForEvent("download"), page.getByRole("link", { name: "Download sample takeoff" }).click()]);
+  expect(sample.suggestedFilename()).toBe("synthetic-takeoff.csv");
+  await expect(page).toHaveURL(/\/sourcing$/);
   await page.getByLabel("Job reference").fill(`BROWSER-${Date.now()}-${unknown}`);
   await page.getByLabel("Need-by date").fill("2099-03-15");
   await page.getByLabel("Quotes due").fill("2099-03-01");
