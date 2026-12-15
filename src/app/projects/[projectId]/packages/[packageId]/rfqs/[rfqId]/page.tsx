@@ -189,7 +189,9 @@ export default async function RfqPage({
                 replies.status === "awaiting" ? (
                   <Badge>Awaiting reply to rev {replies.sentRevisionNo}</Badge>
                 ) : replies.status === "received" ? (
-                  <Badge tone="success">Quote received</Badge>
+                  replies.quotes.some((quote) => quote.isActive && quote.rfqRevisionNo === replies.sentRevisionNo)
+                    ? <Badge tone="success">Quote reviewed</Badge>
+                    : <Badge tone="info">Quote received</Badge>
                 ) : (
                   <Badge tone="warning">{replies.status === "declined" ? "Declined" : "No bid"}</Badge>
                 )

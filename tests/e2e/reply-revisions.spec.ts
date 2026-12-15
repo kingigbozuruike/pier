@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
 import { loadLocalEnv } from "../../scripts/env";
+import { previewComparison } from "../../src/server/comparison/service";
 import { closePool, getPool } from "../../src/server/db/pool";
 import { SyntheticMailAdapter } from "../../src/server/mail/synthetic";
+import { getQuoteView, recordReply, reviewQuote, saveQuoteRevision, submitQuoteForReview } from "../../src/server/quotes/service";
 import { attestSent, finaliseRfq, getRfqView, startRfqRevision } from "../../src/server/rfqs/service";
 import { approveBatch, configureSourcingMailbox, prepareApprovalBatch } from "../../src/server/sourcing/approval";
 import { importSupplierDirectory } from "../../src/server/sourcing/directory";
@@ -43,7 +45,7 @@ async function revisedRfq() {
   const overview = `/projects/${pkg.project.id}/packages/${pkg.id}`;
   const rfq = `${overview}/rfqs/${rfqId}`;
   return {
-    overview, rfq,
+    overview, rfq, rfqId, packageId: pkg.id, sentAt,
     oldReply: (text: string, bounce = false, offset = 1000) => ingestInboundMessage(store, avery.orgId, mailbox.id, {
       providerMessageId: `${key}-${offset}`, providerThreadId: sent.provider_thread_id, inReplyTo: sent.provider_message_id,
       senderEmail: bounce ? "<>" : sent.recipient_email, recipientEmail: mailbox.address, subject: `Re: ${sent.subject}`,
@@ -52,19 +54,19 @@ async function revisedRfq() {
   };
 }
 
-async function expectReplyBadges(page: Page, fixture: Awaited<ReturnType<typeof revisedRfq>>, label: string, earlierLabel: string) {
+async function expectReplyBadges(page: Page, fixture: Awaited<ReturnType<typeof revisedRfq>>, label: string, variant = "") {
   const evidence = process.env.PIER_REVISION_SCREENSHOTS;
   const phase = process.env.PIER_REVISION_SCREENSHOT_PHASE;
-  const screenshot = (surface: string) => `${evidence}/${test.info().titlePath.join("-")}-${phase}-${surface}.png`;
+  const screenshot = (surface: string) => `${evidence}/${test.info().titlePath.join("-")}${variant}-${phase}-${surface}.png`;
   await page.goto(fixture.overview);
   const row = page.locator(`a[href="${fixture.rfq}"]`);
   if (evidence) await row.screenshot({ path: screenshot("overview") });
   await expect(row.getByText(label, { exact: true })).toBeVisible();
-  await expect(row.getByText(earlierLabel, { exact: true })).toBeVisible();
+  await expect(row.getByText("Earlier replies · history", { exact: true })).toBeVisible();
   await page.goto(fixture.rfq);
-  const card = page.getByRole("heading", { name: "Supplier reply" }).locator("../..");
-  if (evidence) await card.screenshot({ path: screenshot("rfq") });
-  await expect(card.getByText(label, { exact: true })).toBeVisible();
+  const header = page.getByRole("heading", { name: "Supplier reply" }).locator("../..");
+  if (evidence) await header.locator("..").screenshot({ path: screenshot("rfq") });
+  await expect(header.getByText(label, { exact: true })).toBeVisible();
 }
 
 test.afterAll(closePool);
@@ -76,10 +78,43 @@ for (const javaScriptEnabled of [true, false]) {
     test("an old-thread quote is history, not a reply to the current revision", async ({ page }) => {
       const fixture = await revisedRfq();
       expect(await fixture.oldReply("Total: $17.00")).toMatchObject({ correlationStatus: "correlated" });
-      await expectReplyBadges(page, fixture, "Awaiting reply to rev 2", "Earlier replies · history");
+      await expectReplyBadges(page, fixture, "Awaiting reply to rev 2");
       await expect(page.getByText("Earlier revision · history", { exact: true })).toBeVisible();
       await expect(page.getByText("This reply answers a superseded RFQ revision and cannot become a quote.")).toBeVisible();
     });
 
+    test("late negative replies do not change the current reviewed quote badge", async ({ page }) => {
+      const fixture = await revisedRfq();
+      const { quoteId } = await recordReply(getObjectStore(), avery, fixture.rfqId, {
+        status: "received", repliedAt: fixture.sentAt, evidence: { sourceKind: "human_entry", sourceRef: "Synthetic reply to revision 2" },
+      });
+      const view = await getQuoteView(avery, quoteId!);
+      await saveQuoteRevision(avery, view.id, view.lockVersion, {
+        currency: "USD", taxBasis: "exclusive",
+        freightStatus: "not_applicable", taxStatus: "not_applicable", feesStatus: "not_applicable", discountStatus: "not_applicable",
+        lines: view.requested.map((line) => ({
+          description: line.description, quantity: line.quantity, unit: line.unit, unitPrice: "2", matchStatus: "matched", rfqLineId: line.id,
+        })),
+      });
+      await submitQuoteForReview(avery, view.id, view.lockVersion + 1);
+      await reviewQuote(avery, view.id, view.lockVersion + 2, { confirmed: true, discrepanciesAcknowledged: true });
+      const cases = [
+        ["no-bid", "No bid."],
+        ["decline", "We decline to quote."],
+        ["bounce", "Synthetic delivery failure"],
+      ] as const;
+      for (const [index, [kind, body]] of cases.entries()) {
+        expect(await fixture.oldReply(body, kind === "bounce", (index + 1) * 1000)).toMatchObject({
+          correlationStatus: "correlated", replyKind: kind === "bounce" ? "bounce" : "no_bid",
+        });
+        await expectReplyBadges(page, fixture, "Quote reviewed", `-${kind}`);
+        await expect(page.getByText("Reviewed · used for comparison", { exact: true })).toBeVisible();
+        await expect(page.getByText("Earlier revision · history", { exact: true })).toHaveCount(index + 1);
+      }
+      const { comparison } = await previewComparison(avery, fixture.packageId);
+      expect(comparison?.input.offers.find((offer) => offer.rfqId === fixture.rfqId)).toMatchObject({
+        replyStatus: "received", quote: { id: quoteId, answersCurrentRfqRevision: true },
+      });
+    });
   });
 }
