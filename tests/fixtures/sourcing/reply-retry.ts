@@ -1,0 +1,68 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import type { Actor } from "../../../src/server/actor";
+import { SyntheticMailAdapter } from "../../../src/server/mail/synthetic";
+import { approveBatch, configureSourcingMailbox, prepareApprovalBatch } from "../../../src/server/sourcing/approval";
+import { importSupplierDirectory } from "../../../src/server/sourcing/directory";
+import { getSourcingRun, startSourcingFromTakeoff } from "../../../src/server/sourcing/service";
+import { runSourcingWorkerCycle } from "../../../src/server/sourcing/worker";
+import { getPool } from "../../../src/server/db/pool";
+import type { ObjectStore } from "../../../src/server/storage/object-store";
+import { day } from "./auto-recommendation";
+import { electricalJob } from "./harness";
+import { quoteText } from "./quote-evidence";
+
+/** Real synthetic ingestion failures and recovery; no exception/status rows are fabricated. */
+export async function openReplyRetryScenario(actor: Actor, store: ObjectStore) {
+  let now = new Date("2099-01-01T12:00:00Z");
+  let failingBody: string | undefined;
+  const adapter = new SyntheticMailAdapter();
+  const flakyStore: ObjectStore = {
+    kind: store.kind, get: store.get.bind(store),
+    put: async (key, bytes) => {
+      if (bytes.toString() === failingBody) throw new Error("Synthetic reply storage outage");
+      await store.put(key, bytes);
+    },
+  };
+  await importSupplierDirectory(actor, {
+    categories: [{ code: "ui.retry", name: "Retry wire (synthetic)", terms: ["synthetic retry test wire"] }],
+    suppliers: ["Cedar", "Maple"].map((name) => ({
+      name: `${name} retry fixture (synthetic)`, contacts: [{ name: `${name} desk`, email: `rfq@${name.toLowerCase()}-retry.example`, rfqDefault: true }],
+      capabilities: [{ category: "ui.retry" }], servicePostalPrefixes: ["787"],
+    })),
+  });
+  const mailbox = await configureSourcingMailbox(actor, { address: `buyer-${randomUUID()}@retry-fixture.example`, displayName: "Synthetic reply-retry fixture", enabled: true });
+  const cycle = () => runSourcingWorkerCycle({ store: flakyStore, adapter, clock: () => now });
+  const { runId } = await startSourcingFromTakeoff(flakyStore, actor,
+    electricalJob({ jobReference: `REPLY-RETRY-${randomUUID()}`, needBy: day(now, 40), responseDue: day(now, 2) }),
+    { filename: "synthetic-retry.csv", bytes: Buffer.from("Item,Description,Spec,Qty,UOM,Notes\nR-01,Synthetic retry test wire,UL 83,10,FT,Synthetic only\n") });
+  await cycle();
+  const batch = await prepareApprovalBatch(actor, runId, { mailboxId: mailbox.id });
+  await approveBatch(actor, runId, { approvalId: batch.approvalId, expectedBatchSha256: batch.batchSha256, mailboxId: mailbox.id });
+  await cycle();
+  const { rows: sent } = await getPool().query<{
+    id: string; rfq_reference: string; provider_thread_id: string; provider_message_id: string; recipient_email: string; subject: string;
+  }>("select * from outbound_messages where org_id = $1 and run_id = $2 order by recipient_email", [actor.orgId, runId]);
+  assert.equal(sent.length, 2);
+  for (const [index, message] of sent.entries()) {
+    const price = index ? 10 : 5;
+    const bodyText = quoteText({ reference: message.rfq_reference, through: day(now, 21), deliveryBy: day(now, 30), price, freight: 1, total: price * 10 + 1, lines: [{ quantity: "10", unit: "FT" }] });
+    if (!index) failingBody = bodyText;
+    adapter.pushInbound(mailbox, { providerMessageId: `retry-${message.id}`, providerThreadId: message.provider_thread_id,
+      inReplyTo: message.provider_message_id, senderEmail: message.recipient_email, recipientEmail: mailbox.address,
+      subject: `Re: ${message.subject}`, receivedAt: now, bodyText });
+  }
+  for (let i = 0; i < 3; i++) await cycle();
+  now = new Date(day(now, 3) + "T00:00:00Z");
+  await cycle();
+  await cycle();
+  const initial = await getSourcingRun(actor, runId);
+  assert.equal(initial.recommendations.length, 1);
+  assert.equal(initial.exceptions.filter((e) => e.kind === "inbound_processing_failed").length, 1);
+  assert.equal(initial.exceptions.filter((e) => e.kind === "rfq_overdue").length, 0);
+  return {
+    runId, failedRfq: sent[0]!.rfq_reference,
+    async recover() { failingBody = undefined; await cycle(); await cycle(); },
+    async close() { await configureSourcingMailbox(actor, { id: mailbox.id, address: mailbox.address, displayName: mailbox.displayName, enabled: false }); },
+  };
+}

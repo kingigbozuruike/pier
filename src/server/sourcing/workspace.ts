@@ -26,8 +26,11 @@ export async function getRunWorkspace(actor: Actor, runId: string) {
         'subject', i.subject, 'body_text', i.body_text) order by i.contact_email)
         from sourcing_batch_items i where i.org_id = b.org_id and i.approval_id = b.id), '[]') as items
        from sourcing_batch_approvals b where b.org_id = $1 and b.run_id = $2 and b.status <> 'invalidated' order by b.batch_version desc limit 1`, [actor.orgId, runId]),
-    db.query<{ id: string; recipient_email: string; status: string; last_error: string | null; reply_status: string | null }>(
-      `select o.id, o.recipient_email, o.status, o.last_error, t.status as reply_status from outbound_messages o
+    db.query<{ id: string; rfq_reference: string; recipient_email: string; status: string; last_error: string | null; reply_status: string | null; inbound_retry_pending: boolean }>(
+      `select o.id, o.rfq_reference, o.recipient_email, o.status, o.last_error, t.status as reply_status,
+         exists (select 1 from inbound_delivery_failures f where f.org_id = o.org_id
+           and f.correlated_run_id = o.run_id and f.correlated_rfq_id = o.rfq_id) as inbound_retry_pending
+       from outbound_messages o
        left join sourcing_rfq_tracking t on t.org_id = o.org_id and t.run_id = o.run_id and t.rfq_id = o.rfq_id
        where o.org_id = $1 and o.run_id = $2 order by o.recipient_email`, [actor.orgId, runId]),
     db.query<{ id: string; input: ComparatorInput }>("select id, input from sourcing_run_recommendations where org_id = $1 and run_id = $2 order by version_no", [actor.orgId, runId]),
