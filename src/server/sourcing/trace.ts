@@ -53,7 +53,7 @@ export function renderDecisionTrace(view: RunView): string {
       }
     }
     out.push("");
-    out.push("Original proposed batch (see workflow below for approval and dispatch outcomes):");
+    out.push("Original proposed batch at planning (waiting for one approval; nothing has been sent at this point — see workflow below for later outcomes):");
     for (const r of plan.proposedRequests) {
       out.push(`  ${r.supplierName} -> ${r.contact.email}: lots ${r.lotNos.join(", ")}, ${r.lineIds.length} line(s)`);
     }

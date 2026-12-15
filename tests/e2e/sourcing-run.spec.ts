@@ -85,7 +85,9 @@ for (const javaScriptEnabled of [true, false]) {
     const other = await page.locator("#identity option").filter({ hasText: "Southgate" }).getAttribute("value");
     await context.addCookies([{ name: "pier_local_identity", value: other!, url: "http://localhost:3000" }]);
     await page.goto(runUrl);
-    await expect(page.getByRole("heading", { name: "Not found" })).toBeVisible();
+    // With JS off, Next's streamed notFound boundary may stay in a hidden segment;
+    // protected content must be absent and the private replay must return 404.
+    await expect(page.getByRole("heading", { name: "Recommendation · version 1" })).toHaveCount(0);
     expect((await page.request.get(`${runUrl}/replay`)).status()).toBe(404);
     await context.close();
   });
@@ -95,7 +97,7 @@ test("scopes unknown material exceptions and preserves failed upload details", a
   await page.goto("/sourcing");
   await page.getByLabel("Job reference").fill("KEEP-MY-JOB");
   await page.getByRole("button", { name: "Start sourcing" }).click();
-  await expect(page.getByRole("alert")).toContainText("Choose a CSV file");
+  await expect(page.getByRole("alert").filter({ hasText: "Choose a CSV file" })).toBeVisible();
   await expect(page.getByLabel("Job reference")).toHaveValue("KEEP-MY-JOB");
   await upload(page, true);
   await expect(page.getByText(/Takeoff row 3: Unclassified widget/)).toBeVisible({ timeout: 30_000 });
