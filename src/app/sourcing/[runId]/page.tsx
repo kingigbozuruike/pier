@@ -106,8 +106,8 @@ export default async function RunPage({ params, searchParams }: { params: Promis
 
     {recommendation && canChange && <>
       <Card><CardHeader title="Override package plan" description="Record a reasoned, internal choice from existing complete offers. Pier's original recommendation stays visible." />
-        {!plan?.best && <p className="px-5 pt-3 text-sm">No complete package plan is currently available. You can request a revised run below.</p>}
-        <RunChangeForm key={formKey} permalink={`${permalink}${review ? "&" : "?"}form=package_override`} enabled={!!plan?.best} action={changeRunAction.bind(null, runId, "package_override")} requestId={randomUUID()} recommendationId={recommendation.id} expectedOverrideVersion={override?.review_no ?? 0} offers={offers ?? []} />
+        {!plan?.best && <p className="px-5 pt-3 text-sm">{offers?.length ? "Pier could not rank a complete plan. You can choose a compatible complete set below; eligibility, terms and need-by constraints still apply." : "No valid offers are currently available. You can request a revised run below."}</p>}
+        <RunChangeForm key={formKey} permalink={`${permalink}${review ? "&" : "?"}form=package_override`} enabled={!!offers?.length} action={changeRunAction.bind(null, runId, "package_override")} requestId={randomUUID()} recommendationId={recommendation.id} expectedOverrideVersion={override?.review_no ?? 0} offers={offers ?? []} />
       </Card>
       <Card><CardHeader title="Request a revised run" description="Record what needs reconsidering. This request does not start a new run or authorize messages." />
         <RunChangeForm key={formKey} permalink={`${permalink}${review ? "&" : "?"}form=revision_request`} action={changeRunAction.bind(null, runId, "revision_request")} requestId={randomUUID()} recommendationId={recommendation.id} expectedOverrideVersion={0} />

@@ -8,6 +8,36 @@ import { avery } from "../integration/helpers";
 test.beforeAll(() => loadLocalEnv());
 test.afterAll(closePool);
 for (const javaScriptEnabled of [true, false]) {
+  test(`overrides a compatible complete set when mixed tax bases prevent ranking (JavaScript ${javaScriptEnabled ? "on" : "off"})`, async ({ browser }) => {
+    const fixture = await openSplitRecommendationScenario(avery, getObjectStore(), { mixedTaxBases: true });
+    const context = await browser.newContext({ javaScriptEnabled });
+    try {
+      const page = await context.newPage();
+      await page.goto(`/sourcing/${fixture.runId}`);
+      const replay = async () => (await (await page.request.get(`/sourcing/${fixture.runId}/replay`)).json());
+      const original = await replay();
+      const outbound = async () => (await getPool().query("select * from outbound_messages where run_id = $1 order by id", [fixture.runId])).rows;
+      const sent = await outbound();
+      const save = page.getByRole("button", { name: "Save package override", exact: true });
+      await expect(save).toBeEnabled();
+      await expect(page.getByText(/Pier could not rank a complete plan/)).toBeVisible();
+      await page.getByLabel(/Birch split wire/).check();
+      await page.getByLabel(/Oak split lighting/).check();
+      await page.getByLabel("Override reason", { exact: true }).fill("Choose a compatible whole-package set without ranking different tax bases.");
+      await save.click();
+      await expect(save.locator("..").getByRole("alert")).toContainText("These offers do not form a validated complete package plan");
+      expect((await replay()).contractorReviews).toHaveLength(0);
+      await page.getByLabel(/Birch split wire/).uncheck();
+      await page.getByLabel(/Cedar split wire/).check();
+      await save.click();
+      const choice = page.getByRole("region", { name: "Contractor package override", exact: true });
+      await expect(choice).toContainText("Chosen landed cost: 112.00 USD");
+      await expect(choice).toContainText("Cedar split wire");
+      await expect(choice).toContainText("Oak split lighting");
+      expect((await replay()).recommendations).toEqual(original.recommendations);
+      expect(await outbound()).toEqual(sent);
+    } finally { await context.close(); await fixture.close(); }
+  });
   test(`contractor overrides a complete split plan and requests a revised run without sending (JavaScript ${javaScriptEnabled ? "on" : "off"})`, async ({ browser }) => {
     const fixture = await openSplitRecommendationScenario(avery, getObjectStore());
     const context = await browser.newContext({ javaScriptEnabled });
