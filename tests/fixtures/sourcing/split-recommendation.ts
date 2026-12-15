@@ -13,8 +13,8 @@ import { electricalJob } from "./harness";
 import { quoteText } from "./quote-evidence";
 
 /** Two competing offers per lot; no supplier can cover the whole package. */
-export async function openSplitRecommendationScenario(actor: Actor, store: ObjectStore) {
-  const now = new Date("2099-01-01T12:00:00Z");
+export async function openSplitRecommendationScenario(actor: Actor, store: ObjectStore, options: { cedarQuote?: { validUntil?: string; deliveryBy?: string } } = {}) {
+  let now = new Date("2099-01-01T12:00:00Z");
   const vendors = [
     { name: "Birch split wire (synthetic)", slug: "birch", category: "ui.split.wire", price: 5 },
     { name: "Cedar split wire (synthetic)", slug: "cedar", category: "ui.split.wire", price: 7 },
@@ -33,8 +33,8 @@ export async function openSplitRecommendationScenario(actor: Actor, store: Objec
   });
   const mailbox = await configureSourcingMailbox(actor, { address: `buyer-${randomUUID()}@split-fixture.example`, displayName: "Synthetic split fixture", enabled: true });
   const adapter = new SyntheticMailAdapter();
-  const cycle = () => runSourcingWorkerCycle({ store, adapter, clock: () => now });
-  const { runId } = await startSourcingFromTakeoff(store, actor,
+  const cycle = (maxJobs?: number) => runSourcingWorkerCycle({ store, adapter, clock: () => now, maxJobs });
+  const { runId, packageId } = await startSourcingFromTakeoff(store, actor,
     electricalJob({ jobReference: `SPLIT-${randomUUID()}`, needBy: day(now, 40), responseDue: day(now, 2) }),
     { filename: "synthetic-split.csv", bytes: Buffer.from("Item,Description,Spec,Qty,UOM,Notes\nW-01,Synthetic split copper,UL 83,10,FT,Synthetic only\nL-01,Synthetic split luminaire,4000K,10,EA,Synthetic only\n") });
   await cycle();
@@ -51,13 +51,14 @@ export async function openSplitRecommendationScenario(actor: Actor, store: Objec
     adapter.pushInbound(mailbox, { providerMessageId: `split-${message.id}`, providerThreadId: message.provider_thread_id,
       inReplyTo: message.provider_message_id, senderEmail: message.recipient_email, recipientEmail: mailbox.address,
       subject: `Re: ${message.subject}`, receivedAt: now,
-      bodyText: quoteText({ reference: message.rfq_reference, through: day(now, 21), deliveryBy: day(now, 30), price: vendor.price,
+      bodyText: quoteText({ reference: message.rfq_reference, through: vendor.slug === "cedar" ? options.cedarQuote?.validUntil ?? day(now, 21) : day(now, 21), deliveryBy: vendor.slug === "cedar" ? options.cedarQuote?.deliveryBy ?? day(now, 30) : day(now, 30), price: vendor.price,
         freight: 1, total: vendor.price * 10 + 1, lines: [{ quantity: "10", unit: message.unit }] }),
     });
   }
   await cycle();
   await cycle();
+  if (options.cedarQuote) { now = new Date(now.getTime() + 3 * 86_400_000); await cycle(); }
   const run = await getSourcingRun(actor, runId);
   assert.equal(run.recommendations[0]?.result.sourcingPlan?.best?.supplierCount, 2);
-  return { runId, async close() { await configureSourcingMailbox(actor, { id: mailbox.id, address: mailbox.address, displayName: mailbox.displayName, enabled: false }); } };
+  return { runId, packageId, adapter, mailbox, cycle, sent, now, async close() { await configureSourcingMailbox(actor, { id: mailbox.id, address: mailbox.address, displayName: mailbox.displayName, enabled: false }); } };
 }

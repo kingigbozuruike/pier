@@ -60,6 +60,23 @@ Background wait time is excluded. JavaScript-off forms still submit, but their
 time is explicitly unknown rather than claimed as zero. Replay JSON is private,
 tenant/project-authorized, and includes workflow trace and recommendation versions.
 
+At a ready recommendation, a contractor can save an internal package override
+from existing complete supplier offers, with a required reason. Pier rechecks
+expiry, eligibility, quantities, terms and the need-by date through the existing
+solver; it does not split quoted scope or relax constraints. The chosen plan,
+landed cost and source links appear beside Pier's unchanged recommendation.
+Choices are version-specific: a later recommendation does not inherit an older
+override. A reasoned **Request revised run** records a request only, without
+starting a new run, re-planning or sending anything. Any future outbound batch
+still needs its own exact approval. The replay includes these internal decisions,
+requests, actor, time and hands-on timing (unknown without JavaScript).
+
+The exact three-lot headless acceptance path is reproducible with
+`npx vitest run tests/integration/sourcing-golden.test.ts`: one wire/lighting/devices
+CSV, two eligible suppliers per lot, zero sends before one approval, scoped
+once-only synthetic sends, structured email plus text-PDF adapter replies and an
+automatic complete source-linked plan. Run it without a continuous demo worker.
+
 | Path | Purpose |
 | --- | --- |
 | `src/app/`, `src/components/` | Next.js pages and UI |

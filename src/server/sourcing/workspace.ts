@@ -3,6 +3,7 @@ import type { ComparatorInput } from "../comparison/comparator";
 import { getPool, isUuid } from "../db/pool";
 import { invalid } from "../errors";
 import { getSourcingRun, type RunView } from "./service";
+import type { RunReview } from "./reviews";
 
 type OverdueException = RunView["exceptions"][number] & { id: string; recordedAt: Date; resolution: string | null };
 
@@ -22,7 +23,7 @@ export async function recordTouchpoint(actor: Actor, runId: string, kind: "uploa
 export async function getRunWorkspace(actor: Actor, runId: string) {
   const run = await getSourcingRun(actor, runId);
   const db = getPool();
-  const [batches, messages, recommendations, touchpoints, overdue] = await Promise.all([
+  const [batches, messages, recommendations, touchpoints, overdue, reviews] = await Promise.all([
     db.query<{ id: string; batch_version: number; batch_sha256: string; mailbox_id: string; status: string; mailbox_snapshot: { address: string; provider: string }; items: { contact_name: string; contact_email: string; subject: string; body_text: string }[] }>(
       `select b.*, coalesce((select json_agg(json_build_object('contact_name', i.contact_name, 'contact_email', i.contact_email,
         'subject', i.subject, 'body_text', i.body_text) order by i.contact_email)
@@ -37,8 +38,11 @@ export async function getRunWorkspace(actor: Actor, runId: string) {
        where o.org_id = $1 and o.run_id = $2 order by o.recipient_email`, [actor.orgId, runId]),
     db.query<{ id: string; input: ComparatorInput }>("select id, input from sourcing_run_recommendations where org_id = $1 and run_id = $2 order by version_no", [actor.orgId, runId]),
     db.query<{ kind: string; active_ms: number | null; occurred_at: Date; display_name: string }>(
-      `select t.kind, t.active_ms, t.occurred_at, u.display_name from sourcing_human_touchpoints t join users u on u.id = t.actor_user_id
-       where t.org_id = $1 and t.run_id = $2 order by t.occurred_at, t.id`, [actor.orgId, runId]),
+      `select t.kind, t.active_ms, t.occurred_at, u.display_name from (
+         select id, kind, active_ms, occurred_at, actor_user_id from sourcing_human_touchpoints where org_id = $1 and run_id = $2
+         union all
+         select id, kind, active_ms, occurred_at, actor_user_id from sourcing_run_reviews where org_id = $1 and run_id = $2
+       ) t join users u on u.id = t.actor_user_id order by t.occurred_at, t.id`, [actor.orgId, runId]),
     // The engine retains immutable deadline events. Classify their present-day
     // actionability here without changing historical recommendation evidence.
     db.query<OverdueException>(
@@ -57,10 +61,13 @@ export async function getRunWorkspace(actor: Actor, runId: string) {
        left join suppliers s on s.org_id = f.org_id and s.id = f.supplier_id
        left join sourcing_rfq_tracking t on t.org_id = e.org_id and t.run_id = e.run_id and t.rfq_id = f.id
        where e.org_id = $1 and e.run_id = $2 and e.kind = 'rfq_overdue' order by e.id`, [actor.orgId, runId, run.packageId]),
+    db.query<RunReview>(`select r.id, r.recommendation_id, r.review_no, r.kind, r.reason, r.selected_rfq_ids,
+        r.input, r.plan, r.occurred_at, u.display_name from sourcing_run_reviews r join users u on u.id = r.actor_user_id
+       where r.org_id = $1 and r.run_id = $2 order by r.review_no`, [actor.orgId, runId]),
   ]);
   const activeExceptions = [...run.exceptions.filter((e) => e.kind !== "rfq_overdue"), ...overdue.rows.filter((e) => !e.resolution)];
   const resolvedExceptions = overdue.rows.filter((e) => e.resolution);
-  return { run, activeExceptions, resolvedExceptions, batch: batches.rows[0] ?? null, messages: messages.rows, inputs: recommendations.rows, touchpoints: touchpoints.rows };
+  return { run, activeExceptions, resolvedExceptions, batch: batches.rows[0] ?? null, messages: messages.rows, inputs: recommendations.rows, touchpoints: touchpoints.rows, reviews: reviews.rows };
 }
 
 export async function listSourcingRuns(actor: Actor) {

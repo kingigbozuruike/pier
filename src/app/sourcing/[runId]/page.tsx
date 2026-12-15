@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ComparisonTables } from "@/components/comparison/tables";
-import { RunBoundaryForm, RunRefresh } from "@/components/sourcing/forms";
+import { RunBoundaryForm, RunChangeForm, RunRefresh } from "@/components/sourcing/forms";
 import { Badge, Callout, Card, CardHeader, PageHeader } from "@/components/ui";
 import { requireActor } from "@/server/auth/session";
 import { AppError } from "@/server/errors";
@@ -10,7 +10,7 @@ import { DELIVERY_BASES } from "@/server/packages/options";
 import { getRunWorkspace } from "@/server/sourcing/workspace";
 import type { RunStatus } from "@/server/sourcing/service";
 import { REASON_TEXT } from "@/server/sourcing/trace";
-import { approveRunAction, reviewRunAction } from "../actions";
+import { approveRunAction, changeRunAction, reviewRunAction } from "../actions";
 
 const STATUS: Record<RunStatus, [string, string]> = {
   planning: ["Planning the sourcing run", "Pier is validating scope, grouping lots and selecting qualified contacts. No approval or external contact yet."],
@@ -21,7 +21,7 @@ const STATUS: Record<RunStatus, [string, string]> = {
   blocked: ["This run needs attention", "Review the scoped exceptions below. Blocked scope has not been sent."],
   superseded: ["Replaced by a newer takeoff", "This run is retained for replay. Use the replacement run for current work."],
 };
-const HUMAN: Record<string, string> = { upload: "Upload takeoff", batch_approval: "Approve RFQ batch", recommendation_review: "Review recommendation" };
+const HUMAN: Record<string, string> = { upload: "Upload takeoff", batch_approval: "Approve RFQ batch", recommendation_review: "Review recommendation", package_override: "Override package plan", revision_request: "Request revised run" };
 const EVENT_TEXT: Record<string, string> = {
   batch_approved: "You approved the exact RFQ batch. Pier queued the approved requests.",
   dispatch_complete: "Pier finished dispatching the approved requests. See each request's outcome below.",
@@ -33,10 +33,17 @@ export default async function RunPage({ params, searchParams }: { params: Promis
   const { version } = await searchParams;
   const actor = await requireActor();
   const data = await getRunWorkspace(actor, runId).catch((e) => { if (e instanceof AppError && e.code === "not_found") notFound(); throw e; });
-  const { run, batch, messages, touchpoints, activeExceptions, resolvedExceptions } = data;
+  const { run, batch, messages, touchpoints, activeExceptions, resolvedExceptions, reviews } = data;
   const recommendation = version ? run.recommendations.find((r) => String(r.versionNo) === version) : run.recommendations.at(-1);
   if (version && !recommendation) notFound();
   const input = data.inputs.find((i) => i.id === recommendation?.id)?.input;
+  const override = reviews.filter((r) => r.recommendation_id === recommendation?.id && r.kind === "package_override").at(-1);
+  const currentVersion = recommendation?.id === run.recommendations.at(-1)?.id;
+  const canChange = run.status === "recommendation_ready" && currentVersion;
+  const plan = recommendation?.result.sourcingPlan;
+  const chosen = new Set((override?.plan ?? plan?.best)?.offers.map((o) => o.rfqId));
+  const offers = input?.offers.filter((o) => o.quote && plan?.offers.some((p) => p.rfqId === o.rfqId && !p.issues.length))
+    .map((o) => ({ id: o.rfqId, checked: chosen.has(o.rfqId), label: `${o.supplierName} · ${o.rfqReference} · ${input.requested.filter((l) => o.askedIds.includes(l.id)).map((l) => `${l.description} (${l.quantity} ${l.unit})`).join(", ")}` }));
   const packageHref = `/projects/${run.project.id}/packages/${run.packageId}`;
   const [title, waiting] = STATUS[run.status];
   const replyNeedsAttention = messages.some((message) => message.inbound_retry_pending);
@@ -71,11 +78,43 @@ export default async function RunPage({ params, searchParams }: { params: Promis
       {batch.status === "draft" && run.status === "needs_batch_approval" && batch.mailbox_snapshot.provider === "synthetic" && <RunBoundaryForm action={approveRunAction.bind(null, runId)} requestId={randomUUID()} batch={{ id: batch.id, hash: batch.batch_sha256 }} />}
     </Card>}
 
+    {override?.plan && <Card><CardHeader title="Contractor package override" description={`Internal choice for recommendation version ${recommendation!.versionNo} only — not Pier's lowest-cost recommendation.`} />
+      <section aria-label="Contractor package override" className="space-y-3 px-5 py-4 text-sm">
+        <p>{override.display_name} · {override.occurred_at.toISOString()} · Reason: {override.reason}</p>
+        <p><strong>Chosen landed cost: {override.plan.landedTotal} {input?.currency}</strong> · {override.plan.supplierCount} suppliers</p>
+        <ul className="space-y-3">{override.plan.offers.map((o) => <li key={o.rfqId}>
+          <h3 className="font-semibold">{o.supplierName}</h3>
+          <Link className="underline" href={`${packageHref}/rfqs/${o.rfqId}/quotes/${o.quoteRevisionId}`}>Quote evidence</Link>
+          <p>{o.landedTotal} {input?.currency} including this offer&apos;s fixed adjustments once.</p>
+          <ul>{o.assignments.map(({ requested: l, quoteLine: q }) => <li key={l.id}>{l.description} — {l.quantity} {l.unit} · {q.sourceRef}</li>)}</ul>
+        </li>)}</ul>
+        <p>No supplier commitment or message was made. New recommendation versions do not inherit this choice.</p>
+      </section>
+    </Card>}
+
     {recommendation && input && <Card><CardHeader title={`Recommendation · version ${recommendation.versionNo}`} description={`Issued ${recommendation.createdAt.toISOString()} · ${recommendation.triggerKind.replaceAll("_", " ")}. Pinned evidence; later quotes create a new version.`} />
+      {override && <p className="px-5 pt-3 text-sm font-semibold">Pier&apos;s original recommendation — retained unchanged beside your override.</p>}
       <p className="px-5 py-3 text-sm font-medium">Internal only — not an award or purchase order.</p>
       <nav aria-label="Recommendation versions" className="flex gap-3 px-5 pb-4 text-sm">{run.recommendations.map((r) => <Link className="text-pier-700 underline" key={r.id} href={`/sourcing/${runId}?version=${r.versionNo}`}>Version {r.versionNo}</Link>)}</nav>
       <ComparisonTables packageHref={packageHref} input={input} result={recommendation.result} />
-      <RunBoundaryForm action={reviewRunAction.bind(null, runId)} requestId={randomUUID()} />
+      <RunBoundaryForm key={`${recommendation.id}-${reviews.at(-1)?.id ?? "initial"}`} action={reviewRunAction.bind(null, runId)} requestId={randomUUID()} />
+    </Card>}
+
+    {recommendation && canChange && <>
+      {plan?.best && <Card><CardHeader title="Override package plan" description="Record a reasoned, internal choice from existing complete offers. Pier's original recommendation stays visible." />
+        <RunChangeForm key={`${recommendation.id}-${reviews.at(-1)?.id ?? "initial"}`} action={changeRunAction.bind(null, runId, "package_override")} requestId={randomUUID()} recommendationId={recommendation.id} expectedOverrideVersion={override?.review_no ?? 0} offers={offers ?? []} />
+      </Card>}
+      <Card><CardHeader title="Request a revised run" description="Record what needs reconsidering. This request does not start a new run or authorize messages." />
+        <RunChangeForm key={`${recommendation.id}-${reviews.at(-1)?.id ?? "initial"}`} action={changeRunAction.bind(null, runId, "revision_request")} requestId={randomUUID()} recommendationId={recommendation.id} expectedOverrideVersion={0} />
+      </Card>
+    </>}
+
+    {!!reviews.length && <Card><CardHeader title="Contractor decision and request history" description="Immutable, internal records tied to their recommendation version. Nothing here authorizes supplier contact." />
+      <ol className="space-y-3 px-5 py-4 text-sm">{reviews.map((r) => <li key={r.id}>
+        <strong>{r.kind === "package_override" ? "Package override saved" : "Revised-run request recorded — no new run started"}</strong>
+        <p>Recommendation version {run.recommendations.find((v) => v.id === r.recommendation_id)?.versionNo} · {r.display_name} · {r.occurred_at.toISOString()}</p>
+        <p>Reason: {r.reason}</p>
+      </li>)}</ol>
     </Card>}
 
     <Card><CardHeader title="Human replay" description="Client-measured focused, visible time; idle periods beyond 30 seconds and background waiting are excluded. Synthetic timing is not a savings claim." actions={<a className="text-sm text-pier-700 underline" href={`/sourcing/${runId}/replay`}>Download replay</a>} /><div className="space-y-2 px-5 py-4 text-sm">

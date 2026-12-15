@@ -7,6 +7,7 @@ import { requireActor } from "@/server/auth/session";
 import { approveBatch } from "@/server/sourcing/approval";
 import { getRunWorkspace, recordTouchpoint } from "@/server/sourcing/workspace";
 import { startSourcingFromTakeoff } from "@/server/sourcing/service";
+import { recordRunReview, type ReviewKind } from "@/server/sourcing/reviews";
 import { getObjectStore } from "@/server/storage/object-store";
 
 const text = (data: FormData, key: string) => String(data.get(key) ?? "");
@@ -50,4 +51,17 @@ export async function reviewRunAction(runId: string, _previous: ActionState, dat
   } catch (error) { return failed(error, data); }
   revalidatePath(`/sourcing/${runId}`);
   return { ok: true, message: "Review recorded. No commitment has been made." };
+}
+
+export async function changeRunAction(runId: string, kind: ReviewKind, _previous: ActionState, data: FormData): Promise<ActionState> {
+  const actor = await requireActor();
+  try {
+    await recordRunReview(actor, runId, {
+      kind, recommendationId: text(data, "recommendationId"), requestId: text(data, "requestId"),
+      expectedOverrideVersion: text(data, "expectedOverrideVersion"), reason: text(data, "reason"),
+      rfqIds: data.getAll("rfqIds").map(String), activeMs: text(data, "activeMs"),
+    });
+  } catch (error) { return { ...failed(error, data), values: { ...textValues(data), rfqIds: JSON.stringify(data.getAll("rfqIds")) } }; }
+  revalidatePath(`/sourcing/${runId}`);
+  redirect(`/sourcing/${runId}`);
 }
