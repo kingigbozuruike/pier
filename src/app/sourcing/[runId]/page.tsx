@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { redirect } from "next/navigation";
 import { ComparisonTables } from "@/components/comparison/tables";
 import { RunBoundaryForm, RunChangeForm, RunRefresh } from "@/components/sourcing/forms";
 import { Badge, Callout, Card, CardHeader, PageHeader } from "@/components/ui";
@@ -28,14 +28,18 @@ const EVENT_TEXT: Record<string, string> = {
   "sourcing.recommendation_issued": "Pier issued a recommendation from the available quote evidence.",
 };
 
-export default async function RunPage({ params, searchParams }: { params: Promise<{ runId: string }>; searchParams: Promise<{ version?: string }> }) {
+export default async function RunPage({ params, searchParams }: { params: Promise<{ runId: string }>; searchParams: Promise<{ version?: string; review?: string }> }) {
   const { runId } = await params;
-  const { version } = await searchParams;
+  const { version, review } = await searchParams;
+  // This URL nonce changes only after a successful submission, never because
+  // another tab or background job changed the data while the buyer was editing.
+  const formKey = review ?? "initial";
+  const permalink = `/sourcing/${runId}${review ? `?review=${encodeURIComponent(review)}` : ""}`;
   const actor = await requireActor();
-  const data = await getRunWorkspace(actor, runId).catch((e) => { if (e instanceof AppError && e.code === "not_found") notFound(); throw e; });
+  const data = await getRunWorkspace(actor, runId).catch((e) => { if (e instanceof AppError && e.code === "not_found") redirect("/sourcing/not-found"); throw e; });
   const { run, batch, messages, touchpoints, activeExceptions, resolvedExceptions, reviews } = data;
   const recommendation = version ? run.recommendations.find((r) => String(r.versionNo) === version) : run.recommendations.at(-1);
-  if (version && !recommendation) notFound();
+  if (version && !recommendation) redirect("/sourcing/not-found");
   const input = data.inputs.find((i) => i.id === recommendation?.id)?.input;
   const override = reviews.filter((r) => r.recommendation_id === recommendation?.id && r.kind === "package_override").at(-1);
   const currentVersion = recommendation?.id === run.recommendations.at(-1)?.id;
@@ -97,15 +101,16 @@ export default async function RunPage({ params, searchParams }: { params: Promis
       <p className="px-5 py-3 text-sm font-medium">Internal only — not an award or purchase order.</p>
       <nav aria-label="Recommendation versions" className="flex gap-3 px-5 pb-4 text-sm">{run.recommendations.map((r) => <Link className="text-pier-700 underline" key={r.id} href={`/sourcing/${runId}?version=${r.versionNo}`}>Version {r.versionNo}</Link>)}</nav>
       <ComparisonTables packageHref={packageHref} input={input} result={recommendation.result} />
-      <RunBoundaryForm key={`${recommendation.id}-${reviews.at(-1)?.id ?? "initial"}`} action={reviewRunAction.bind(null, runId)} requestId={randomUUID()} />
+      <RunBoundaryForm key={formKey} action={reviewRunAction.bind(null, runId)} requestId={randomUUID()} />
     </Card>}
 
     {recommendation && canChange && <>
-      {plan?.best && <Card><CardHeader title="Override package plan" description="Record a reasoned, internal choice from existing complete offers. Pier's original recommendation stays visible." />
-        <RunChangeForm key={`${recommendation.id}-${reviews.at(-1)?.id ?? "initial"}`} action={changeRunAction.bind(null, runId, "package_override")} requestId={randomUUID()} recommendationId={recommendation.id} expectedOverrideVersion={override?.review_no ?? 0} offers={offers ?? []} />
-      </Card>}
+      <Card><CardHeader title="Override package plan" description="Record a reasoned, internal choice from existing complete offers. Pier's original recommendation stays visible." />
+        {!plan?.best && <p className="px-5 pt-3 text-sm">No complete package plan is currently available. You can request a revised run below.</p>}
+        <RunChangeForm key={formKey} permalink={`${permalink}${review ? "&" : "?"}form=package_override`} enabled={!!plan?.best} action={changeRunAction.bind(null, runId, "package_override")} requestId={randomUUID()} recommendationId={recommendation.id} expectedOverrideVersion={override?.review_no ?? 0} offers={offers ?? []} />
+      </Card>
       <Card><CardHeader title="Request a revised run" description="Record what needs reconsidering. This request does not start a new run or authorize messages." />
-        <RunChangeForm key={`${recommendation.id}-${reviews.at(-1)?.id ?? "initial"}`} action={changeRunAction.bind(null, runId, "revision_request")} requestId={randomUUID()} recommendationId={recommendation.id} expectedOverrideVersion={0} />
+        <RunChangeForm key={formKey} permalink={`${permalink}${review ? "&" : "?"}form=revision_request`} action={changeRunAction.bind(null, runId, "revision_request")} requestId={randomUUID()} recommendationId={recommendation.id} expectedOverrideVersion={0} />
       </Card>
     </>}
 

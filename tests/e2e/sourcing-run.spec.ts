@@ -94,9 +94,11 @@ for (const javaScriptEnabled of [true, false]) {
     await page.goto("/");
     const other = await page.locator("#identity option").filter({ hasText: "Southgate" }).getAttribute("value");
     await context.addCookies([{ name: "pier_local_identity", value: other!, url: "http://localhost:3000" }]);
-    await page.goto(runUrl);
-    // With JS off, Next's streamed notFound boundary may stay in a hidden segment;
-    // protected content must be absent and the private replay must return 404.
+    const missing = await page.goto(runUrl);
+    expect(missing?.status()).toBe(404);
+    await expect(page.getByRole("heading", { name: "Not found", exact: true })).toBeVisible();
+    await expect(page.getByText("This page does not exist, or you do not have access to it.")).toBeVisible();
+    await expect(page.getByRole("link", { name: "Back to projects", exact: true })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Recommendation · version 1" })).toHaveCount(0);
     expect((await page.request.get(`${runUrl}/replay`)).status()).toBe(404);
     await context.close();

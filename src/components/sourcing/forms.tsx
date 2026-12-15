@@ -83,27 +83,31 @@ export function RunRefresh() {
   return <p className="text-xs text-slate-500">Progress updates automatically with JavaScript. Without it, reload to see background work.</p>;
 }
 
-export function RunChangeForm({ action: serverAction, requestId: initialRequestId, recommendationId, expectedOverrideVersion, offers }: {
+export function RunChangeForm({ action: serverAction, requestId: initialRequestId, recommendationId, expectedOverrideVersion, offers, permalink, enabled = true }: {
   action: Action; requestId: string; recommendationId: string; expectedOverrideVersion: number;
-  offers?: { id: string; label: string; checked: boolean }[];
+  offers?: { id: string; label: string; checked: boolean }[]; permalink: string; enabled?: boolean;
 }) {
-  const [state, action, pending] = useActionState(serverAction, INITIAL_ACTION_STATE);
-  const [requestId] = useState(initialRequestId);
+  const [state, action, pending] = useActionState(serverAction, INITIAL_ACTION_STATE, permalink);
+  // A refresh may show newer evidence beside an in-progress draft. It must not
+  // silently authorize that draft against a version the buyer has not reviewed.
+  const [draft] = useState({ requestId: initialRequestId, recommendationId, expectedOverrideVersion });
+  const [initialSelection] = useState(() => new Set(offers?.filter((o) => o.checked).map((o) => o.id)));
   const selected = state.values?.rfqIds ? new Set<string>(JSON.parse(state.values.rfqIds)) : null;
   const override = offers !== undefined;
   return <form action={action} className="space-y-4 px-5 py-4" noValidate>
-    <Timing requestId={requestId} /><FormMessage state={state} />
-    <input type="hidden" name="recommendationId" value={recommendationId} />
-    <input type="hidden" name="expectedOverrideVersion" value={expectedOverrideVersion} />
+    <Timing requestId={state.values?.requestId ?? draft.requestId} /><FormMessage state={state} />
+    {state.conflict && <a className="underline text-sm" href={permalink}>Reload and review the latest recommendation</a>}
+    <input type="hidden" name="recommendationId" value={state.values?.recommendationId ?? draft.recommendationId} />
+    <input type="hidden" name="expectedOverrideVersion" value={state.values?.expectedOverrideVersion ?? draft.expectedOverrideVersion} />
     {offers && <fieldset className="space-y-2"><legend className="mb-2 font-medium">Complete supplier offers</legend>
       <p className="text-sm text-slate-600">Choose offers covering the whole package. Each offer keeps its quoted scope together; eligibility, costs and need-by constraints are checked again.</p>
-      {offers.map((o) => <label key={o.id} className="flex gap-2 text-sm"><input type="checkbox" name="rfqIds" value={o.id} defaultChecked={selected ? selected.has(o.id) : o.checked} />{o.label}</label>)}
+      {offers.map((o) => <label key={o.id} className="flex gap-2 text-sm"><input type="checkbox" name="rfqIds" value={o.id} defaultChecked={selected ? selected.has(o.id) : initialSelection.has(o.id)} />{o.label}</label>)}
       {state.fieldErrors?.rfqIds && <p className="text-sm text-red-700">{state.fieldErrors.rfqIds}</p>}
     </fieldset>}
     <Field name={override ? "overrideReason" : "revisionReason"} label={override ? "Override reason" : "Reason for revised run"} error={state.fieldErrors?.reason}>
       <textarea id={override ? "overrideReason" : "revisionReason"} name="reason" className="input" required maxLength={2000} defaultValue={state.values?.reason} />
     </Field>
     <p className="text-sm text-slate-600">{override ? "This saves an internal package choice, not a new lowest-cost recommendation. Nothing is sent or committed." : "This records your request only. It does not start re-planning or send messages. Any new outbound batch requires fresh approval."}</p>
-    <button className="btn btn-primary" disabled={pending}>{pending ? "Saving…" : override ? "Save package override" : "Request revised run"}</button>
+    <button className="btn btn-primary" disabled={pending || !enabled}>{pending ? "Saving…" : override ? "Save package override" : "Request revised run"}</button>
   </form>;
 }

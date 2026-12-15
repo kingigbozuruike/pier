@@ -55,13 +55,20 @@ export async function reviewRunAction(runId: string, _previous: ActionState, dat
 
 export async function changeRunAction(runId: string, kind: ReviewKind, _previous: ActionState, data: FormData): Promise<ActionState> {
   const actor = await requireActor();
+  let reviewId: string;
   try {
-    await recordRunReview(actor, runId, {
+    reviewId = await recordRunReview(actor, runId, {
       kind, recommendationId: text(data, "recommendationId"), requestId: text(data, "requestId"),
       expectedOverrideVersion: text(data, "expectedOverrideVersion"), reason: text(data, "reason"),
       rfqIds: data.getAll("rfqIds").map(String), activeMs: text(data, "activeMs"),
     });
-  } catch (error) { return { ...failed(error, data), values: { ...textValues(data), rfqIds: JSON.stringify(data.getAll("rfqIds")) } }; }
+  } catch (error) {
+    const state = failed(error, data);
+    return { ...state, message: state.conflict ? `${state.message} Reload and review the latest recommendation before trying again. Your attempted reason is kept below.` : state.message,
+      values: { ...state.values, rfqIds: JSON.stringify(data.getAll("rfqIds")) } };
+  }
   revalidatePath(`/sourcing/${runId}`);
-  redirect(`/sourcing/${runId}`);
+  // Only a successful write starts a fresh form/timing boundary. Background
+  // refreshes and rejected native posts must keep the same useActionState key.
+  redirect(`/sourcing/${runId}?review=${reviewId}`);
 }
