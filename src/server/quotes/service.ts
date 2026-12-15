@@ -171,11 +171,9 @@ async function quoteSummaries(db: Db, actor: Actor, rfqId: string): Promise<Quot
   }));
 }
 
-async function openQuoteForCapture(db: Db, actor: Actor, rfqId: string) {
-  const { rows } = await db.query(
-    `select q.revision_no from quote_revisions q
+const actionableQuoteDrafts = `from quote_revisions q
        join rfq_replies p on p.org_id = q.org_id and p.id = q.reply_id
-      where q.org_id = $1 and q.rfq_id = $2 and q.status in ('captured', 'needs_review')
+      where q.status in ('captured', 'needs_review')
         and not exists (
           select 1 from inbound_messages i
           where i.org_id = p.org_id and i.rfq_reply_id = p.id and i.correlation_status = 'correlated'
@@ -188,7 +186,12 @@ async function openQuoteForCapture(db: Db, actor: Actor, rfqId: string) {
                 and a.rfq_revision_id = q.rfq_revision_id
                 and (ar.stated_replied_at, ar.created_at) > (p.stated_replied_at, p.created_at)
             ))
-        )
+        )`;
+
+async function openQuoteForCapture(db: Db, actor: Actor, rfqId: string) {
+  const { rows } = await db.query(
+    `select q.revision_no ${actionableQuoteDrafts}
+        and q.org_id = $1 and q.rfq_id = $2
       order by q.revision_no desc limit 1`,
     [actor.orgId, rfqId],
   );
@@ -248,8 +251,8 @@ export async function listReplyStatuses(actor: Actor, packageId: string): Promis
             (select p.status from rfq_replies p where p.org_id = r.org_id and p.rfq_id = r.id
               order by p.stated_replied_at desc, p.created_at desc, p.id limit 1) as status,
             (select q.id from quote_revisions q where q.org_id = r.org_id and q.rfq_id = r.id and q.is_active) as active_id,
-            (select q.id from quote_revisions q where q.org_id = r.org_id and q.rfq_id = r.id
-               and q.status in ('captured', 'needs_review') order by q.revision_no desc limit 1) as open_id
+            (select q.id ${actionableQuoteDrafts} and q.org_id = r.org_id and q.rfq_id = r.id
+               order by q.revision_no desc limit 1) as open_id
        from rfqs r where r.org_id = $1 and r.package_id = $2`,
     [actor.orgId, pkg.id],
   );

@@ -5,7 +5,7 @@ import { closePool, getPool, withTx } from "../../src/server/db/pool";
 import { AppError } from "../../src/server/errors";
 import type { Mailbox, RawInboundMessage } from "../../src/server/mail/adapter";
 import { SyntheticMailAdapter } from "../../src/server/mail/synthetic";
-import { captureCorrelatedReply, getQuoteView, getReplyState, recordReply, reopenQuote, reviewQuote, saveQuoteRevision, submitQuoteForReview } from "../../src/server/quotes/service";
+import { captureCorrelatedReply, getQuoteView, getReplyState, listReplyStatuses, recordReply, reopenQuote, reviewQuote, saveQuoteRevision, submitQuoteForReview } from "../../src/server/quotes/service";
 import { validatePackageOffer } from "../../src/server/quotes/validation";
 import { attestSent, finaliseRfq, getRfqView, listRfqs, startRfqRevision } from "../../src/server/rfqs/service";
 import { approveBatch, configureSourcingMailbox, prepareApprovalBatch } from "../../src/server/sourcing/approval";
@@ -291,9 +291,12 @@ describe("approved sourcing mail", () => {
     });
     const nextEvidence = (await state()).replies.find((p) => p.id === next.replyId)!.retainedEvidence[0]!;
     expect((await state()).hasOpenQuote).toBe(false);
+    const summary = async () => (await listReplyStatuses(avery, view.pkg.id)).get(sent.rfq_id);
+    expect(await summary()).toMatchObject({ status: "received", activeQuoteId: expect.any(String), openQuoteId: null });
     await expect(captureCorrelatedReply(avery, sent.rfq_id, next.replyId!, nextEvidence.id))
       .resolves.toMatchObject({ replyId: next.replyId });
     expect((await state()).hasOpenQuote).toBe(true);
+    expect(await summary()).toMatchObject({ openQuoteId: expect.any(String) });
   });
 
   async function currentQuoteOnRevisedRfq(jobReference: string) {
@@ -330,6 +333,7 @@ describe("approved sourcing mail", () => {
     const { confirm } = await readyManualQuote(draft.quoteId);
     await expect(confirm()).rejects.toMatchObject({ code: "conflict", message: expect.stringContaining("superseded RFQ revision") });
     expect((await state()).hasOpenQuote).toBe(false);
+    expect((await listReplyStatuses(avery, packageId)).get(sent.rfq_id)).toMatchObject({ activeQuoteId: activeId, openQuoteId: null });
     const { comparison } = await previewComparison(avery, packageId);
     const input = comparison!.input;
     const offer = input.offers.find((o) => o.rfqId === sent.rfq_id)!;
