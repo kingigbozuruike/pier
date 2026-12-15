@@ -50,10 +50,14 @@ export default async function ComparisonPage({ params }: { params: Promise<{ pro
           </>
         }
         title="Compare quotes"
-        description="Reviewed quotes side by side, on today's date. Only complete, like-for-like offers are ranked; everything else is shown with the reason."
+        description="Review the package sourcing plan and the individual quotes it was built from."
       />
       <div className="space-y-6">
-        {!c ? (
+        {view.comparisonUnavailable ? (
+          <Callout tone="warning" role="status" title="Comparison unavailable">
+            {view.comparisonUnavailable}
+          </Callout>
+        ) : !c ? (
           <Callout tone="info" title="Nothing to compare yet">
             Review and lock the package scope, send RFQs, and review the quotes that come back. <Link href={packageHref} className="font-medium underline">Go to the package</Link>.
           </Callout>
@@ -77,14 +81,16 @@ export default async function ComparisonPage({ params }: { params: Promise<{ pro
             <Card>
               <CardHeader
                 title="Current comparison"
-                description={`Scope revision ${c.input.scopeRevisionNo} · ${c.input.currency ?? "no currency"} · as of ${c.input.asOfDate} (UTC) · rules ${c.result.comparatorVersion}`}
+                description={`Scope revision ${c.input.scopeRevisionNo} · ${c.input.currency ?? "no currency"} · as of ${formatDateTime(new Date(c.input.evaluatedAt))} · rules ${c.result.comparatorVersion}`}
               />
               <ComparisonTables packageHref={packageHref} input={c.input} result={c.result} />
             </Card>
             {c.input.offers.length > 0 ? (
               <Card>
-                <CardHeader title="Record a decision" description="Your internal recommendation, saved with a locked copy of this comparison." />
-                <RecommendationForm route={{ projectId, packageId }} inputVersion={c.inputVersion} choices={choices} />
+                <CardHeader title="Record a decision" description={c.result.sourcingPlan
+                  ? "Record a manual single-supplier choice or insufficient evidence. The package plan is saved separately in the same snapshot."
+                  : "Your internal recommendation, saved with a locked copy of this comparison."} />
+                <RecommendationForm route={{ projectId, packageId }} inputVersion={c.inputVersion} choices={choices} hasPackagePlan={Boolean(c.result.sourcingPlan)} />
               </Card>
             ) : null}
           </>
@@ -99,7 +105,7 @@ export default async function ComparisonPage({ params }: { params: Promise<{ pro
                   <Link href={`${packageHref}/comparison/${r.snapshotId}`} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 hover:bg-slate-50">
                     <span>
                       <span className="block font-medium text-ink">
-                        {COMPARISON_LABELS.OUTCOMES[r.outcome]}
+                        {COMPARISON_LABELS.MANUAL_DECISION}: {COMPARISON_LABELS.OUTCOMES[r.outcome]}
                         {r.selectedSupplierName ? `: ${r.selectedSupplierName}` : ""}
                       </span>
                       <span className="block text-sm text-slate-500">

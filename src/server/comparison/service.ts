@@ -8,16 +8,19 @@ import { conflict, invalid, notFound } from "../errors";
 import { trimDecimal } from "../packages/service";
 import { DELIVERY_BASES } from "../packages/options";
 import { ADJUSTMENTS, LEAD_TIME_TRIGGERS, type AdjustmentKey } from "../quotes/options";
-import { classifyChoice, compare, COMPARATOR_VERSION, type ComparatorInput, type ComparisonResult, type OfferInput, type QuoteInput } from "./comparator";
+import { classifyChoice, COMPARATOR_VERSION, type ComparatorInput, type ComparisonResult, type OfferInput, type QuoteInput } from "./comparator";
+import { PreviewCache } from "./preview-cache";
+import { DEFAULT_PLAN_POLICY, SOURCING_PLAN_VERSION } from "./sourcing-plan";
+import { ComparisonUnavailable, compareInWorker, decodeComparison } from "./worker";
 
 type Pin = { rfqId: string; rfqRevisionId: string; replyStatus: OfferInput["replyStatus"]; quoteRevisionId: string | null };
 
 interface Built {
   packageRevisionId: string;
-  input: ComparatorInput;
+  input: ComparatorInput & { evaluatedAt: string };
   pins: Pin[];
-  /** Fingerprint of everything the comparison was computed from. */
-  inputVersion: string;
+  /** Stable across reloads within a UTC day; the preview pins the first evaluation instant. */
+  factsVersion: string;
 }
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -26,12 +29,12 @@ const dec = (v: string | null) => (v === null ? null : trimDecimal(v));
 
 async function currentPins(db: Db, actor: Actor, packageId: string) {
   const { rows: revs } = await db.query(
-    `select id, revision_no, currency, need_by from package_revisions
+    `select id, revision_no, currency, need_by::text as need_by, delivery_basis, delivery_location, delivery_notes from package_revisions
       where org_id = $1 and package_id = $2 and status = 'reviewed' order by revision_no desc limit 1`,
     [actor.orgId, packageId],
   );
   const { rows } = await db.query(
-    `select r.id, r.reference, s.name, v.id as rfq_revision_id, v.revision_no, v.package_revision_id, v.delivery_basis, v.delivery_location, v.delivery_notes,
+    `select r.id, r.reference, s.id as supplier_id, s.name, v.id as rfq_revision_id, v.revision_no, v.package_revision_id, v.delivery_basis, v.delivery_location, v.delivery_notes,
             -- A decline or no bid the supplier gave after the reply behind the active quote withdraws that quote,
             -- whatever was typed in first and even if a replacement is waiting for review.
             coalesce(
@@ -82,7 +85,7 @@ async function build(db: Db, actor: Actor, pkg: PackageRef): Promise<Built | nul
   );
   const { rows: lines } = await db.query(
     `select l.quote_revision_id, l.position, l.description, l.supplier_item_ref, l.quantity::text as quantity, l.unit,
-            l.unit_price::text as unit_price, l.is_alternate, l.source_ref,
+            l.unit_price::text as unit_price, l.quoted_line_total::text as quoted_line_total, l.is_alternate, l.source_ref,
             m.status as match_status, rl.takeoff_line_id, m.conversion_factor::text as conversion_factor, m.conversion_evidence,
             m.substitution, m.substitution_decided_by, m.substitution_note
        from quote_lines l
@@ -125,6 +128,7 @@ async function build(db: Db, actor: Actor, pkg: PackageRef): Promise<Built | nul
           quantity: trimDecimal(l.quantity),
           unit: l.unit,
           unitPrice: trimDecimal(l.unit_price),
+          quotedLineTotal: dec(l.quoted_line_total),
           isAlternate: l.is_alternate,
           sourceRef: l.source_ref,
           match: l.match_status
@@ -142,13 +146,18 @@ async function build(db: Db, actor: Actor, pkg: PackageRef): Promise<Built | nul
     };
   };
 
-  const input: ComparatorInput = {
+  const evaluatedAt = new Date().toISOString();
+  const facts: ComparatorInput = {
     packageName: pkg.name,
     projectName: pkg.project.name,
-    asOfDate: today(),
+    asOfDate: evaluatedAt.slice(0, 10),
     scopeRevisionNo: revision.revision_no,
     currency: revision.currency,
     needBy: revision.need_by,
+    ...(revision.delivery_basis && { packageDelivery: {
+      deliveryBasis: revision.delivery_basis, deliveryLocation: revision.delivery_location, deliveryNotes: revision.delivery_notes,
+    } }),
+    sourcingPlanPolicy: DEFAULT_PLAN_POLICY,
     requested: requested.map((r) => ({
       id: r.id,
       position: r.position,
@@ -163,6 +172,7 @@ async function build(db: Db, actor: Actor, pkg: PackageRef): Promise<Built | nul
       rfqReference: r.reference,
       rfqRevisionNo: r.revision_no,
       supplierName: r.name,
+      supplierId: r.supplier_id,
       deliveryBasis: r.delivery_basis,
       deliveryLocation: r.delivery_location,
       deliveryNotes: r.delivery_notes,
@@ -173,7 +183,42 @@ async function build(db: Db, actor: Actor, pkg: PackageRef): Promise<Built | nul
     })),
   };
   const pins: Pin[] = rfqs.map((r) => ({ rfqId: r.id, rfqRevisionId: r.rfq_revision_id, replyStatus: r.reply_status, quoteRevisionId: r.quote_id }));
-  return { packageRevisionId: revision.id, input, pins, inputVersion: sha256(JSON.stringify({ v: COMPARATOR_VERSION, input })) };
+  return {
+    packageRevisionId: revision.id, input: { ...facts, evaluatedAt }, pins,
+    factsVersion: sha256(JSON.stringify({
+      comparator: COMPARATOR_VERSION, solver: SOURCING_PLAN_VERSION,
+      orgId: actor.orgId, packageId: pkg.id, packageRevisionId: revision.id, pins, input: facts,
+    })),
+  };
+}
+
+type PreviewResult = { input: Built["input"]; result: ComparisonResult; inputVersion: string };
+const shared = globalThis as typeof globalThis & {
+  pierPackedComparisonPreviews?: { ready: PreviewCache; pending: Map<string, Promise<PreviewResult>> };
+};
+const previews = shared.pierPackedComparisonPreviews ??= { ready: new PreviewCache(), pending: new Map() };
+
+async function preparePreview(orgId: string, built: Built): Promise<PreviewResult> {
+  const existing = previews.pending.get(built.factsVersion);
+  if (existing) return existing;
+  const pending = (async () => {
+    const cached = previews.ready.get(built.factsVersion);
+    if (cached) return {
+      input: { ...built.input, evaluatedAt: cached.evaluatedAt },
+      result: await decodeComparison(cached.packedResult), inputVersion: cached.inputVersion,
+    };
+    const packed = await compareInWorker(orgId, built.input);
+    const result = await decodeComparison(packed);
+    const saved = previews.ready.set(built.factsVersion, built.input.evaluatedAt, packed);
+    if (!saved) throw new ComparisonUnavailable("This comparison is too large to retain for review.");
+    return { input: built.input, result, inputVersion: saved.inputVersion };
+  })();
+  previews.pending.set(built.factsVersion, pending);
+  try {
+    return await pending;
+  } finally {
+    previews.pending.delete(built.factsVersion);
+  }
 }
 
 export interface RecommendationSummary {
@@ -238,15 +283,16 @@ async function history(db: Db, actor: Actor, packageId: string, now: Awaited<Ret
 
 export interface ComparisonPreview {
   pkg: PackageRef;
-  /** Null until the package has a reviewed scope. */
-  comparison: { input: ComparatorInput; result: ComparisonResult; inputVersion: string } | null;
+  /** Null until the package has a reviewed scope, or if the comparison could not complete. */
+  comparison: PreviewResult | null;
+  comparisonUnavailable: string | null;
   /** RFQs that exist but have not been marked sent, so are not part of the comparison. */
   unsentRfqs: number;
   /** Latest first. */
   recommendations: RecommendationSummary[];
 }
 
-/** A live comparison of the package's current reviewed inputs. Nothing is stored. */
+/** A live comparison of the package's current reviewed inputs, cached temporarily in this process. */
 export async function previewComparison(actor: Actor, packageId: string): Promise<ComparisonPreview> {
   const db = getPool();
   const pkg = await requirePackage(db, actor, packageId);
@@ -257,9 +303,20 @@ export async function previewComparison(actor: Actor, packageId: string): Promis
        select 1 from rfq_revisions v where v.org_id = r.org_id and v.rfq_id = r.id and v.status = 'marked_sent')`,
     [actor.orgId, pkg.id],
   );
+  let comparison: ComparisonPreview["comparison"] = null;
+  let comparisonUnavailable = null;
+  if (built) {
+    try {
+      comparison = await preparePreview(actor.orgId, built);
+    } catch (error) {
+      if (!(error instanceof ComparisonUnavailable)) throw error;
+      comparisonUnavailable = error.message;
+    }
+  }
   return {
     pkg,
-    comparison: built ? { input: built.input, result: compare(built.input), inputVersion: built.inputVersion } : null,
+    comparison,
+    comparisonUnavailable,
     unsentRfqs: rows[0].n,
     recommendations: await history(db, actor, pkg.id, now),
   };
@@ -293,14 +350,15 @@ export async function reviewRecommendation(
       throw invalid("Check the decision", errors);
     }
     const d = parsed.data;
-    // Serialise decisions on one package, then recompute from what is reviewed right now.
+    // Serialise decisions on one package, then check that the reviewed inputs are still current.
     await tx.query(`select 1 from packages where org_id = $1 and id = $2 for update`, [actor.orgId, pkg.id]);
     const built = await build(tx, actor, pkg);
     if (!built) throw conflict("Review the package scope before recording a decision.");
-    if (built.inputVersion !== inputVersion) {
-      throw conflict("The quotes or scope changed after this comparison was shown. Reload to see the current comparison before deciding.");
+    const reviewed = previews.ready.get(built.factsVersion);
+    if (!reviewed || reviewed.inputVersion !== inputVersion) {
+      throw conflict("This comparison is no longer current or available. Reload to review it before recording a decision.");
     }
-    const result = compare(built.input);
+    const result = await decodeComparison(reviewed.packedResult);
 
     let outcome: RecommendationSummary["outcome"] = "insufficient_evidence";
     let selectedRfqId: string | null = null;
@@ -311,10 +369,12 @@ export async function reviewRecommendation(
       selectedRfqId = d.rfqId!;
     }
 
+    const pinnedInput = JSON.stringify({ ...built.input, evaluatedAt: reviewed.evaluatedAt });
+    const inputSha256 = sha256(pinnedInput);
     const { rows: snap } = await tx.query(
       `insert into comparison_snapshots (org_id, package_id, package_revision_id, comparator_version, as_of, input, input_sha256, result, created_by)
-       values ($1, $2, $3, $4, now(), $5, $6, $7, $8) returning id`,
-      [actor.orgId, pkg.id, built.packageRevisionId, COMPARATOR_VERSION, JSON.stringify(built.input), built.inputVersion, JSON.stringify(result), actor.userId],
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9) returning id`,
+      [actor.orgId, pkg.id, built.packageRevisionId, result.comparatorVersion, reviewed.evaluatedAt, pinnedInput, inputSha256, JSON.stringify(result), actor.userId],
     );
     const snapshotId: string = snap[0].id;
     for (const pin of built.pins) {
@@ -335,7 +395,7 @@ export async function reviewRecommendation(
       entityId: rows[0].id,
       projectId: pkg.project.id,
       packageId: pkg.id,
-      metadata: { snapshotId, outcome, selectedRfqId, inputSha256: built.inputVersion, comparatorVersion: COMPARATOR_VERSION, summaryKind: result.summary.kind },
+      metadata: { snapshotId, outcome, selectedRfqId, inputSha256, comparatorVersion: COMPARATOR_VERSION, summaryKind: result.summary.kind },
     });
     return { recommendationId: rows[0].id, snapshotId, outcome };
   });
@@ -399,6 +459,7 @@ export function csvCell(value: string | number | null | undefined): string {
   return `"${text.replace(/"/g, '""')}"`;
 }
 
+const MANUAL_DECISION = "Manual single-supplier decision";
 const OUTCOMES = { selected: "Supplier chosen", override: "Supplier chosen as an override", insufficient_evidence: "Insufficient evidence to choose" } as const;
 const STATES = { comparable: "Comparable", not_comparable: "Not ranked", no_quote: "No reviewed quote" } as const;
 const CELLS = {
@@ -417,7 +478,7 @@ const CELLS = {
 const REPLIES = { awaiting: "Awaiting reply", declined: "Declined", no_bid: "No bid", received: "Quote received" } as const;
 const EVIDENCE = { artifact: "File", pasted_excerpt: "Pasted text", human_entry: "Entered by a person" } as const;
 export const EXPORT_NOTICE = "Internal only — not an award or purchase order";
-export const COMPARISON_LABELS = { OUTCOMES, STATES, CELLS, REPLIES, EVIDENCE };
+export const COMPARISON_LABELS = { MANUAL_DECISION, OUTCOMES, STATES, CELLS, REPLIES, EVIDENCE };
 
 /** The reviewed snapshot as CSV, built only from its pinned values, so a later rename or edit cannot change it. It never reruns the comparison. */
 export function renderSnapshotCsv(view: SnapshotView): string {
@@ -434,10 +495,32 @@ export function renderSnapshotCsv(view: SnapshotView): string {
   rows.push(["Package", input.packageName], ["Project", input.projectName], ["Scope revision", input.scopeRevisionNo], ["Currency", input.currency]);
   rows.push(["Need-by date", input.needBy], ["Compared as of", view.asOf.toISOString()], ["Comparison rules version", view.comparatorVersion]);
   rows.push(["Snapshot", view.id], ["Input SHA-256", view.inputSha256]);
-  rows.push(["Decision", OUTCOMES[rec.outcome]], ["Chosen supplier", rec.selectedSupplierName], ["Reasons", rec.rationale]);
+  rows.push([MANUAL_DECISION, OUTCOMES[rec.outcome]], ["Chosen supplier", rec.selectedSupplierName], ["Reasons", rec.rationale]);
   rows.push(["Reviewed by", rec.reviewedByName], ["Reviewed at", rec.reviewedAt.toISOString()]);
   rows.push([], ["SUMMARY"]);
   for (const line of [...result.summary.statements, result.summary.schedule]) rows.push([line]);
+
+  const plan = result.sourcingPlan;
+  if (plan) {
+    rows.push([], ["PACKAGE SOURCING PLAN"], ["Status", plan.status], ["Notices", plan.notices.join(", ")]);
+    rows.push(["Solver version", plan.version], ["Expansions", plan.search.expansions], ["Search limit", plan.policy.maxExpansions],
+      ["Search limit hit", plan.search.boundHit ? "Yes" : "No"]);
+    if (plan.best) {
+      rows.push(["Best known landed total", plan.best.landedTotal, plan.currency], ["Suppliers in plan", plan.best.supplierCount]);
+      rows.push(["Supplier", "RFQ", "Quote revision", "Requested line", "Quantity", "Unit", "Line amount", "Quote evidence", "Line evidence"]);
+      for (const o of plan.best.offers) for (const { requested, quoteLine } of o.assignments) {
+        rows.push([o.supplierName, o.rfqId, o.quoteRevisionId, requested.position, requested.quantity, requested.unit, quoteLine.amount,
+          o.evidence.sourceRef, quoteLine.sourceRef]);
+      }
+    }
+    rows.push(["RFQ", "Plan decision", "Issues", "Lowest complete plan found using quote"]);
+    for (const o of plan.offers) rows.push([o.rfqId, o.decision, o.issues.join(", "), o.lowestCompletePlanTotal]);
+    const linePositions = (lines: typeof plan.coverage) => lines
+      .map((line) => input.requested.find(({ id }) => id === line.requestedId)?.position).join(", ");
+    rows.push(["Uncovered requested lines", linePositions(plan.coverage.filter((line) => !line.eligibleRfqIds.length && !line.pendingDeliveryRfqIds?.length))]);
+    const pending = plan.coverage.filter((line) => !line.eligibleRfqIds.length && line.pendingDeliveryRfqIds?.length);
+    if (pending.length) rows.push(["Awaiting delivery commitments", linePositions(pending)]);
+  }
 
   rows.push([], ["SUPPLIERS"]);
   rows.push([
