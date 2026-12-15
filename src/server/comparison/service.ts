@@ -35,11 +35,12 @@ async function currentPins(db: Db, actor: Actor, packageId: string) {
   );
   const { rows } = await db.query(
     `select r.id, r.reference, s.id as supplier_id, s.name, v.id as rfq_revision_id, v.revision_no, v.package_revision_id, v.delivery_basis, v.delivery_location, v.delivery_notes,
-            -- A decline or no bid the supplier gave after the reply behind the active quote withdraws that quote,
-            -- whatever was typed in first and even if a replacement is waiting for review.
+            -- A later decline or no bid on the current RFQ revision withdraws its active quote,
+            -- even if a replacement is waiting for review.
             coalesce(
               (select p.status from rfq_replies p
                 where p.org_id = r.org_id and p.rfq_id = r.id and p.status <> 'received'
+                  and p.rfq_revision_id = v.id and ar.rfq_revision_id = v.id
                   and (p.stated_replied_at, p.created_at) > (ar.stated_replied_at, ar.created_at)
                 order by p.stated_replied_at desc, p.created_at desc, p.id limit 1),
               case when aq.id is not null then 'received' end,

@@ -296,8 +296,8 @@ describe("approved sourcing mail", () => {
     expect((await state()).hasOpenQuote).toBe(true);
   });
 
-  it("keeps the active current-revision quote when manually reviewing a late old-thread quote", async () => {
-    const runId = await plan("OUTBOX-LATE-OLD-QUOTE");
+  async function currentQuoteOnRevisedRfq(jobReference: string) {
+    const runId = await plan(jobReference);
     await approve(runId, await prepareApprovalBatch(avery, runId));
     await drainJobs(definitions(new SyntheticMailAdapter()));
     const [sent] = await messages(runId);
@@ -315,9 +315,13 @@ describe("approved sourcing mail", () => {
     const { view, confirm: confirmCurrent } = await readyManualQuote(activeId!);
     await confirmCurrent();
     expect(view.rfq.revisionNo).toBe(2);
+    return { sent, packageId: view.pkg.id, activeId, lateAt: new Date(repliedAt.getTime() + 1000) };
+  }
 
+  it("keeps the active current-revision quote when manually reviewing a late old-thread quote", async () => {
+    const { sent, packageId, activeId, lateAt } = await currentQuoteOnRevisedRfq("OUTBOX-LATE-OLD-QUOTE");
     const late = await ingestInboundMessage(store, avery.orgId, mailbox.id, {
-      ...reply(sent, "late-old-quote"), receivedAt: new Date(repliedAt.getTime() + 1000),
+      ...reply(sent, "late-old-quote"), receivedAt: lateAt,
     });
     const state = () => getReplyState(avery, sent.rfq_id);
     const oldReply = (await state()).replies.find((p) => p.id === late.replyId)!;
@@ -326,11 +330,27 @@ describe("approved sourcing mail", () => {
     const { confirm } = await readyManualQuote(draft.quoteId);
     await expect(confirm()).rejects.toMatchObject({ code: "conflict", message: expect.stringContaining("superseded RFQ revision") });
     expect((await state()).hasOpenQuote).toBe(false);
-    const { comparison } = await previewComparison(avery, view.pkg.id);
+    const { comparison } = await previewComparison(avery, packageId);
     const input = comparison!.input;
     const offer = input.offers.find((o) => o.rfqId === sent.rfq_id)!;
     expect(validatePackageOffer(input, offer, new Map()).issues).not.toContain("stale_revision");
     expect(offer.quote).toMatchObject({ id: activeId, answersCurrentRfqRevision: true });
+  });
+
+  it("does not withdraw the current-revision quote on a late no-bid to the old thread", async () => {
+    const { sent, packageId, activeId, lateAt } = await currentQuoteOnRevisedRfq("OUTBOX-LATE-OLD-NO-BID");
+    const late = await ingestInboundMessage(store, avery.orgId, mailbox.id, {
+      ...reply(sent, "late-old-no-bid"), receivedAt: lateAt, bodyText: "No bid.", attachments: [],
+    });
+    expect(late).toMatchObject({ correlationStatus: "correlated", replyKind: "no_bid" });
+    expect((await getReplyState(avery, sent.rfq_id)).replies.find((p) => p.id === late.replyId))
+      .toMatchObject({ rfqRevisionNo: 1, status: "no_bid" });
+    const { comparison } = await previewComparison(avery, packageId);
+    const input = comparison!.input;
+    const offer = input.offers.find((o) => o.rfqId === sent.rfq_id)!;
+    expect(validatePackageOffer(input, offer, new Map()).issues).not.toContain("withdrawn");
+    expect(offer)
+      .toMatchObject({ replyStatus: "received", quote: { id: activeId, answersCurrentRfqRevision: true } });
   });
 
   it("serializes approval and takeoff resubmission, returning a conflict to the loser", async () => {
