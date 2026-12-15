@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { closePool, getPool } from "../../src/server/db/pool";
 import type { Mailbox } from "../../src/server/mail/adapter";
 import { SyntheticMailAdapter } from "../../src/server/mail/synthetic";
-import { captureCorrelatedReply, getQuoteView, reviewQuote, saveQuoteRevision, submitQuoteForReview } from "../../src/server/quotes/service";
+import { captureCorrelatedReply, getQuoteView, recordReply, reviewQuote, saveQuoteRevision, submitQuoteForReview } from "../../src/server/quotes/service";
 import { configureSourcingMailbox } from "../../src/server/sourcing/approval";
 import { importSupplierDirectory } from "../../src/server/sourcing/directory";
 import { getSourcingRun } from "../../src/server/sourcing/service";
@@ -246,6 +246,36 @@ it("uses the run's configured evidence minimum instead of the default", async ()
   expect(await getSourcingRun(avery, run.runId)).toMatchObject({
     status: "recommendation_ready",
     recommendations: [{ versionNo: 1, triggerKind: "sufficient_evidence", minComparableOffersPerLot: 1, lotEvidence: [{ comparableOffers: 1 }] }],
+  });
+});
+
+it.each(["declined", "no_bid"])("versions a recommendation after the buyer records a supplier as %s", async (status) => {
+  const adapter = new SyntheticMailAdapter();
+  const cycle = () => runSourcingWorkerCycle({ store, adapter, clock: () => base });
+  const run = await openSyntheticRecommendationRun({
+    actor: avery, store, mailbox, cycle, jobReference: "AUTO-MANUAL-WITHDRAWAL-" + status, now: base, dueInDays: 6,
+  });
+  const offeredAt = new Date();
+  adapter.pushInbound(mailbox, run.quote(run.sent[0]!, 5, offeredAt));
+  adapter.pushInbound(mailbox, run.quote(run.sent[1]!, 50, offeredAt));
+  await cycle();
+  const before = await getSourcingRun(avery, run.runId);
+  expect(before.recommendations).toHaveLength(1);
+  const best = before.recommendations[0]!.result.sourcingPlan!.best!;
+  expect(best.landedTotal).toBe("51.00");
+  const rfqId = best.offers[0]!.rfqId;
+  await recordReply(store, avery, rfqId, { status, repliedAt: new Date(offeredAt.getTime() + 1_000) });
+  await cycle();
+  await cycle();
+  const after = await getSourcingRun(avery, run.runId);
+  expect(after.recommendations).toHaveLength(2);
+  expect(after.recommendations[0]).toEqual(before.recommendations[0]);
+  expect(after.recommendations[1]).toMatchObject({
+    triggerKind: "supplier_withdrawal",
+    result: { sourcingPlan: {
+      best: { landedTotal: "501.00" },
+      offers: expect.arrayContaining([expect.objectContaining({ rfqId, issues: ["withdrawn"] })]),
+    } },
   });
 });
 

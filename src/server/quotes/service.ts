@@ -390,8 +390,23 @@ export async function recordReply(
 ): Promise<{ replyId: string; quoteId: string | null }> {
   return withTx(async (tx) => {
     const rfq = await requireRfq(tx, actor, rfqId);
+    // Ingestion and quote review also take the run lock before the RFQ lock.
+    const { rows: [run] } = await tx.query<{ id: string; status: string; rfq_revision_id: string }>(
+      `select r.id, r.status, o.rfq_revision_id
+         from outbound_messages o
+         join rfq_revisions v on v.org_id = o.org_id and v.id = o.rfq_revision_id and v.status = 'marked_sent'
+         join sourcing_runs r on r.org_id = o.org_id and r.id = o.run_id
+        where o.org_id = $1 and o.rfq_id = $2 and o.provider = 'synthetic' and o.accepted_at is not null
+          and r.status in ('dispatching', 'awaiting_quotes', 'recommendation_ready')
+        for no key update of r`, [actor.orgId, rfq.id],
+    );
     const reply = await insertReply(tx, actor, rfq, input);
-    if (reply.status !== "received") return { replyId: reply.id, quoteId: null };
+    if (reply.status !== "received") {
+      if (run?.rfq_revision_id === reply.rfqRevisionId && (run.status === "awaiting_quotes" || run.status === "recommendation_ready")) {
+        await enqueueJob(tx, { orgId: actor.orgId, runId: run.id, kind: "evaluate_sourcing_run", idempotencyKey: "evaluate:reply:" + reply.id });
+      }
+      return { replyId: reply.id, quoteId: null };
+    }
 
     const { rows: open } = await tx.query(
       `select revision_no from quote_revisions where org_id = $1 and rfq_id = $2 and status in ('captured', 'needs_review')`,
