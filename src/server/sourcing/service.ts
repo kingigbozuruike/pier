@@ -192,7 +192,7 @@ export async function startSourcingFromTakeoff(
       // Same takeoff, different job details: re-plan the same scope under the new details.
       const replacing = { id: same.id as string, status: same.status as RunStatus };
       const pkg: PackageRef = { id: same.package_id, name: same.package_name, project };
-      if (!REPLACEABLE.includes(replacing.status)) {
+      if (!(await isReplaceable(tx, actor.orgId, pkg.id, replacing.status))) {
         throw conflict(
           `Requests for package "${pkg.name}" have already gone to suppliers, so its job details (${changed.join(", ")}) can no longer be changed.`,
         );
@@ -410,6 +410,27 @@ async function findOrCreateProject(tx: pg.PoolClient, actor: Actor, jobReference
 }
 
 /**
+ * A run can be replaced until its requests start going out, including RFQs
+ * the buyer sent by hand and marked sent. Locks the package's RFQs so a
+ * concurrent mark-sent waits for the replacement.
+ */
+async function isReplaceable(tx: pg.PoolClient, orgId: string, packageId: string, status: RunStatus): Promise<boolean> {
+  if (!REPLACEABLE.includes(status)) return false;
+  const { rows } = await tx.query(
+    `select exists (
+              select 1 from rfq_revisions v
+                join rfq_sent_attestations a on a.org_id = v.org_id and a.rfq_revision_id = v.id
+               where v.org_id = q.org_id and v.rfq_id = q.id
+            ) as sent
+       from rfqs q
+      where q.org_id = $1 and q.package_id = $2
+        for share of q`,
+    [orgId, packageId],
+  );
+  return !rows.some((r) => r.sent);
+}
+
+/**
  * A new package, or a fresh empty revision of the package a previous takeoff
  * created, replacing its run. A run that has gone to suppliers is never replaced.
  */
@@ -418,6 +439,9 @@ async function openDraftForTakeoff(tx: pg.PoolClient, actor: Actor, project: Pro
     `select id, name from packages where org_id = $1 and project_id = $2 and lower(btrim(name)) = lower($3) for update`,
     [actor.orgId, project.id, packageName],
   );
+  if (rows.length > 1) {
+    throw conflict(`This job has more than one package named "${packageName}". Use a package name that is unique in the job.`);
+  }
   if (!rows[0]) {
     const { id } = await insertPackage(tx, actor, project.id, packageName);
     const { rows: rev } = await tx.query(`select id, revision_no from package_revisions where org_id = $1 and package_id = $2`, [actor.orgId, id]);
@@ -436,7 +460,7 @@ async function openDraftForTakeoff(tx: pg.PoolClient, actor: Actor, project: Pro
     throw conflict(`Package "${pkg.name}" in this job was set up by hand. Use a different package name for this takeoff.`);
   }
   const replacing = { id: live[0].id as string, status: live[0].status as RunStatus };
-  if (!REPLACEABLE.includes(replacing.status)) {
+  if (!(await isReplaceable(tx, actor.orgId, pkg.id, replacing.status))) {
     throw conflict(`Requests for package "${pkg.name}" have already gone to suppliers, so its takeoff can no longer be replaced.`);
   }
   const { rows: prior } = await tx.query(`select 1 from csv_imports where org_id = $1 and package_id = $2 and content_sha256 = $3`, [

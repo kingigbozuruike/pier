@@ -1,5 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { closePool, getPool, withTx } from "../../src/server/db/pool";
+import { createPackage } from "../../src/server/packages/service";
+import { attestSent, createRfq, finaliseRfq, getRfqView } from "../../src/server/rfqs/service";
 import { importSupplierDirectory } from "../../src/server/sourcing/directory";
 import {
   getSourcingRun,
@@ -254,6 +256,45 @@ describe("same takeoff, changed job details", () => {
       "conflict",
     );
     expect(await countRows("sourcing_runs", "package_id = $1", [started.packageId])).toBe(1);
+  });
+});
+
+describe("replacing a run", () => {
+  const markSent = async (packageId: string, supplierId: string) => {
+    const { id } = await createRfq(avery, packageId, supplierId);
+    const exp = async () => {
+      const { revision } = await getRfqView(avery, id);
+      return { revisionNo: revision.revisionNo, version: revision.lockVersion };
+    };
+    await finaliseRfq(avery, id, await exp());
+    await attestSent(avery, id, await exp(), { sentAt: new Date(), confirmed: true });
+  };
+
+  it("refuses once an RFQ for the package was sent by hand, though the run never dispatched", async () => {
+    const job = electricalJob({ jobReference: "NB-MANUAL-SENT" });
+    const started = await startSourcingFromTakeoff(store, avery, job, electricalTakeoff(), opts);
+    await drainJobs(JOB_DEFINITIONS);
+    const view = await getSourcingRun(avery, started.runId);
+    await markSent(started.packageId, view.plan!.proposedRequests[0]!.supplierId);
+    expect(view.status).toBe("needs_batch_approval");
+
+    await expectAppError(startSourcingFromTakeoff(store, avery, { ...job, needBy: "2027-05-01" }, electricalTakeoff(), opts), "conflict");
+    const changed = csv(electricalTakeoff().bytes.toString().replace("5000", "5200"));
+    await expectAppError(startSourcingFromTakeoff(store, avery, job, changed, opts), "conflict");
+    expect(await countRows("sourcing_runs", "package_id = $1", [started.packageId])).toBe(1);
+    expect((await getSourcingRun(avery, started.runId)).status).toBe("needs_batch_approval");
+  });
+
+  it("refuses a new takeoff when the job has two packages with its name", async () => {
+    const job = electricalJob({ jobReference: "NB-DUP-NAME" });
+    const started = await startSourcingFromTakeoff(store, avery, job, electricalTakeoff(), opts);
+    await drainJobs(JOB_DEFINITIONS);
+    const view = await getSourcingRun(avery, started.runId);
+    await createPackage(avery, started.projectId, { name: view.packageName.toUpperCase() });
+
+    const changed = csv(electricalTakeoff().bytes.toString().replace("5000", "5200"));
+    await expectAppError(startSourcingFromTakeoff(store, avery, job, changed, opts), "conflict");
+    expect((await getSourcingRun(avery, started.runId)).status).toBe("needs_batch_approval");
   });
 });
 
