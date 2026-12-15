@@ -9,7 +9,7 @@ import { isUuid, withTx } from "../db/pool";
 import { AppError, conflict, invalid, notFound } from "../errors";
 import { MAX_INBOUND_ATTACHMENT_BYTES, omitOversizedAttachments, type MailAdapter, type Mailbox, type RawInboundMessage } from "../mail/adapter";
 import type { ObjectStore } from "../storage/object-store";
-import { lockSourcingMailbox, mailboxIdentity, mayUseMailbox } from "./approval";
+import { lockSourcingMailbox, mayUseMailbox } from "./approval";
 import { canonicalHash, sha256Hex } from "./canonical";
 
 type ReplyKind = "quote_received" | "no_bid" | "needs_review" | "bounce";
@@ -18,7 +18,8 @@ type Candidate = {
   id: string; run_id: string; rfq_id: string; rfq_revision_id: string; rfq_reference: string; revision_no: number;
   recipient_email: string; provider_thread_id: string | null; provider_message_id: string | null;
   has_inbound_parent: boolean;
-  project_id: string; package_id: string; approved_by: string; mailbox_snapshot: unknown; batch_item_id: string;
+  project_id: string; package_id: string; approved_by: string; batch_item_id: string;
+  mailbox_snapshot: Pick<Mailbox, "id" | "provider" | "address">;
 };
 
 type Correlation =
@@ -95,7 +96,8 @@ async function correlate(tx: pg.PoolClient, mailbox: Mailbox, raw: RawInboundMes
     && !(parent && parent === candidate.provider_message_id)) {
     return { reason: "bounce_requires_provider_identifier", scopedRunId };
   }
-  if (canonicalHash(candidate.mailbox_snapshot) !== canonicalHash(mailboxIdentity(mailbox))) {
+  const snapshot = candidate.mailbox_snapshot;
+  if (snapshot.id !== mailbox.id || snapshot.provider !== mailbox.provider || mailAddress(snapshot.address) !== mailbox.address) {
     return { reason: "mailbox_changed", scopedRunId };
   }
   const sender = mailAddress(raw.senderEmail);

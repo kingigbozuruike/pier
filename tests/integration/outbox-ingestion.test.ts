@@ -268,6 +268,26 @@ describe("approved sourcing mail", () => {
     );
   });
 
+  it("keeps accepted RFQs reachable after renaming the mailbox, but not after changing its address", async () => {
+    const runId = await plan("OUTBOX-RENAMED-MAILBOX-REPLY");
+    await approve(runId, await prepareApprovalBatch(avery, runId));
+    await drainJobs(definitions(new SyntheticMailAdapter()));
+    const [sent] = await messages(runId);
+    expect(sent.status).toBe("provider_accepted");
+    try {
+      await configureSourcingMailbox(avery, { ...config, id: mailbox.id, displayName: "Renamed purchasing mailbox" });
+      expect(await ingestInboundMessage(store, avery.orgId, mailbox.id, {
+        ...reply(sent, "reply-after-mailbox-rename"), recipientEmail: " " + mailbox.address.toUpperCase() + " ",
+      })).toMatchObject({ correlationStatus: "correlated", replyId: expect.any(String) });
+      const changed = await configureSourcingMailbox(avery, { ...config, id: mailbox.id, address: "new-address@round1a.example" });
+      expect(await ingestInboundMessage(store, avery.orgId, mailbox.id, {
+        ...reply(sent, "reply-after-mailbox-address-change"), recipientEmail: changed.address,
+      })).toMatchObject({ correlationStatus: "quarantined", quarantineReason: "mailbox_changed", replyId: null });
+    } finally {
+      await configureSourcingMailbox(avery, { ...config, id: mailbox.id });
+    }
+  });
+
   it("accepts supplier follow-ups to a correlated parent only in the same RFQ thread", async () => {
     const runId = await plan("OUTBOX-SUPPLIER-FOLLOWUP");
     await approve(runId, await prepareApprovalBatch(avery, runId));
