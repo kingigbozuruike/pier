@@ -245,6 +245,14 @@ export async function ingestInboundMessage(
       };
     }
     const candidate = correlation.candidate;
+    let superseded = false;
+    if (candidate) {
+      await tx.query("select id from rfqs where org_id = $1 and id = $2 for key share", [orgId, candidate.rfq_id]);
+      const { rows: [revision] } = await tx.query<{ status: string }>(
+        "select status from rfq_revisions where org_id = $1 and id = $2 for share", [orgId, candidate.rfq_revision_id],
+      );
+      superseded = revision?.status === "superseded";
+    }
     const actor = await recordingActor(tx, orgId, recordedByUserId ?? candidate?.approved_by ?? createdBy);
     const projectId = candidate?.project_id ?? null;
     const body = await storeArtifact(tx, store, actor, {
@@ -265,7 +273,7 @@ export async function ingestInboundMessage(
     });
     const replyKind = candidate ? classifyReply(raw) : null;
     let replyId: string | null = null;
-    if (candidate && replyKind !== "bounce") {
+    if (candidate && !superseded && replyKind !== "bounce") {
       const { rows: [reply] } = await tx.query(
         `insert into rfq_replies (org_id, rfq_id, rfq_revision_id, status, stated_replied_at, recorded_by)
          values ($1,$2,$3,$4,$5,$6) returning id`,
@@ -295,7 +303,7 @@ export async function ingestInboundMessage(
         [orgId, inboundId, artifact.id, part.filename, part.contentType, artifact.byteSize, artifact.sha256],
       );
     }
-    if (candidate) {
+    if (candidate && !superseded) {
       const status = replyKind === "bounce" ? "bounced" : replyKind;
       // A delayed replay of an older message is retained but does not reset the latest signal.
       const tracking = await tx.query(
@@ -319,15 +327,20 @@ export async function ingestInboundMessage(
             where org_id = $1 and run_id = $2 and rfq_id = $3`, [orgId, candidate.run_id, candidate.rfq_id],
         );
       }
-      if (replyKind === "bounce") {
-        await tx.query(
-          `insert into sourcing_run_exceptions (org_id, run_id, lot_id, kind, severity, message, detail)
-           select $1,$2,unnest(lot_ids),'outbound_bounced','warning','An approved RFQ returned a bounce',$4
-             from sourcing_batch_items where org_id = $1 and id = $3`,
-          [orgId, candidate.run_id, candidate.batch_item_id, { outboundId: candidate.id, rfqId: candidate.rfq_id, inboundId }],
-        );
+    }
+    if (candidate && replyKind === "bounce") {
+      if (superseded) {
+        await tx.query("update outbound_messages set status = 'bounced', updated_at = now() where org_id = $1 and id = $2",
+          [orgId, candidate.id]);
       }
-    } else {
+      await tx.query(
+        `insert into sourcing_run_exceptions (org_id, run_id, lot_id, kind, severity, message, detail)
+         select $1,$2,unnest(lot_ids),'outbound_bounced','warning','An approved RFQ returned a bounce',$4
+           from sourcing_batch_items where org_id = $1 and id = $3`,
+        [orgId, candidate.run_id, candidate.batch_item_id, { outboundId: candidate.id, rfqId: candidate.rfq_id, inboundId }],
+      );
+    }
+    if (!candidate) {
       await tx.query(
         `insert into sourcing_run_exceptions (org_id,run_id,inbound_message_id,kind,severity,message,detail)
          values ($1,$2,$3,'inbound_quarantined','warning','A sourcing mailbox message was quarantined',$4)`,

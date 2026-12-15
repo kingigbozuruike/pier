@@ -1,11 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { getArtifact } from "../../src/server/artifacts/service";
+import { previewComparison } from "../../src/server/comparison/service";
 import { closePool, getPool, withTx } from "../../src/server/db/pool";
 import { AppError } from "../../src/server/errors";
 import type { Mailbox, RawInboundMessage } from "../../src/server/mail/adapter";
 import { SyntheticMailAdapter } from "../../src/server/mail/synthetic";
-import { getReplyState } from "../../src/server/quotes/service";
-import { listRfqs } from "../../src/server/rfqs/service";
+import { getQuoteView, getReplyState, recordReply, reviewQuote, saveQuoteRevision, submitQuoteForReview } from "../../src/server/quotes/service";
+import { attestSent, finaliseRfq, getRfqView, listRfqs, startRfqRevision } from "../../src/server/rfqs/service";
 import { approveBatch, configureSourcingMailbox, prepareApprovalBatch } from "../../src/server/sourcing/approval";
 import { importSupplierDirectory } from "../../src/server/sourcing/directory";
 import { evaluateRunDeadline, ingestInboundMessage, pollSourcingMailbox } from "../../src/server/sourcing/ingestion";
@@ -326,6 +327,70 @@ describe("approved sourcing mail", () => {
     expect((await getSourcingRun(avery, runId)).exceptions).toContainEqual(
       expect.objectContaining({ kind: "outbound_bounced", severity: "warning" }),
     );
+  });
+
+  it("retains a late superseded-revision reply without suppressing the current reviewed quote", async () => {
+    const runId = await plan("OUTBOX-SUPERSEDED-RFQ-REPLY");
+    await approve(runId, await prepareApprovalBatch(avery, runId));
+    await drainJobs(definitions(new SyntheticMailAdapter()));
+    const [old] = await messages(runId);
+    await startRfqRevision(avery, old.rfq_id);
+    const expected = async () => {
+      const { revision } = await getRfqView(avery, old.rfq_id);
+      return { revisionNo: revision.revisionNo, version: revision.lockVersion };
+    };
+    await finaliseRfq(avery, old.rfq_id, await expected());
+    await attestSent(avery, old.rfq_id, await expected(), { sentAt: new Date(), confirmed: true });
+    const { quoteId } = await recordReply(store, avery, old.rfq_id, {
+      status: "received", repliedAt: new Date(),
+      evidence: { sourceKind: "human_entry", sourceRef: "Synthetic current revision quote" },
+    });
+    const quote = await getQuoteView(avery, quoteId!);
+    const version = async () => (await getQuoteView(avery, quote.id)).lockVersion;
+    await saveQuoteRevision(avery, quote.id, await version(), {
+      currency: "USD", validUntil: "2099-01-31", taxBasis: "exclusive",
+      freightStatus: "not_applicable", taxStatus: "not_applicable",
+      feesStatus: "not_applicable", discountStatus: "not_applicable",
+      leadTimeDays: "14", leadTimeTrigger: "after_order", leadTimeSource: "terms",
+      lines: quote.requested.map((line) => ({
+        description: line.description, quantity: line.quantity, unit: line.unit, unitPrice: "25",
+        matchStatus: "matched", rfqLineId: line.id, sourceRef: "Synthetic reviewed quote",
+      })),
+    });
+    await submitQuoteForReview(avery, quote.id, await version());
+    await reviewQuote(avery, quote.id, await version(), { confirmed: true, discrepanciesAcknowledged: true });
+    const offer = async () => (await previewComparison(avery, quote.pkg.id)).comparison!.result.offers
+      .find((row) => row.rfqId === old.rfq_id);
+    const before = await offer();
+    expect(before).toMatchObject({ coveredSubtotal: expect.any(String) });
+    expect(before?.reasons).not.toContain("The supplier's latest reply is no bid, after this quote.");
+    const tracking = async () => (await getPool().query(
+      "select * from sourcing_rfq_tracking where org_id = $1 and run_id = $2 and rfq_id = $3",
+      [avery.orgId, runId, old.rfq_id],
+    )).rows[0];
+    const trackingBefore = await tracking();
+
+    const raw = { ...reply(old, "late-old-revision-no-bid"), bodyText: "No bid", attachments: [], receivedAt: new Date(Date.now() + 60_000) };
+    const result = await ingestInboundMessage(store, avery.orgId, mailbox.id, raw);
+    expect(result).toMatchObject({ correlationStatus: "correlated", replyKind: "no_bid", replyId: null });
+    const { rows: [evidence] } = await getPool().query(
+      "select body_artifact_id, correlated_rfq_revision_id, rfq_reply_id from inbound_messages where org_id = $1 and id = $2",
+      [avery.orgId, result.inboundId],
+    );
+    expect(evidence).toMatchObject({ correlated_rfq_revision_id: old.rfq_revision_id, rfq_reply_id: null });
+    expect((await getArtifact(store, avery, evidence.body_artifact_id)).bytes.toString()).toBe(raw.bodyText);
+    expect(await tracking()).toEqual(trackingBefore);
+    expect(await offer()).toEqual(before);
+    expect(await ingestInboundMessage(store, avery.orgId, mailbox.id, raw)).toEqual({ ...result, replay: true });
+
+    const withAttachment = reply(old, "late-old-revision-with-attachment");
+    const attached = await ingestInboundMessage(store, avery.orgId, mailbox.id, withAttachment);
+    expect(attached).toMatchObject({ correlationStatus: "correlated", replyKind: "quote_received", replyId: null });
+    const { rows: [attachment] } = await getPool().query(
+      "select artifact_id from inbound_attachments where org_id = $1 and inbound_message_id = $2",
+      [avery.orgId, attached.inboundId],
+    );
+    expect((await getArtifact(store, avery, attachment.artifact_id)).bytes).toEqual(withAttachment.attachments?.[0]?.bytes);
   });
 
   it("quarantines an over-limit attachment without blocking a subsequent valid reply on either poll", async () => {
