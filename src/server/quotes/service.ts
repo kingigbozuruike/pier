@@ -45,6 +45,7 @@ export interface RfqReplyState {
   status: ReplyStatus;
   /** The RFQ revision the buyer says is with the supplier. Replies are recorded against it. */
   sentRevisionNo: number | null;
+  hasOpenQuote: boolean;
   replies: ReplyView[];
   quotes: QuoteSummary[];
 }
@@ -170,6 +171,24 @@ async function quoteSummaries(db: Db, actor: Actor, rfqId: string): Promise<Quot
   }));
 }
 
+async function openQuoteForCapture(db: Db, actor: Actor, rfqId: string) {
+  const { rows } = await db.query(
+    `select q.revision_no from quote_revisions q
+       join rfq_replies p on p.org_id = q.org_id and p.id = q.reply_id
+      where q.org_id = $1 and q.rfq_id = $2 and q.status in ('captured', 'needs_review')
+        and not exists (
+          select 1 from inbound_messages i
+          join quote_revisions a on a.org_id = q.org_id and a.rfq_id = q.rfq_id and a.is_active
+          join rfq_replies ar on ar.org_id = a.org_id and ar.id = a.reply_id
+          where i.org_id = p.org_id and i.rfq_reply_id = p.id and i.correlation_status = 'correlated'
+            and (ar.stated_replied_at, ar.created_at) > (p.stated_replied_at, p.created_at)
+        )
+      order by q.revision_no desc limit 1`,
+    [actor.orgId, rfqId],
+  );
+  return rows[0] ?? null;
+}
+
 /** Replies and quotes recorded for one RFQ. With no reply it is awaiting; otherwise the latest reply decides. */
 export async function getReplyState(actor: Actor, rfqId: string): Promise<RfqReplyState> {
   const db = getPool();
@@ -194,6 +213,7 @@ export async function getReplyState(actor: Actor, rfqId: string): Promise<RfqRep
   return {
     status: rows[0]?.status ?? "awaiting",
     sentRevisionNo: sent?.revision_no ?? null,
+    hasOpenQuote: Boolean(await openQuoteForCapture(db, actor, rfq.id)),
     replies: rows.map((r) => ({
       id: r.id,
       status: r.status,
@@ -392,12 +412,9 @@ export async function recordReply(
     const reply = await insertReply(tx, actor, rfq, input);
     if (reply.status !== "received") return { replyId: reply.id, quoteId: null };
 
-    const { rows: open } = await tx.query(
-      `select revision_no from quote_revisions where org_id = $1 and rfq_id = $2 and status in ('captured', 'needs_review')`,
-      [actor.orgId, rfq.id],
-    );
-    if (open[0]) {
-      throw conflict(`Quote revision ${open[0].revision_no} is still open. Finish its review, or replace its evidence, before recording another.`);
+    const open = await openQuoteForCapture(tx, actor, rfq.id);
+    if (open) {
+      throw conflict(`Quote revision ${open.revision_no} is still open. Finish its review, or replace its evidence, before recording another.`);
     }
     const evidence = await captureEvidence(tx, store, actor, rfq, input.evidence ?? {}, null);
     return { replyId: reply.id, quoteId: await insertQuote(tx, actor, rfq, reply, evidence, input.copyPrevious) };
@@ -453,10 +470,7 @@ export async function captureCorrelatedReply(actor: Actor, rfqId: string, replyI
       [actor.orgId, rfq.id, replyId],
     );
     if (existing) return { replyId, quoteId: existing.id as string };
-    const { rows: [open] } = await tx.query(
-      `select revision_no from quote_revisions where org_id = $1 and rfq_id = $2 and status in ('captured', 'needs_review')`,
-      [actor.orgId, rfq.id],
-    );
+    const open = await openQuoteForCapture(tx, actor, rfq.id);
     if (open) throw conflict(`Quote revision ${open.revision_no} is still open. Finish its review before capturing another.`);
     const quoteId = await insertQuote(tx, actor, rfq, { id: replyId, rfqRevisionId: reply.rfq_revision_id }, {
       kind: "artifact", artifactId, pastedExcerpt: null,

@@ -36,7 +36,6 @@ export default async function RfqPage({
 
   const route = { projectId, packageId, rfqId: view.id };
   const replies = view.isLatest ? await getReplyState(actor, view.id) : null;
-  const openQuote = replies?.quotes.find((q) => q.status === "captured" || q.status === "needs_review");
   const packageHref = `/projects/${projectId}/packages/${packageId}`;
   const base = `${packageHref}/rfqs/${view.id}`;
   const r = view.revision;
@@ -230,14 +229,14 @@ export default async function RfqPage({
                     <span className="text-slate-500">
                       (to rev {p.rfqRevisionNo}, recorded by {p.recordedByName})
                     </span>
-                    {p.status === "received" && p.retainedEvidence.length > 0 && !openQuote ? (
+                    {p.status === "received" && p.retainedEvidence.length > 0 && !replies.hasOpenQuote ? (
                       <CaptureCorrelatedReplyForm evidence={p.retainedEvidence} capture={captureCorrelatedReplyAction.bind(null, route, p.id)} />
                     ) : null}
                   </li>
                 ))}
               </ul>
             ) : null}
-            <RecordReplyForm key={replies.replies.length} route={route} hasEarlierQuote={replies.quotes.length > 0} openQuote={Boolean(openQuote)} />
+            <RecordReplyForm key={replies.replies.length} route={route} hasEarlierQuote={replies.quotes.length > 0} openQuote={replies.hasOpenQuote} />
           </Card>
         ) : null}
 

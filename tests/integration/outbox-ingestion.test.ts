@@ -5,7 +5,7 @@ import { closePool, getPool, withTx } from "../../src/server/db/pool";
 import { AppError } from "../../src/server/errors";
 import type { Mailbox, RawInboundMessage } from "../../src/server/mail/adapter";
 import { SyntheticMailAdapter } from "../../src/server/mail/synthetic";
-import { captureCorrelatedReply, getQuoteView, getReplyState, reviewQuote, saveQuoteRevision, submitQuoteForReview } from "../../src/server/quotes/service";
+import { captureCorrelatedReply, getQuoteView, getReplyState, reopenQuote, reviewQuote, saveQuoteRevision, submitQuoteForReview } from "../../src/server/quotes/service";
 import { listRfqs } from "../../src/server/rfqs/service";
 import { approveBatch, configureSourcingMailbox, prepareApprovalBatch } from "../../src/server/sourcing/approval";
 import { importSupplierDirectory } from "../../src/server/sourcing/directory";
@@ -49,6 +49,19 @@ function reply(message: Awaited<ReturnType<typeof messages>>[number], providerMe
     bodyText: "Please see our quote.", receivedAt: new Date("2027-02-18T12:00:00Z"),
     attachments: [{ filename: "synthetic-quote.pdf", contentType: "application/pdf", bytes: Buffer.from("%PDF-1.7 synthetic quote") }],
   };
+}
+
+async function readyManualQuote(quoteId: string) {
+  const view = await getQuoteView(avery, quoteId);
+  await saveQuoteRevision(avery, quoteId, view.lockVersion, {
+    currency: "USD", deliveryLatestDate: "2027-03-01", deliveryCommitmentSource: "Supplier quote",
+    lines: view.requested.map((line) => ({
+      description: line.description, quantity: line.quantity, unit: line.unit, unitPrice: "1",
+      matchStatus: "matched", rfqLineId: line.id,
+    })),
+  });
+  await submitQuoteForReview(avery, quoteId, view.lockVersion + 1);
+  return { view, confirm: () => reviewQuote(avery, quoteId, view.lockVersion + 2, { confirmed: true, discrepanciesAcknowledged: true }) };
 }
 
 beforeAll(async () => {
@@ -246,6 +259,40 @@ describe("approved sourcing mail", () => {
     expect(await getQuoteView(avery, newer!.id)).toMatchObject({ status: "reviewed", isActive: true });
     const { comparison } = await previewComparison(avery, view.pkg.id);
     expect(comparison?.input.offers.find((o) => o.rfqId === sent.rfq_id)?.quote?.id).toBe(newer!.id);
+  });
+
+  it("allows manual capture of the next reply after a newer automatic quote overtakes a draft", async () => {
+    const runId = await plan("OUTBOX-CAPTURE-AFTER-STALE");
+    await approve(runId, await prepareApprovalBatch(avery, runId));
+    await drainJobs(definitions(new SyntheticMailAdapter()));
+    const [sent] = await messages(runId);
+    const original = reply(sent, "overtaken-draft");
+    const earlier = await ingestInboundMessage(store, avery.orgId, mailbox.id, original);
+    const state = () => getReplyState(avery, sent.rfq_id);
+    const originalEvidence = (await state()).replies.find((p) => p.id === earlier.replyId)!.retainedEvidence[0]!;
+    const draft = await captureCorrelatedReply(avery, sent.rfq_id, earlier.replyId!, originalEvidence.id);
+    const { view, confirm } = await readyManualQuote(draft.quoteId);
+    await ingestInboundMessage(store, avery.orgId, mailbox.id, {
+      ...reply(sent, "overtaking-automatic-quote"),
+      receivedAt: new Date(original.receivedAt.getTime() + 1000),
+      bodyText: quoteText({
+        reference: sent.rfq_reference, through: "2027-03-12", deliveryBy: "2027-03-01", price: 2, freight: 1,
+        total: 1 + view.requested.reduce((sum, line) => sum + Number(line.quantity) * 2, 0), lines: view.requested,
+      }),
+      attachments: [],
+    });
+    expect((await state()).quotes.find((q) => q.isActive)).toMatchObject({ revisionNo: 2, status: "reviewed" });
+    await expectAppError(confirm(), "conflict");
+    await reopenQuote(avery, draft.quoteId, view.lockVersion + 2);
+    expect((await state()).quotes.find((q) => q.id === draft.quoteId)?.status).toBe("captured");
+    const next = await ingestInboundMessage(store, avery.orgId, mailbox.id, {
+      ...reply(sent, "next-manual-quote"), receivedAt: new Date(original.receivedAt.getTime() + 2000),
+    });
+    const nextEvidence = (await state()).replies.find((p) => p.id === next.replyId)!.retainedEvidence[0]!;
+    expect((await state()).hasOpenQuote).toBe(false);
+    await expect(captureCorrelatedReply(avery, sent.rfq_id, next.replyId!, nextEvidence.id))
+      .resolves.toMatchObject({ replyId: next.replyId });
+    expect((await state()).hasOpenQuote).toBe(true);
   });
 
   it("serializes approval and takeoff resubmission, returning a conflict to the loser", async () => {
