@@ -8,17 +8,18 @@ import { conflict, invalid, notFound } from "../errors";
 import { trimDecimal } from "../packages/service";
 import { DELIVERY_BASES } from "../packages/options";
 import { ADJUSTMENTS, LEAD_TIME_TRIGGERS, type AdjustmentKey } from "../quotes/options";
-import { classifyChoice, compare, COMPARATOR_VERSION, type ComparatorInput, type ComparisonResult, type OfferInput, type QuoteInput } from "./comparator";
-import { DEFAULT_PLAN_POLICY } from "./sourcing-plan";
+import { classifyChoice, COMPARATOR_VERSION, type ComparatorInput, type ComparisonResult, type OfferInput, type QuoteInput } from "./comparator";
+import { DEFAULT_PLAN_POLICY, SOURCING_PLAN_VERSION } from "./sourcing-plan";
+import { ComparisonUnavailable, compareInWorker } from "./worker";
 
 type Pin = { rfqId: string; rfqRevisionId: string; replyStatus: OfferInput["replyStatus"]; quoteRevisionId: string | null };
 
 interface Built {
   packageRevisionId: string;
-  input: ComparatorInput;
+  input: ComparatorInput & { evaluatedAt: string };
   pins: Pin[];
-  /** Fingerprint of everything the comparison was computed from. */
-  inputVersion: string;
+  /** Stable across reloads within a UTC day; the preview pins the first evaluation instant. */
+  factsVersion: string;
 }
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -183,8 +184,48 @@ async function build(db: Db, actor: Actor, pkg: PackageRef): Promise<Built | nul
   const pins: Pin[] = rfqs.map((r) => ({ rfqId: r.id, rfqRevisionId: r.rfq_revision_id, replyStatus: r.reply_status, quoteRevisionId: r.quote_id }));
   return {
     packageRevisionId: revision.id, input: { ...facts, evaluatedAt }, pins,
-    inputVersion: sha256(JSON.stringify({ v: COMPARATOR_VERSION, input: facts })),
+    factsVersion: sha256(JSON.stringify({
+      comparator: COMPARATOR_VERSION, solver: SOURCING_PLAN_VERSION,
+      orgId: actor.orgId, packageId: pkg.id, packageRevisionId: revision.id, pins, input: facts,
+    })),
   };
+}
+
+type ReadyPreview = Built & { result: ComparisonResult; inputVersion: string; expiresAt: number };
+const PREVIEW_LIMIT = 64;
+const PREVIEW_TTL_MS = 15 * 60_000;
+const shared = globalThis as typeof globalThis & {
+  pierComparisonPreviews?: { ready: Map<string, ReadyPreview>; pending: Map<string, Promise<ReadyPreview>> };
+};
+const previews = shared.pierComparisonPreviews ??= { ready: new Map(), pending: new Map() };
+
+function savedPreview(factsVersion: string): ReadyPreview | undefined {
+  const preview = previews.ready.get(factsVersion);
+  if (!preview) return;
+  previews.ready.delete(factsVersion);
+  if (preview.expiresAt <= Date.now()) return;
+  previews.ready.set(factsVersion, preview);
+  return preview;
+}
+
+async function preparePreview(built: Built): Promise<ReadyPreview> {
+  const cached = savedPreview(built.factsVersion) ?? previews.pending.get(built.factsVersion);
+  if (cached) return cached;
+  const pending = compareInWorker(built.input).then((result) => {
+    const preview = {
+      ...built, result, expiresAt: Date.now() + PREVIEW_TTL_MS,
+      inputVersion: sha256(JSON.stringify([built.factsVersion, built.input.evaluatedAt])),
+    };
+    previews.ready.set(built.factsVersion, preview);
+    if (previews.ready.size > PREVIEW_LIMIT) previews.ready.delete(previews.ready.keys().next().value!);
+    return preview;
+  });
+  previews.pending.set(built.factsVersion, pending);
+  try {
+    return await pending;
+  } finally {
+    previews.pending.delete(built.factsVersion);
+  }
 }
 
 export interface RecommendationSummary {
@@ -249,15 +290,16 @@ async function history(db: Db, actor: Actor, packageId: string, now: Awaited<Ret
 
 export interface ComparisonPreview {
   pkg: PackageRef;
-  /** Null until the package has a reviewed scope. */
-  comparison: { input: ComparatorInput; result: ComparisonResult; inputVersion: string } | null;
+  /** Null until the package has a reviewed scope, or if the comparison could not complete. */
+  comparison: Pick<ReadyPreview, "input" | "result" | "inputVersion"> | null;
+  comparisonUnavailable: string | null;
   /** RFQs that exist but have not been marked sent, so are not part of the comparison. */
   unsentRfqs: number;
   /** Latest first. */
   recommendations: RecommendationSummary[];
 }
 
-/** A live comparison of the package's current reviewed inputs. Nothing is stored. */
+/** A live comparison of the package's current reviewed inputs, cached temporarily in this process. */
 export async function previewComparison(actor: Actor, packageId: string): Promise<ComparisonPreview> {
   const db = getPool();
   const pkg = await requirePackage(db, actor, packageId);
@@ -268,9 +310,21 @@ export async function previewComparison(actor: Actor, packageId: string): Promis
        select 1 from rfq_revisions v where v.org_id = r.org_id and v.rfq_id = r.id and v.status = 'marked_sent')`,
     [actor.orgId, pkg.id],
   );
+  let comparison: ComparisonPreview["comparison"] = null;
+  let comparisonUnavailable = null;
+  if (built) {
+    try {
+      const { input, result, inputVersion } = await preparePreview(built);
+      comparison = { input, result, inputVersion };
+    } catch (error) {
+      if (!(error instanceof ComparisonUnavailable)) throw error;
+      comparisonUnavailable = error.message;
+    }
+  }
   return {
     pkg,
-    comparison: built ? { input: built.input, result: compare(built.input), inputVersion: built.inputVersion } : null,
+    comparison,
+    comparisonUnavailable,
     unsentRfqs: rows[0].n,
     recommendations: await history(db, actor, pkg.id, now),
   };
@@ -304,14 +358,15 @@ export async function reviewRecommendation(
       throw invalid("Check the decision", errors);
     }
     const d = parsed.data;
-    // Serialise decisions on one package, then recompute from what is reviewed right now.
+    // Serialise decisions on one package, then check that the reviewed inputs are still current.
     await tx.query(`select 1 from packages where org_id = $1 and id = $2 for update`, [actor.orgId, pkg.id]);
     const built = await build(tx, actor, pkg);
     if (!built) throw conflict("Review the package scope before recording a decision.");
-    if (built.inputVersion !== inputVersion) {
-      throw conflict("The quotes or scope changed after this comparison was shown. Reload to see the current comparison before deciding.");
+    const reviewed = savedPreview(built.factsVersion);
+    if (!reviewed || reviewed.inputVersion !== inputVersion) {
+      throw conflict("This comparison is no longer current or available. Reload to review it before recording a decision.");
     }
-    const result = compare(built.input);
+    const { result } = reviewed;
 
     let outcome: RecommendationSummary["outcome"] = "insufficient_evidence";
     let selectedRfqId: string | null = null;
@@ -322,15 +377,15 @@ export async function reviewRecommendation(
       selectedRfqId = d.rfqId!;
     }
 
-    const pinnedInput = JSON.stringify(built.input);
+    const pinnedInput = JSON.stringify(reviewed.input);
     const inputSha256 = sha256(pinnedInput);
     const { rows: snap } = await tx.query(
       `insert into comparison_snapshots (org_id, package_id, package_revision_id, comparator_version, as_of, input, input_sha256, result, created_by)
        values ($1, $2, $3, $4, $5, $6, $7, $8, $9) returning id`,
-      [actor.orgId, pkg.id, built.packageRevisionId, COMPARATOR_VERSION, built.input.evaluatedAt, pinnedInput, inputSha256, JSON.stringify(result), actor.userId],
+      [actor.orgId, pkg.id, reviewed.packageRevisionId, result.comparatorVersion, reviewed.input.evaluatedAt, pinnedInput, inputSha256, JSON.stringify(result), actor.userId],
     );
     const snapshotId: string = snap[0].id;
-    for (const pin of built.pins) {
+    for (const pin of reviewed.pins) {
       await tx.query(
         `insert into comparison_snapshot_inputs (org_id, snapshot_id, rfq_id, rfq_revision_id, reply_status, quote_revision_id)
          values ($1, $2, $3, $4, $5, $6)`,

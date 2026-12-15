@@ -53,7 +53,11 @@ export default async function ComparisonPage({ params }: { params: Promise<{ pro
         description="Review the package sourcing plan and the individual quotes it was built from."
       />
       <div className="space-y-6">
-        {!c ? (
+        {view.comparisonUnavailable ? (
+          <Callout tone="warning" role="status" title="Comparison unavailable">
+            {view.comparisonUnavailable}
+          </Callout>
+        ) : !c ? (
           <Callout tone="info" title="Nothing to compare yet">
             Review and lock the package scope, send RFQs, and review the quotes that come back. <Link href={packageHref} className="font-medium underline">Go to the package</Link>.
           </Callout>
@@ -77,7 +81,7 @@ export default async function ComparisonPage({ params }: { params: Promise<{ pro
             <Card>
               <CardHeader
                 title="Current comparison"
-                description={`Scope revision ${c.input.scopeRevisionNo} · ${c.input.currency ?? "no currency"} · as of ${c.input.asOfDate} (UTC) · rules ${c.result.comparatorVersion}`}
+                description={`Scope revision ${c.input.scopeRevisionNo} · ${c.input.currency ?? "no currency"} · as of ${formatDateTime(new Date(c.input.evaluatedAt))} · rules ${c.result.comparatorVersion}`}
               />
               <ComparisonTables packageHref={packageHref} input={c.input} result={c.result} />
             </Card>

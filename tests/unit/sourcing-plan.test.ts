@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { ComparatorInput, OfferInput, QuoteInput, RequestedItem } from "../../src/server/comparison/comparator";
 import { classifyChoice, compare } from "../../src/server/comparison/comparator";
 import { DEFAULT_PLAN_POLICY, solveSourcingPlan } from "../../src/server/comparison/sourcing-plan";
+import { ComparisonUnavailable, compareInWorker } from "../../src/server/comparison/worker";
 
 const item = (id: string, position: number): RequestedItem => ({
   id, position, itemRef: id, description: `Synthetic ${id}`, spec: "As specified", quantity: "1", unit: "EA",
@@ -249,6 +250,31 @@ it("explains unranked offers when overlapping bundles exhaust the default search
   const unranked = result.offers.filter((o) => o.decision === "not_ranked");
   expect(unranked.some((o) => o.lowestCompletePlanTotal === null)).toBe(true);
   expect(unranked.every((o) => o.issues.includes("search_limit_hit"))).toBe(true);
+});
+
+it("keeps the event loop responsive during a cold overlapping comparison", async () => {
+  const requested = Array.from({ length: 40 }, (_, i) => item(`worker-${i}`, i + 1));
+  const singles = requested.flatMap((line, i) => Array.from({ length: 4 }, (_, j) =>
+    bid(`worker-single-${i}-${j}`, [line], String(10 + j), "0")));
+  const bundles = requested.slice(1).flatMap((line, i) => Array.from({ length: 2 }, (_, j) =>
+    bid(`worker-pair-${i}-${j}`, [requested[i]!, line], String(9 + j), "0")));
+  const whole = bid("worker-whole", requested, "12", "0");
+  const input = runInput([...singles, ...bundles, whole], requested);
+  let finished = false;
+  const started = performance.now();
+  const result = compareInWorker(input).finally(() => { finished = true; });
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  const delay = performance.now() - started;
+  const finishedBeforeTimer = finished;
+  const solved = await result;
+  expect(finishedBeforeTimer).toBe(false);
+  expect(delay).toBeLessThan(200);
+  expect(solved.sourcingPlan).toMatchObject({ status: "provisional", search: { boundHit: true } });
+  expect(solved).toEqual(compare(input));
+});
+
+it("reports worker failure without returning a partial comparison", async () => {
+  await expect(compareInWorker(runInput([], [wire, wire]))).rejects.toBeInstanceOf(ComparisonUnavailable);
 });
 
 describe("package quote eligibility", () => {

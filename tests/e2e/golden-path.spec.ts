@@ -96,6 +96,7 @@ test("takeoff to reviewed comparison, decision and internal export", async ({ pa
   await recordQuote(page, rfqs[1]!, "1.5", "150");
   await recordQuote(page, rfqs[2]!, "1", null);
 
+  const beforePreview = Date.now();
   await page.goto(packageUrl);
   await page.getByRole("link", { name: "Compare quotes" }).click();
   await expect(page.getByRole("heading", { name: "Compare quotes" })).toBeVisible();
@@ -133,7 +134,8 @@ test("takeoff to reviewed comparison, decision and internal export", async ({ pa
   const csv = await download();
   expect(csv.split("\r\n")[0]).toBe('\uFEFF"Internal only — not an award or purchase order"');
   const asOf = new Date(csv.match(/"Compared as of","([^"]+)"/)![1]!);
-  expect(asOf.getTime()).toBeGreaterThanOrEqual(beforeDecision);
+  expect(asOf.getTime()).toBeGreaterThanOrEqual(beforePreview);
+  expect(asOf.getTime()).toBeLessThanOrEqual(beforeDecision);
   const displayedAsOf = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" }).format(asOf);
   await expect(page.getByText(`as of ${displayedAsOf} UTC`, { exact: false })).toBeVisible();
   expect(csv).toContain('"Chosen supplier","Ironline Building Materials (synthetic)"');
