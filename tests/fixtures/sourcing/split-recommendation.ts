@@ -13,7 +13,7 @@ import { electricalJob } from "./harness";
 import { quoteText } from "./quote-evidence";
 
 /** Two competing offers per lot; no supplier can cover the whole package. */
-export async function openSplitRecommendationScenario(actor: Actor, store: ObjectStore, options: { cedarQuote?: { validUntil?: string; deliveryBy?: string } } = {}) {
+export async function openSplitRecommendationScenario(actor: Actor, store: ObjectStore, options: { cedarQuote?: { validUntil?: string; deliveryBy?: string }; omitOakReply?: boolean } = {}) {
   let now = new Date("2099-01-01T12:00:00Z");
   const vendors = [
     { name: "Birch split wire (synthetic)", slug: "birch", category: "ui.split.wire", price: 5 },
@@ -48,6 +48,7 @@ export async function openSplitRecommendationScenario(actor: Actor, store: Objec
   assert.equal(sent.length, 4);
   for (const message of sent) {
     const vendor = vendors.find(({ slug }) => message.recipient_email === `rfq@${slug}-split.example`)!;
+    if (options.omitOakReply && vendor.slug === "oak") continue;
     adapter.pushInbound(mailbox, { providerMessageId: `split-${message.id}`, providerThreadId: message.provider_thread_id,
       inReplyTo: message.provider_message_id, senderEmail: message.recipient_email, recipientEmail: mailbox.address,
       subject: `Re: ${message.subject}`, receivedAt: now,
@@ -57,7 +58,7 @@ export async function openSplitRecommendationScenario(actor: Actor, store: Objec
   }
   await cycle();
   await cycle();
-  if (options.cedarQuote) { now = new Date(now.getTime() + 3 * 86_400_000); await cycle(); }
+  if (options.cedarQuote || options.omitOakReply) { now = new Date(now.getTime() + 3 * 86_400_000); await cycle(); }
   const run = await getSourcingRun(actor, runId);
   assert.equal(run.recommendations[0]?.result.sourcingPlan?.best?.supplierCount, 2);
   return { runId, packageId, adapter, mailbox, cycle, sent, now, async close() { await configureSourcingMailbox(actor, { id: mailbox.id, address: mailbox.address, displayName: mailbox.displayName, enabled: false }); } };

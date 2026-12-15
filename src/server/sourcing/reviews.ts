@@ -22,7 +22,11 @@ const schema = z.object({
   reason: z.string().trim().min(1, "Explain the change or request").max(2000),
   rfqIds: z.array(z.uuid()).max(64), activeMs: z.string(),
 });
-const facts = (input: ComparatorInput) => canonicalHash({ ...input, asOfDate: "", evaluatedAt: "" });
+const facts = (input: ComparatorInput) => canonicalHash({ ...input, asOfDate: "", evaluatedAt: "",
+  // Reply-only changes cannot withdraw an offer that never had a quote. Keep
+  // quote revisions and quoted-offer withdrawals in this stale-evidence check.
+  offers: input.offers.map((offer) => ({ ...offer, replyStatus: offer.quote ? offer.replyStatus : "awaiting" })),
+});
 
 /** Records an internal choice or request only: no workflow, approval, RFQ or outbox writes. */
 export async function recordRunReview(actor: Actor, runId: string, raw: z.input<typeof schema>) {

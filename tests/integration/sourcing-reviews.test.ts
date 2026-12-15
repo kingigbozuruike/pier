@@ -21,6 +21,36 @@ async function request(f: Fixture) {
 // Keep RFQ identity resolution tied to the run's pinned inputs, not supplier names supplied by the browser.
 const pinned = async (f: Fixture) => (await getRunWorkspace(avery, f.runId)).inputs.at(-1)!.input;
 
+it("accepts an override after a late no-bid from a supplier that never quoted without changing recommendation history", async () => {
+  const f = await openSplitRecommendationScenario(avery, await tempStore(), { omitOakReply: true });
+  try {
+    const original = await getRunWorkspace(avery, f.runId);
+    const message = f.sent.find((m) => m.recipient_email === "rfq@oak-split.example")!;
+    f.adapter.pushInbound(f.mailbox, { providerMessageId: `late-no-bid-${randomUUID()}`, providerThreadId: message.provider_thread_id,
+      inReplyTo: message.provider_message_id, senderEmail: message.recipient_email, recipientEmail: f.mailbox.address,
+      subject: `Re: ${message.subject}`, receivedAt: f.now, bodyText: "We cannot quote this one." });
+    await f.cycle();
+    const received = await getRunWorkspace(avery, f.runId);
+    expect(received.messages.find((m) => m.recipient_email === message.recipient_email)?.reply_status).toBe("no_bid");
+    expect(received.run.recommendations).toEqual(original.run.recommendations);
+    const data = await request(f);
+    const id = await recordRunReview(avery, f.runId, data);
+    const updated = await getRunWorkspace(avery, f.runId);
+    expect(updated.reviews).toMatchObject([{ id, recommendation_id: data.recommendationId }]);
+    expect(updated.run.recommendations).toEqual(original.run.recommendations);
+    expect(updated.reviews[0]!.plan!.offers.map((o) => o.rfqId).sort()).toEqual(data.rfqIds.sort());
+    expect(updated.messages).toEqual(received.messages);
+    expect(updated.batch).toEqual(original.batch);
+    const quoted = f.sent.find((m) => m.recipient_email === "rfq@birch-split.example")!;
+    f.adapter.pushInbound(f.mailbox, { providerMessageId: `withdrawal-${randomUUID()}`, providerThreadId: quoted.provider_thread_id,
+      inReplyTo: quoted.provider_message_id, senderEmail: quoted.recipient_email, recipientEmail: f.mailbox.address,
+      subject: `Re: ${quoted.subject}`, receivedAt: new Date(f.now.getTime() + 1000), bodyText: "We cannot quote this one." });
+    await f.cycle(0); // Reject a real withdrawal even before recommendation progression runs.
+    await expectAppError(recordRunReview(avery, f.runId, { ...data, expectedOverrideVersion: 1, requestId: randomUUID() }), "conflict");
+    expect((await getRunWorkspace(avery, f.runId)).reviews).toEqual(updated.reviews);
+  } finally { await f.close(); }
+});
+
 it("changes a split package choice with a required reason, keeps v1 intact, records timing and never changes outbound authority", async () => {
   const f = await openSplitRecommendationScenario(avery, await tempStore());
   try {
