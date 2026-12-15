@@ -12,6 +12,7 @@ import { getPackageView } from "@/server/packages/service";
 import { listReplyStatuses, type RfqReplySummary } from "@/server/quotes/service";
 import { listRfqs } from "@/server/rfqs/service";
 import { listSuppliers } from "@/server/suppliers/service";
+import { uploadTakeoffAction } from "../actions";
 
 type Search = Record<string, string | string[] | undefined>;
 const count = (search: Search, key: string) => {
@@ -196,8 +197,7 @@ export default async function PackagePage({
           ) : null}
           {editable ? (
             <UploadTakeoffForm
-              projectId={pkg.project.id}
-              packageId={pkg.id}
+              uploadAction={uploadTakeoffAction.bind(null, pkg.project.id, pkg.id)}
               tooLarge={search[TAKEOFF_ERROR_PARAM] === TAKEOFF_TOO_LARGE}
             />
           ) : imports.length === 0 ? (

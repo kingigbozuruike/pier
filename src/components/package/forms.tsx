@@ -6,7 +6,6 @@ import {
   reviewScopeAction,
   savePackageAction,
   startRevisionAction,
-  uploadTakeoffAction,
 } from "@/app/projects/[projectId]/packages/actions";
 import { Callout, Field } from "@/components/ui";
 import { INITIAL_ACTION_STATE, type ActionState } from "@/server/action-state";
@@ -155,17 +154,15 @@ export function PackageDetailsForm({
 }
 
 export function UploadTakeoffForm({
-  projectId,
-  packageId,
+  uploadAction,
   tooLarge,
 }: {
-  projectId: string;
-  packageId: string;
+  uploadAction: (previous: ActionState, formData: FormData) => Promise<ActionState>;
   tooLarge: boolean;
 }) {
   const [clientError, setClientError] = useState<string>();
   const [state, action, pending] = useActionState(
-    uploadTakeoffAction.bind(null, projectId, packageId),
+    uploadAction,
     tooLarge
       ? { ok: false, fieldErrors: { file: TAKEOFF_SIZE_ERROR } }
       : INITIAL_ACTION_STATE,

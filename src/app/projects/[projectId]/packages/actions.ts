@@ -1,10 +1,8 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { textValues, toActionState, type ActionState } from "@/server/action-state";
-import { TAKEOFF_ERROR_PARAM, TAKEOFF_MAX_BYTES, TAKEOFF_TOO_LARGE } from "@/server/artifacts/size";
 import { requireActor } from "@/server/auth/session";
 import {
   applyMapping,
@@ -71,9 +69,6 @@ export async function uploadTakeoffAction(
   const file = formData.get("file");
   if (!(file instanceof File) || file.size === 0) {
     return { ok: false, message: "Choose a CSV file", fieldErrors: { file: "Choose a CSV file to upload" } };
-  }
-  if (file.size > TAKEOFF_MAX_BYTES && !(await headers()).has("next-action")) {
-    redirect(`${packagePath(projectId, packageId)}?${TAKEOFF_ERROR_PARAM}=${TAKEOFF_TOO_LARGE}`);
   }
   let target: string;
   try {

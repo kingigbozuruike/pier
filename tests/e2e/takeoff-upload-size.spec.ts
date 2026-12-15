@@ -58,7 +58,7 @@ test.describe("native takeoff submission", () => {
 
   for (const [mib, extraBytes] of [[3, 0], [2, 1], [11, 0], [13, 0], [32, 0]] as const) {
     const size = extraBytes ? `${mib} MiB plus one byte` : `${mib} MiB`;
-    test(`redirects a ${size} upload back to the draft with a field error`, async ({ page }, testInfo) => {
+    test(`rejects a ${size} upload and keeps the draft form`, async ({ page }, testInfo) => {
       const packageUrl = await createDraft(page, `Synthetic ${size} takeoff upload without JavaScript`);
       const file = page.getByLabel("Takeoff file");
       const upload = page.getByRole("button", { name: "Upload takeoff" });
@@ -68,11 +68,12 @@ test.describe("native takeoff submission", () => {
         upload.click(),
       ]);
 
-      expect(response.status()).toBe(303);
+      const exceedsTransportLimit = mib >= 13;
+      expect(response.status()).toBe(exceedsTransportLimit ? 303 : 200);
       await expect(file).toHaveAccessibleDescription(SIZE_ERROR);
       await expect(file).toHaveAttribute("aria-invalid", "true");
       await expect(upload).toBeEnabled();
-      await expect(page).toHaveURL(`${packageUrl}?takeoffError=too-large`);
+      await expect(page).toHaveURL(exceedsTransportLimit ? `${packageUrl}?takeoffError=too-large` : packageUrl);
       if (mib === 3 || mib === 13) {
         await page.screenshot({ path: testInfo.outputPath(`fixed-nojs-${mib}MiB.png`), fullPage: true });
       }
@@ -80,6 +81,35 @@ test.describe("native takeoff submission", () => {
       await file.setInputFiles(mib === 3 ? validCsvAtLimit() : "tests/fixtures/takeoff-synthetic.csv");
       await upload.click();
       await expect(page).toHaveURL(/\/imports\/[0-9a-f-]{36}$/);
+    });
+  }
+
+  const invalidFiles = [
+    ["synthetic.pdf", "application/pdf", Buffer.from("%PDF-1.5\nSynthetic"), "Upload a UTF-8 CSV file"],
+    ["empty.csv", "text/csv", Buffer.alloc(0), "Choose a CSV file to upload"],
+    ["invalid-utf8.csv", "text/csv", Buffer.from("Description,Qty,Unit\nPipe\xe9,1,EA\n", "latin1"),
+      "The file is not UTF-8 text. Re-save it as CSV UTF-8 and upload again."],
+    ["headings-only.csv", "text/csv", Buffer.from("Description,Qty,Unit\n"), "The file has headings but no rows."],
+  ] as const;
+
+  for (const [name, mimeType, buffer, error] of invalidFiles) {
+    test(`shows the field error for ${name} and keeps the draft form`, async ({ page }, testInfo) => {
+      const packageUrl = await createDraft(page, `Synthetic native validation: ${name}`);
+      const file = page.getByLabel("Takeoff file");
+      const upload = page.getByRole("button", { name: "Upload takeoff" });
+      await file.setInputFiles({ name, mimeType, buffer });
+      const [response] = await Promise.all([
+        page.waitForResponse((r) => r.url() === packageUrl && r.request().method() === "POST", { timeout: 10_000 }),
+        upload.click(),
+      ]);
+      expect(response.status()).toBe(200);
+      await expect(file).toHaveAccessibleDescription(error);
+      await expect(file).toHaveAttribute("aria-invalid", "true");
+      await expect(upload).toBeEnabled();
+      await expect(page).toHaveURL(packageUrl);
+      if (mimeType === "application/pdf") {
+        await page.screenshot({ path: testInfo.outputPath("fixed-nojs-pdf.png"), fullPage: true });
+      }
     });
   }
 });
