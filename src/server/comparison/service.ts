@@ -507,10 +507,11 @@ export function renderSnapshotCsv(view: SnapshotView): string {
   rows.push(["Snapshot", view.id], ["Input SHA-256", view.inputSha256]);
   rows.push([MANUAL_DECISION, OUTCOMES[rec.outcome]], ["Chosen supplier", rec.selectedSupplierName], ["Reasons", rec.rationale]);
   rows.push(["Reviewed by", rec.reviewedByName], ["Reviewed at", rec.reviewedAt.toISOString()]);
-  rows.push([], ["SUMMARY"]);
-  for (const line of [...result.summary.statements, result.summary.schedule]) rows.push([line]);
-
   const plan = result.sourcingPlan;
+  if (!plan) {
+    rows.push([], ["SUMMARY"]);
+    for (const line of [...result.summary.statements, result.summary.schedule]) rows.push([line]);
+  }
   if (plan) {
     rows.push([], ["PACKAGE SOURCING PLAN"], ["Status", plan.status], ["Notices", plan.notices.join(", ")]);
     rows.push(["Solver version", plan.version], ["Expansions", plan.search.expansions], ["Search limit", plan.policy.maxExpansions],

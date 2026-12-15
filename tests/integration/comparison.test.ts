@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
-import { csvCell, downloadReviewedSnapshot, getSnapshot, previewComparison, reviewRecommendation } from "../../src/server/comparison/service";
+import { csvCell, downloadReviewedSnapshot, getSnapshot, previewComparison, renderSnapshotCsv, reviewRecommendation } from "../../src/server/comparison/service";
 import { COMPARATOR_VERSION } from "../../src/server/comparison/comparator";
 import { solveSourcingPlan } from "../../src/server/comparison/sourcing-plan";
 import * as comparisonWorker from "../../src/server/comparison/worker";
@@ -162,13 +162,16 @@ describe("golden path: one package, three RFQs, three quotes, reviewed export", 
       '"Awaiting delivery commitments","',
       '"Chosen supplier","Ironline Building Materials (synthetic)"',
       '"Reviewed by","Avery Chen"',
-      '"Ironline Building Materials (synthetic) has the lowest landed total, at 1766.50 USD."',
       '"Comparable","1766.50","1616.50","150.00","Does not apply"',
       '"Not ranked","","708.50","Not stated"',
       '"Not stated: freight. An unknown amount is not treated as zero."',
     ]) {
       expect(csv).toContain(part);
     }
+    const legacyWinner = '"Ironline Building Materials (synthetic) has the lowest landed total, at 1766.50 USD."';
+    expect(csv).not.toContain(legacyWinner);
+    expect(csv).not.toContain('"SUMMARY"');
+    expect(renderSnapshotCsv({ ...snap, result: { ...snap.result, sourcingPlan: undefined } })).toContain(legacyWinner);
     for (const actor of [sam, jordan]) {
       await expectAppError(getSnapshot(actor, first.snapshotId), "not_found");
       await expectAppError(downloadReviewedSnapshot(actor, first.snapshotId), "not_found");
@@ -295,7 +298,7 @@ describe("export safety", () => {
     const { text } = await downloadReviewedSnapshot(avery, snapshotId);
     expect(text).toContain(`"'=cmd|' /C calc'!A0"`);
     expect(text).toContain(`"'@Q-1"`);
-    expect(text).toMatch(/only comparable offer.*not a competitive result/);
+    expect(text).not.toMatch(/only comparable offer.*not a competitive result/);
     expect(text).not.toMatch(/(^|,)"?[=@]/m);
   });
 });
