@@ -74,6 +74,11 @@ export function RunBoundaryForm({ action: serverAction, requestId, batch }: { ac
 
 export function RunRefresh() {
   const router = useRouter();
-  useEffect(() => { const timer = setInterval(() => router.refresh(), 3000); return () => clearInterval(timer); }, [router]);
+  useEffect(() => {
+    const refresh = () => { if (!document.hidden) router.refresh(); };
+    const timer = setInterval(refresh, 3000);
+    document.addEventListener("visibilitychange", refresh);
+    return () => { clearInterval(timer); document.removeEventListener("visibilitychange", refresh); };
+  }, [router]);
   return <p className="text-xs text-slate-500">Progress updates automatically with JavaScript. Without it, reload to see background work.</p>;
 }

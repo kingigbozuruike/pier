@@ -57,4 +57,40 @@ for (const javaScriptEnabled of [true, false]) {
       } finally { await context.close(); await fixture.close(); }
     });
   }
+  test(`open recommendations refresh for late and revised quotes, resolving overdue history (JavaScript ${javaScriptEnabled ? "on" : "off"})`, async ({ browser }) => {
+    const fixture = await openReplyRetryScenario(avery, getObjectStore());
+    const context = await browser.newContext({ javaScriptEnabled });
+    try {
+      await fixture.recover();
+      const page = await context.newPage();
+      await page.goto(`/sourcing/${fixture.runId}`);
+      await expect(page.getByRole("heading", { name: "Recommendation · version 2" })).toBeVisible();
+      const active = page.locator("section").filter({ has: page.getByRole("heading", { name: "Exceptions needing attention", exact: true }) });
+      await expect(active).toContainText(`The response deadline passed for ${fixture.overdueRfq} (${fixture.overdueSupplier}).`);
+      const before = await (await page.request.get(`/sourcing/${fixture.runId}/replay`)).json();
+      const waitForVersion = async (version: number) => expect(async () => {
+        if (!javaScriptEnabled) await page.reload();
+        await expect(page.getByRole("heading", { name: `Recommendation · version ${version}` })).toBeVisible({ timeout: 1000 });
+      }).toPass({ timeout: 20_000, intervals: [1000] });
+      await fixture.lateQuote();
+      // No reload/navigation when JS is enabled: v2 was already recommendation-ready with no pending ingestion.
+      await waitForVersion(3);
+      await expect(active).toContainText("No exceptions currently need you.");
+      await expect(active).not.toContainText(fixture.overdueRfq);
+      const history = page.locator("section").filter({ has: page.getByRole("heading", { name: "Resolved exception history", exact: true }) });
+      await expect(history).toContainText(fixture.overdueRfq);
+      await expect(history).toContainText(fixture.overdueSupplier);
+      await expect(history).toContainText("Late quote received and processed. This deadline warning is resolved.");
+      await fixture.reviseQuote();
+      await waitForVersion(4);
+      const after = await (await page.request.get(`/sourcing/${fixture.runId}/replay`)).json();
+      expect(after.recommendations).toHaveLength(4);
+      expect(after.recommendations.slice(0, 2)).toEqual(before.recommendations);
+      expect(after.resolvedExceptions).toHaveLength(1);
+      expect(after.trace).toContain("[resolved]");
+      await page.getByRole("link", { name: "Version 1", exact: true }).click();
+      await expect(page.getByRole("heading", { name: "Recommendation · version 1" })).toBeVisible();
+      await expect(history).toContainText("Resolved");
+    } finally { await context.close(); await fixture.close(); }
+  });
 }

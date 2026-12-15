@@ -2,7 +2,9 @@ import type { Actor } from "../actor";
 import type { ComparatorInput } from "../comparison/comparator";
 import { getPool, isUuid } from "../db/pool";
 import { invalid } from "../errors";
-import { getSourcingRun } from "./service";
+import { getSourcingRun, type RunView } from "./service";
+
+type OverdueException = RunView["exceptions"][number] & { id: string; recordedAt: Date; resolution: string | null };
 
 export async function recordTouchpoint(actor: Actor, runId: string, kind: "upload" | "batch_approval" | "recommendation_review", requestId: string, activeMs: string) {
   const run = await getSourcingRun(actor, runId);
@@ -20,7 +22,7 @@ export async function recordTouchpoint(actor: Actor, runId: string, kind: "uploa
 export async function getRunWorkspace(actor: Actor, runId: string) {
   const run = await getSourcingRun(actor, runId);
   const db = getPool();
-  const [batches, messages, recommendations, touchpoints] = await Promise.all([
+  const [batches, messages, recommendations, touchpoints, overdue] = await Promise.all([
     db.query<{ id: string; batch_version: number; batch_sha256: string; mailbox_id: string; status: string; mailbox_snapshot: { address: string; provider: string }; items: { contact_name: string; contact_email: string; subject: string; body_text: string }[] }>(
       `select b.*, coalesce((select json_agg(json_build_object('contact_name', i.contact_name, 'contact_email', i.contact_email,
         'subject', i.subject, 'body_text', i.body_text) order by i.contact_email)
@@ -37,8 +39,28 @@ export async function getRunWorkspace(actor: Actor, runId: string) {
     db.query<{ kind: string; active_ms: number | null; occurred_at: Date; display_name: string }>(
       `select t.kind, t.active_ms, t.occurred_at, u.display_name from sourcing_human_touchpoints t join users u on u.id = t.actor_user_id
        where t.org_id = $1 and t.run_id = $2 order by t.occurred_at, t.id`, [actor.orgId, runId]),
+    // The engine retains immutable deadline events. Classify their present-day
+    // actionability here without changing historical recommendation evidence.
+    db.query<OverdueException>(
+      `select e.id::text, e.kind, e.severity, e.takeoff_line_id as "lineId", e.lot_id as "lotId", e.created_at as "recordedAt",
+         case when s.id is not null then 'The response deadline passed for ' || f.reference || ' (' || s.name || ').'
+              else e.message end as message,
+         case when exists (select 1 from inbound_delivery_failures d where d.org_id = e.org_id
+                             and d.correlated_run_id = e.run_id and d.correlated_rfq_id = f.id)
+                then 'Late reply received; processing is being retried. This deadline warning is resolved.'
+              when t.status = 'quote_received' then 'Late quote received and processed. This deadline warning is resolved.'
+              when t.status = 'no_bid' then 'Late supplier response received: no bid. This deadline warning is resolved.'
+              when t.status = 'needs_review' then 'Late reply received; review the separate quote exception. This deadline warning is resolved.'
+              else null end as resolution
+       from sourcing_run_exceptions e
+       left join rfqs f on f.org_id = e.org_id and f.package_id = $3 and f.id::text = e.detail->>'rfqId'
+       left join suppliers s on s.org_id = f.org_id and s.id = f.supplier_id
+       left join sourcing_rfq_tracking t on t.org_id = e.org_id and t.run_id = e.run_id and t.rfq_id = f.id
+       where e.org_id = $1 and e.run_id = $2 and e.kind = 'rfq_overdue' order by e.id`, [actor.orgId, runId, run.packageId]),
   ]);
-  return { run, batch: batches.rows[0] ?? null, messages: messages.rows, inputs: recommendations.rows, touchpoints: touchpoints.rows };
+  const activeExceptions = [...run.exceptions.filter((e) => e.kind !== "rfq_overdue"), ...overdue.rows.filter((e) => !e.resolution)];
+  const resolvedExceptions = overdue.rows.filter((e) => e.resolution);
+  return { run, activeExceptions, resolvedExceptions, batch: batches.rows[0] ?? null, messages: messages.rows, inputs: recommendations.rows, touchpoints: touchpoints.rows };
 }
 
 export async function listSourcingRuns(actor: Actor) {

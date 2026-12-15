@@ -22,20 +22,26 @@ const STATUS: Record<RunStatus, [string, string]> = {
   superseded: ["Replaced by a newer takeoff", "This run is retained for replay. Use the replacement run for current work."],
 };
 const HUMAN: Record<string, string> = { upload: "Upload takeoff", batch_approval: "Approve RFQ batch", recommendation_review: "Review recommendation" };
+const EVENT_TEXT: Record<string, string> = {
+  batch_approved: "You approved the exact RFQ batch. Pier queued the approved requests.",
+  dispatch_complete: "Pier finished dispatching the approved requests. See each request's outcome below.",
+  "sourcing.recommendation_issued": "Pier issued a recommendation from the available quote evidence.",
+};
 
 export default async function RunPage({ params, searchParams }: { params: Promise<{ runId: string }>; searchParams: Promise<{ version?: string }> }) {
   const { runId } = await params;
   const { version } = await searchParams;
   const actor = await requireActor();
   const data = await getRunWorkspace(actor, runId).catch((e) => { if (e instanceof AppError && e.code === "not_found") notFound(); throw e; });
-  const { run, batch, messages, touchpoints } = data;
+  const { run, batch, messages, touchpoints, activeExceptions, resolvedExceptions } = data;
   const recommendation = version ? run.recommendations.find((r) => String(r.versionNo) === version) : run.recommendations.at(-1);
   if (version && !recommendation) notFound();
   const input = data.inputs.find((i) => i.id === recommendation?.id)?.input;
   const packageHref = `/projects/${run.project.id}/packages/${run.packageId}`;
   const [title, waiting] = STATUS[run.status];
   const replyNeedsAttention = messages.some((message) => message.inbound_retry_pending);
-  const autoRefresh = replyNeedsAttention || ["planning", "dispatching", "awaiting_quotes"].includes(run.status) || (run.status === "needs_batch_approval" && !batch);
+  const autoRefresh = replyNeedsAttention || ["planning", "dispatching", "awaiting_quotes", "recommendation_ready"].includes(run.status) || (run.status === "needs_batch_approval" && !batch);
+  const measuredTouchpoints = touchpoints.filter((touchpoint) => touchpoint.active_ms !== null);
   return <div className="space-y-6">
     <PageHeader title={run.project.name} eyebrow={<Link href="/sourcing" className="underline">Sourcing runs</Link>} description={`${run.project.jobReference} · ${run.packageName} · scope revision ${run.revisionNo}`} />
     <Callout title={title} tone={run.status === "blocked" ? "warning" : "info"}>
@@ -46,15 +52,17 @@ export default async function RunPage({ params, searchParams }: { params: Promis
       {run.supersededBy && <Link className="underline" href={`/sourcing/${run.supersededBy}`}>Open replacement run</Link>}
     </Callout>
 
-    <Card><CardHeader title="What Pier has done" /><ol className="space-y-3 px-5 py-4 text-sm">{run.events.map((e, i) => <li key={i}><time className="text-xs text-slate-500">{e.occurredAt.toISOString()}</time><p>{e.actor}: {e.reason}</p></li>)}</ol>
+    <Card><CardHeader title="What Pier has done" /><ol className="space-y-3 px-5 py-4 text-sm">{run.events.map((e, i) => <li key={i}><time className="text-xs text-slate-500">{e.occurredAt.toISOString()}</time><p>{e.actor}: {EVENT_TEXT[e.reason] ?? e.reason}</p></li>)}</ol>
       {!!messages.length && <div className="border-t border-slate-200 px-5 py-4"><h3 className="font-medium">Approved requests</h3><ul className="mt-2 space-y-2 text-sm">{messages.map((m) => <li key={m.id}>{m.rfq_reference} · {m.recipient_email} — {m.status.replaceAll("_", " ")}{m.inbound_retry_pending ? " · reply received, needs attention" : m.reply_status ? ` · ${m.reply_status.replaceAll("_", " ")}` : ""}{m.last_error && <p className="text-amber-900">{m.last_error} — no blind retry; needs operator investigation.</p>}</li>)}</ul><p className="mt-2 text-xs text-slate-500">Provider accepted means accepted by the adapter, not confirmed delivery.</p></div>}
       {run.jobs.some((j) => j.status === "failed") && <Callout tone="warning">Background work failed. An operator must investigate; this run is not complete.</Callout>}
     </Card>
 
     <Card><CardHeader title="Exceptions needing attention" description="Only the affected scope needs intervention; other approved work continues." /><div className="space-y-3 px-5 py-4 text-sm">
-      {!run.exceptions.length && <p>No exceptions currently need you.</p>}
-      {run.exceptions.map((e, i) => { const line = run.lines.find((l) => l.id === e.lineId); return <div key={i} className="rounded border border-amber-200 bg-amber-50 p-3"><Badge tone="warning">{e.severity}</Badge>{e.kind === "inbound_processing_failed" && <h3 className="mt-1 font-medium">Reply received, needs attention</h3>}<p className="mt-1">{e.message}</p>{line && <p>Takeoff row {line.sourceRowNumber}: {line.description} — {line.quantity} {line.unit}</p>}{e.kind === "inbound_processing_failed" ? <p className="mt-1 text-slate-600">Pier has this reply and will retry processing it automatically. Ask your team to investigate if this persists; do not repeat the approval or ask the supplier to resend.</p> : e.quoteReview ? <Link className="text-pier-700 underline" href={`${packageHref}/rfqs/${e.quoteReview.rfqId}`}>Review reply evidence and correct this quote</Link> : <p className="mt-1 text-slate-600">{["planning", "needs_batch_approval", "blocked"].includes(run.status) ? "Correct the source CSV or supplier directory, then upload the corrected takeoff with the same job reference before approval." : "Review the missing evidence with your team; Pier will not invent a quote or send an unapproved follow-up."}</p>}</div>; })}
+      {!activeExceptions.length && <p>No exceptions currently need you.</p>}
+      {activeExceptions.map((e, i) => { const line = run.lines.find((l) => l.id === e.lineId); return <div key={i} className="rounded border border-amber-200 bg-amber-50 p-3"><Badge tone="warning">{e.severity}</Badge>{e.kind === "inbound_processing_failed" && <h3 className="mt-1 font-medium">Reply received, needs attention</h3>}<p className="mt-1">{e.message}</p>{line && <p>Takeoff row {line.sourceRowNumber}: {line.description} — {line.quantity} {line.unit}</p>}{e.kind === "inbound_processing_failed" ? <p className="mt-1 text-slate-600">Pier has this reply and will retry processing it automatically. Ask your team to investigate if this persists; do not repeat the approval or ask the supplier to resend.</p> : e.quoteReview ? <Link className="text-pier-700 underline" href={`${packageHref}/rfqs/${e.quoteReview.rfqId}`}>Review reply evidence and correct this quote</Link> : <p className="mt-1 text-slate-600">{["planning", "needs_batch_approval", "blocked"].includes(run.status) ? "Correct the source CSV or supplier directory, then upload the corrected takeoff with the same job reference before approval." : "Review the missing evidence with your team; Pier will not invent a quote or send an unapproved follow-up."}</p>}</div>; })}
     </div></Card>
+
+    {!!resolvedExceptions.length && <Card><CardHeader title="Resolved exception history" description="Past deadline misses, not outstanding supplier replies. Recommendation versions retain their original evidence." /><ul className="space-y-3 px-5 py-4 text-sm">{resolvedExceptions.map((e) => <li key={e.id} className="rounded border border-slate-200 bg-slate-50 p-3"><Badge tone="success">Resolved</Badge><p className="mt-1">{e.message}</p><p>{e.resolution}</p><time className="text-xs text-slate-500">Deadline event recorded {e.recordedAt.toISOString()}</time></li>)}</ul></Card>}
 
     {run.plan && <Card><CardHeader title="Scope and supplier selection" description={`${run.plan.summary.linesInLots} lines in ${run.plan.summary.lots} lots. Unknown or blocked lines remain exceptions.`} /><div className="space-y-3 px-5 py-4 text-sm">{run.plan.lots.map((lot) => <details key={lot.lotNo}><summary className="cursor-pointer font-medium">{lot.categoryName} · {lot.coverage} · {lot.invitedCount} invited</summary><ul className="mt-2 space-y-2">{lot.candidates.map((c) => <li key={c.supplierId}>{c.supplierName}: {c.decision.replaceAll("_", " ")} — {c.reasons.map((r) => REASON_TEXT[r]).join("; ")}</li>)}</ul></details>)}</div></Card>}
 
@@ -71,7 +79,7 @@ export default async function RunPage({ params, searchParams }: { params: Promis
     </Card>}
 
     <Card><CardHeader title="Human replay" description="Client-measured focused, visible time; idle periods beyond 30 seconds and background waiting are excluded. Synthetic timing is not a savings claim." actions={<a className="text-sm text-pier-700 underline" href={`/sourcing/${runId}/replay`}>Download replay</a>} /><div className="space-y-2 px-5 py-4 text-sm">
-      <p>{touchpoints.length} human touchpoints · {Math.round(touchpoints.reduce((sum, t) => sum + (t.active_ms ?? 0), 0) / 1000)} seconds measured hands-on time{touchpoints.some((t) => t.active_ms === null) ? " (partial: some timing unavailable without JavaScript)" : ""}.</p>
+      <p>{touchpoints.length} human touchpoints · {measuredTouchpoints.length ? <>{Math.round(measuredTouchpoints.reduce((sum, t) => sum + t.active_ms!, 0) / 1000)} seconds measured hands-on time{measuredTouchpoints.length < touchpoints.length ? " (partial: total hands-on time is unknown)" : ""}</> : "total hands-on time not measured"}.</p>
       <ol className="space-y-2">{touchpoints.map((t, i) => <li key={i}>{HUMAN[t.kind]} · {t.display_name} · {t.active_ms === null ? "time not measured (JavaScript unavailable)" : `${(t.active_ms / 1000).toFixed(1)} seconds`} · {t.occurred_at.toISOString()}</li>)}</ol>
     </div></Card>
   </div>;

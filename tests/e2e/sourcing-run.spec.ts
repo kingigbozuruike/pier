@@ -56,6 +56,11 @@ for (const javaScriptEnabled of [true, false]) {
     await waitForBackground("Recommendation · version 1");
     await expect(page.getByText(/Local synthetic workspace/)).toBeVisible();
     await expect(page.getByRole("heading", { name: "What Pier has done" })).toBeVisible();
+    const progress = page.locator("section").filter({ has: page.getByRole("heading", { name: "What Pier has done", exact: true }) });
+    await expect(progress).toContainText("You approved the exact RFQ batch.");
+    await expect(progress).toContainText("Pier finished dispatching the approved requests.");
+    await expect(progress).toContainText("Pier issued a recommendation from the available quote evidence.");
+    await expect(progress).not.toContainText(/batch_approved|dispatch_complete|sourcing\.recommendation_issued/);
     await expect(page.getByText("No exceptions currently need you.")).toBeVisible();
     await expect(page.getByText("Definitive recommendation", { exact: true })).toBeVisible();
     await expect(page.getByText("Landed cost: 101.00 USD", { exact: true })).toBeVisible();
@@ -70,6 +75,11 @@ for (const javaScriptEnabled of [true, false]) {
     }
     await page.getByRole("button", { name: "Finish review" }).click();
     await expect(page.getByText("Review recorded. No commitment has been made.")).toBeVisible();
+    const humanReplay = page.locator("section").filter({ has: page.getByRole("heading", { name: "Human replay", exact: true }) });
+    if (!javaScriptEnabled) {
+      await expect(humanReplay).toContainText("3 human touchpoints · total hands-on time not measured.");
+      await expect(humanReplay).not.toContainText("0 seconds measured");
+    }
     const response = await page.request.get(`${runUrl}/replay`);
     expect(response.status()).toBe(200);
     const replay = await response.json();

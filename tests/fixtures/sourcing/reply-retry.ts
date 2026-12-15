@@ -45,14 +45,18 @@ export async function openReplyRetryScenario(actor: Actor, store: ObjectStore, f
   }>(`select o.*, s.name as supplier_name from outbound_messages o join suppliers s on s.org_id = o.org_id and s.id = o.supplier_id
       where o.org_id = $1 and o.run_id = $2 order by o.recipient_email`, [actor.orgId, runId]);
   assert.equal(sent.length, 3);
+  const reply = (message: (typeof sent)[number], price: number, revision = 1) => ({
+    providerMessageId: `retry-${message.id}-${revision}`, providerThreadId: message.provider_thread_id,
+    inReplyTo: message.provider_message_id, senderEmail: message.recipient_email, recipientEmail: mailbox.address,
+    subject: `Re: ${message.subject}`, receivedAt: now,
+    bodyText: quoteText({ reference: message.rfq_reference, through: day(now, 21), deliveryBy: day(now, 30), price, freight: 1, total: price * 10 + 1, lines: [{ quantity: "10", unit: "FT" }] }),
+  });
   // Cedar's received reply fails to ingest; Maple replies normally; Oak never replies.
   for (const [index, message] of sent.slice(0, 2).entries()) {
     const price = index ? 10 : 5;
-    const bodyText = quoteText({ reference: message.rfq_reference, through: day(now, 21), deliveryBy: day(now, 30), price, freight: 1, total: price * 10 + 1, lines: [{ quantity: "10", unit: "FT" }] });
-    if (!index) failingBody = bodyText;
-    adapter.pushInbound(mailbox, { providerMessageId: `retry-${message.id}`, providerThreadId: message.provider_thread_id,
-      inReplyTo: message.provider_message_id, senderEmail: message.recipient_email, recipientEmail: mailbox.address,
-      subject: `Re: ${message.subject}`, receivedAt: now, bodyText });
+    const raw = reply(message, price);
+    if (!index) failingBody = raw.bodyText;
+    adapter.pushInbound(mailbox, raw);
   }
   for (let i = 1; i < failedAttempts; i++) await cycle();
   now = new Date(day(now, 3) + "T00:00:00Z");
@@ -65,6 +69,8 @@ export async function openReplyRetryScenario(actor: Actor, store: ObjectStore, f
     runId, failedRfq: sent[0]!.rfq_reference,
     overdueRfq: sent[2]!.rfq_reference, overdueSupplier: sent[2]!.supplier_name,
     async recover() { failingBody = undefined; await cycle(); await cycle(); },
+    async lateQuote() { now = new Date(now.getTime() + 1000); adapter.pushInbound(mailbox, reply(sent[2]!, 8)); await cycle(); await cycle(); },
+    async reviseQuote() { now = new Date(now.getTime() + 1000); adapter.pushInbound(mailbox, reply(sent[0]!, 4, 2)); await cycle(); await cycle(); },
     async close() { await configureSourcingMailbox(actor, { id: mailbox.id, address: mailbox.address, displayName: mailbox.displayName, enabled: false }); },
   };
 }
