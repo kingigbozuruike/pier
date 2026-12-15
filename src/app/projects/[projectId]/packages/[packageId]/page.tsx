@@ -4,6 +4,7 @@ import { PackageDetailsForm, ReviewScopeForm, StartRevisionButton, UploadTakeoff
 import { CreateRfqForm } from "@/components/rfq/forms";
 import { TakeoffTable } from "@/components/package/takeoff-table";
 import { Badge, Card, CardHeader, Callout, EmptyState, PageHeader, formatDateTime } from "@/components/ui";
+import { TAKEOFF_ERROR_PARAM, TAKEOFF_TOO_LARGE } from "@/server/artifacts/size";
 import { requireActor } from "@/server/auth/session";
 import { AppError } from "@/server/errors";
 import { DELIVERY_BASES } from "@/server/packages/options";
@@ -11,6 +12,7 @@ import { getPackageView } from "@/server/packages/service";
 import { listReplyStatuses, type RfqReplySummary } from "@/server/quotes/service";
 import { listRfqs } from "@/server/rfqs/service";
 import { listSuppliers } from "@/server/suppliers/service";
+import { uploadTakeoffAction } from "../actions";
 
 type Search = Record<string, string | string[] | undefined>;
 const count = (search: Search, key: string) => {
@@ -194,7 +196,10 @@ export default async function PackagePage({
             </ul>
           ) : null}
           {editable ? (
-            <UploadTakeoffForm projectId={pkg.project.id} packageId={pkg.id} />
+            <UploadTakeoffForm
+              uploadAction={uploadTakeoffAction.bind(null, pkg.project.id, pkg.id)}
+              tooLarge={search[TAKEOFF_ERROR_PARAM] === TAKEOFF_TOO_LARGE}
+            />
           ) : imports.length === 0 ? (
             <EmptyState title="No takeoff files" />
           ) : null}

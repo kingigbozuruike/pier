@@ -1,4 +1,5 @@
 import type { NextConfig } from "next";
+import { SERVER_ACTION_BODY_LIMIT } from "./src/server/artifacts/size";
 
 // Extra hostnames allowed to reach the dev server and submit forms, e.g. a
 // remote-development tunnel. Comma-separated; empty by default.
@@ -14,7 +15,8 @@ const nextConfig: NextConfig = {
   allowedDevOrigins: devOrigins,
   experimental: {
     agentUpgrade: false,
-    serverActions: { bodySizeLimit: "12mb", allowedOrigins: devOrigins },
+    proxyClientMaxBodySize: SERVER_ACTION_BODY_LIMIT,
+    serverActions: { bodySizeLimit: SERVER_ACTION_BODY_LIMIT, allowedOrigins: devOrigins },
   },
   async headers() {
     return [

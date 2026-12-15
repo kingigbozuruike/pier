@@ -5,12 +5,13 @@ import { recordAudit } from "../audit";
 import { getPool, isUuid, type Db } from "../db/pool";
 import { invalid, notFound } from "../errors";
 import type { ObjectStore } from "../storage/object-store";
+import { fileSizeError, TAKEOFF_MAX_BYTES } from "./size";
 
 export type ArtifactKind = "takeoff_csv" | "quote_evidence";
 export type ArtifactContentType = "text/csv" | "application/pdf" | "image/png" | "image/jpeg";
 
 export const ARTIFACT_LIMITS: Record<ArtifactKind, { maxBytes: number; types: ArtifactContentType[] }> = {
-  takeoff_csv: { maxBytes: 2 * 1024 * 1024, types: ["text/csv"] },
+  takeoff_csv: { maxBytes: TAKEOFF_MAX_BYTES, types: ["text/csv"] },
   quote_evidence: { maxBytes: 10 * 1024 * 1024, types: ["application/pdf", "image/png", "image/jpeg"] },
 };
 
@@ -78,10 +79,8 @@ export async function storeArtifact(
   const project = await requireProject(db, actor, input.projectId);
   const limits = ARTIFACT_LIMITS[input.kind];
   if (input.bytes.length === 0) throw invalid("The file is empty", { file: "The file is empty" });
-  if (input.bytes.length > limits.maxBytes) {
-    const mb = Math.round(limits.maxBytes / (1024 * 1024));
-    throw invalid("The file is too large", { file: `The file is larger than the ${mb} MB limit` });
-  }
+  const sizeError = fileSizeError(input.bytes.length, limits.maxBytes);
+  if (sizeError) throw invalid("The file is too large", { file: sizeError });
   const filename = cleanFilename(input.filename);
   const contentType = sniffContentType(input.bytes);
   if (!contentType || !limits.types.includes(contentType)) {
