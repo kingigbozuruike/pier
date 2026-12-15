@@ -378,6 +378,25 @@ describe("durable planning jobs", () => {
     expect(view.exceptions.map((e) => e.kind)).toEqual(["planning_failed"]);
     expect(view.events.at(-1)).toMatchObject({ from: "planning", to: "blocked", actor: "Pier (system)" });
   });
+
+  it("re-plans a run whose planning failed when the same takeoff is submitted again", async () => {
+    const job = electricalJob({ jobReference: "NB-FAIL-RETRY" });
+    const { runId, packageId } = await startSourcingFromTakeoff(store, avery, job, electricalTakeoff(), opts);
+    await getPool().query(`update workflow_jobs set max_attempts = 1 where run_id = $1`, [runId]);
+    const failing = { plan_sourcing_run: { ...planSourcingRunJob, run: async () => Promise.reject(new Error("simulated outage")) } };
+    expect(await drainJobs(failing)).toMatchObject({ failed: 1 });
+    expect((await getSourcingRun(avery, runId)).status).toBe("blocked");
+
+    const retried = await startSourcingFromTakeoff(store, avery, job, electricalTakeoff(), opts);
+    expect(retried).toMatchObject({ replay: false, revisionNo: 2, supersededRunId: runId, packageId });
+    expect((await getSourcingRun(avery, runId)).events.at(-1)).toMatchObject({
+      to: "superseded",
+      reason: "Planning failed; re-planned the same takeoff when it was submitted again",
+    });
+    await drainJobs(JOB_DEFINITIONS);
+    expect((await getSourcingRun(avery, retried.runId)).status).toBe("needs_batch_approval");
+    expect(await startSourcingFromTakeoff(store, avery, job, electricalTakeoff(), opts)).toMatchObject({ runId: retried.runId, replay: true });
+  });
 });
 
 describe("scale", () => {

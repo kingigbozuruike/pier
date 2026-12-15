@@ -162,7 +162,8 @@ export async function startSourcingFromTakeoff(
     const { rows: replayRows } = await tx.query(
       `select r.id, r.status, r.package_id, r.package_revision_id, r.import_id, p.name as package_name, v.revision_no,
               v.currency, to_char(v.need_by, 'YYYY-MM-DD') as need_by, v.delivery_basis, v.delivery_location,
-              v.delivery_notes, r.delivery_postal_code, to_char(r.response_due, 'YYYY-MM-DD') as response_due
+              v.delivery_notes, r.delivery_postal_code, to_char(r.response_due, 'YYYY-MM-DD') as response_due,
+              r.status = 'blocked' and r.output is null as planning_failed
          from sourcing_runs r
          join packages p on p.org_id = r.org_id and p.id = r.package_id
          join package_revisions v on v.org_id = r.org_id and v.id = r.package_revision_id
@@ -175,7 +176,9 @@ export async function startSourcingFromTakeoff(
     const same = replayRows[0];
     if (same) {
       const changed = changedJobContext(same, job);
-      if (changed.length === 0) {
+      // A run whose planning failed has no plan to replay; resubmitting is how the buyer retries it.
+      const retry = changed.length === 0 && same.planning_failed === true;
+      if (changed.length === 0 && !retry) {
         return {
           runId: same.id,
           projectId: project.id,
@@ -201,8 +204,10 @@ export async function startSourcingFromTakeoff(
         importId: same.import_id,
         sha256,
         replacing,
-        reason: `Job details changed (${changed.join(", ")}); re-planned the same takeoff`,
-        auditMetadata: { jobDetailsChanged: changed },
+        reason: retry
+          ? "Planning failed; re-planned the same takeoff when it was submitted again"
+          : `Job details changed (${changed.join(", ")}); re-planned the same takeoff`,
+        auditMetadata: retry ? { retryAfterPlanningFailure: true } : { jobDetailsChanged: changed },
         rows: counts,
       });
     }
