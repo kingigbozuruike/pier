@@ -488,6 +488,10 @@ export async function markOverdueRfqs(tx: pg.PoolClient, orgId: string, runId: s
         where t.org_id = $1 and t.run_id = $2 and t.status = 'awaiting_reply'
           and r.org_id = t.org_id and r.id = t.run_id and r.status = 'awaiting_quotes'
           and r.response_due < ($3::timestamptz at time zone 'UTC')::date
+          and not exists (
+            select 1 from inbound_delivery_failures f
+            where f.org_id = t.org_id and f.correlated_run_id = t.run_id and f.correlated_rfq_id = t.rfq_id
+          )
        returning t.org_id,t.run_id,t.rfq_id
      ), logged as (
        insert into sourcing_run_exceptions (org_id,run_id,lot_id,kind,severity,message,detail)

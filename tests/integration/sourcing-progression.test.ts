@@ -141,6 +141,70 @@ it("closes at the end of the UTC response date and marks overdue RFQs even when 
   expect(rows.map((r) => r.status)).toEqual(run.sent.map(() => "overdue"));
 });
 
+it("issues a deadline recommendation without marking a persistently failing reply overdue", async () => {
+  let now = base;
+  let blockedBody: string | undefined;
+  const adapter = new SyntheticMailAdapter();
+  const flakyStore: ObjectStore = {
+    kind: store.kind,
+    get: store.get.bind(store),
+    put: async (key, bytes) => {
+      if (bytes.toString() === blockedBody) throw new Error("Synthetic storage failure");
+      await store.put(key, bytes);
+    },
+  };
+  const cycle = () => runSourcingWorkerCycle({ store: flakyStore, adapter, clock: () => now });
+  const run = await openSyntheticRecommendationRun({
+    actor: avery, store: flakyStore, mailbox, cycle, jobReference: "AUTO-FAILED-REPLY", now, dueInDays: 2,
+  });
+  const [failing, answered] = run.sent;
+  const failedReply = run.quote(failing!, 5);
+  blockedBody = failedReply.bodyText;
+  adapter.pushInbound(mailbox, failedReply);
+  adapter.pushInbound(mailbox, run.quote(answered!, 10));
+  for (let i = 0; i < 3; i++) await cycle();
+
+  const read = () => getSourcingRun(avery, run.runId);
+  const warnings = (view: Awaited<ReturnType<typeof read>>) =>
+    view.exceptions.filter((entry) => entry.kind === "inbound_processing_failed");
+  const before = await read();
+  expect(before).toMatchObject({ status: "awaiting_quotes", recommendations: [] });
+  expect(warnings(before)).toMatchObject([{
+    severity: "warning",
+    message: `A reply to ${failing!.rfq_reference} could not be processed and will be retried`,
+  }]);
+
+  now = new Date(day(base, 3) + "T00:00:00Z");
+  await cycle();
+  await cycle();
+  const deadline = await read();
+  expect(deadline).toMatchObject({
+    status: "recommendation_ready",
+    recommendations: [{ versionNo: 1, triggerKind: "response_deadline", planStatus: "provisional", lotEvidence: [{ comparableOffers: 1 }] }],
+  });
+  expect(warnings(deadline)).toEqual(warnings(before));
+  expect(deadline.exceptions.filter((entry) => entry.kind === "rfq_overdue")).toHaveLength(run.sent.length - 2);
+  const { rows: tracking } = await getPool().query(
+    `select o.id, t.status from sourcing_rfq_tracking t
+       join outbound_messages o on o.org_id = t.org_id and o.run_id = t.run_id and o.rfq_id = t.rfq_id
+      where t.org_id = $1 and t.run_id = $2`,
+    [avery.orgId, run.runId],
+  );
+  expect(tracking).toEqual(expect.arrayContaining(run.sent.map(({ id }) => ({
+    id, status: id === failing!.id ? "awaiting_reply" : id === answered!.id ? "quote_received" : "overdue",
+  }))));
+
+  blockedBody = undefined;
+  await cycle();
+  const recovered = await read();
+  expect(warnings(recovered)).toEqual([]);
+  expect(recovered.recommendations).toHaveLength(2);
+  expect(recovered.recommendations[0]).toEqual(deadline.recommendations[0]);
+  expect(recovered.recommendations[1]).toMatchObject({
+    versionNo: 2, triggerKind: "late_quote", lotEvidence: [{ comparableOffers: 2 }],
+  });
+});
+
 it("uses the run's configured evidence minimum instead of the default", async () => {
   const adapter = new SyntheticMailAdapter();
   const cycle = () => runSourcingWorkerCycle({ store, adapter, clock: () => base });
