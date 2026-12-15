@@ -1,11 +1,14 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { closePool, getPool } from "../../src/server/db/pool";
+import { requirePackage } from "../../src/server/access";
+import { closePool, getPool, withTx } from "../../src/server/db/pool";
 import {
   applyMapping,
   createPackage,
   getImport,
   getPackageView,
+  insertImport,
   listPackages,
   previewMapping,
   reviewScope,
@@ -252,5 +255,79 @@ describe("scope review", () => {
     const other = await createPackage(avery, PROJECT_A, { name: "Other" });
     await expectAppError(setLineSelected(avery, other.id, 1, line.id, false), "not_found");
     await expectAppError(updateLine(sam, theirs.id, 1, line.id, { description: "x", quantity: "1", unit: "EA" }), "not_found");
+  });
+});
+
+describe("takeoff upload regressions", () => {
+  it("keeps a row wider than its headings out of scope until the buyer checks it", async () => {
+    // QA baseline: "1,000" split into quantity 1 and unit 000, with FT hidden, and went into scope.
+    const { id } = await createPackage(avery, PROJECT_A, { name: "Ragged takeoff" });
+    const bytes = Buffer.from("Description,Quantity,Unit\nTHHN copper wire,1,000,FT\nConduit,10,EA,\n");
+    const upload = await uploadTakeoff(store, avery, id, { filename: "ragged-takeoff.csv", bytes });
+    const imp = await getImport(avery, upload.importId);
+    const mapping = suggestMapping(imp.header);
+    const preview = await previewMapping(avery, upload.importId, mapping);
+    expect(preview.totals).toMatchObject({ needsAttention: 1, ready: 1 });
+    expect(preview.rows[0]!.issues).toEqual([expect.stringMatching(/Row has 4 cells under 3 headings.*extra "FT"/)]);
+    // A trailing empty cell is not a shape problem.
+    expect(preview.rows[1]!.issues).toEqual([]);
+
+    await applyMapping(avery, upload.importId, imp.draftLockVersion!, mapping);
+    let view = await getPackageView(avery, id);
+    const [wire, conduit] = view.lines;
+    expect(wire).toMatchObject({ selected: false, quantity: "1", unit: "000" });
+    expect(wire!.issues[0]).toMatch(/shifted columns/);
+    expect(conduit).toMatchObject({ selected: true, issues: [] });
+    await expectAppError(setLineSelected(avery, id, view.revision.lockVersion, wire!.id, true), "validation");
+    await expect(getPool().query(`update takeoff_lines set selected = true where id = $1`, [wire!.id])).rejects.toThrow(
+      /takeoff_lines_shape_checked/,
+    );
+
+    await updateLine(avery, id, view.revision.lockVersion, wire!.id, { description: "THHN copper wire", quantity: "1000", unit: "FT" });
+    view = await getPackageView(avery, id);
+    expect(view.lines[0]).toMatchObject({ quantity: "1000", unit: "FT", issues: [] });
+    await setLineSelected(avery, id, view.revision.lockVersion, wire!.id, true);
+    const { rows } = await getPool().query(
+      `select field, old_value, new_value from takeoff_line_edits where takeoff_line_id = $1 order by id`,
+      [wire!.id],
+    );
+    expect(rows.map((r) => r.field)).toEqual(["quantity", "unit", "source_shape_issue", "selected"]);
+    expect(rows[2]).toMatchObject({ old_value: expect.stringMatching(/4 cells/), new_value: null });
+  });
+
+  it("lets the buyer confirm unchanged values of a wide row by saving the line", async () => {
+    const { id } = await createPackage(avery, PROJECT_A, { name: "Wide but right" });
+    const bytes = Buffer.from("Description,Quantity,Unit\nAnchor bolt,40,EA,see note\n");
+    const upload = await uploadTakeoff(store, avery, id, { filename: "wide.csv", bytes });
+    const imp = await getImport(avery, upload.importId);
+    await applyMapping(avery, upload.importId, imp.draftLockVersion!, suggestMapping(imp.header));
+    let view = await getPackageView(avery, id);
+    expect(view.lines[0]!.issues).toHaveLength(1);
+    await updateLine(avery, id, view.revision.lockVersion, view.lines[0]!.id, { description: "Anchor bolt", quantity: "40", unit: "EA" });
+    view = await getPackageView(avery, id);
+    expect(view.lines[0]!.issues).toEqual([]);
+  });
+
+  it("stores one artifact when the identical file arrives twice at the same moment", async () => {
+    const { id } = await createPackage(avery, PROJECT_A, { name: "Concurrent upload" });
+    const bytes = Buffer.from(`Description,Qty,UOM\n${Array.from({ length: 500 }, (_, i) => `Item ${i},${i + 1},EA`).join("\n")}\n`);
+    const count = async () =>
+      (await getPool().query(`select count(*)::int as n from artifacts where sha256 = encode(sha256($1::bytea), 'hex')`, [bytes])).rows[0].n;
+    const results = await Promise.all([
+      uploadTakeoff(store, avery, id, { filename: "same.csv", bytes }),
+      uploadTakeoff(store, avery, id, { filename: "same.csv", bytes }),
+    ]);
+    expect(new Set(results.map((r) => r.importId)).size).toBe(1);
+    expect(results.map((r) => r.replay).sort()).toEqual([false, true]);
+    expect(await count()).toBe(1);
+
+    // The path a request takes when it passed the pre-check before the other one committed.
+    const pkg = await requirePackage(getPool(), avery, id);
+    const sha = createHash("sha256").update(bytes).digest("hex");
+    const late = await withTx((tx) => insertImport(tx, store, avery, pkg, { filename: "same.csv", bytes }, sha));
+    expect(late).toEqual({ importId: results[0]!.importId, replay: true });
+    expect(await count()).toBe(1);
+    const audits = await getPool().query(`select count(*)::int as n from audit_events where event_type = 'takeoff.uploaded' and package_id = $1`, [id]);
+    expect(audits.rows[0].n).toBe(1);
   });
 });

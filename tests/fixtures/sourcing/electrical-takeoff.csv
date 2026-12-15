@@ -1,0 +1,15 @@
+Item,Description,Spec,Qty,UOM,Notes
+E-101,THHN copper building wire 12 AWG,"UL 83, 600V, black",5000,FT,Branch circuits
+E-102,THHN copper building wire 10 AWG,"UL 83, 600V, red",2500,FT,
+E-103,MC cable 12/2 aluminum armor,UL 1569,1500,FT,
+E-201,LED troffer 2x4,"4000K, 0-10V dimming, DLC listed",64,EA,Open office
+E-202,LED downlight 6 in,"3000K, 90 CRI",40,EA,Corridors
+E-203,LED exit sign,"Red letters, battery backup",12,EA,
+E-301,Duplex receptacle 20A,"NEMA 5-20R, spec grade, white",120,EA,Level 1
+E-301,Duplex receptacle 20A,"NEMA 5-20R, spec grade, white",120,EA,Level 2
+E-302,GFCI receptacle 20A,"NEMA 5-20R, self-test",24,EA,Wet areas
+E-303,Single pole toggle switch 20A,"Spec grade, white",80,EA,
+E-304,Wire nut connectors,"Assorted, UL 486C",10,BOX,
+,,,,,
+E-401,Seismic bracing kit,Engineer to confirm,6,EA,Scope unclear
+E-305,Occupancy sensor,Ceiling mount,TBD,EA,Quantity pending

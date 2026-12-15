@@ -131,24 +131,29 @@ export async function createPackage(actor: Actor, projectId: string, input: unkn
   if (!parsed.success) throw invalid("Check the package details", fieldErrorsFrom(parsed.error));
   return withTx(async (tx) => {
     const project = await requireProject(tx, actor, projectId);
-    const { rows } = await tx.query(
-      `insert into packages (org_id, project_id, name, created_by) values ($1, $2, $3, $4) returning id`,
-      [actor.orgId, project.id, parsed.data.name, actor.userId],
-    );
-    const id: string = rows[0].id;
-    await tx.query(
-      `insert into package_revisions (org_id, package_id, revision_no, created_by) values ($1, $2, 1, $3)`,
-      [actor.orgId, id, actor.userId],
-    );
-    await recordAudit(tx, actor, {
-      eventType: "package.created",
-      entityType: "package",
-      entityId: id,
-      projectId: project.id,
-      packageId: id,
-    });
-    return { id };
+    return insertPackage(tx, actor, project.id, parsed.data.name);
   });
+}
+
+/** A new package with an empty draft revision 1. The caller has authorized the project. */
+export async function insertPackage(tx: pg.PoolClient, actor: Actor, projectId: string, name: string): Promise<{ id: string }> {
+  const { rows } = await tx.query(
+    `insert into packages (org_id, project_id, name, created_by) values ($1, $2, $3, $4) returning id`,
+    [actor.orgId, projectId, name, actor.userId],
+  );
+  const id: string = rows[0].id;
+  await tx.query(
+    `insert into package_revisions (org_id, package_id, revision_no, created_by) values ($1, $2, 1, $3)`,
+    [actor.orgId, id, actor.userId],
+  );
+  await recordAudit(tx, actor, {
+    eventType: "package.created",
+    entityType: "package",
+    entityId: id,
+    projectId,
+    packageId: id,
+  });
+  return { id };
 }
 
 const REVISION_COLUMNS = `r.id, r.revision_no, r.status, r.currency, r.need_by, r.delivery_basis, r.delivery_location,
@@ -189,7 +194,7 @@ export async function getPackageView(actor: Actor, packageId: string, revisionNo
   const { rows: lineRows } = await db.query(
     `select l.id, l.position, l.source_row_number, a.original_filename as source_filename,
             l.item_ref, l.description, l.spec, l.quantity::text as quantity, l.unit, l.notes,
-            l.raw_item_ref, l.raw_spec, l.raw_description, l.raw_quantity, l.raw_unit, l.selected,
+            l.raw_item_ref, l.raw_spec, l.raw_description, l.raw_quantity, l.raw_unit, l.source_shape_issue, l.selected,
             exists (select 1 from takeoff_line_edits e
                      where e.org_id = l.org_id and e.takeoff_line_id = l.id and e.field <> 'selected') as edited
        from takeoff_lines l
@@ -224,6 +229,7 @@ export async function getPackageView(actor: Actor, packageId: string, revisionNo
       rawDescription: r.raw_description,
       rawQuantity: r.raw_quantity,
       rawUnit: r.raw_unit,
+      shapeIssue: r.source_shape_issue,
     }),
   }));
   const lookAlikes = findLookAlikes(base);
@@ -373,58 +379,77 @@ export async function uploadTakeoff(
     parseCsv(file.bytes);
   }
 
-  return withTx(async (tx) => {
-    const artifact = await storeArtifact(tx, store, actor, {
-      projectId: pkg.project.id,
-      kind: "takeoff_csv",
-      filename: file.filename,
-      bytes: file.bytes,
-    });
-    const parsed = parseCsv(file.bytes);
-    let importId: string;
-    try {
-      await tx.query("savepoint import_insert");
-      const { rows } = await tx.query(
-        `insert into csv_imports
-           (org_id, package_id, artifact_id, content_sha256, parser_version, delimiter, header, row_count, created_by)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9) returning id`,
-        [
-          actor.orgId,
-          pkg.id,
-          artifact.id,
-          sha256,
-          CSV_PARSER_VERSION,
-          parsed.delimiter,
-          JSON.stringify(parsed.header),
-          parsed.rows.length,
-          actor.userId,
-        ],
-      );
-      importId = rows[0].id;
-    } catch (error) {
-      if (!isUniqueViolation(error)) throw error;
-      // Lost a race with an identical upload: reopen that one.
-      await tx.query("rollback to savepoint import_insert");
-      const existing = await findImportByHash(tx, actor, pkg.id, sha256);
-      if (!existing) throw error;
-      return { importId: existing, replay: true };
-    }
-    await tx.query(
-      `insert into csv_raw_rows (org_id, import_id, row_number, cells)
-       select $1, $2, r.row_number, r.cells
-         from jsonb_to_recordset($3::jsonb) as r(row_number integer, cells jsonb)`,
-      [actor.orgId, importId, JSON.stringify(parsed.rows.map((r) => ({ row_number: r.rowNumber, cells: r.cells })))],
-    );
-    await recordAudit(tx, actor, {
-      eventType: "takeoff.uploaded",
-      entityType: "csv_import",
-      entityId: importId,
-      projectId: pkg.project.id,
-      packageId: pkg.id,
-      metadata: { artifactId: artifact.id, sha256, rowCount: parsed.rows.length, parserVersion: CSV_PARSER_VERSION },
-    });
-    return { importId, replay: false };
+  return withTx((tx) => insertImport(tx, store, actor, pkg, file, sha256));
+}
+
+/**
+ * Stores the original privately and records every source row. Call inside a
+ * transaction after authorizing the package and checking its draft is open.
+ */
+export async function insertImport(
+  tx: pg.PoolClient,
+  store: ObjectStore,
+  actor: Actor,
+  pkg: PackageRef,
+  file: { filename: string; bytes: Buffer },
+  sha256: string,
+): Promise<UploadResult> {
+  // Identical concurrent uploads queue here; the later one then finds the earlier import
+  // and reopens it without storing a second copy of the file.
+  await tx.query(`select pg_advisory_xact_lock(hashtext($1))`, [`takeoff-import:${pkg.id}:${sha256}`]);
+  const prior = await findImportByHash(tx, actor, pkg.id, sha256);
+  if (prior) return { importId: prior, replay: true };
+  // The savepoint covers the stored artifact too, so a lost race leaves no orphaned artifact row.
+  await tx.query("savepoint import_insert");
+  const artifact = await storeArtifact(tx, store, actor, {
+    projectId: pkg.project.id,
+    kind: "takeoff_csv",
+    filename: file.filename,
+    bytes: file.bytes,
   });
+  const parsed = parseCsv(file.bytes);
+  let importId: string;
+  try {
+    const { rows } = await tx.query(
+      `insert into csv_imports
+         (org_id, package_id, artifact_id, content_sha256, parser_version, delimiter, header, row_count, created_by)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9) returning id`,
+      [
+        actor.orgId,
+        pkg.id,
+        artifact.id,
+        sha256,
+        CSV_PARSER_VERSION,
+        parsed.delimiter,
+        JSON.stringify(parsed.header),
+        parsed.rows.length,
+        actor.userId,
+      ],
+    );
+    importId = rows[0].id;
+  } catch (error) {
+    if (!isUniqueViolation(error)) throw error;
+    // Lost a race with an identical upload: reopen that one.
+    await tx.query("rollback to savepoint import_insert");
+    const existing = await findImportByHash(tx, actor, pkg.id, sha256);
+    if (!existing) throw error;
+    return { importId: existing, replay: true };
+  }
+  await tx.query(
+    `insert into csv_raw_rows (org_id, import_id, row_number, cells)
+     select $1, $2, r.row_number, r.cells
+       from jsonb_to_recordset($3::jsonb) as r(row_number integer, cells jsonb)`,
+    [actor.orgId, importId, JSON.stringify(parsed.rows.map((r) => ({ row_number: r.rowNumber, cells: r.cells })))],
+  );
+  await recordAudit(tx, actor, {
+    eventType: "takeoff.uploaded",
+    entityType: "csv_import",
+    entityId: importId,
+    projectId: pkg.project.id,
+    packageId: pkg.id,
+    metadata: { artifactId: artifact.id, sha256, rowCount: parsed.rows.length, parserVersion: CSV_PARSER_VERSION },
+  });
+  return { importId, replay: false };
 }
 
 async function findImportByHash(db: Db, actor: Actor, packageId: string, sha256: string): Promise<string | null> {
@@ -517,7 +542,7 @@ export async function previewMapping(actor: Actor, importId: string, mapping: Co
   const rows = raw.map((r) => {
     const blank = isBlankRow(r.cells);
     if (blank || !usable) return { rowNumber: r.rowNumber, cells: r.cells, blank, issues: [] };
-    const n = normalizeRow(r.cells, mapping);
+    const n = normalizeRow(r.cells, mapping, (row.header as string[]).length);
     return {
       rowNumber: r.rowNumber,
       cells: r.cells,
@@ -554,83 +579,100 @@ export async function applyMapping(
     const errors = validateMapping(mapping, (row.header as string[]).length);
     if (errors) throw invalid("Check the column mapping", errors);
     const draft = await lockDraft(tx, actor, pkg, expectedVersion);
-    // Re-read under the draft lock: a second confirmation must not add the rows twice.
-    const { rows: current } = await tx.query(
-      `select column_mapping is not null as mapped from csv_imports where org_id = $1 and id = $2 for update`,
-      [actor.orgId, row.id],
-    );
-    if (current[0].mapped) throw conflict("This file was already imported into the package. Its rows were not added again.");
-
-    const raw = await loadRawRows(tx, actor, row.id);
-    const { rows: maxRows } = await tx.query(
-      `select coalesce(max(position), 0)::int as max from takeoff_lines where org_id = $1 and package_revision_id = $2`,
-      [actor.orgId, draft.id],
-    );
-    let position: number = maxRows[0].max;
-    let needsAttention = 0;
-    const payload = [];
-    for (const r of raw) {
-      if (isBlankRow(r.cells)) continue;
-      const n = normalizeRow(r.cells, mapping);
-      const complete = normalizedLineIssues(n).length === 0;
-      if (!complete) needsAttention++;
-      payload.push({
-        position: ++position,
-        raw_row_id: r.id,
-        source_row_number: r.rowNumber,
-        raw_item_ref: n.raw.itemRef,
-        raw_description: n.raw.description,
-        raw_spec: n.raw.spec,
-        raw_quantity: n.raw.quantity,
-        raw_unit: n.raw.unit,
-        raw_notes: n.raw.notes,
-        item_ref: n.itemRef,
-        description: n.description,
-        spec: n.spec,
-        quantity: n.quantity,
-        unit: n.unit,
-        notes: n.notes,
-        selected: complete,
-      });
-    }
-    await tx.query(
-      `insert into takeoff_lines
-         (org_id, package_revision_id, position, import_id, raw_row_id, source_row_number,
-          raw_item_ref, raw_description, raw_spec, raw_quantity, raw_unit, raw_notes,
-          item_ref, description, spec, quantity, unit, notes, selected, updated_by)
-       select $1, $2, r.position, $3, r.raw_row_id, r.source_row_number,
-              r.raw_item_ref, r.raw_description, r.raw_spec, r.raw_quantity, r.raw_unit, r.raw_notes,
-              r.item_ref, r.description, r.spec, r.quantity::numeric, r.unit, r.notes, r.selected, $4
-         from jsonb_to_recordset($5::jsonb) as r(
-           position integer, raw_row_id uuid, source_row_number integer,
-           raw_item_ref text, raw_description text, raw_spec text, raw_quantity text, raw_unit text, raw_notes text,
-           item_ref text, description text, spec text, quantity text, unit text, notes text, selected boolean)`,
-      [actor.orgId, draft.id, row.id, actor.userId, JSON.stringify(payload)],
-    );
-    await tx.query(
-      `update csv_imports set column_mapping = $3, mapping_version = $4, mapped_by = $5, mapped_at = now()
-        where org_id = $1 and id = $2`,
-      [actor.orgId, row.id, JSON.stringify(mapping), MAPPING_VERSION, actor.userId],
-    );
-    await bumpVersion(tx, actor, draft.id);
-    const blank = raw.length - payload.length;
-    await recordAudit(tx, actor, {
-      eventType: "takeoff.mapping_applied",
-      entityType: "csv_import",
-      entityId: row.id,
-      projectId: pkg.project.id,
-      packageId: pkg.id,
-      metadata: {
-        revisionNo: draft.revisionNo,
-        mapping,
-        mappingVersion: MAPPING_VERSION,
-        linesAdded: payload.length,
-        needsAttention,
-        blankRows: blank,
-      },
-    });
-    return { packageId: pkg.id, added: payload.length, needsAttention, blank };
+    return addImportLines(tx, actor, pkg, draft, row.id, mapping);
   });
+}
+
+/**
+ * Adds one takeoff line per non-blank source row of an import to the locked
+ * draft. Call inside a transaction holding the draft lock.
+ */
+export async function addImportLines(
+  tx: pg.PoolClient,
+  actor: Actor,
+  pkg: PackageRef,
+  draft: { id: string; revisionNo: number },
+  importId: string,
+  mapping: ColumnMapping,
+): Promise<{ packageId: string; added: number; needsAttention: number; blank: number }> {
+  // Re-read under the draft lock: a second confirmation must not add the rows twice.
+  const { rows: current } = await tx.query(
+    `select column_mapping is not null as mapped, header from csv_imports where org_id = $1 and id = $2 for update`,
+    [actor.orgId, importId],
+  );
+  if (current[0].mapped) throw conflict("This file was already imported into the package. Its rows were not added again.");
+
+  const raw = await loadRawRows(tx, actor, importId);
+  const { rows: maxRows } = await tx.query(
+    `select coalesce(max(position), 0)::int as max from takeoff_lines where org_id = $1 and package_revision_id = $2`,
+    [actor.orgId, draft.id],
+  );
+  let position: number = maxRows[0].max;
+  let needsAttention = 0;
+  const payload = [];
+  for (const r of raw) {
+    if (isBlankRow(r.cells)) continue;
+    const n = normalizeRow(r.cells, mapping, (current[0].header as string[]).length);
+    const complete = normalizedLineIssues(n).length === 0;
+    if (!complete) needsAttention++;
+    payload.push({
+      position: ++position,
+      raw_row_id: r.id,
+      source_row_number: r.rowNumber,
+      raw_item_ref: n.raw.itemRef,
+      raw_description: n.raw.description,
+      raw_spec: n.raw.spec,
+      raw_quantity: n.raw.quantity,
+      raw_unit: n.raw.unit,
+      raw_notes: n.raw.notes,
+      item_ref: n.itemRef,
+      description: n.description,
+      spec: n.spec,
+      quantity: n.quantity,
+      unit: n.unit,
+      notes: n.notes,
+      source_shape_issue: n.shapeIssue,
+      selected: complete,
+    });
+  }
+  await tx.query(
+    `insert into takeoff_lines
+       (org_id, package_revision_id, position, import_id, raw_row_id, source_row_number,
+        raw_item_ref, raw_description, raw_spec, raw_quantity, raw_unit, raw_notes,
+        item_ref, description, spec, quantity, unit, notes, source_shape_issue, selected, updated_by)
+     select $1, $2, r.position, $3, r.raw_row_id, r.source_row_number,
+            r.raw_item_ref, r.raw_description, r.raw_spec, r.raw_quantity, r.raw_unit, r.raw_notes,
+            r.item_ref, r.description, r.spec, r.quantity::numeric, r.unit, r.notes, r.source_shape_issue, r.selected, $4
+       from jsonb_to_recordset($5::jsonb) as r(
+         position integer, raw_row_id uuid, source_row_number integer,
+         raw_item_ref text, raw_description text, raw_spec text, raw_quantity text, raw_unit text, raw_notes text,
+         item_ref text, description text, spec text, quantity text, unit text, notes text, source_shape_issue text,
+         selected boolean)`,
+    [actor.orgId, draft.id, importId, actor.userId, JSON.stringify(payload)],
+  );
+  await tx.query(
+    `update csv_imports set column_mapping = $3, mapping_version = $4, mapped_by = $5, mapped_at = now()
+      where org_id = $1 and id = $2`,
+    [actor.orgId, importId, JSON.stringify(mapping), MAPPING_VERSION, actor.userId],
+  );
+  await bumpVersion(tx, actor, draft.id);
+  const blank = raw.length - payload.length;
+  await recordAudit(tx, actor, {
+    eventType: "takeoff.mapping_applied",
+    entityType: "csv_import",
+    entityId: importId,
+    projectId: pkg.project.id,
+    packageId: pkg.id,
+    metadata: {
+      revisionNo: draft.revisionNo,
+      mapping,
+      mappingVersion: MAPPING_VERSION,
+      linesAdded: payload.length,
+      needsAttention,
+      blankRows: blank,
+    },
+  });
+  return { packageId: pkg.id, added: payload.length, needsAttention, blank };
 }
 
 const EDITABLE = ["itemRef", "description", "spec", "quantity", "unit", "notes"] as const;
@@ -648,7 +690,7 @@ async function loadLineForUpdate(tx: pg.PoolClient, actor: Actor, revisionId: st
   if (!isUuid(lineId)) throw notFound("Line");
   const { rows } = await tx.query(
     `select id, position, item_ref, description, spec, quantity::text as quantity, unit, notes, selected,
-            raw_item_ref, raw_spec
+            raw_item_ref, raw_spec, source_shape_issue
        from takeoff_lines where org_id = $1 and package_revision_id = $2 and id = $3 for update`,
     [actor.orgId, revisionId, lineId],
   );
@@ -720,11 +762,20 @@ export async function updateLine(
         [actor.orgId, line.id, COLUMN[field], before, after, actor.userId],
       );
     }
+    // Saving a line whose source row was wider than its headings is the buyer's check of its values.
+    if (line.source_shape_issue) {
+      changed.push("sourceShapeIssue");
+      await tx.query(
+        `insert into takeoff_line_edits (org_id, takeoff_line_id, field, old_value, new_value, edited_by)
+         values ($1, $2, 'source_shape_issue', $3, null, $4)`,
+        [actor.orgId, line.id, line.source_shape_issue, actor.userId],
+      );
+    }
     if (changed.length === 0) return;
     await tx.query(
       `update takeoff_lines
           set item_ref = $3, description = $4, spec = $5, quantity = $6::numeric, unit = $7, notes = $8,
-              updated_by = $9, updated_at = now()
+              source_shape_issue = null, updated_by = $9, updated_at = now()
         where org_id = $1 and id = $2`,
       [actor.orgId, line.id, next.itemRef, next.description, next.spec, next.quantity, next.unit, next.notes, actor.userId],
     );
@@ -761,7 +812,13 @@ export async function setLineSelected(
     if (line.selected === selected) return;
     if (
       selected &&
-      lineIssues({ ...line, itemRef: line.item_ref, rawItemRef: line.raw_item_ref, rawSpec: line.raw_spec }).length > 0
+      lineIssues({
+        ...line,
+        itemRef: line.item_ref,
+        rawItemRef: line.raw_item_ref,
+        rawSpec: line.raw_spec,
+        shapeIssue: line.source_shape_issue,
+      }).length > 0
     ) {
       throw invalid(`Line ${line.position} still has a problem. Fix it before adding it to scope.`);
     }
@@ -800,32 +857,47 @@ export async function reviewScope(
   return withTx(async (tx) => {
     const pkg = await requirePackage(tx, actor, packageId);
     const draft = await lockDraft(tx, actor, pkg, expectedVersion);
-    const errors: Record<string, string> = {};
-    if (!draft.currency) errors.currency = "Choose the package currency before reviewing";
-    const { rows } = await tx.query(
-      `select count(*)::int as n from takeoff_lines where org_id = $1 and package_revision_id = $2 and selected`,
-      [actor.orgId, draft.id],
-    );
-    if (rows[0].n === 0) errors.lines = "Put at least one line in scope";
-    if (!input.okToSource) errors.okToSource = "Confirm the scope is ready to send to suppliers";
-    if (Object.keys(errors).length > 0) throw invalid("The scope is not ready to review", errors);
-    await tx.query(
-      `update package_revisions
-          set status = 'reviewed', ok_to_source = true, reviewed_by = $3, reviewed_at = now(),
-              lock_version = lock_version + 1, updated_at = now()
-        where org_id = $1 and id = $2`,
-      [actor.orgId, draft.id, actor.userId],
-    );
-    await recordAudit(tx, actor, {
-      eventType: "package.scope_reviewed",
-      entityType: "package_revision",
-      entityId: draft.id,
-      projectId: pkg.project.id,
-      packageId: pkg.id,
-      metadata: { revisionNo: draft.revisionNo, selectedLines: rows[0].n },
-    });
-    return { revisionNo: draft.revisionNo };
+    return freezeDraft(tx, actor, pkg, draft, input.okToSource);
   });
+}
+
+/**
+ * Freezes a locked draft as reviewed scope after checking it is complete.
+ * Call inside a transaction holding the draft lock.
+ */
+export async function freezeDraft(
+  tx: pg.PoolClient,
+  actor: Actor,
+  pkg: PackageRef,
+  draft: { id: string; revisionNo: number; currency: string | null },
+  okToSource: boolean,
+  auditMetadata: Record<string, unknown> = {},
+): Promise<{ revisionNo: number }> {
+  const errors: Record<string, string> = {};
+  if (!draft.currency) errors.currency = "Choose the package currency before reviewing";
+  const { rows } = await tx.query(
+    `select count(*)::int as n from takeoff_lines where org_id = $1 and package_revision_id = $2 and selected`,
+    [actor.orgId, draft.id],
+  );
+  if (rows[0].n === 0) errors.lines = "Put at least one line in scope";
+  if (!okToSource) errors.okToSource = "Confirm the scope is ready to send to suppliers";
+  if (Object.keys(errors).length > 0) throw invalid("The scope is not ready to review", errors);
+  await tx.query(
+    `update package_revisions
+        set status = 'reviewed', ok_to_source = true, reviewed_by = $3, reviewed_at = now(),
+            lock_version = lock_version + 1, updated_at = now()
+      where org_id = $1 and id = $2`,
+    [actor.orgId, draft.id, actor.userId],
+  );
+  await recordAudit(tx, actor, {
+    eventType: "package.scope_reviewed",
+    entityType: "package_revision",
+    entityId: draft.id,
+    projectId: pkg.project.id,
+    packageId: pkg.id,
+    metadata: { revisionNo: draft.revisionNo, selectedLines: rows[0].n, ...auditMetadata },
+  });
+  return { revisionNo: draft.revisionNo };
 }
 
 /**
@@ -873,10 +945,10 @@ export async function startRevision(actor: Actor, packageId: string): Promise<{ 
       `insert into takeoff_lines
          (org_id, package_revision_id, position, import_id, raw_row_id, source_row_number, origin_line_id,
           raw_item_ref, raw_description, raw_spec, raw_quantity, raw_unit, raw_notes,
-          item_ref, description, spec, quantity, unit, notes, selected, updated_by)
+          item_ref, description, spec, quantity, unit, notes, source_shape_issue, selected, updated_by)
        select org_id, $3, position, import_id, raw_row_id, source_row_number, id,
               raw_item_ref, raw_description, raw_spec, raw_quantity, raw_unit, raw_notes,
-              item_ref, description, spec, quantity, unit, notes, selected, $4
+              item_ref, description, spec, quantity, unit, notes, source_shape_issue, selected, $4
          from takeoff_lines where org_id = $1 and package_revision_id = $2`,
       [actor.orgId, latest.id, draftId, actor.userId],
     );

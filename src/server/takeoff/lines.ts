@@ -98,6 +98,19 @@ export interface NormalizedLine {
   quantity: string | null;
   unit: string | null;
   notes: string | null;
+  /** Set when the row has more filled cells than the file has headings: its values may have shifted columns. */
+  shapeIssue: string | null;
+}
+
+/** A row wider than the heading row cannot be mapped safely: the extra delimiter may sit inside any value. */
+export function rowShapeIssue(cells: string[], headerWidth: number): string | null {
+  const extra = cells.slice(headerWidth).filter((cell) => cell.trim() !== "");
+  if (extra.length === 0) return null;
+  const shown = extra.slice(0, 3).map((cell) => `"${truncate(cell.trim())}"`).join(", ");
+  return (
+    `Row has ${cells.length} cells under ${headerWidth} headings, so values may have shifted columns ` +
+    `(extra ${shown}${extra.length > 3 ? ", …" : ""}). Check the line against the file and save it`
+  );
 }
 
 const clean = (value: string | null): string | null => {
@@ -106,7 +119,7 @@ const clean = (value: string | null): string | null => {
 };
 
 /** Maps one source row. Raw values are kept exactly; normalized values are trimmed and validated. */
-export function normalizeRow(cells: string[], mapping: ColumnMapping): NormalizedLine {
+export function normalizeRow(cells: string[], mapping: ColumnMapping, headerWidth: number): NormalizedLine {
   const raw = emptyMapping() as unknown as Record<TakeoffField, string | null>;
   for (const field of TAKEOFF_FIELDS) {
     const index = mapping[field];
@@ -125,6 +138,7 @@ export function normalizeRow(cells: string[], mapping: ColumnMapping): Normalize
     quantity: quantity && "value" in quantity ? quantity.value : null,
     unit: text("unit"),
     notes: text("notes"),
+    shapeIssue: rowShapeIssue(cells, headerWidth),
   };
 }
 
@@ -139,11 +153,14 @@ export interface LineValues {
   description: string | null;
   quantity: string | null;
   unit: string | null;
+  /** The row's shape problem from import, until the buyer checks and saves the line. */
+  shapeIssue?: string | null;
 }
 
 /** Reasons a line cannot be in scope yet. Empty means the line is complete. */
 export function lineIssues(line: LineValues): string[] {
   const issues: string[] = [];
+  if (line.shapeIssue) issues.push(line.shapeIssue);
   if (!line.description) {
     issues.push(tooLong(line.rawDescription, FIELD_MAX.description) ? "Description is too long" : "Description is missing");
   }
@@ -188,6 +205,12 @@ export interface LookAlikes {
   positions: number[];
 }
 
+/** Lines with equal keys look the same: same item reference, description, specification and unit. */
+export const lookAlikeKey = (line: { description: string | null; spec: string | null; unit: string | null; itemRef: string | null }) =>
+  [line.itemRef, line.description, line.spec, line.unit]
+    .map((part) => (part ?? "").trim().replace(/\s+/g, " ").toLowerCase())
+    .join("\u001f");
+
 /** Lines that look the same get a warning, never a merge. Returns line id -> its look-alikes. */
 export function findLookAlikes<T extends { id: string; position: number; description: string | null; spec: string | null; unit: string | null; itemRef: string | null }>(
   lines: T[],
@@ -195,9 +218,7 @@ export function findLookAlikes<T extends { id: string; position: number; descrip
   const groups = new Map<string, T[]>();
   for (const line of lines) {
     if (!line.description) continue;
-    const key = [line.itemRef, line.description, line.spec, line.unit]
-      .map((part) => (part ?? "").trim().replace(/\s+/g, " ").toLowerCase())
-      .join("\u001f");
+    const key = lookAlikeKey(line);
     const group = groups.get(key);
     if (group) group.push(line);
     else groups.set(key, [line]);
