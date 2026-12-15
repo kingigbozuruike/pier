@@ -249,6 +249,29 @@ it("uses the run's configured evidence minimum instead of the default", async ()
   });
 });
 
+it("waits for the deadline when the only offers have incompatible tax bases", async () => {
+  let now = base;
+  const adapter = new SyntheticMailAdapter();
+  const cycle = () => runSourcingWorkerCycle({ store, adapter, clock: () => now });
+  const run = await openSyntheticRecommendationRun({
+    actor: avery, store, mailbox, cycle, jobReference: "AUTO-MIXED-TAX", now, dueInDays: 2,
+  });
+  const inclusive = run.quote(run.sent[1]!, 11);
+  adapter.pushInbound(mailbox, run.quote(run.sent[0]!, 10));
+  adapter.pushInbound(mailbox, { ...inclusive, bodyText: inclusive.bodyText.replace("Tax basis: exclusive", "Tax basis: inclusive") });
+  await cycle();
+  expect(await getSourcingRun(avery, run.runId)).toMatchObject({ status: "awaiting_quotes", recommendations: [] });
+  now = new Date(day(base, 3) + "T00:00:00Z");
+  await cycle();
+  expect(await getSourcingRun(avery, run.runId)).toMatchObject({
+    status: "recommendation_ready",
+    recommendations: [{
+      triggerKind: "response_deadline", lotEvidence: [{ comparableOffers: 1 }],
+      result: { sourcingPlan: { notices: expect.arrayContaining(["mixed_cost_basis"]) } },
+    }],
+  });
+});
+
 it.each(["declined", "no_bid"])("versions a recommendation after the buyer records a supplier as %s", async (status) => {
   const adapter = new SyntheticMailAdapter();
   const cycle = () => runSourcingWorkerCycle({ store, adapter, clock: () => base });

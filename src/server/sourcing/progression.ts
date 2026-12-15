@@ -2,6 +2,7 @@ import { recordAudit } from "../audit";
 import { compare, type ComparatorInput, type ComparisonResult } from "../comparison/comparator";
 import { buildComparison } from "../comparison/service";
 import { DEFAULT_PLAN_POLICY, type SourcingPlanResult } from "../comparison/sourcing-plan";
+import { costBasisKey, deliveryKey } from "../quotes/validation";
 import type { JobDefinition } from "../workflow/jobs";
 import { canonicalHash } from "./canonical";
 import { evaluateLotEvidence, type LotEvidence, type LotScope } from "./evidence";
@@ -86,8 +87,14 @@ export function createEvaluateSourcingRunJob(clock: () => Date = () => new Date(
       // This job runs in the standalone workflow worker, not the web request process.
       const result = compare(built.input);
       const plan = result.sourcingPlan!;
-      const { sufficient, lotEvidence } = evaluateLotEvidence(lots, built.input.offers, plan.coverage, minimum);
-      if (!latest && !deadline && !sufficient) return;
+      const rankable = plan.best !== null && !plan.search.boundHit;
+      const rankedRfqs = new Set(plan.offers.filter((offer) => offer.lowestCompletePlanTotal !== null).map((offer) => offer.rfqId));
+      const taxByRfq = new Map(result.offers.map((offer) => [offer.rfqId, offer.taxTreatment]));
+      const evidenceOffers = built.input.offers
+        .filter((offer) => !rankable || rankedRfqs.has(offer.rfqId))
+        .map((offer) => ({ ...offer, costBasis: costBasisKey(deliveryKey(offer), taxByRfq.get(offer.rfqId)!) }));
+      const { sufficient, lotEvidence } = evaluateLotEvidence(lots, evidenceOffers, plan.coverage, minimum);
+      if (!latest && !deadline && (!rankable || !sufficient)) return;
       if (!sufficient && plan.best && !plan.notices.includes("thin_evidence")) {
         plan.notices.push("thin_evidence");
         plan.status = "provisional";

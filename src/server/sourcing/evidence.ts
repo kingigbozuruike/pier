@@ -5,23 +5,27 @@ export const MIN_COMPARABLE_OFFERS_PER_LOT = 2;
 
 export type LotScope = { lotId: string; lineIds: string[] };
 export type LotEvidence = { lotId: string; comparableOffers: number };
+type EvidenceOffer = Pick<ComparatorInput["offers"][number], "rfqId" | "supplierId"> & { costBasis: string };
 
 export function evaluateLotEvidence(
   lots: readonly LotScope[],
-  offers: readonly Pick<ComparatorInput["offers"][number], "rfqId" | "supplierId">[],
+  offers: readonly EvidenceOffer[],
   coverage: readonly SourcingPlanResult["coverage"][number][],
   minimum = MIN_COMPARABLE_OFFERS_PER_LOT,
 ) {
-  const suppliersByRfq = new Map(offers.map(({ rfqId, supplierId }) => [rfqId, supplierId]));
+  const offersByRfq = new Map(offers.map((offer) => [offer.rfqId, offer]));
   const eligibleByLine = new Map(coverage.map(({ requestedId, eligibleRfqIds }) => [requestedId, new Set(eligibleRfqIds)]));
   const lotEvidence: LotEvidence[] = lots.map(({ lotId, lineIds }) => {
-    const suppliers = new Set<string>();
+    const suppliersByBasis = new Map<string, Set<string>>();
     const [first, ...rest] = lineIds;
     for (const rfqId of (first ? eligibleByLine.get(first) : undefined) ?? []) {
-      const supplierId = suppliersByRfq.get(rfqId);
-      if (supplierId && rest.every((id) => eligibleByLine.get(id)?.has(rfqId))) suppliers.add(supplierId);
+      const offer = offersByRfq.get(rfqId);
+      if (!offer?.supplierId || !rest.every((id) => eligibleByLine.get(id)?.has(rfqId))) continue;
+      const suppliers = suppliersByBasis.get(offer.costBasis) ?? new Set<string>();
+      suppliers.add(offer.supplierId);
+      suppliersByBasis.set(offer.costBasis, suppliers);
     }
-    return { lotId, comparableOffers: suppliers.size };
+    return { lotId, comparableOffers: Math.max(0, ...Array.from(suppliersByBasis.values(), (suppliers) => suppliers.size)) };
   });
   return {
     lotEvidence,
