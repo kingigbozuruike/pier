@@ -157,6 +157,26 @@ export interface ProposedRequest {
   lineIds: string[];
 }
 
+/** Who a plan asks for what: a directory edit that leaves this unchanged does not need a new plan. */
+export function routingOf(output: PlanningOutput) {
+  const contact = (c: { id: string; name: string; email: string } | null) => (c ? { id: c.id, name: c.name, email: c.email } : null);
+  return {
+    lots: output.lots.map((l) => ({
+      categoryId: l.categoryId,
+      lineIds: l.lines.map((x) => x.lineId),
+      eligible: l.candidates
+        .filter((c) => c.decision !== "excluded")
+        .map((c) => ({ supplierId: c.supplierId, decision: c.decision, rank: c.rank, contact: contact(c.contact) })),
+    })),
+    requests: output.proposedRequests.map((r) => ({
+      supplierId: r.supplierId,
+      contact: contact(r.contact),
+      lotNos: r.lotNos,
+      lineIds: r.lineIds,
+    })),
+  };
+}
+
 export interface PlanningOutput {
   plannerVersion: string;
   policyVersion: string;

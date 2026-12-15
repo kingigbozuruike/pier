@@ -485,12 +485,25 @@ describe("directory fixes after planning", () => {
     const old = await getSourcingRun(avery, first.runId);
     expect(old.status).toBe("superseded");
     expect(old.plan).not.toBeNull();
-    expect(old.events.at(-1)?.reason).toMatch(/^Supplier directory changed/);
+    expect(old.events.at(-1)?.reason).toMatch(/^Supplier directory changes alter this plan's routing/);
     await drainJobs(JOB_DEFINITIONS);
     const view = await getSourcingRun(avery, replanned.runId);
     expect(view.status).toBe("needs_batch_approval");
     expect(view.plan!.lots.every((l) => l.candidates.some((c) => c.supplierName.startsWith("Far Reach") && c.decision === "invited"))).toBe(true);
     expect(await startSourcingFromTakeoff(store, avery, job, electricalTakeoff(), opts)).toMatchObject({ runId: replanned.runId, replay: true });
+  });
+
+  it("replays when a directory change leaves this takeoff's routing as it was", async () => {
+    const job = electricalJob({ jobReference: "NB-DIR-UNRELATED" });
+    const first = await startSourcingFromTakeoff(store, avery, job, electricalTakeoff(), opts);
+    await drainJobs(JOB_DEFINITIONS);
+    const copperline = electricalDirectory().suppliers.find((s) => s.name.startsWith("Copperline"))!;
+    await importSupplierDirectory(avery, { categories: [], suppliers: [{ ...copperline, servicePostalPrefixes: [...copperline.servicePostalPrefixes!, "555"] }] });
+    await addSupplier("Elsewhere Electric (synthetic)", "elle@elsewhere.example", ["electrical.wire"]);
+
+    expect(await startSourcingFromTakeoff(store, avery, job, electricalTakeoff(), opts)).toMatchObject({ runId: first.runId, replay: true });
+    expect(await countRows("sourcing_runs", "package_id = $1", [first.packageId])).toBe(1);
+    expect((await getSourcingRun(avery, first.runId)).status).toBe("needs_batch_approval");
   });
 
   it("replays instead of re-planning once an RFQ for the package was sent", async () => {
