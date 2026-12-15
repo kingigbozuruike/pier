@@ -34,7 +34,7 @@ async function currentPins(db: Db, actor: Actor, packageId: string) {
     [actor.orgId, packageId],
   );
   const { rows } = await db.query(
-    `select r.id, r.reference, s.id as supplier_id, s.name, v.id as rfq_revision_id, v.revision_no, v.package_revision_id, v.delivery_basis, v.delivery_location, v.delivery_notes,
+    `select r.id, r.reference, s.id as supplier_id, s.name, v.id as rfq_revision_id, v.revision_no, v.package_revision_id, v.need_by::text as need_by, v.delivery_basis, v.delivery_location, v.delivery_notes,
             -- A decline or no bid the supplier gave after the reply behind the active quote withdraws that quote,
             -- whatever was typed in first and even if a replacement is waiting for review.
             coalesce(
@@ -173,6 +173,7 @@ async function build(db: Db, actor: Actor, pkg: PackageRef): Promise<Built | nul
       rfqRevisionNo: r.revision_no,
       supplierName: r.name,
       supplierId: r.supplier_id,
+      needBy: r.need_by,
       deliveryBasis: r.delivery_basis,
       deliveryLocation: r.delivery_location,
       deliveryNotes: r.delivery_notes,

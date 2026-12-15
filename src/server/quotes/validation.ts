@@ -41,7 +41,8 @@ export function validatePackageOffer(
   if (!offer.scopeCurrent || !q.answersCurrentRfqRevision) return excluded("stale_revision");
   if (!q.currency || !CURRENCIES.some((c) => c === q.currency) || input.currency !== q.currency) return excluded("currency_mismatch");
   const date = (d: string | null) => d === null || isCalendarDate(d);
-  if (!isCalendarDate(input.asOfDate) || !date(input.needBy) || !date(q.validUntil) || !date(q.quoteDate) ||
+  const rfqNeedBy = offer.needBy ?? null;
+  if (!isCalendarDate(input.asOfDate) || !date(input.needBy) || !date(rfqNeedBy) || !date(q.validUntil) || !date(q.quoteDate) ||
       (q.quoteDate && (q.quoteDate > input.asOfDate || (q.validUntil && q.validUntil < q.quoteDate)))) return excluded("invalid_dates");
   if (q.validUntil && q.validUntil < input.asOfDate) return excluded("expired");
 
@@ -107,9 +108,9 @@ export function validatePackageOffer(
     q.leadTimeTrigger !== "unknown" && q.leadTimeTrigger !== "other") {
     schedule = { kind: "lead_time", value: q.leadTimeDays, trigger: q.leadTimeTrigger, sourceRef: q.leadTimeSource };
   }
-  if (input.needBy) {
+  if (input.needBy || rfqNeedBy) {
     if (schedule?.kind !== "date") issues.push("need_by_unverified");
-    else if (schedule.value > input.needBy) issues.push("after_need_by");
+    else if ((input.needBy && schedule.value > input.needBy) || (rfqNeedBy && schedule.value > rfqNeedBy)) issues.push("after_need_by");
   }
   if (issues.length || evaluation.landedTotal === null) return excluded(...issues);
   return { normalized: { evaluation: { ...evaluation, landedTotal: evaluation.landedTotal }, requested, basis: JSON.stringify([delivery, evaluation.taxTreatment]), schedule }, issues: [], gaps: [] };

@@ -2,7 +2,7 @@ import { compareDecimals, multiply, subtractMoney, sumMoney } from "../money";
 import { validatePackageOffer, type NormalizedOffer, type OfferSchedule, type QuoteIssue } from "../quotes/validation";
 import type { ComparatorInput, LineCell, OfferInput, OfferResult, QuoteInput, RequestedItem } from "./comparator";
 
-export const SOURCING_PLAN_VERSION = "sourcing-plan-3";
+export const SOURCING_PLAN_VERSION = "sourcing-plan-4";
 export const DEFAULT_PLAN_POLICY = { maxExpansions: 20_000, minOffersPerLine: 2 } as const;
 export interface PlanPolicy { maxExpansions: number; minOffersPerLine: number }
 

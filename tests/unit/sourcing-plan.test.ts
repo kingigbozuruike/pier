@@ -71,6 +71,19 @@ describe("package-wide sourcing", () => {
     expect(partial.coverage.find((line) => line.requestedId === devices.id)?.pendingDeliveryRfqIds).toEqual([]);
   });
 
+  it("requires each delivery commitment to meet both the package and its sent RFQ deadline", () => {
+    const offer = bid("wire", [wire], "90", "25");
+    offer.needBy = "2026-12-18";
+    const input = runInput([offer], [wire]);
+    expect(solveSourcingPlan(input).offers[0]?.issues).toEqual(["need_by_unverified"]);
+
+    offer.quote!.deliveryCommitment = { latestDate: "2026-12-19", sourceRef: "Written commitment" };
+    expect(solveSourcingPlan({ ...input, needBy: "2026-12-20" }).offers[0]?.issues).toEqual(["after_need_by"]);
+    offer.needBy = "2026-12-20";
+    expect(solveSourcingPlan({ ...input, needBy: "2026-12-18" }).offers[0]?.issues).toEqual(["after_need_by"]);
+    expect(solveSourcingPlan(input).offers[0]?.issues).toEqual([]);
+  });
+
   it("explains a split which fails solely because of mismatched tax bases", () => {
     const offers = wholePlan();
     offers[0]!.quote!.adjustments.tax = known("7");
