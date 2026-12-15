@@ -21,7 +21,7 @@ const SUMMARY_TITLES: Record<ComparisonResult["summary"]["kind"], string> = {
 
 function cellTone(state: CellState): string {
   if (state === "covered") return "";
-  return state === "not_asked" || state === "missing" ? "bg-slate-50" : "bg-amber-50";
+  return state === "not_asked" || state === "missing" ? "bg-canvas" : "bg-warning-fill";
 }
 
 /** Read-only view of one comparison: summary, one column per supplier, and line coverage. */
@@ -29,7 +29,7 @@ export function ComparisonTables({ packageHref, input, result }: { packageHref: 
   const offers = result.offers.map((o) => ({ o, i: input.offers.find((x) => x.rfqId === o.rfqId)! }));
   const quoted = offers.filter(({ o }) => o.state !== "no_quote");
   const s = result.summary;
-  const th = "px-4 py-2 text-left align-top font-medium text-slate-600";
+  const th = "px-4 py-2 text-left align-top font-medium text-muted";
   const td = "px-4 py-2 align-top";
   return (
     <div className="space-y-5">
@@ -45,28 +45,28 @@ export function ComparisonTables({ packageHref, input, result }: { packageHref: 
       </div>
 
       {offers.length === 0 ? (
-        <p className="px-5 pb-4 text-sm text-slate-600">No RFQ has been marked sent for this package yet.</p>
+        <p className="px-5 pb-4 text-sm text-muted">No RFQ has been marked sent for this package yet.</p>
       ) : (
-        <div className="overflow-x-auto border-t border-slate-200">
+        <div className="overflow-x-auto border-t border-divider">
           <table className="w-full min-w-[44rem] text-sm">
             <caption className="sr-only">Suppliers side by side</caption>
             <thead>
-              <tr className="border-b border-slate-200 bg-slate-50">
+              <tr className="border-b border-divider bg-canvas">
                 <th scope="col" className={`${th} w-44`}>
                   <span className="sr-only">Measure</span>
                 </th>
                 {offers.map(({ o, i }) => (
                   <th key={o.rfqId} scope="col" className={th}>
-                    <span className="block font-semibold text-ink">{i.supplierName}</span>
-                    <Link href={`${packageHref}/rfqs/${i.rfqId}?rev=${i.rfqRevisionNo}`} className="font-mono text-xs font-normal text-pier-700 underline">
+                    <span className="block font-semibold text-fg">{i.supplierName}</span>
+                    <Link href={`${packageHref}/rfqs/${i.rfqId}?rev=${i.rfqRevisionNo}`} className="font-mono text-xs font-normal text-link underline">
                       {i.rfqReference}
                     </Link>
-                    <span className="text-xs font-normal text-slate-500"> · rev {i.rfqRevisionNo}</span>
+                    <span className="text-xs font-normal text-muted"> · rev {i.rfqRevisionNo}</span>
                   </th>
                 ))}
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
+            <tbody className="divide-y divide-divider">
               <tr>
                 <th scope="row" className={th}>Status</th>
                 {offers.map(({ o }) => (
@@ -77,14 +77,14 @@ export function ComparisonTables({ packageHref, input, result }: { packageHref: 
                       {s.fastestRfqIds.includes(o.rfqId) && s.fastestRfqIds.length < s.comparableRfqIds.length ? <Badge tone="info">Shortest lead time</Badge> : null}
                     </span>
                     {o.reasons.length > 0 ? (
-                      <ul className="mt-2 list-disc space-y-1 pl-4 text-slate-800">
+                      <ul className="mt-2 list-disc space-y-1 pl-4 text-fg">
                         {o.reasons.map((r) => (
                           <li key={r}>{r}</li>
                         ))}
                       </ul>
                     ) : null}
                     {o.cautions.length > 0 ? (
-                      <ul className="mt-2 list-disc space-y-1 pl-4 text-xs text-slate-600">
+                      <ul className="mt-2 list-disc space-y-1 pl-4 text-xs text-muted">
                         {o.cautions.map((r) => (
                           <li key={r}>{r}</li>
                         ))}
@@ -99,11 +99,11 @@ export function ComparisonTables({ packageHref, input, result }: { packageHref: 
                   <td key={o.rfqId} className={`${td} num`}>
                     {o.landedTotal ? (
                       <>
-                        <span className="text-base font-semibold text-ink">{o.landedTotal}</span> {input.currency}
-                        <span className="block text-xs text-slate-500">{o.taxTreatment === "included" ? "includes tax" : "no tax applies"}</span>
+                        <span className="text-base font-semibold text-fg">{o.landedTotal}</span> {input.currency}
+                        <span className="block text-xs text-muted">{o.taxTreatment === "included" ? "includes tax" : "no tax applies"}</span>
                       </>
                     ) : (
-                      <span className="text-slate-500">{o.state === "no_quote" ? "—" : "Not comparable"}</span>
+                      <span className="text-muted">{o.state === "no_quote" ? "—" : "Not comparable"}</span>
                     )}
                   </td>
                 ))}
@@ -128,9 +128,9 @@ export function ComparisonTables({ packageHref, input, result }: { packageHref: 
                         ) : a.status === "known" ? (
                           `${key === "discount" ? "−" : ""}${a.amount}${a.counted ? "" : " (already in prices)"}`
                         ) : a.status === "unknown" ? (
-                          <span className="font-medium text-amber-800">Not stated</span>
+                          <span className="font-medium text-warning">Not stated</span>
                         ) : (
-                          <span className="text-slate-500">Does not apply</span>
+                          <span className="text-muted">Does not apply</span>
                         )}
                       </td>
                     );
@@ -144,14 +144,14 @@ export function ComparisonTables({ packageHref, input, result }: { packageHref: 
                     {o.state === "no_quote" ? (
                       "—"
                     ) : o.leadTime.days === null ? (
-                      <span className="font-medium text-amber-800">Not stated</span>
+                      <span className="font-medium text-warning">Not stated</span>
                     ) : (
                       <>
                         {o.leadTime.days} days{" "}
-                        <span className={o.leadTime.trigger === "unknown" ? "font-medium text-amber-800" : "text-slate-600"}>
+                        <span className={o.leadTime.trigger === "unknown" ? "font-medium text-warning" : "text-muted"}>
                           {o.leadTime.trigger === "unknown" ? "(starting point not stated)" : LEAD_TIME_TRIGGERS[o.leadTime.trigger].toLowerCase()}
                         </span>
-                        {o.leadTime.source ? <span className="block text-xs text-slate-500">Source: {o.leadTime.source}</span> : null}
+                        {o.leadTime.source ? <span className="block text-xs text-muted">Source: {o.leadTime.source}</span> : null}
                       </>
                     )}
                   </td>
@@ -166,7 +166,7 @@ export function ComparisonTables({ packageHref, input, result }: { packageHref: 
               <tr>
                 <th scope="row" className={th}>Terms</th>
                 {offers.map(({ o, i }) => (
-                  <td key={o.rfqId} className={`${td} text-slate-700`}>
+                  <td key={o.rfqId} className={`${td} text-fg`}>
                     {i.quote ? (
                       <>
                         <span className="block">Payment: {i.quote.paymentTerms ?? "not stated"}</span>
@@ -185,16 +185,16 @@ export function ComparisonTables({ packageHref, input, result }: { packageHref: 
                   <td key={o.rfqId} className={td}>
                     {i.quote ? (
                       <>
-                        <Link href={`${packageHref}/rfqs/${i.rfqId}/quotes/${i.quote.id}`} className="font-medium text-pier-700 underline">
+                        <Link href={`${packageHref}/rfqs/${i.rfqId}/quotes/${i.quote.id}`} className="font-medium text-link underline">
                           Quote revision {i.quote.revisionNo}
                         </Link>
-                        <span className="block text-xs text-slate-500">
+                        <span className="block text-xs text-muted">
                           {[EVIDENCE[i.quote.evidence.kind], i.quote.evidence.filename, i.quote.evidence.sourceRef].filter(Boolean).join(" · ")}
                         </span>
-                        <span className="block text-xs text-slate-500">Reviewed by {i.quote.reviewedByName}</span>
+                        <span className="block text-xs text-muted">Reviewed by {i.quote.reviewedByName}</span>
                       </>
                     ) : (
-                      <span className="text-slate-600">{REPLIES[i.replyStatus]}</span>
+                      <span className="text-muted">{REPLIES[i.replyStatus]}</span>
                     )}
                   </td>
                 ))}
@@ -205,25 +205,25 @@ export function ComparisonTables({ packageHref, input, result }: { packageHref: 
       )}
 
       {quoted.length > 0 ? (
-        <div className="overflow-x-auto border-t border-slate-200">
+        <div className="overflow-x-auto border-t border-divider">
           <table className="w-full min-w-[44rem] text-sm">
-            <caption className="px-5 py-3 text-left text-sm font-semibold text-ink">Line coverage</caption>
+            <caption className="px-5 py-3 text-left text-sm font-semibold text-fg">Line coverage</caption>
             <thead>
-              <tr className="border-y border-slate-200 bg-slate-50">
+              <tr className="border-y border-divider bg-canvas">
                 <th scope="col" className={th}>Requested (scope rev {input.scopeRevisionNo})</th>
                 {quoted.map(({ o, i }) => (
                   <th key={o.rfqId} scope="col" className={th}>{i.supplierName}</th>
                 ))}
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
+            <tbody className="divide-y divide-divider">
               {input.requested.map((r, index) => (
                 <tr key={r.id}>
                   <th scope="row" className={`${td} text-left font-normal`}>
-                    <span className="font-medium text-ink">
+                    <span className="font-medium text-fg">
                       {r.position}. {r.description}
                     </span>
-                    <span className="block text-xs text-slate-500">
+                    <span className="block text-xs text-muted">
                       {[r.itemRef, r.spec].filter(Boolean).join(" · ")}
                       {r.itemRef || r.spec ? " · " : ""}
                       <span className="num">{r.quantity}</span> {r.unit}
@@ -235,27 +235,27 @@ export function ComparisonTables({ packageHref, input, result }: { packageHref: 
                       <td key={o.rfqId} className={`${td} ${cellTone(c.state)}`}>
                         {c.amount !== null ? (
                           <span className="num block">
-                            <span className={c.state === "covered" ? "font-medium text-ink" : "text-slate-500 line-through"}>{c.amount}</span>
-                            <span className="text-xs text-slate-500">
+                            <span className={c.state === "covered" ? "font-medium text-fg" : "text-muted line-through"}>{c.amount}</span>
+                            <span className="text-xs text-muted">
                               {" "}
                               {c.quotedQuantity} {c.quotedUnit} × {c.unitPrice}
                             </span>
                           </span>
                         ) : null}
-                        {c.state !== "covered" ? <span className="block font-medium text-amber-900">{CELLS[c.state]}</span> : null}
+                        {c.state !== "covered" ? <span className="block font-medium text-warning">{CELLS[c.state]}</span> : null}
                         {c.conversion ? (
-                          <span className="block text-xs text-slate-600">
+                          <span className="block text-xs text-muted">
                             1 {c.quotedUnit} = {c.conversion.factor} {r.unit}, so {c.normalizedQuantity} {r.unit} at {c.normalizedUnitPrice}. Evidence: {c.conversion.evidence}
                           </span>
                         ) : null}
                         {c.substitution ? (
-                          <span className="block text-xs text-slate-600">
+                          <span className="block text-xs text-muted">
                             Substitution{c.state === "covered" ? " approved" : ""}
                             {c.substitution.decidedBy ? ` by ${c.substitution.decidedBy}` : ""}
                             {c.substitution.note ? `: ${c.substitution.note}` : ""}
                           </span>
                         ) : null}
-                        {c.sourceRef ? <span className="block text-xs text-slate-500">Source: {c.sourceRef}</span> : null}
+                        {c.sourceRef ? <span className="block text-xs text-muted">Source: {c.sourceRef}</span> : null}
                       </td>
                     );
                   })}
@@ -267,16 +267,16 @@ export function ComparisonTables({ packageHref, input, result }: { packageHref: 
       ) : null}
 
       {quoted.some(({ o }) => o.otherLines.length > 0) ? (
-        <div className="border-t border-slate-200 px-5 py-4 text-sm">
-          <h3 className="font-semibold text-ink">Quoted lines left out of totals</h3>
+        <div className="border-t border-divider px-5 py-4 text-sm">
+          <h3 className="font-semibold text-fg">Quoted lines left out of totals</h3>
           <dl className="mt-2 space-y-2">
             {quoted
               .filter(({ o }) => o.otherLines.length > 0)
               .map(({ o, i }) => (
                 <Fragment key={o.rfqId}>
-                  <dt className="font-medium text-slate-800">{i.supplierName}</dt>
+                  <dt className="font-medium text-fg">{i.supplierName}</dt>
                   {o.otherLines.map((l) => (
-                    <dd key={l.position} className="text-slate-700">
+                    <dd key={l.position} className="text-fg">
                       Line {l.position}: {l.description} — <span className="num">{l.amount}</span> ({l.why.toLowerCase()})
                     </dd>
                   ))}

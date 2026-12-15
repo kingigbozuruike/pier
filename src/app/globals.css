@@ -1,63 +1,208 @@
 @import "tailwindcss";
 
-@theme {
-  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  --color-ink: #0f1b2d;
-  --color-pier-50: #eef6f7;
-  --color-pier-100: #d5e9ec;
-  --color-pier-500: #1d7a86;
-  --color-pier-600: #14636e;
-  --color-pier-700: #0f4f58;
-  --color-pier-900: #0b2f36;
+:root {
+  color-scheme: light;
+  --pier-canvas: #f7f8fa;
+  --pier-rail: #eef2f5;
+  --pier-panel: #ffffff;
+  --pier-raised: #ffffff;
+  --pier-fg: #162429;
+  --pier-muted: #4e626b;
+  --pier-divider: #d8e2e7;
+  --pier-control: #74878f;
+  --pier-hover: #e9eff2;
+  --pier-current: #ddedea;
+  --pier-primary: #14636e;
+  --pier-primary-hover: #0f4f58;
+  --pier-on-primary: #ffffff;
+  --pier-link: #0f5861;
+  --pier-focus: #14636e;
+  --pier-info: #235c83;
+  --pier-info-fill: #e8f4fc;
+  --pier-success: #235b44;
+  --pier-success-fill: #e8f5ed;
+  --pier-warning: #744407;
+  --pier-warning-fill: #fff0d6;
+  --pier-danger: #8f2d35;
+  --pier-danger-fill: #fcecee;
+  --pier-on-danger: #ffffff;
 }
 
-html {
-  color-scheme: light;
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --pier-canvas: #101619;
+  --pier-rail: #141c20;
+  --pier-panel: #182126;
+  --pier-raised: #202c31;
+  --pier-fg: #edf4f4;
+  --pier-muted: #a6b8bf;
+  --pier-divider: #2d3c43;
+  --pier-control: #69818a;
+  --pier-hover: #24333a;
+  --pier-current: #1c3936;
+  --pier-primary: #69d9c7;
+  --pier-primary-hover: #86e8d8;
+  --pier-on-primary: #0b2728;
+  --pier-link: #80e1d2;
+  --pier-focus: #80e1d2;
+  --pier-info: #a5d5f5;
+  --pier-info-fill: #1b3547;
+  --pier-success: #9cdfb7;
+  --pier-success-fill: #1a3529;
+  --pier-warning: #f3cb82;
+  --pier-warning-fill: #3b301c;
+  --pier-danger: #ffb6bc;
+  --pier-danger-fill: #40252a;
+  --pier-on-danger: #292023;
+}
+
+@theme inline {
+  --font-sans: var(--font-geist-sans, system-ui), system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono, ui-monospace), ui-monospace, monospace;
+  --color-canvas: var(--pier-canvas);
+  --color-rail: var(--pier-rail);
+  --color-panel: var(--pier-panel);
+  --color-raised: var(--pier-raised);
+  --color-fg: var(--pier-fg);
+  --color-muted: var(--pier-muted);
+  --color-divider: var(--pier-divider);
+  --color-control: var(--pier-control);
+  --color-hover: var(--pier-hover);
+  --color-current: var(--pier-current);
+  --color-primary: var(--pier-primary);
+  --color-primary-hover: var(--pier-primary-hover);
+  --color-on-primary: var(--pier-on-primary);
+  --color-link: var(--pier-link);
+  --color-focus: var(--pier-focus);
+  --color-info: var(--pier-info);
+  --color-info-fill: var(--pier-info-fill);
+  --color-success: var(--pier-success);
+  --color-success-fill: var(--pier-success-fill);
+  --color-warning: var(--pier-warning);
+  --color-warning-fill: var(--pier-warning-fill);
+  --color-danger: var(--pier-danger);
+  --color-danger-fill: var(--pier-danger-fill);
+  --color-on-danger: var(--pier-on-danger);
+}
+
+@theme {
+  --text-row: 0.8125rem;
+  --text-row--line-height: 1.125rem;
+  --text-index: 1.75rem;
+  --text-index--line-height: 2.25rem;
 }
 
 body {
-  @apply bg-slate-50 text-ink antialiased;
+  @apply bg-canvas font-sans text-sm text-fg antialiased;
+}
+
+@layer base {
+  :where(a, button, input, select, textarea, summary, [tabindex="0"]):focus-visible {
+    outline: 2px solid var(--pier-focus);
+    outline-offset: 2px;
+  }
 }
 
 @layer components {
   .btn {
-    @apply inline-flex items-center justify-center gap-2 rounded-md border border-transparent px-3.5 py-2 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-pier-500 disabled:cursor-not-allowed disabled:opacity-50;
+    @apply inline-flex min-h-9 items-center justify-center gap-2 rounded-lg border border-transparent px-3 py-1.5 text-sm font-semibold motion-safe:transition-colors motion-safe:duration-[140ms];
+  }
+  .btn:disabled {
+    @apply cursor-not-allowed border-divider bg-rail text-muted;
   }
   .btn-primary {
-    @apply bg-pier-600 text-white hover:bg-pier-700;
+    @apply bg-primary text-on-primary;
+    &:not(:disabled):hover {
+      @apply bg-primary-hover;
+    }
   }
   .btn-secondary {
-    @apply border-slate-300 bg-white text-slate-800 hover:bg-slate-50;
+    @apply border-control bg-panel text-fg;
+    &:not(:disabled):hover {
+      @apply bg-hover;
+    }
   }
   .btn-ghost {
-    @apply text-slate-700 hover:bg-slate-100;
+    @apply text-fg;
+    &:not(:disabled):hover {
+      @apply bg-hover;
+    }
+  }
+  .btn-destructive {
+    @apply bg-danger text-on-danger;
+    &:not(:disabled):hover {
+      background: color-mix(in srgb, var(--pier-danger) 88%, var(--pier-on-danger));
+    }
   }
   .btn-sm {
-    @apply px-2.5 py-1.5 text-xs;
+    @apply min-h-8 rounded-md px-2 py-1 text-xs;
   }
   .input {
-    @apply block w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-ink placeholder:text-slate-400 focus:border-pier-500 focus:outline-none focus:ring-2 focus:ring-pier-100 disabled:bg-slate-100 disabled:text-slate-500;
+    @apply block min-h-9 w-full rounded-lg border border-control bg-panel px-3 py-1.5 text-sm text-fg placeholder:text-muted focus:border-focus disabled:bg-rail disabled:text-muted;
   }
-  .input-invalid {
-    @apply border-red-400 focus:border-red-500 focus:ring-red-100;
+  .input-invalid,
+  .input[aria-invalid="true"] {
+    @apply border-danger focus:border-danger;
   }
   .label {
-    @apply mb-1 block text-sm font-medium text-slate-800;
+    @apply mb-1 block text-sm font-medium text-fg;
   }
   .card {
-    @apply rounded-lg border border-slate-200 bg-white shadow-xs;
+    @apply rounded-xl border border-divider bg-panel;
   }
   .table-base {
-    @apply w-full border-collapse text-left text-sm;
+    @apply w-full border-collapse text-left text-row;
   }
   .table-base th {
-    @apply border-b border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold tracking-wide text-slate-600 uppercase;
+    @apply h-9 border-b border-divider bg-rail px-3 py-2 text-xs font-semibold text-muted;
   }
   .table-base td {
-    @apply border-b border-slate-100 px-3 py-2 align-top;
+    @apply h-9 border-b border-divider px-3 py-2 align-top;
   }
   .num {
     @apply text-right tabular-nums;
+  }
+  @media (pointer: coarse) {
+    .btn,
+    .input {
+      @apply min-h-11;
+    }
+  }
+}
+
+.workspace-drawer {
+  position: fixed;
+  inset: 0 auto 0 0;
+  margin: 0;
+  width: min(18rem, 85vw);
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  padding: 0;
+  border: 0;
+  border-right: 1px solid var(--pier-divider);
+  background: var(--pier-rail);
+  color: var(--pier-fg);
+  box-shadow: 0 16px 48px rgb(0 0 0 / 0.24);
+}
+.workspace-drawer::backdrop {
+  background: rgb(8 14 16 / 0.45);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .workspace-drawer[open] {
+    animation: workspace-drawer-in 200ms ease-out;
+  }
+  .workspace-drawer[open]::backdrop {
+    animation: workspace-backdrop-in 200ms ease-out;
+  }
+}
+@keyframes workspace-drawer-in {
+  from {
+    transform: translateX(-100%);
+  }
+}
+@keyframes workspace-backdrop-in {
+  from {
+    opacity: 0;
   }
 }
