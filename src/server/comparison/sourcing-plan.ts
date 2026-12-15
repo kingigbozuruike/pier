@@ -2,7 +2,7 @@ import { compareDecimals, multiply, subtractMoney, sumMoney } from "../money";
 import { validatePackageOffer, type NormalizedOffer, type OfferSchedule, type QuoteIssue } from "../quotes/validation";
 import type { ComparatorInput, LineCell, OfferInput, OfferResult, QuoteInput, RequestedItem } from "./comparator";
 
-export const SOURCING_PLAN_VERSION = "sourcing-plan-2";
+export const SOURCING_PLAN_VERSION = "sourcing-plan-3";
 export const DEFAULT_PLAN_POLICY = { maxExpansions: 20_000, minOffersPerLine: 2 } as const;
 export interface PlanPolicy { maxExpansions: number; minOffersPerLine: number }
 
@@ -44,7 +44,7 @@ export interface SourcingPlanResult {
   search: { expansions: number; boundHit: boolean };
   coverage: { requestedId: string; eligibleRfqIds: string[]; pendingDeliveryRfqIds?: string[] }[];
   offers: {
-    rfqId: string; decision: OfferDecision; issues: (QuoteIssue | "tax_basis_mismatch")[];
+    rfqId: string; decision: OfferDecision; issues: (QuoteIssue | "tax_basis_mismatch" | "search_limit_hit")[];
     gaps: { requestedId: string; reason: QuoteIssue }[];
     lowestCompletePlanTotal: string | null;
   }[];
@@ -197,8 +197,8 @@ export function solveSourcingPlan(input: ComparatorInput, policy: PlanPolicy = D
     }
   };
   function solveIndependent(lots: Candidate[][]) {
-    expansions = candidates.length;
-    for (const basis of new Set(candidates.map((c) => c.basis))) {
+    if (!lots.length) return;
+    for (const basis of new Set(lots[0]!.map((c) => c.basis))) {
       const options = lots.map((lot) => lot.filter((c) => c.basis === basis).sort(byCost));
       if (options.some((lot) => !lot.length)) continue;
       const cheapest = options.map((lot) => lot[0]!);
@@ -244,9 +244,15 @@ export function solveSourcingPlan(input: ComparatorInput, policy: PlanPolicy = D
     }
   }
   if (!missing) {
-    const lots = candidates.length <= policy.maxExpansions ? independentLots(candidates) : null;
-    if (lots) solveIndependent(lots);
-    else {
+    // A full-scope bid is already a complete plan and cannot combine with another bid.
+    const whole = candidates.filter((c) => c.requested.length === requested.length);
+    const partial = candidates.filter((c) => c.requested.length !== requested.length);
+    const lots = candidates.length <= policy.maxExpansions ? independentLots(partial) : null;
+    if (lots) {
+      expansions = candidates.length;
+      for (const c of whole) record(c.basis, [c]);
+      if (lots.reduce((count, lot) => count + lot[0]!.requested.length, 0) === requested.length) solveIndependent(lots);
+    } else {
       for (const options of byLine.values()) options.sort((a, b) => compareDecimals(
         multiply(a.evaluation.landedTotal, String(b.requested.length)),
         multiply(b.evaluation.landedTotal, String(a.requested.length)),
@@ -314,7 +320,9 @@ export function solveSourcingPlan(input: ComparatorInput, policy: PlanPolicy = D
       const decision = issues.length || taxMismatch ? "not_ranked" : best?.candidates.some((c) => c.offer.rfqId === offer.rfqId) ? "selected" :
         boundHit || byBasis.size > 1 ? "not_ranked" : total === null ? "no_feasible_combination" :
           compareDecimals(total, best!.total) === 0 ? "equal_cost_alternative" : "higher_plan_cost";
-      return { rfqId: offer.rfqId, decision, issues: taxMismatch ? [...issues, "tax_basis_mismatch"] : issues, gaps, lowestCompletePlanTotal: total };
+      const reason = taxMismatch ? "tax_basis_mismatch" :
+        decision === "not_ranked" && !issues.length && boundHit ? "search_limit_hit" : null;
+      return { rfqId: offer.rfqId, decision, issues: reason ? [...issues, reason] : issues, gaps, lowestCompletePlanTotal: total };
     }),
   };
 }

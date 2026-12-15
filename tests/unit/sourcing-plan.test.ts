@@ -151,6 +151,10 @@ describe("package-wide sourcing", () => {
     });
     expect(result.notices).not.toContain("thin_evidence");
     expect(result.offers.filter(({ rfqId }) => rfqId !== "combined").every(({ decision }) => decision === "not_ranked")).toBe(true);
+    expect(result.offers.filter(({ rfqId }) => rfqId !== "combined")).toMatchObject([
+      { rfqId: "devices", issues: ["search_limit_hit"], lowestCompletePlanTotal: null },
+      { rfqId: "wire", issues: ["search_limit_hit"], lowestCompletePlanTotal: null },
+    ]);
     expect(solveSourcingPlan(input, { ...DEFAULT_PLAN_POLICY, maxExpansions: 3 }).search).toEqual({ expansions: 3, boundHit: false });
   });
 
@@ -205,6 +209,46 @@ it("finds the least expensive way to achieve the fastest schedule across indepen
   ]));
   expect(result.best?.landedTotal).toBe("190.00");
   expect(result.fasterAlternative).toMatchObject({ plan: { landedTotal: "200.00", schedule: { value: 3 } }, costPremium: "10.00" });
+});
+
+it("ranks a whole-package bid against 10 independent lots with three vendors each", () => {
+  const lots = Array.from({ length: 10 }, (_, i) =>
+    Array.from({ length: 10 }, (_, j) => item(`whole-${i}-${j}`, i * 10 + j + 1)));
+  const requested = lots.flat();
+  const partial = lots.flatMap((lot, i) => Array.from({ length: 3 }, (_, j) =>
+    bid(`lot-${i}-${j}`, lot, String(10 + j), "5")));
+  const whole = bid("whole", requested, "10", "60", { leadTimeDays: 3 });
+  const result = solveSourcingPlan(runInput([...partial, whole], requested));
+  expect(result).toMatchObject({
+    status: "recommended", notices: [], best: { landedTotal: "1050.00", supplierCount: 10 },
+    fasterAlternative: { plan: { landedTotal: "1060.00", supplierCount: 1 }, costPremium: "10.00" },
+    search: { expansions: 31, boundHit: false },
+  });
+  expect(result.offers.find((o) => o.rfqId === "lot-0-2")?.lowestCompletePlanTotal).toBe("1070.00");
+  expect(result.offers.find((o) => o.rfqId === "whole")?.decision).toBe("higher_plan_cost");
+
+  whole.quote!.adjustments.freight = known("40");
+  const combinedWins = solveSourcingPlan(runInput([...partial, whole], requested));
+  expect(combinedWins).toMatchObject({ status: "recommended", best: { landedTotal: "1040.00", offers: [{ rfqId: "whole" }] } });
+
+  const incompleteLots = solveSourcingPlan(runInput([...partial.slice(3), whole], requested));
+  expect(incompleteLots.best?.landedTotal).toBe("1040.00");
+  expect(incompleteLots.offers.find((o) => o.rfqId === "lot-1-0")?.lowestCompletePlanTotal).toBeNull();
+});
+
+it("explains unranked offers when overlapping bundles exhaust the default search budget", () => {
+  const lots = Array.from({ length: 10 }, (_, i) => item(`chain-${i}`, i + 1));
+  const singles = lots.flatMap((line, i) => Array.from({ length: 3 }, (_, j) =>
+    bid(`single-${i}-${j}`, [line], String(10 + j), "0")));
+  const bundles = lots.slice(1).map((line, i) => bid(`pair-${i}`, [lots[i]!, line], "15", "0"));
+  const result = solveSourcingPlan(runInput([...singles, ...bundles], lots));
+  expect(result).toMatchObject({
+    status: "provisional", notices: ["search_bound"],
+    search: { expansions: DEFAULT_PLAN_POLICY.maxExpansions, boundHit: true },
+  });
+  const unranked = result.offers.filter((o) => o.decision === "not_ranked");
+  expect(unranked.some((o) => o.lowestCompletePlanTotal === null)).toBe(true);
+  expect(unranked.every((o) => o.issues.includes("search_limit_hit"))).toBe(true);
 });
 
 describe("package quote eligibility", () => {

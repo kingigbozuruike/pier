@@ -31,6 +31,7 @@ const ISSUES: Record<SourcingPlanResult["offers"][number]["issues"][number], str
   unknown_adjustments: "Other adjustments were not stated",
   unknown_tax: "Tax basis was not stated",
   tax_basis_mismatch: "Cannot combine quotes with different tax bases",
+  search_limit_hit: "Search limit hit before this offer’s ranking could be completed",
   below_minimum_order: "Order is below the supplier's minimum",
   incomplete_bundle: "Required bundle is incomplete",
   need_by_unverified: "Delivery by the need-by date is not verified",

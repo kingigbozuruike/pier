@@ -10,7 +10,7 @@ import { solveSourcingPlan, type PlanPolicy, type SourcingPlanResult } from "./s
  * It never ranks an offer that is not like-for-like, never treats an unknown amount as zero, never
  * converts currency, never derives a delivery date, and never calls a lone comparable offer a winner.
  */
-export const COMPARATOR_VERSION = "comparator-3";
+export const COMPARATOR_VERSION = "comparator-4";
 
 export interface RequestedItem {
   id: string;
