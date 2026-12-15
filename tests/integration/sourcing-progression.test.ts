@@ -102,14 +102,19 @@ it("advances on sufficient evidence for every lot, recovers an expired job lease
 
 it("closes at the end of the UTC response date and marks overdue RFQs even when mailbox polling fails", async () => {
   let now = base;
-  const adapter = new SyntheticMailAdapter();
+  let pollingUnavailable = false;
+  const adapter = new class extends SyntheticMailAdapter {
+    override async pollInbound(target: Mailbox) {
+      if (pollingUnavailable && target.id === mailbox.id) throw new Error("Synthetic provider unavailable");
+      return super.pollInbound(target);
+    }
+  }();
   const cycle = () => runSourcingWorkerCycle({ store, adapter, clock: () => now });
   const run = await openSyntheticRecommendationRun({
     actor: avery, store, mailbox, cycle, jobReference: "AUTO-DEADLINE", now, dueInDays: 2,
   });
   const view = () => getSourcingRun(avery, run.runId);
-  const malformed = { ...run.quote(run.sent[0]!, 9), providerMessageId: "" };
-  adapter.pushInbound(mailbox, malformed);
+  pollingUnavailable = true;
 
   now = new Date(day(base, 2) + "T23:59:59.999Z");
   expect((await cycle()).failedMailboxIds).toContain(mailbox.id);
