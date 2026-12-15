@@ -19,15 +19,17 @@ const text = (formData: FormData, key: string) => {
 export async function reviewRecommendationAction(route: ComparisonRoute, _prev: ActionState, formData: FormData): Promise<ActionState> {
   const actor = await requireActor();
   const base = `/projects/${route.projectId}/packages/${route.packageId}`;
+  const choice = text(formData, "choice");
+  const rationale = text(formData, "rationale");
   let snapshotId: string;
   try {
     ({ snapshotId } = await reviewRecommendation(actor, route.packageId, text(formData, "inputVersion"), {
-      decision: text(formData, "decision"),
-      rfqId: text(formData, "rfqId") || undefined,
-      rationale: text(formData, "rationale"),
+      decision: choice === "none" ? "insufficient_evidence" : choice ? "choose" : "",
+      rfqId: choice && choice !== "none" ? choice : undefined,
+      rationale,
     }));
   } catch (error) {
-    return toActionState(error);
+    return { ...toActionState(error), values: { choice, rationale } };
   }
   revalidatePath(base);
   revalidatePath(`${base}/comparison`);

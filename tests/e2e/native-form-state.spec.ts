@@ -92,7 +92,7 @@ test("native package forms return validation and save or start revisions", async
   await expect(button(page, "Save details")).toBeVisible();
 });
 
-test("native RFQ and quote forms return validation and change revision state", async ({ page, browser }) => {
+test("native RFQ and quote forms return validation and support recording a decision", async ({ page, browser }, testInfo) => {
   const packageUrl = await draft(page);
   await details(page);
   await importLines(page);
@@ -166,7 +166,7 @@ test("native RFQ and quote forms return validation and change revision state", a
     await setup.getByLabel("Tax basis").selectOption("exclusive");
     await button(setup, "Start with one row per requested line").click();
     for (const input of await setup.getByLabel("Unit price", { exact: true }).all()) await input.fill("2");
-    for (const key of ["freight", "tax", "fees", "discount"]) await setup.locator(`#q-${key}Status`).selectOption("not_applicable");
+    for (const key of ["tax", "fees", "discount"]) await setup.locator(`#q-${key}Status`).selectOption("not_applicable");
     await setup.locator("#q-leadTimeDays").fill("14");
     await setup.locator("#q-leadTimeTrigger").selectOption("after_order");
     await button(setup, "Save quote").click();
@@ -190,9 +190,55 @@ test("native RFQ and quote forms return validation and change revision state", a
   await submit(page, markReviewed);
   await expect(page.getByText("Reviewed", { exact: true }).first()).toBeVisible();
 
+  await page.goto(`${packageUrl}/comparison`);
+  const record = button(page, "Record decision");
+  const choice = page.getByRole("radio", { name: /^(Recommend|Choose) Cascade Rebar Supply/ });
+  await expect(choice).toHaveAccessibleName(/Recorded as an override/);
+  await choice.check();
+  await submit(page, record);
+  const rationale = page.getByLabel("Why you are overriding the comparison");
+  await expect(rationale).toHaveAccessibleDescription("Give your reasons");
+  const reason = "Synthetic override: freight to be verified & tracked";
+  await rationale.fill(reason);
+
+  const comparisonPath = new URL(page.url()).pathname;
+  const navigationQueries: string[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (request.isNavigationRequest() && url.pathname.startsWith(comparisonPath)) navigationQueries.push(url.search);
+  });
+  await page.locator('input[name="inputVersion"]').evaluate((input: HTMLInputElement) => { input.value = "stale"; });
+  await submit(page, record);
+  await expect(page.getByRole("alert")).toContainText(/Reload to (see the current comparison|review it)/);
+  await expect(page.getByRole("heading", { name: "Recorded decisions" })).toHaveCount(0);
+  await expect(rationale).toHaveValue(reason);
+  await expect(choice).toBeChecked();
+
+  await submit(page, record, 303);
+  await expect(page).toHaveURL(/\/comparison\/[0-9a-f-]{36}\?recorded=1$/);
+  expect(navigationQueries).toEqual(["", "", "?recorded=1"]);
+  await expect(page.getByText("Decision recorded", { exact: true })).toBeVisible();
+  await expect(page.getByText(`Supplier chosen as an override: ${supplier}`, { exact: true })).toBeVisible();
+  await expect(page.getByText(reason, { exact: true })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("nojs-decision-saved.png"), fullPage: true });
+  await page.reload();
+  await expect(page.getByText(reason, { exact: true })).toBeVisible();
+
   await page.goto(rfqUrl);
   await submit(page, button(page, "Start a new revision"), 303);
   await expect(save).toBeVisible();
+});
+
+test("native identity switcher posts and persists the selected buyer", async ({ page }) => {
+  await page.goto("/");
+  const buyer = page.getByLabel("Synthetic buyer");
+  const other = await buyer.locator("option").filter({ hasText: "Southgate" }).getAttribute("value");
+  await buyer.selectOption(other!);
+  await expect(page.getByRole("banner").getByText("Northbank Builders (synthetic)", { exact: true })).toBeVisible();
+  await submit(page, button(page, "Switch buyer"), 303);
+  await expect(page.getByRole("banner").getByText("Southgate Construction (synthetic)", { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(buyer).toHaveValue(other!);
 });
 
 test("native supplier contact forms return validation and save changes", async ({ page }) => {

@@ -1,7 +1,7 @@
 "use client";
 
 import { useActionState, useState } from "react";
-import { reviewRecommendationAction, type ComparisonRoute } from "@/app/projects/[projectId]/packages/[packageId]/comparison/actions";
+import type { FormAction } from "@/components/package/forms";
 import { keepInputs } from "@/components/quote/forms";
 import { INITIAL_ACTION_STATE } from "@/server/action-state";
 
@@ -13,18 +13,16 @@ export interface Choice {
   detail: string;
 }
 
-export function RecommendationForm({ route, inputVersion, choices }: { route: ComparisonRoute; inputVersion: string; choices: Choice[] }) {
-  const [state, action, pending] = useActionState(reviewRecommendationAction.bind(null, route), INITIAL_ACTION_STATE);
-  const [choice, setChoice] = useState("");
-  const [rationale, setRationale] = useState("");
+export function RecommendationForm({ submitAction, inputVersion, choices }: { submitAction: FormAction; inputVersion: string; choices: Choice[] }) {
+  const [state, action, pending] = useActionState(submitAction, INITIAL_ACTION_STATE);
+  const [choice, setChoice] = useState(state.values?.choice ?? "");
+  const [rationale, setRationale] = useState(state.values?.rationale ?? "");
   const errors = state.fieldErrors ?? {};
   const picked = choices.find((c) => c.rfqId === choice);
   const choiceError = errors.decision ?? errors.rfqId;
   return (
-    <form onSubmit={keepInputs(action)} className="space-y-4 px-5 py-4" noValidate>
+    <form action={action} onSubmit={keepInputs(action)} className="space-y-4 px-5 py-4" noValidate>
       <input type="hidden" name="inputVersion" value={inputVersion} />
-      <input type="hidden" name="decision" value={choice === "" ? "" : picked ? "choose" : "insufficient_evidence"} />
-      <input type="hidden" name="rfqId" value={picked?.rfqId ?? ""} />
       <fieldset aria-describedby={choiceError ? "choice-error" : undefined}>
         <legend className="label">Your decision</legend>
         <div className="mt-1 space-y-2">

@@ -7,6 +7,7 @@ import { requireActor } from "@/server/auth/session";
 import { classifyChoice } from "@/server/comparison/comparator";
 import { COMPARISON_LABELS, previewComparison } from "@/server/comparison/service";
 import { AppError } from "@/server/errors";
+import { reviewRecommendationAction } from "./actions";
 
 export default async function ComparisonPage({ params }: { params: Promise<{ projectId: string; packageId: string }> }) {
   const { projectId, packageId } = await params;
@@ -84,7 +85,7 @@ export default async function ComparisonPage({ params }: { params: Promise<{ pro
             {c.input.offers.length > 0 ? (
               <Card>
                 <CardHeader title="Record a decision" description="Your internal recommendation, saved with a locked copy of this comparison." />
-                <RecommendationForm route={{ projectId, packageId }} inputVersion={c.inputVersion} choices={choices} />
+                <RecommendationForm submitAction={reviewRecommendationAction.bind(null, { projectId, packageId })} inputVersion={c.inputVersion} choices={choices} />
               </Card>
             ) : null}
           </>
