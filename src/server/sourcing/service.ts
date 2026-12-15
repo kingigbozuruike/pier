@@ -343,11 +343,16 @@ async function copyScopeToNewRevision(
 ): Promise<{ id: string; revisionNo: number }> {
   await tx.query(`select id from packages where org_id = $1 and id = $2 for update`, [actor.orgId, pkg.id]);
   const { rows: latest } = await tx.query(
-    `select revision_no, status, lock_version from package_revisions
+    `select id, revision_no, status, lock_version from package_revisions
       where org_id = $1 and package_id = $2 order by revision_no desc limit 1`,
     [actor.orgId, pkg.id],
   );
   if (latest[0].status !== "reviewed") throw conflict(`Package "${pkg.name}" has a draft open. Finish or discard it first.`);
+  if (latest[0].id !== fromRevisionId) {
+    throw conflict(
+      `Package "${pkg.name}" scope was revised (revision ${latest[0].revision_no}) after this takeoff was planned, so it can't be re-planned from the takeoff. Upload the takeoff as the revised scope to plan it again.`,
+    );
+  }
   const { rows: from } = await tx.query(`select revision_no from package_revisions where org_id = $1 and id = $2`, [
     actor.orgId,
     fromRevisionId,

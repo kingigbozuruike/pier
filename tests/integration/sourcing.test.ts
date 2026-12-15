@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { closePool, getPool, withTx } from "../../src/server/db/pool";
-import { createPackage } from "../../src/server/packages/service";
+import { createPackage, getPackageView, reviewScope, startRevision } from "../../src/server/packages/service";
 import { attestSent, createRfq, finaliseRfq, getRfqView } from "../../src/server/rfqs/service";
 import { directoryLockKey, importSupplierDirectory } from "../../src/server/sourcing/directory";
 import {
@@ -282,6 +282,20 @@ describe("replacing a run", () => {
     const changed = csv(electricalTakeoff().bytes.toString().replace("5000", "5200"));
     await expectAppError(startSourcingFromTakeoff(store, avery, job, changed, opts), "conflict");
     expect(await countRows("sourcing_runs", "package_id = $1", [started.packageId])).toBe(1);
+    expect((await getSourcingRun(avery, started.runId)).status).toBe("needs_batch_approval");
+  });
+
+  it("will not re-plan an old takeoff over scope the buyer revised since", async () => {
+    const job = electricalJob({ jobReference: "NB-REVISED-SCOPE" });
+    const started = await startSourcingFromTakeoff(store, avery, job, electricalTakeoff(), opts);
+    await drainJobs(JOB_DEFINITIONS);
+    await startRevision(avery, started.packageId);
+    const draft = await getPackageView(avery, started.packageId);
+    expect(await reviewScope(avery, started.packageId, draft.revision.lockVersion, { okToSource: true })).toEqual({ revisionNo: 2 });
+
+    await expectAppError(startSourcingFromTakeoff(store, avery, { ...job, needBy: "2027-05-01" }, electricalTakeoff(), opts), "conflict");
+    expect(await countRows("sourcing_runs", "package_id = $1", [started.packageId])).toBe(1);
+    expect(await countRows("package_revisions", "package_id = $1", [started.packageId])).toBe(2);
     expect((await getSourcingRun(avery, started.runId)).status).toBe("needs_batch_approval");
   });
 
