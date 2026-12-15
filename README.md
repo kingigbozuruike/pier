@@ -33,6 +33,33 @@ The process-local comparison preview cache defaults to 32 MiB. Set `PIER_COMPARI
 
 ## Repository layout
 
+### Contractor sourcing screen (synthetic only)
+
+Open `/sourcing` to upload a takeoff and job context, review one exact immutable
+RFQ batch, watch background progress/exceptions, and read a source-linked,
+versioned recommendation. No award, order, negotiation or live send is exposed.
+The existing manual pages remain available for genuine exceptions.
+
+For a self-contained browser demo, run `npm run db:reset`, then run
+`npm run sourcing:ui-demo` alongside `npm run dev`. The explicit demo worker loads
+two invented electrical suppliers and a synthetic mailbox, prepares batches,
+dispatches through `SyntheticMailAdapter`, and generates invented structured
+replies six seconds after acceptance. Download the sample CSV from `/sourcing`;
+use a future need-by/quote deadline, USD, and delivery postal code 78701 (or
+supplier pickup). Unknown material deliberately remains an exception. This is
+fixture behavior, not real supplier traffic or measured procurement savings.
+
+Outside that fixture demo, `npm run worker` performs planning, batch preparation,
+synthetic dispatch, ingestion and automatic recommendation progression; configure
+the tenant-owned directory and exactly one enabled synthetic mailbox first.
+Do not run two worker commands against the same database during a demo.
+
+The human replay logs upload, one batch approval and completed recommendation
+review, with client-measured focused/visible time and a 30-second idle cutoff.
+Background wait time is excluded. JavaScript-off forms still submit, but their
+time is explicitly unknown rather than claimed as zero. Replay JSON is private,
+tenant/project-authorized, and includes workflow trace and recommendation versions.
+
 | Path | Purpose |
 | --- | --- |
 | `src/app/`, `src/components/` | Next.js pages and UI |

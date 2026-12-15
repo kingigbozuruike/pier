@@ -1,0 +1,76 @@
+import { randomUUID } from "node:crypto";
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { ComparisonTables } from "@/components/comparison/tables";
+import { RunBoundaryForm, RunRefresh } from "@/components/sourcing/forms";
+import { Badge, Callout, Card, CardHeader, PageHeader } from "@/components/ui";
+import { requireActor } from "@/server/auth/session";
+import { AppError } from "@/server/errors";
+import { DELIVERY_BASES } from "@/server/packages/options";
+import { getRunWorkspace } from "@/server/sourcing/workspace";
+import type { RunStatus } from "@/server/sourcing/service";
+import { REASON_TEXT } from "@/server/sourcing/trace";
+import { approveRunAction, reviewRunAction } from "../actions";
+
+const STATUS: Record<RunStatus, [string, string]> = {
+  planning: ["Planning the sourcing run", "Pier is validating scope, grouping lots and selecting qualified contacts. No approval or external contact yet."],
+  needs_batch_approval: ["Waiting for your batch approval", "Review all recipients and exact requests below. Pier will queue only this frozen batch after approval."],
+  dispatching: ["Pier is dispatching the approved batch", "Waiting on the synthetic mail adapter. Provider acceptance is not delivery confirmation."],
+  awaiting_quotes: ["Waiting for supplier replies", "Pier ingests replies and compares offers automatically. A recommendation is issued when each lot has sufficient evidence or the quote deadline passes."],
+  recommendation_ready: ["Recommendation ready", "Review the source-linked result below. This is internal advice, not a commitment."],
+  blocked: ["This run needs attention", "Review the scoped exceptions below. Blocked scope has not been sent."],
+  superseded: ["Replaced by a newer takeoff", "This run is retained for replay. Use the replacement run for current work."],
+};
+const HUMAN: Record<string, string> = { upload: "Upload takeoff", batch_approval: "Approve RFQ batch", recommendation_review: "Review recommendation" };
+
+export default async function RunPage({ params, searchParams }: { params: Promise<{ runId: string }>; searchParams: Promise<{ version?: string }> }) {
+  const { runId } = await params;
+  const { version } = await searchParams;
+  const actor = await requireActor();
+  const data = await getRunWorkspace(actor, runId).catch((e) => { if (e instanceof AppError && e.code === "not_found") notFound(); throw e; });
+  const { run, batch, messages, touchpoints } = data;
+  const recommendation = version ? run.recommendations.find((r) => String(r.versionNo) === version) : run.recommendations.at(-1);
+  if (version && !recommendation) notFound();
+  const input = data.inputs.find((i) => i.id === recommendation?.id)?.input;
+  const packageHref = `/projects/${run.project.id}/packages/${run.packageId}`;
+  const [title, waiting] = STATUS[run.status];
+  const autoRefresh = ["planning", "dispatching", "awaiting_quotes"].includes(run.status) || (run.status === "needs_batch_approval" && !batch);
+  return <div className="space-y-6">
+    <PageHeader title={run.project.name} eyebrow={<Link href="/sourcing" className="underline">Sourcing runs</Link>} description={`${run.project.jobReference} · ${run.packageName} · scope revision ${run.revisionNo}`} />
+    <Callout title={title} tone={run.status === "blocked" ? "warning" : "info"}>
+      <p>{waiting}</p><p className="mt-2">{run.job.currency} · Need by {run.job.needBy} · Quotes due {run.job.responseDue ?? "not configured"} · {DELIVERY_BASES[run.job.deliveryBasis]} {run.job.deliveryLocation}</p>
+      <p className="mt-2">Synthetic mail only. No award, purchase order, negotiation or live send is available.</p>
+      {autoRefresh && <RunRefresh />}
+      {run.supersededBy && <Link className="underline" href={`/sourcing/${run.supersededBy}`}>Open replacement run</Link>}
+    </Callout>
+
+    <Card><CardHeader title="What Pier has done" /><ol className="space-y-3 px-5 py-4 text-sm">{run.events.map((e, i) => <li key={i}><time className="text-xs text-slate-500">{e.occurredAt.toISOString()}</time><p>{e.actor}: {e.reason}</p></li>)}</ol>
+      {!!messages.length && <div className="border-t border-slate-200 px-5 py-4"><h3 className="font-medium">Approved requests</h3><ul className="mt-2 space-y-2 text-sm">{messages.map((m) => <li key={m.id}>{m.recipient_email} — {m.status.replaceAll("_", " ")}{m.reply_status ? ` · ${m.reply_status.replaceAll("_", " ")}` : ""}{m.last_error && <p className="text-amber-900">{m.last_error} — no blind retry; needs operator investigation.</p>}</li>)}</ul><p className="mt-2 text-xs text-slate-500">Provider accepted means accepted by the adapter, not confirmed delivery.</p></div>}
+      {run.jobs.some((j) => j.status === "failed") && <Callout tone="warning">Background work failed. An operator must investigate; this run is not complete.</Callout>}
+    </Card>
+
+    <Card><CardHeader title="Exceptions needing attention" description="Only the affected scope needs intervention; other approved work continues." /><div className="space-y-3 px-5 py-4 text-sm">
+      {!run.exceptions.length && <p>No exceptions currently need you.</p>}
+      {run.exceptions.map((e, i) => { const line = run.lines.find((l) => l.id === e.lineId); return <div key={i} className="rounded border border-amber-200 bg-amber-50 p-3"><Badge tone="warning">{e.severity}</Badge><p className="mt-1">{e.message}</p>{line && <p>Takeoff row {line.sourceRowNumber}: {line.description} — {line.quantity} {line.unit}</p>}{e.quoteReview ? <Link className="text-pier-700 underline" href={`${packageHref}/rfqs/${e.quoteReview.rfqId}`}>Review reply evidence and correct this quote</Link> : <p className="mt-1 text-slate-600">{["planning", "needs_batch_approval", "blocked"].includes(run.status) ? "Correct the source CSV or supplier directory, then upload the corrected takeoff with the same job reference before approval." : "Review the missing evidence with your team; Pier will not invent a quote or send an unapproved follow-up."}</p>}</div>; })}
+    </div></Card>
+
+    {run.plan && <Card><CardHeader title="Scope and supplier selection" description={`${run.plan.summary.linesInLots} lines in ${run.plan.summary.lots} lots. Unknown or blocked lines remain exceptions.`} /><div className="space-y-3 px-5 py-4 text-sm">{run.plan.lots.map((lot) => <details key={lot.lotNo}><summary className="cursor-pointer font-medium">{lot.categoryName} · {lot.coverage} · {lot.invitedCount} invited</summary><ul className="mt-2 space-y-2">{lot.candidates.map((c) => <li key={c.supplierId}>{c.supplierName}: {c.decision.replaceAll("_", " ")} — {c.reasons.map((r) => REASON_TEXT[r]).join("; ")}</li>)}</ul></details>)}</div></Card>}
+
+    {batch && <Card><CardHeader title={batch.status === "draft" ? "One batch approval" : "Approved batch"} description={`Version ${batch.batch_version} · From ${batch.mailbox_snapshot.address} · synthetic adapter. Each recipient sees only its own request.`} />
+      <div className="space-y-4 px-5 py-4">{batch.items.map((item) => <details key={item.contact_email} open><summary className="cursor-pointer text-sm font-medium">{item.contact_name} &lt;{item.contact_email}&gt;</summary><h3 className="mt-2 text-sm font-semibold">{item.subject}</h3><pre className="mt-2 whitespace-pre-wrap break-words rounded bg-slate-50 p-3 text-xs">{item.body_text}</pre></details>)}</div>
+      {batch.status === "draft" && run.status === "needs_batch_approval" && batch.mailbox_snapshot.provider === "synthetic" && <RunBoundaryForm action={approveRunAction.bind(null, runId)} requestId={randomUUID()} batch={{ id: batch.id, hash: batch.batch_sha256 }} />}
+    </Card>}
+
+    {recommendation && input && <Card><CardHeader title={`Recommendation · version ${recommendation.versionNo}`} description={`Issued ${recommendation.createdAt.toISOString()} · ${recommendation.triggerKind.replaceAll("_", " ")}. Pinned evidence; later quotes create a new version.`} />
+      <p className="px-5 py-3 text-sm font-medium">Internal only — not an award or purchase order.</p>
+      <nav aria-label="Recommendation versions" className="flex gap-3 px-5 pb-4 text-sm">{run.recommendations.map((r) => <Link className="text-pier-700 underline" key={r.id} href={`/sourcing/${runId}?version=${r.versionNo}`}>Version {r.versionNo}</Link>)}</nav>
+      <ComparisonTables packageHref={packageHref} input={input} result={recommendation.result} />
+      <RunBoundaryForm action={reviewRunAction.bind(null, runId)} requestId={randomUUID()} />
+    </Card>}
+
+    <Card><CardHeader title="Human replay" description="Client-measured focused, visible time; idle periods beyond 30 seconds and background waiting are excluded. Synthetic timing is not a savings claim." actions={<a className="text-sm text-pier-700 underline" href={`/sourcing/${runId}/replay`}>Download replay</a>} /><div className="space-y-2 px-5 py-4 text-sm">
+      <p>{touchpoints.length} human touchpoints · {Math.round(touchpoints.reduce((sum, t) => sum + (t.active_ms ?? 0), 0) / 1000)} seconds measured hands-on time{touchpoints.some((t) => t.active_ms === null) ? " (partial: some timing unavailable without JavaScript)" : ""}.</p>
+      <ol className="space-y-2">{touchpoints.map((t, i) => <li key={i}>{HUMAN[t.kind]} · {t.display_name} · {t.active_ms === null ? "time not measured (JavaScript unavailable)" : `${(t.active_ms / 1000).toFixed(1)} seconds`} · {t.occurred_at.toISOString()}</li>)}</ol>
+    </div></Card>
+  </div>;
+}

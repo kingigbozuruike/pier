@@ -1,0 +1,79 @@
+"use client";
+
+import { useActionState, useEffect, useRef } from "react";
+import { useRouter } from "next/navigation";
+import { FormMessage } from "@/components/package/forms";
+import { Field } from "@/components/ui";
+import { INITIAL_ACTION_STATE, type ActionState } from "@/server/action-state";
+import { CURRENCIES, DELIVERY_BASES } from "@/server/packages/options";
+
+type Action = (previous: ActionState, data: FormData) => Promise<ActionState>;
+
+/** Focused, visible time with a 30-second idle cutoff; no background/wait time. */
+function useActiveTime() {
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    let total = 0;
+    let last = performance.now();
+    let lastActivity = last;
+    let active = document.hasFocus() && !document.hidden;
+    const tick = () => {
+      const now = performance.now();
+      if (active) total += Math.max(0, Math.min(now, lastActivity + 30_000) - last);
+      last = now;
+      if (input.current) input.current.value = String(Math.round(total));
+    };
+    const activity = () => { tick(); lastActivity = performance.now(); };
+    const visibility = () => { tick(); active = document.hasFocus() && !document.hidden; lastActivity = performance.now(); };
+    const events = ["pointerdown", "keydown", "input", "scroll"];
+    events.forEach((e) => window.addEventListener(e, activity, true));
+    window.addEventListener("focus", visibility); window.addEventListener("blur", visibility);
+    document.addEventListener("visibilitychange", visibility);
+    document.addEventListener("submit", tick, true);
+    const timer = setInterval(tick, 250);
+    return () => {
+      clearInterval(timer); events.forEach((e) => window.removeEventListener(e, activity, true));
+      window.removeEventListener("focus", visibility); window.removeEventListener("blur", visibility);
+      document.removeEventListener("visibilitychange", visibility); document.removeEventListener("submit", tick, true);
+    };
+  }, []);
+  return input;
+}
+
+function Timing({ requestId }: { requestId: string }) {
+  const ref = useActiveTime();
+  return <><input type="hidden" name="requestId" value={requestId} /><input ref={ref} type="hidden" name="activeMs" defaultValue="" /></>;
+}
+
+export function UploadRunForm({ action: serverAction, requestId }: { action: Action; requestId: string }) {
+  const [state, action, pending] = useActionState(serverAction, INITIAL_ACTION_STATE);
+  const field = (name: string, label: string, type = "text", required = true) => <Field key={name} name={name} label={label} error={state.fieldErrors?.[name]}>
+    <input id={name} name={name} type={type} required={required} className="input" defaultValue={state.values?.[name]} aria-invalid={!!state.fieldErrors?.[name]} />
+  </Field>;
+  return <form action={action} className="space-y-4 px-5 py-4" noValidate>
+    <Timing requestId={requestId} /><FormMessage state={state} />
+    {field("jobReference", "Job reference")}
+    <div className="grid gap-4 sm:grid-cols-2">{field("needBy", "Need-by date", "date")}{field("responseDue", "Quotes due", "date")}</div>
+    <Field name="currency" label="Currency" error={state.fieldErrors?.currency}><select id="currency" name="currency" className="input" defaultValue={state.values?.currency ?? "USD"}>{CURRENCIES.map((c) => <option key={c}>{c}</option>)}</select></Field>
+    <Field name="deliveryBasis" label="Delivery basis" error={state.fieldErrors?.deliveryBasis}><select id="deliveryBasis" name="deliveryBasis" className="input" defaultValue={state.values?.deliveryBasis ?? "delivered_to_site"}>{Object.entries(DELIVERY_BASES).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Field>
+    {field("deliveryLocation", "Delivery location", "text", false)}{field("deliveryPostalCode", "Delivery postal code", "text", false)}{field("deliveryNotes", "Delivery notes", "text", false)}
+    <Field name="file" label="Takeoff file" error={state.fieldErrors?.file} hint="UTF-8 CSV, up to 10 MB. Columns: Item, Description, Spec, Qty, UOM, Notes."><input id="file" name="file" type="file" accept=".csv,text/csv" className="input" required /></Field>
+    <p className="text-sm text-slate-600">Pier creates the job, groups the scope and prepares requests. Nothing goes to suppliers before your one batch approval.</p>
+    <button className="btn btn-primary" disabled={pending}>{pending ? "Uploading…" : "Start sourcing"}</button>
+  </form>;
+}
+
+export function RunBoundaryForm({ action: serverAction, requestId, batch }: { action: Action; requestId: string; batch?: { id: string; hash: string } }) {
+  const [state, action, pending] = useActionState(serverAction, INITIAL_ACTION_STATE);
+  return <form action={action} className="space-y-4 px-5 py-4">
+    <Timing requestId={requestId} /><FormMessage state={state} />
+    {batch && <><input type="hidden" name="approvalId" value={batch.id} /><input type="hidden" name="batchSha256" value={batch.hash} /><label className="flex gap-2 text-sm"><input type="checkbox" name="confirmed" required />I reviewed every recipient, scope and exact message in this synthetic batch.</label></>}
+    <button className="btn btn-primary" disabled={pending || state.ok}>{batch ? "Approve synthetic RFQ batch" : "Finish review"}</button>
+  </form>;
+}
+
+export function RunRefresh() {
+  const router = useRouter();
+  useEffect(() => { const timer = setInterval(() => router.refresh(), 3000); return () => clearInterval(timer); }, [router]);
+  return <p className="text-xs text-slate-500">Progress updates automatically with JavaScript. Without it, reload to see background work.</p>;
+}

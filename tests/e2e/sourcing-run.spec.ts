@@ -1,0 +1,102 @@
+import { spawn, type ChildProcess } from "node:child_process";
+import { expect, test, type Page } from "@playwright/test";
+
+let worker: ChildProcess;
+test.beforeAll(async () => {
+  worker = spawn(process.execPath, ["node_modules/tsx/dist/cli.mjs", "scripts/sourcing-ui-demo.ts"], { cwd: process.cwd(), stdio: ["ignore", "pipe", "pipe"] });
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("Synthetic worker did not become ready")), 30_000);
+    worker.stdout!.on("data", (chunk) => { if (String(chunk).includes("demo worker ready")) { clearTimeout(timer); resolve(); } });
+    worker.stderr!.on("data", (chunk) => console.error(String(chunk)));
+    worker.once("exit", (code) => { clearTimeout(timer); reject(new Error(`Worker exited: ${code}`)); });
+  });
+});
+test.afterAll(() => { worker?.kill("SIGTERM"); });
+
+async function upload(page: Page, unknown = false) {
+  await page.goto("/sourcing");
+  await expect(page.getByText(/Local synthetic workspace/)).toBeVisible();
+  await page.getByLabel("Job reference").fill(`BROWSER-${Date.now()}-${unknown}`);
+  await page.getByLabel("Need-by date").fill("2099-03-15");
+  await page.getByLabel("Quotes due").fill("2099-03-01");
+  await page.getByLabel("Delivery location", { exact: true }).fill("100 Test Street (synthetic)");
+  await page.getByLabel("Delivery postal code").fill("78701");
+  await page.getByLabel("Takeoff file").setInputFiles({ name: "synthetic.csv", mimeType: "text/csv", buffer: Buffer.from(
+    "Item,Description,Spec,Qty,UOM,Notes\nW-01,THHN copper building wire,UL 83,10,FT,\n" + (unknown ? "X-01,Unclassified widget,Unknown,2,EA,\n" : ""),
+  ) });
+  await page.getByRole("button", { name: "Start sourcing" }).click();
+  await page.waitForURL(/\/sourcing\/[0-9a-f-]{36}$/);
+}
+
+for (const javaScriptEnabled of [true, false]) {
+  test(`contractor upload to recommendation and timed replay (JavaScript ${javaScriptEnabled ? "on" : "off"})`, async ({ browser }) => {
+    const context = await browser.newContext({ javaScriptEnabled });
+    const page = await context.newPage();
+    await upload(page);
+    const runUrl = page.url();
+    const waitForBackground = async (name: string) => {
+      await expect(async () => {
+        if (!javaScriptEnabled) await page.reload();
+        await expect(page.getByRole("heading", { name, exact: true })).toBeVisible({ timeout: 1000 });
+      }).toPass({ timeout: 40_000, intervals: [1500] });
+    };
+    await waitForBackground("One batch approval");
+    const batch = page.locator("section").filter({ has: page.getByRole("heading", { name: "One batch approval", exact: true }) });
+    await expect(batch.getByText(/rfq@cedar-demo.example/)).toBeVisible();
+    await expect(batch.getByText(/rfq@maple-demo.example/)).toBeVisible();
+    await expect(batch.locator("pre").first()).toContainText("THHN copper building wire");
+    await expect(batch.locator("pre").first()).toContainText("UL 83");
+    await page.getByRole("checkbox", { name: /I reviewed every recipient/ }).check();
+    await page.getByRole("button", { name: "Approve synthetic RFQ batch" }).click();
+    await waitForBackground("Approved batch");
+    await expect(page.getByRole("button", { name: "Approve synthetic RFQ batch" })).toHaveCount(0);
+    await waitForBackground("Recommendation · version 1");
+    await expect(page.getByText(/Local synthetic workspace/)).toBeVisible();
+    await expect(page.getByRole("heading", { name: "What Pier has done" })).toBeVisible();
+    await expect(page.getByText("No exceptions currently need you.")).toBeVisible();
+    await expect(page.getByText("Definitive recommendation", { exact: true })).toBeVisible();
+    await expect(page.getByText("Landed cost: 101.00 USD", { exact: true })).toBeVisible();
+    const source = page.getByRole("link", { name: "Quote revision 1" }).first();
+    await expect(source).toBeVisible();
+    const evidence = await context.newPage();
+    await evidence.goto(new URL((await source.getAttribute("href"))!, page.url()).href);
+    await expect(evidence.getByRole("heading", { name: /Quote/ }).first()).toBeVisible();
+    await evidence.close();
+    for (const name of [/award/i, /purchase/i, /negotia/i, /live send/i]) {
+      await expect(page.getByRole("button", { name })).toHaveCount(0);
+    }
+    await page.getByRole("button", { name: "Finish review" }).click();
+    await expect(page.getByText("Review recorded. No commitment has been made.")).toBeVisible();
+    const response = await page.request.get(`${runUrl}/replay`);
+    expect(response.status()).toBe(200);
+    const replay = await response.json();
+    expect(replay.touchpoints.map((t: { kind: string }) => t.kind)).toEqual(["upload", "batch_approval", "recommendation_review"]);
+    for (const t of replay.touchpoints) {
+      if (javaScriptEnabled) expect(t.active_ms).toBeGreaterThan(0);
+      else expect(t.active_ms).toBeNull();
+    }
+    expect(replay.recommendations).toHaveLength(1);
+    await page.reload();
+    expect((await (await page.request.get(`${runUrl}/replay`)).json()).touchpoints).toHaveLength(3);
+    await page.goto("/");
+    const other = await page.locator("#identity option").filter({ hasText: "Southgate" }).getAttribute("value");
+    await context.addCookies([{ name: "pier_local_identity", value: other!, url: "http://localhost:3000" }]);
+    await page.goto(runUrl);
+    await expect(page.getByRole("heading", { name: "Not found" })).toBeVisible();
+    expect((await page.request.get(`${runUrl}/replay`)).status()).toBe(404);
+    await context.close();
+  });
+}
+
+test("scopes unknown material exceptions and preserves failed upload details", async ({ page }) => {
+  await page.goto("/sourcing");
+  await page.getByLabel("Job reference").fill("KEEP-MY-JOB");
+  await page.getByRole("button", { name: "Start sourcing" }).click();
+  await expect(page.getByRole("alert")).toContainText("Choose a CSV file");
+  await expect(page.getByLabel("Job reference")).toHaveValue("KEEP-MY-JOB");
+  await upload(page, true);
+  await expect(page.getByText(/Takeoff row 3: Unclassified widget/)).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("heading", { name: "One batch approval", exact: true })).toBeVisible();
+  const exactMessages = await page.locator("pre").allTextContents();
+  expect(exactMessages.every((body) => !body.includes("Unclassified widget"))).toBe(true);
+});

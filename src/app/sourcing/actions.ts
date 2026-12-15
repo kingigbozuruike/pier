@@ -1,0 +1,53 @@
+"use server";
+
+import { redirect } from "next/navigation";
+import { revalidatePath } from "next/cache";
+import { textValues, toActionState, type ActionState } from "@/server/action-state";
+import { requireActor } from "@/server/auth/session";
+import { approveBatch } from "@/server/sourcing/approval";
+import { getRunWorkspace, recordTouchpoint } from "@/server/sourcing/workspace";
+import { startSourcingFromTakeoff } from "@/server/sourcing/service";
+import { getObjectStore } from "@/server/storage/object-store";
+
+const text = (data: FormData, key: string) => String(data.get(key) ?? "");
+const failed = (error: unknown, data: FormData) => ({ ...toActionState(error), values: textValues(data) });
+
+export async function startRunAction(_previous: ActionState, data: FormData): Promise<ActionState> {
+  const actor = await requireActor();
+  let runId: string;
+  try {
+    const file = data.get("file");
+    if (!(file instanceof File) || !file.size) return { ok: false, message: "Choose a CSV file", fieldErrors: { file: "Choose a CSV file" }, values: textValues(data) };
+    const result = await startSourcingFromTakeoff(getObjectStore(), actor, {
+      jobReference: text(data, "jobReference"), currency: text(data, "currency") as "USD",
+      needBy: text(data, "needBy"), responseDue: text(data, "responseDue"),
+      deliveryBasis: text(data, "deliveryBasis") as "delivered_to_site", deliveryLocation: text(data, "deliveryLocation"),
+      deliveryPostalCode: text(data, "deliveryPostalCode"), deliveryNotes: text(data, "deliveryNotes"),
+    }, { filename: file.name, bytes: Buffer.from(await file.arrayBuffer()) });
+    runId = result.runId;
+    await recordTouchpoint(actor, runId, "upload", text(data, "requestId"), text(data, "activeMs"));
+  } catch (error) { return failed(error, data); }
+  redirect(`/sourcing/${runId}`);
+}
+
+export async function approveRunAction(runId: string, _previous: ActionState, data: FormData): Promise<ActionState> {
+  const actor = await requireActor();
+  try {
+    // The browser never selects a live adapter, even if an admin configured one elsewhere.
+    const { batch } = await getRunWorkspace(actor, runId);
+    if (!batch || batch.mailbox_snapshot.provider !== "synthetic") return { ok: false, message: "An authorized synthetic batch is not ready" };
+    if (data.get("confirmed") !== "on") return { ok: false, message: "Review the exact batch and confirm before approving" };
+    await approveBatch(actor, runId, { approvalId: text(data, "approvalId"), expectedBatchSha256: text(data, "batchSha256"), mailboxId: batch.mailbox_id });
+    await recordTouchpoint(actor, runId, "batch_approval", text(data, "requestId"), text(data, "activeMs"));
+  } catch (error) { return failed(error, data); }
+  revalidatePath(`/sourcing/${runId}`);
+  redirect(`/sourcing/${runId}`);
+}
+
+export async function reviewRunAction(runId: string, _previous: ActionState, data: FormData): Promise<ActionState> {
+  try {
+    await recordTouchpoint(await requireActor(), runId, "recommendation_review", text(data, "requestId"), text(data, "activeMs"));
+  } catch (error) { return failed(error, data); }
+  revalidatePath(`/sourcing/${runId}`);
+  return { ok: true, message: "Review recorded. No commitment has been made." };
+}

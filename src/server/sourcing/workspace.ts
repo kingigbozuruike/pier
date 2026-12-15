@@ -1,0 +1,47 @@
+import type { Actor } from "../actor";
+import type { ComparatorInput } from "../comparison/comparator";
+import { getPool, isUuid } from "../db/pool";
+import { invalid } from "../errors";
+import { getSourcingRun } from "./service";
+
+export async function recordTouchpoint(actor: Actor, runId: string, kind: "upload" | "batch_approval" | "recommendation_review", requestId: string, activeMs: string) {
+  const run = await getSourcingRun(actor, runId);
+  if (!isUuid(requestId)) throw invalid("Reload this form and try again");
+  if (kind === "recommendation_review" && !run.recommendations.length) throw invalid("There is no recommendation to review yet");
+  // Client telemetry, not an authority signal. Missing JS is unknown, never zero.
+  const ms = /^\d+$/.test(activeMs) && Number(activeMs) <= 86_400_000 ? Number(activeMs) : null;
+  await getPool().query(
+    `insert into sourcing_human_touchpoints (org_id, run_id, actor_user_id, kind, request_id, active_ms)
+     values ($1,$2,$3,$4,$5,$6) on conflict do nothing`,
+    [actor.orgId, runId, actor.userId, kind, requestId, ms],
+  );
+}
+
+export async function getRunWorkspace(actor: Actor, runId: string) {
+  const run = await getSourcingRun(actor, runId);
+  const db = getPool();
+  const [batches, messages, recommendations, touchpoints] = await Promise.all([
+    db.query<{ id: string; batch_version: number; batch_sha256: string; mailbox_id: string; status: string; mailbox_snapshot: { address: string; provider: string }; items: { contact_name: string; contact_email: string; subject: string; body_text: string }[] }>(
+      `select b.*, coalesce((select json_agg(json_build_object('contact_name', i.contact_name, 'contact_email', i.contact_email,
+        'subject', i.subject, 'body_text', i.body_text) order by i.contact_email)
+        from sourcing_batch_items i where i.org_id = b.org_id and i.approval_id = b.id), '[]') as items
+       from sourcing_batch_approvals b where b.org_id = $1 and b.run_id = $2 and b.status <> 'invalidated' order by b.batch_version desc limit 1`, [actor.orgId, runId]),
+    db.query<{ id: string; recipient_email: string; status: string; last_error: string | null; reply_status: string | null }>(
+      `select o.id, o.recipient_email, o.status, o.last_error, t.status as reply_status from outbound_messages o
+       left join sourcing_rfq_tracking t on t.org_id = o.org_id and t.run_id = o.run_id and t.rfq_id = o.rfq_id
+       where o.org_id = $1 and o.run_id = $2 order by o.recipient_email`, [actor.orgId, runId]),
+    db.query<{ id: string; input: ComparatorInput }>("select id, input from sourcing_run_recommendations where org_id = $1 and run_id = $2 order by version_no", [actor.orgId, runId]),
+    db.query<{ kind: string; active_ms: number | null; occurred_at: Date; display_name: string }>(
+      `select t.kind, t.active_ms, t.occurred_at, u.display_name from sourcing_human_touchpoints t join users u on u.id = t.actor_user_id
+       where t.org_id = $1 and t.run_id = $2 order by t.occurred_at, t.id`, [actor.orgId, runId]),
+  ]);
+  return { run, batch: batches.rows[0] ?? null, messages: messages.rows, inputs: recommendations.rows, touchpoints: touchpoints.rows };
+}
+
+export async function listSourcingRuns(actor: Actor) {
+  return (await getPool().query<{ id: string; name: string; status: string }>(
+    `select r.id, p.name, r.status from sourcing_runs r join projects p on p.org_id = r.org_id and p.id = r.project_id
+     where r.org_id = $1 and ($2 = 'admin' or exists (select 1 from project_members m where m.org_id = r.org_id and m.project_id = r.project_id and m.user_id = $3))
+     order by r.created_at desc limit 30`, [actor.orgId, actor.role, actor.userId],
+  )).rows;
+}

@@ -11,6 +11,7 @@ export default async function ProjectsPage() {
     <>
       <PageHeader
         title="Projects"
+        actions={<Link className="btn btn-primary" href="/sourcing">Source a material package</Link>}
         description="Each project is one awarded job. Material packages, RFQs, quotes and comparisons live inside it."
       />
       <div className="grid gap-6 lg:grid-cols-3">
