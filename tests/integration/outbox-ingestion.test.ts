@@ -673,6 +673,96 @@ describe("approved sourcing mail", () => {
       .toMatchObject([{ id: secondPoll[0]!.replyId, status: "received" }]);
   });
 
+  it("surfaces persistent inbound failures once and clears them after a successful retry", async () => {
+    const runId = await plan("OUTBOX-PERSISTENT-INBOUND-FAILURE");
+    const adapter = new SyntheticMailAdapter();
+    await approve(runId, await prepareApprovalBatch(avery, runId));
+    await drainJobs(definitions(adapter));
+    const [first, second] = await messages(runId);
+    expect(first.supplier_id).not.toBe(second.supplier_id);
+    const incoming = { ...reply(first, "blocked-reply"), bodyText: "Total: USD 225", attachments: [] };
+    const unmatched = { ...incoming, providerMessageId: "unmatched-blocked-reply", senderEmail: "other@unmatched.example" };
+    const good = { ...reply(second, "unblocked-reply"), bodyText: "Total: USD 325", attachments: [] };
+    for (const message of [incoming, unmatched, good]) adapter.pushInbound(mailbox, message);
+
+    let storageCode: string | null = "EIO";
+    const flakyStore = {
+      kind: store.kind,
+      get: store.get.bind(store),
+      put: async (key: string, bytes: Buffer) => {
+        if (storageCode && bytes.toString() === incoming.bodyText) {
+          throw Object.assign(new Error("Storage write error detail must remain private"), { code: storageCode });
+        }
+        await store.put(key, bytes);
+      },
+    };
+    const db = getPool();
+    const scope = [avery.orgId, mailbox.id, [incoming.providerMessageId, unmatched.providerMessageId]];
+    const activeFailures = async () => (await db.query(
+      `select * from inbound_delivery_failures where org_id = $1 and mailbox_id = $2
+         and provider_message_id = any($3) order by provider_message_id`, scope,
+    )).rows;
+    const storedWarnings = async () => (await db.query(
+      "select detail from sourcing_run_exceptions where org_id = $1 and run_id = $2 and kind = 'inbound_processing_failed'",
+      [avery.orgId, runId],
+    )).rows;
+    const storedUnscopedAudits = async (failureId: string) => (await db.query(
+      `select metadata from audit_events
+        where org_id = $1 and entity_id = $2 and event_type = 'sourcing.inbound_processing_failed'`,
+      [avery.orgId, failureId],
+    )).rows;
+
+    let firstFailureAt: Date | undefined;
+    let firstWarningAt: Date | undefined;
+    for (let attempt = 1; attempt <= 4; attempt++) {
+      if (attempt === 4) storageCode = "ENOSPC";
+      const results = await pollSourcingMailbox(flakyStore, adapter, avery.orgId, mailbox.id);
+      expect(results).toMatchObject([
+        { correlationStatus: "failed", inboundId: null },
+        { correlationStatus: "failed", inboundId: null },
+        { correlationStatus: "correlated", replay: attempt !== 1, replyKind: "quote_received" },
+      ]);
+      const failures = await activeFailures();
+      expect(failures).toMatchObject([
+        { attempts: attempt, last_error: `Inbound processing error (${storageCode})`, correlated_run_id: runId, correlated_rfq_id: first.rfq_id },
+        { attempts: attempt, correlated_run_id: null, correlated_rfq_id: null },
+      ]);
+      const [targeted, unscoped] = failures;
+      firstFailureAt ??= targeted.first_failed_at;
+      expect(targeted.first_failed_at).toEqual(firstFailureAt);
+      expect(targeted.last_failed_at.getTime()).toBeGreaterThanOrEqual(firstFailureAt!.getTime());
+      if (attempt >= 3) firstWarningAt ??= targeted.exception_recorded_at;
+      expect(targeted.exception_recorded_at).toEqual(firstWarningAt ?? null);
+      expect(await storedWarnings()).toEqual(attempt < 3 ? [] : [
+        { detail: { failureId: targeted.id, mailboxId: mailbox.id, rfqId: first.rfq_id } },
+      ]);
+      expect(await storedUnscopedAudits(unscoped.id)).toEqual(attempt < 3 ? [] : [
+        { metadata: { mailboxId: mailbox.id, attempts: 3 } },
+      ]);
+    }
+    expect((await getSourcingRun(avery, runId)).exceptions.filter((entry) => entry.kind === "inbound_processing_failed")).toHaveLength(1);
+    const { rows: beforeRecovery } = await db.query(
+      "select id from inbound_messages where org_id = $1 and mailbox_id = $2 and provider_message_id = any($3)", scope,
+    );
+    expect(beforeRecovery).toEqual([]);
+    expect((await getReplyState(avery, first.rfq_id)).replies).toEqual([]);
+    expect((await getReplyState(avery, second.rfq_id)).replies).toHaveLength(1);
+
+    storageCode = null;
+    const recovered = await pollSourcingMailbox(flakyStore, adapter, avery.orgId, mailbox.id);
+    expect(recovered).toMatchObject([
+      { correlationStatus: "correlated", replay: false, replyKind: "quote_received" },
+      { correlationStatus: "quarantined", replay: false, quarantineReason: "sender_mismatch" },
+      { correlationStatus: "correlated", replay: true },
+    ]);
+    expect(await activeFailures()).toEqual([]);
+    expect(await storedWarnings()).toHaveLength(1);
+    expect((await getSourcingRun(avery, runId)).exceptions.filter((entry) => entry.kind === "inbound_processing_failed")).toEqual([]);
+    expect((await getReplyState(avery, first.rfq_id)).replies).toMatchObject([{ id: recovered[0]!.replyId, status: "received" }]);
+    expect(await pollSourcingMailbox(flakyStore, adapter, avery.orgId, mailbox.id))
+      .toEqual(recovered.map((result) => ({ ...result, replay: true })));
+  });
+
   it("quarantines reference-only bounces without changing outbound status or raising bounce warnings", async () => {
     const runId = await plan("OUTBOX-REF-ONLY-DSN");
     await approve(runId, await prepareApprovalBatch(avery, runId));
