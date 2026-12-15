@@ -3,14 +3,11 @@
 import { startTransition, useActionState, useState, type FormEvent } from "react";
 import {
   recordReplyAction,
-  reopenQuoteAction,
   replaceEvidenceAction,
-  reviewQuoteAction,
-  submitQuoteAction,
   type QuoteRoute,
 } from "@/app/projects/[projectId]/packages/[packageId]/rfqs/[rfqId]/quotes/actions";
-import { FormMessage } from "@/components/package/forms";
-import { INITIAL_ACTION_STATE, type ActionState } from "@/server/action-state";
+import { FormMessage, type FormAction } from "@/components/package/forms";
+import { INITIAL_ACTION_STATE } from "@/server/action-state";
 
 /**
  * Submits without React's automatic form reset, which would snap controlled selects and radios back to
@@ -225,7 +222,7 @@ function VersionButton({
   className = "btn btn-secondary",
   disabled,
 }: {
-  action: (prev: ActionState, formData: FormData) => Promise<ActionState>;
+  action: FormAction;
   version: number;
   label: string;
   pendingLabel: string;
@@ -244,10 +241,10 @@ function VersionButton({
   );
 }
 
-export function SubmitForReviewButton({ route, quoteId, version, disabled }: { route: QuoteRoute; quoteId: string; version: number; disabled: boolean }) {
+export function SubmitForReviewButton({ submitAction, version, disabled }: { submitAction: FormAction; version: number; disabled: boolean }) {
   return (
     <VersionButton
-      action={submitQuoteAction.bind(null, route, quoteId)}
+      action={submitAction}
       version={version}
       label="Send for review"
       pendingLabel="Sending…"
@@ -257,24 +254,22 @@ export function SubmitForReviewButton({ route, quoteId, version, disabled }: { r
   );
 }
 
-export function ReopenQuoteButton({ route, quoteId, version }: { route: QuoteRoute; quoteId: string; version: number }) {
-  return <VersionButton action={reopenQuoteAction.bind(null, route, quoteId)} version={version} label="Reopen to edit" pendingLabel="Reopening…" />;
+export function ReopenQuoteButton({ submitAction, version }: { submitAction: FormAction; version: number }) {
+  return <VersionButton action={submitAction} version={version} label="Reopen to edit" pendingLabel="Reopening…" />;
 }
 
 export function ReviewQuoteForm({
-  route,
-  quoteId,
+  submitAction,
   version,
   hasDiscrepancies,
   replacesRevisionNo,
 }: {
-  route: QuoteRoute;
-  quoteId: string;
+  submitAction: FormAction;
   version: number;
   hasDiscrepancies: boolean;
   replacesRevisionNo: number | null;
 }) {
-  const [state, action, pending] = useActionState(reviewQuoteAction.bind(null, route, quoteId), INITIAL_ACTION_STATE);
+  const [state, action, pending] = useActionState(submitAction, INITIAL_ACTION_STATE);
   const errors = state.fieldErrors ?? {};
   return (
     <form action={action} className="space-y-3 px-5 py-4" noValidate>

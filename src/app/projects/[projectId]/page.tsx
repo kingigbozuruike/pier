@@ -6,6 +6,7 @@ import { requireActor } from "@/server/auth/session";
 import { AppError } from "@/server/errors";
 import { listPackages } from "@/server/packages/service";
 import { getProject } from "@/server/projects/service";
+import { createPackageAction } from "./packages/actions";
 
 export default async function ProjectPage({ params }: { params: Promise<{ projectId: string }> }) {
   const { projectId } = await params;
@@ -66,7 +67,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ projec
         </Card>
         <Card>
           <CardHeader title="New package" />
-          <CreatePackageForm projectId={project.id} />
+          <CreatePackageForm submitAction={createPackageAction.bind(null, project.id)} />
         </Card>
       </div>
     </>

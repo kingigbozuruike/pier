@@ -7,6 +7,7 @@ import { requireActor } from "@/server/auth/session";
 import { AppError } from "@/server/errors";
 import { ADJUSTMENTS, ADJUSTMENT_STATUSES, LEAD_TIME_TRIGGERS, TAX_BASES } from "@/server/quotes/options";
 import { getQuoteView, type QuoteStatus, type QuoteView } from "@/server/quotes/service";
+import { reopenQuoteAction, reviewQuoteAction, submitQuoteAction } from "../actions";
 
 const STATUS: Record<QuoteStatus, { label: string; tone: "warning" | "info" | "success" | "neutral" }> = {
   captured: { label: "Being entered", tone: "warning" },
@@ -327,11 +328,11 @@ export default async function QuotePage({ params }: { params: Promise<{ projectI
             <Findings view={view} />
             {view.status === "captured" ? (
               <div className="flex flex-wrap items-center gap-3">
-                <SubmitForReviewButton route={route} quoteId={view.id} version={view.lockVersion} disabled={view.blockers.length > 0} />
+                <SubmitForReviewButton submitAction={submitQuoteAction.bind(null, route, view.id)} version={view.lockVersion} disabled={view.blockers.length > 0} />
                 <span className="text-sm text-slate-600">Save any changes first. Sending for review closes the form until it is reopened.</span>
               </div>
             ) : null}
-            {view.status === "needs_review" ? <ReopenQuoteButton route={route} quoteId={view.id} version={view.lockVersion} /> : null}
+            {view.status === "needs_review" ? <ReopenQuoteButton submitAction={reopenQuoteAction.bind(null, route, view.id)} version={view.lockVersion} /> : null}
           </div>
         </Card>
 
@@ -339,8 +340,7 @@ export default async function QuotePage({ params }: { params: Promise<{ projectI
           <Card>
             <CardHeader title="Review" description="Compare the entered values with the evidence above." />
             <ReviewQuoteForm
-              route={route}
-              quoteId={view.id}
+              submitAction={reviewQuoteAction.bind(null, route, view.id)}
               version={view.lockVersion}
               hasDiscrepancies={view.discrepancies.length > 0}
               replacesRevisionNo={active?.revisionNo ?? null}

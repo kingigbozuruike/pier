@@ -11,6 +11,8 @@ import { getPackageView } from "@/server/packages/service";
 import { listReplyStatuses, type RfqReplySummary } from "@/server/quotes/service";
 import { listRfqs } from "@/server/rfqs/service";
 import { listSuppliers } from "@/server/suppliers/service";
+import { reviewScopeAction, savePackageAction, setLineSelectedAction, startRevisionAction } from "../actions";
+import { createRfqAction } from "./rfqs/actions";
 
 type Search = Record<string, string | string[] | undefined>;
 const count = (search: Search, key: string) => {
@@ -100,7 +102,7 @@ export default async function PackagePage({
             ) : null}
           </span>
         }
-        actions={!editable && view.isLatest ? <StartRevisionButton projectId={pkg.project.id} packageId={pkg.id} /> : null}
+        actions={!editable && view.isLatest ? <StartRevisionButton submitAction={startRevisionAction.bind(null, pkg.project.id, pkg.id)} /> : null}
       />
 
       <div className="space-y-6">
@@ -134,8 +136,7 @@ export default async function PackagePage({
           <CardHeader title="Package details" description="Currency, timing and delivery that every supplier quotes against." />
           {editable ? (
             <PackageDetailsForm
-              projectId={pkg.project.id}
-              packageId={pkg.id}
+              submitAction={savePackageAction.bind(null, pkg.project.id, pkg.id)}
               expectedVersion={revision.lockVersion}
               details={{
                 name: pkg.name,
@@ -214,6 +215,10 @@ export default async function PackagePage({
           ) : (
             <TakeoffTable
               lines={lines}
+              selectActions={editable ? Object.fromEntries(lines.map((line) => [
+                line.id,
+                setLineSelectedAction.bind(null, pkg.project.id, pkg.id, line.id, !line.selected),
+              ])) : {}}
               projectId={pkg.project.id}
               packageId={pkg.id}
               expectedVersion={revision.lockVersion}
@@ -273,7 +278,7 @@ export default async function PackagePage({
             ) : null}
             {hasReviewedScope ? (
               unused.length > 0 ? (
-                <CreateRfqForm projectId={pkg.project.id} packageId={pkg.id} suppliers={unused} />
+                <CreateRfqForm submitAction={createRfqAction.bind(null, pkg.project.id, pkg.id)} suppliers={unused} />
               ) : (
                 <p className="px-5 py-4 text-sm text-slate-600">
                   {suppliers.length === 0 ? "You have no suppliers yet. " : "Every supplier you have is on this package. "}
@@ -291,8 +296,7 @@ export default async function PackagePage({
             <CardHeader title="Review scope" description="Lock what suppliers will be asked to price." />
             <ReviewScopeForm
               key={revision.lockVersion}
-              projectId={pkg.project.id}
-              packageId={pkg.id}
+              submitAction={reviewScopeAction.bind(null, pkg.project.id, pkg.id)}
               expectedVersion={revision.lockVersion}
               blockers={blockers}
               warnings={warnings}

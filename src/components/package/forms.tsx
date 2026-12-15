@@ -1,16 +1,12 @@
 "use client";
 
 import { useActionState } from "react";
-import {
-  createPackageAction,
-  reviewScopeAction,
-  savePackageAction,
-  startRevisionAction,
-  uploadTakeoffAction,
-} from "@/app/projects/[projectId]/packages/actions";
+import { uploadTakeoffAction } from "@/app/projects/[projectId]/packages/actions";
 import { Callout, Field } from "@/components/ui";
 import { INITIAL_ACTION_STATE, type ActionState } from "@/server/action-state";
 import { CURRENCIES, DELIVERY_BASES } from "@/server/packages/options";
+
+export type FormAction = (prev: ActionState, formData: FormData) => Promise<ActionState>;
 
 /** Form-level result: conflicts ask for a reload, other failures show the message. */
 export function FormMessage({ state }: { state: ActionState }) {
@@ -37,8 +33,8 @@ export function FormMessage({ state }: { state: ActionState }) {
   );
 }
 
-export function CreatePackageForm({ projectId }: { projectId: string }) {
-  const [state, action, pending] = useActionState(createPackageAction.bind(null, projectId), INITIAL_ACTION_STATE);
+export function CreatePackageForm({ submitAction }: { submitAction: FormAction }) {
+  const [state, action, pending] = useActionState(submitAction, INITIAL_ACTION_STATE);
   const error = state.fieldErrors?.name;
   return (
     <form action={action} className="space-y-4 px-5 py-4" noValidate>
@@ -72,17 +68,15 @@ export interface PackageDetails {
 }
 
 export function PackageDetailsForm({
-  projectId,
-  packageId,
+  submitAction,
   expectedVersion,
   details,
 }: {
-  projectId: string;
-  packageId: string;
+  submitAction: FormAction;
   expectedVersion: number;
   details: PackageDetails;
 }) {
-  const [state, action, pending] = useActionState(savePackageAction.bind(null, projectId, packageId), INITIAL_ACTION_STATE);
+  const [state, action, pending] = useActionState(submitAction, INITIAL_ACTION_STATE);
   const errors = state.fieldErrors ?? {};
   // After a rejected submit show what was typed; otherwise show the saved values.
   const value = (key: keyof PackageDetails) => (state.ok ? undefined : state.values?.[key]) ?? details[key] ?? "";
@@ -186,23 +180,21 @@ export function UploadTakeoffForm({ projectId, packageId }: { projectId: string;
 }
 
 export function ReviewScopeForm({
-  projectId,
-  packageId,
+  submitAction,
   expectedVersion,
   blockers,
   warnings,
   selectedCount,
   excludedCount,
 }: {
-  projectId: string;
-  packageId: string;
+  submitAction: FormAction;
   expectedVersion: number;
   blockers: string[];
   warnings: string[];
   selectedCount: number;
   excludedCount: number;
 }) {
-  const [state, action, pending] = useActionState(reviewScopeAction.bind(null, projectId, packageId), INITIAL_ACTION_STATE);
+  const [state, action, pending] = useActionState(submitAction, INITIAL_ACTION_STATE);
   const errors = state.fieldErrors ?? {};
   return (
     <form action={action} className="space-y-4 px-5 py-4" noValidate>
@@ -252,8 +244,8 @@ export function ReviewScopeForm({
   );
 }
 
-export function StartRevisionButton({ projectId, packageId }: { projectId: string; packageId: string }) {
-  const [state, action, pending] = useActionState(startRevisionAction.bind(null, projectId, packageId), INITIAL_ACTION_STATE);
+export function StartRevisionButton({ submitAction }: { submitAction: FormAction }) {
+  const [state, action, pending] = useActionState(submitAction, INITIAL_ACTION_STATE);
   return (
     <form action={action} className="flex flex-col items-end gap-2">
       <button type="submit" className="btn btn-secondary" disabled={pending}>
