@@ -1,0 +1,147 @@
+import { afterAll, beforeAll, expect, it } from "vitest";
+import { closePool, getPool } from "../../src/server/db/pool";
+import type { Mailbox } from "../../src/server/mail/adapter";
+import { SyntheticMailAdapter } from "../../src/server/mail/synthetic";
+import { configureSourcingMailbox } from "../../src/server/sourcing/approval";
+import { importSupplierDirectory } from "../../src/server/sourcing/directory";
+import { getSourcingRun } from "../../src/server/sourcing/service";
+import { runSourcingWorkerCycle } from "../../src/server/sourcing/worker";
+import type { ObjectStore } from "../../src/server/storage/object-store";
+import { day, openSyntheticRecommendationRun } from "../fixtures/sourcing/auto-recommendation";
+import { electricalDirectory } from "../fixtures/sourcing/harness";
+import { avery, expectAppError, sam, tempStore } from "./helpers";
+
+const mailboxConfig = { address: "automatic@round1a.example", displayName: "Automatic sourcing test", enabled: true };
+const base = new Date();
+let store: ObjectStore;
+let mailbox: Mailbox;
+
+beforeAll(async () => {
+  store = await tempStore();
+  await importSupplierDirectory(avery, electricalDirectory());
+  mailbox = await configureSourcingMailbox(avery, mailboxConfig);
+});
+
+afterAll(async () => {
+  if (mailbox) await configureSourcingMailbox(avery, { ...mailboxConfig, id: mailbox.id, enabled: false });
+  await closePool();
+});
+
+it("advances on sufficient evidence for every lot, recovers an expired job lease, and versions a late quote", async () => {
+  let adapter = new SyntheticMailAdapter();
+  const cycle = (maxJobs?: number) => runSourcingWorkerCycle({ store, adapter, clock: () => base, maxJobs });
+  const run = await openSyntheticRecommendationRun({
+    actor: avery, store, mailbox, cycle, jobReference: "AUTO-MULTI-LOT", now: base, dueInDays: 6, twoLots: true,
+  });
+  const view = () => getSourcingRun(avery, run.runId);
+  const outbound = () => getPool().query(
+    "select id, provider, attempts, provider_receipt from outbound_messages where org_id = $1 and run_id = $2 order by id",
+    [avery.orgId, run.runId],
+  ).then(({ rows }) => rows);
+  const dispatch = await outbound();
+  expect(dispatch).toHaveLength(adapter.sends.length);
+  expect(dispatch.every((o) => o.provider === "synthetic" && o.attempts === 1 && o.provider_receipt.synthetic)).toBe(true);
+  expect(await view()).toMatchObject({ status: "awaiting_quotes", recommendations: [] });
+
+  const bundle = run.sent.find((o) => o.lines.length === 2)!;
+  const wire = run.sent.find((o) => o.lines.length === 1 && o.lines[0]?.unit.toLowerCase() === "ft")!;
+  const lighting = run.sent.find((o) => o.lines.length === 1 && o.lines[0]?.unit.toLowerCase() === "ea")!;
+  const replies = [run.quote(bundle, 10), run.quote(wire, 11), run.quote(lighting, 12)];
+  for (const raw of replies.slice(0, 2)) {
+    adapter.pushInbound(mailbox, raw);
+    expect((await cycle()).failedMailboxIds).toEqual([]);
+    expect(await view()).toMatchObject({ status: "awaiting_quotes", recommendations: [] });
+  }
+  adapter.pushInbound(mailbox, replies[2]!);
+  await cycle(0);
+  const { rows: [leased] } = await getPool().query(
+    `update workflow_jobs set status = 'running', attempts = 1, locked_by = 'stopped-worker', locked_until = now() - interval '1 second'
+      where org_id = $1 and run_id = $2 and kind = 'evaluate_sourcing_run' and status = 'queued' returning id`,
+    [avery.orgId, run.runId],
+  );
+  expect(leased?.id).toBeTruthy();
+  await closePool();
+  adapter = new SyntheticMailAdapter();
+  for (const raw of replies) adapter.pushInbound(mailbox, raw);
+  await cycle();
+  const first = await view();
+  expect(first.status).toBe("recommendation_ready");
+  expect(first.recommendations).toHaveLength(1);
+  expect(first.recommendations[0]).toMatchObject({
+    versionNo: 1, triggerKind: "sufficient_evidence", planStatus: "recommended", minComparableOffersPerLot: 2,
+    lotEvidence: [{ comparableOffers: 2 }, { comparableOffers: 2 }],
+  });
+  expect(first.jobs.filter((j) => j.kind === "evaluate_sourcing_run")).toHaveLength(3);
+  expect(first.jobs).toContainEqual({ kind: "evaluate_sourcing_run", status: "succeeded", attempts: 2, lastError: null });
+  await cycle();
+  expect((await view()).recommendations).toEqual(first.recommendations);
+
+  adapter.pushInbound(mailbox, run.quote(bundle, 8, new Date(base.getTime() + 1000)));
+  await cycle();
+  await cycle();
+  const second = await view();
+  expect(second.status).toBe("recommendation_ready");
+  expect(second.recommendations).toHaveLength(2);
+  expect(second.recommendations[0]).toEqual(first.recommendations[0]);
+  expect(second.recommendations[1]).toMatchObject({ versionNo: 2, triggerKind: "late_quote" });
+  expect(second.recommendations[1]!.factsVersion).not.toBe(first.recommendations[0]!.factsVersion);
+  expect(second.events.filter((event) => event.reason === "sourcing.recommendation_issued").map(({ from, to }) => [from, to]))
+    .toEqual([["awaiting_quotes", "recommendation_ready"], ["recommendation_ready", "recommendation_ready"]]);
+  expect(await outbound()).toEqual(dispatch);
+  expect(adapter.sends).toEqual([]);
+  const { rows: audit } = await getPool().query(
+    "select event_type, actor_user_id, metadata from audit_events where org_id = $1 and package_id = $2 order by id",
+    [avery.orgId, run.packageId],
+  );
+  expect(audit.filter((e) => e.event_type === "sourcing.recommendation_issued")).toMatchObject([
+    { actor_user_id: null, metadata: { versionNo: 1 } }, { actor_user_id: null, metadata: { versionNo: 2 } },
+  ]);
+  expect(audit.some((e) => /award|purchase.order|negotiat|live.send/.test(e.event_type))).toBe(false);
+  await expectAppError(getSourcingRun(sam, run.runId), "not_found");
+});
+
+it("closes at the end of the UTC response date and marks overdue RFQs even when mailbox polling fails", async () => {
+  let now = base;
+  const adapter = new SyntheticMailAdapter();
+  const cycle = () => runSourcingWorkerCycle({ store, adapter, clock: () => now });
+  const run = await openSyntheticRecommendationRun({
+    actor: avery, store, mailbox, cycle, jobReference: "AUTO-DEADLINE", now, dueInDays: 2,
+  });
+  const view = () => getSourcingRun(avery, run.runId);
+  const malformed = { ...run.quote(run.sent[0]!, 9), providerMessageId: "" };
+  adapter.pushInbound(mailbox, malformed);
+
+  now = new Date(day(base, 2) + "T23:59:59.999Z");
+  expect((await cycle()).failedMailboxIds).toContain(mailbox.id);
+  expect(await view()).toMatchObject({ status: "awaiting_quotes", recommendations: [] });
+  now = new Date(day(base, 3) + "T00:00:00Z");
+  await cycle();
+  await cycle();
+  const closed = await view();
+  expect(closed.status).toBe("recommendation_ready");
+  expect(closed.recommendations).toHaveLength(1);
+  expect(closed.recommendations[0]).toMatchObject({
+    versionNo: 1, triggerKind: "response_deadline", planStatus: "no_complete_plan", lotEvidence: [{ comparableOffers: 0 }],
+  });
+  expect(closed.jobs.filter((job) => job.kind === "evaluate_sourcing_run")).toHaveLength(1);
+  expect(closed.exceptions.filter((exception) => exception.kind === "rfq_overdue")).toHaveLength(run.sent.length);
+  const { rows } = await getPool().query(
+    "select status from sourcing_rfq_tracking where org_id = $1 and run_id = $2",
+    [avery.orgId, run.runId],
+  );
+  expect(rows.map((r) => r.status)).toEqual(run.sent.map(() => "overdue"));
+});
+
+it("uses the run's configured evidence minimum instead of the default", async () => {
+  const adapter = new SyntheticMailAdapter();
+  const cycle = () => runSourcingWorkerCycle({ store, adapter, clock: () => base });
+  const run = await openSyntheticRecommendationRun({
+    actor: avery, store, mailbox, cycle, jobReference: "AUTO-CONFIGURED-MINIMUM", now: base, dueInDays: 8, minimum: 1,
+  });
+  adapter.pushInbound(mailbox, run.quote(run.sent[0]!, 9));
+  await cycle();
+  expect(await getSourcingRun(avery, run.runId)).toMatchObject({
+    status: "recommendation_ready",
+    recommendations: [{ versionNo: 1, triggerKind: "sufficient_evidence", minComparableOffersPerLot: 1, lotEvidence: [{ comparableOffers: 1 }] }],
+  });
+});

@@ -11,6 +11,7 @@ import { MAX_INBOUND_ATTACHMENT_BYTES, omitOversizedAttachments, type MailAdapte
 import { currentEmailText, parseInboundQuote, QUOTE_PARSER_VERSION, readQuotePdf } from "../quotes/inbound-format";
 import { materializeInboundQuote } from "../quotes/service";
 import type { ObjectStore } from "../storage/object-store";
+import { enqueueJob } from "../workflow/jobs";
 import { lockSourcingMailbox, mailboxIdentity, mayUseMailbox } from "./approval";
 import { canonicalHash, sha256Hex } from "./canonical";
 
@@ -239,6 +240,10 @@ export async function ingestInboundMessage(
       };
     }
     const candidate = correlation.candidate;
+    const runStatus = candidate && (await tx.query<{ status: string }>(
+      "select status from sourcing_runs where org_id = $1 and id = $2 for no key update",
+      [orgId, candidate.run_id],
+    )).rows[0]?.status;
     const actor = await recordingActor(tx, orgId, recordedByUserId ?? candidate?.approved_by ?? createdBy);
     const projectId = candidate?.project_id ?? null;
     const body = !valid || raw.oversizedAttachmentBytes !== undefined || !raw.attachments?.length
@@ -360,6 +365,9 @@ export async function ingestInboundMessage(
           [orgId, candidate.run_id, candidate.batch_item_id, { outboundId: candidate.id, rfqId: candidate.rfq_id, inboundId }],
         );
       }
+      if (mailbox.provider === "synthetic" && (runStatus === "awaiting_quotes" || runStatus === "recommendation_ready")) {
+        await enqueueJob(tx, { orgId, runId: candidate.run_id, kind: "evaluate_sourcing_run", idempotencyKey: "evaluate:inbound:" + inboundId });
+      }
     } else {
       await tx.query(
         `insert into sourcing_run_exceptions (org_id,run_id,inbound_message_id,kind,severity,message,detail)
@@ -469,7 +477,11 @@ export async function pollSourcingMailbox(store: ObjectStore, adapter: MailAdapt
 export async function evaluateRunDeadline(orgId: string, runId: string, now = new Date()) {
   if (!isUuid(runId) || !isUuid(orgId)) throw notFound("Sourcing run");
   if (!Number.isFinite(now.getTime())) throw invalid("Invalid deadline evaluation time");
-  const { rows } = await withTx((tx) => tx.query<{ rfq_id: string }>(
+  return withTx((tx) => markOverdueRfqs(tx, orgId, runId, now));
+}
+
+export async function markOverdueRfqs(tx: pg.PoolClient, orgId: string, runId: string, now: Date) {
+  const { rows } = await tx.query<{ rfq_id: string }>(
     `with overdue as (
        update sourcing_rfq_tracking t set status = 'overdue', updated_at = now()
          from sourcing_runs r
@@ -485,6 +497,6 @@ export async function evaluateRunDeadline(orgId: string, runId: string, now = ne
          join sourcing_batch_items i on i.org_id = o.org_id and i.id = o.batch_item_id
      ) select rfq_id from overdue order by rfq_id`,
     [orgId, runId, now],
-  ));
+  );
   return { overdueRfqIds: rows.map((row) => row.rfq_id) };
 }

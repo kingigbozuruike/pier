@@ -22,7 +22,9 @@ import { FIELD_LABELS, REQUIRED_FIELDS, isBlankRow, lineIssues, lookAlikeKey, no
 import { fieldErrorsFrom } from "../validation";
 import { enqueueJob, type JobContext, type JobDefinition } from "../workflow/jobs";
 import { canonicalHash } from "./canonical";
+import { MIN_COMPARABLE_OFFERS_PER_LOT } from "./evidence";
 import { lockSourcingJob } from "./job-lock";
+import type { RunRecommendation } from "./progression";
 import {
   DEFAULT_ROUTING_POLICY,
   PLANNER_VERSION,
@@ -76,6 +78,7 @@ const jobContextSchema = z
       .transform((v) => (v ? v.replace(/[\s-]+/g, "").toUpperCase() : null))
       .refine((v) => v === null || /^[0-9A-Z]{3,10}$/.test(v), "Enter a postal code of 3 to 10 letters or digits"),
     responseDue: optionalDate,
+    minComparableOffersPerLot: z.number().int().min(1).max(2_147_483_647).default(MIN_COMPARABLE_OFFERS_PER_LOT),
   })
   .superRefine((v, ctx) => {
     if (v.deliveryBasis !== "supplier_pickup") {
@@ -162,7 +165,8 @@ export async function startSourcingFromTakeoff(
     const { rows: replayRows } = await tx.query(
       `select r.id, r.status, r.package_id, r.package_revision_id, r.import_id, p.name as package_name, v.revision_no,
               v.currency, to_char(v.need_by, 'YYYY-MM-DD') as need_by, v.delivery_basis, v.delivery_location,
-              v.delivery_notes, r.delivery_postal_code, to_char(r.response_due, 'YYYY-MM-DD') as response_due
+              v.delivery_notes, r.delivery_postal_code, to_char(r.response_due, 'YYYY-MM-DD') as response_due,
+              r.min_comparable_offers_per_lot
          from sourcing_runs r
          join packages p on p.org_id = r.org_id and p.id = r.package_id
          join package_revisions v on v.org_id = r.org_id and v.id = r.package_revision_id
@@ -233,6 +237,7 @@ const JOB_CONTEXT_FIELDS = [
   ["deliveryNotes", "delivery_notes", "delivery notes"],
   ["deliveryPostalCode", "delivery_postal_code", "delivery postal code"],
   ["responseDue", "response_due", "response date"],
+  ["minComparableOffersPerLot", "min_comparable_offers_per_lot", "minimum comparable offers per lot"],
 ] as const satisfies readonly (readonly [keyof JobDetails, string, string])[];
 
 /** The job details a run was planned under that differ from this submission, as readable labels. */
@@ -286,9 +291,10 @@ async function createRun(
   await tx.query(
     `insert into sourcing_runs
        (id, org_id, project_id, package_id, package_revision_id, import_id, takeoff_sha256,
-        delivery_postal_code, response_due, created_by)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-    [runId, actor.orgId, pkg.project.id, pkg.id, draft.id, args.importId, args.sha256, job.deliveryPostalCode, job.responseDue, actor.userId],
+        delivery_postal_code, response_due, created_by, min_comparable_offers_per_lot)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+    [runId, actor.orgId, pkg.project.id, pkg.id, draft.id, args.importId, args.sha256, job.deliveryPostalCode, job.responseDue,
+      actor.userId, job.minComparableOffersPerLot],
   );
   await recordRunEvent(tx, actor.orgId, runId, null, "planning", { userId: actor.userId }, "Takeoff accepted; planning queued");
   const queued = await enqueueJob(tx, { orgId: actor.orgId, runId, kind: "plan_sourcing_run", idempotencyKey: `plan:${runId}` });
@@ -473,7 +479,7 @@ async function openDraftForTakeoff(tx: pg.PoolClient, actor: Actor, project: Pro
 
 type EventActor = { userId: string } | { jobId: string };
 
-async function recordRunEvent(
+export async function recordRunEvent(
   db: Db,
   orgId: string,
   runId: string,
@@ -757,7 +763,7 @@ export interface RunView {
   packageName: string;
   revisionNo: number;
   takeoffSha256: string;
-  job: { currency: string; needBy: string; deliveryBasis: DeliveryBasis; deliveryLocation: string | null; deliveryPostalCode: string | null; responseDue: string | null };
+  job: { currency: string; needBy: string; deliveryBasis: DeliveryBasis; deliveryLocation: string | null; deliveryPostalCode: string | null; responseDue: string | null; minComparableOffersPerLot: number };
   plannerVersion: string | null;
   policyVersion: string | null;
   inputSha256: string | null;
@@ -773,6 +779,7 @@ export interface RunView {
   }[];
   events: { from: RunStatus | null; to: RunStatus; actor: string; reason: string; occurredAt: Date }[];
   jobs: { kind: string; status: string; attempts: number; lastError: string | null }[];
+  recommendations: RunRecommendation[];
 }
 
 /** The run with its decision trace. Cross-tenant and non-member access reads as not found. */
@@ -795,7 +802,7 @@ export async function getSourcingRun(actor: Actor, runId: string): Promise<RunVi
   } catch {
     throw notFound("Sourcing run");
   }
-  const [lines, exceptions, events, jobs] = await Promise.all([
+  const [lines, exceptions, events, jobs, recommendations] = await Promise.all([
     db.query(
       `select id, position, source_row_number, item_ref, description, quantity::text as quantity, unit, selected
          from takeoff_lines where org_id = $1 and package_revision_id = $2 order by position`,
@@ -820,6 +827,14 @@ export async function getSourcingRun(actor: Actor, runId: string): Promise<RunVi
       actor.orgId,
       runId,
     ]),
+    db.query<RunRecommendation>(
+      `select id, version_no as "versionNo", trigger_kind as "triggerKind", facts_version as "factsVersion",
+              input_sha256 as "inputSha256", plan_status as "planStatus",
+              min_comparable_offers_per_lot as "minComparableOffersPerLot", lot_evidence as "lotEvidence",
+              result, created_at as "createdAt"
+         from sourcing_run_recommendations where org_id = $1 and run_id = $2 order by version_no`,
+      [actor.orgId, runId],
+    ),
   ]);
   return {
     id: r.id,
@@ -836,6 +851,7 @@ export async function getSourcingRun(actor: Actor, runId: string): Promise<RunVi
       deliveryLocation: r.delivery_location,
       deliveryPostalCode: r.delivery_postal_code,
       responseDue: r.response_due,
+      minComparableOffersPerLot: r.min_comparable_offers_per_lot,
     },
     plannerVersion: r.planner_version,
     policyVersion: r.policy_version,
@@ -869,6 +885,7 @@ export async function getSourcingRun(actor: Actor, runId: string): Promise<RunVi
       occurredAt: e.occurred_at,
     })),
     jobs: jobs.rows.map((j) => ({ kind: j.kind, status: j.status, attempts: j.attempts, lastError: j.last_error })),
+    recommendations: recommendations.rows,
   };
 }
 
