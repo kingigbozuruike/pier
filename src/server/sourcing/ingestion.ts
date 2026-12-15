@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { inspect } from "node:util";
 import type pg from "pg";
 import { z } from "zod";
-import { storeArtifact } from "../artifacts/service";
+import { ARTIFACT_LIMITS, storeArtifact } from "../artifacts/service";
 import type { Actor } from "../actor";
 import { recordAudit } from "../audit";
 import { isUuid, withTx } from "../db/pool";
@@ -121,6 +121,7 @@ const databaseText = z.string().refine((value) => !unsafeText.test(value));
 const requiredText = (max: number) => z.string().max(max).refine((value) => value.trim() !== "" && !unsafeText.test(value));
 const providerIdSchema = z.string().transform((value) => messageId(value).trim()).pipe(requiredText(500));
 const receivedAtSchema = z.date().refine((date) => date.getUTCFullYear() >= -4712);
+const bodyLimit = ARTIFACT_LIMITS.inbound_email.maxBytes;
 const inboundSchema = z.object({
   providerMessageId: providerIdSchema,
   providerThreadId: requiredText(500).optional(),
@@ -129,7 +130,7 @@ const inboundSchema = z.object({
   senderName: z.string().max(500).pipe(databaseText).optional(),
   recipientEmail: requiredText(320),
   subject: z.string().max(1000).pipe(databaseText),
-  bodyText: z.string().max(10 * 1024 * 1024),
+  bodyText: z.string().max(bodyLimit),
   rawHeaders: z.record(databaseText, databaseText).optional(),
   receivedAt: receivedAtSchema,
   attachments: z.array(z.object({
@@ -159,6 +160,20 @@ function quarantineEnvelope(message: RawInboundMessage, id: string): z.output<ty
   const safeText = (value: unknown, max: number) => typeof value === "string"
     ? value.slice(0, max).replace(/[\u0000\uD800-\uDFFF]/gu, "") : "";
   const receivedAt = receivedAtSchema.safeParse(message?.receivedAt);
+  let bodyText = typeof message?.bodyText === "string" ? message.bodyText : "";
+  if (Buffer.byteLength(bodyText) > bodyLimit) {
+    const body = Buffer.alloc(bodyLimit);
+    bodyText = body.toString("utf8", 0, body.write(bodyText, "utf8"));
+  }
+  const attachments = Array.isArray(message?.attachments) ? message.attachments.flatMap((part, index) => {
+    if (!Buffer.isBuffer(part?.bytes) || part.bytes.length > MAX_INBOUND_ATTACHMENT_BYTES) return [];
+    const extension = part.bytes.subarray(0, 5).equals(Buffer.from("%PDF-")) ? ".pdf" : "";
+    return [{
+      filename: safeText(part.filename, 255).trim() || `attachment-${index + 1}${extension}`,
+      contentType: safeText(part.contentType, 255).trim() || "application/octet-stream",
+      bytes: part.bytes,
+    }];
+  }) : undefined;
   return {
     providerMessageId: id,
     providerThreadId: safeText(message?.providerThreadId, 500) || undefined,
@@ -167,20 +182,14 @@ function quarantineEnvelope(message: RawInboundMessage, id: string): z.output<ty
     senderName: safeText(message?.senderName, 500) || undefined,
     recipientEmail: safeText(message?.recipientEmail, 320),
     subject: safeText(message?.subject, 1000),
-    bodyText: "",
+    bodyText,
+    attachments,
     receivedAt: receivedAt.success ? receivedAt.data : new Date(),
   };
 }
 
 export async function ingestInboundMessage(
   store: ObjectStore, orgId: string, mailboxId: string, rawMessage: RawInboundMessage, recordedByUserId?: string,
-) {
-  return recordInboundMessage(store, orgId, mailboxId, rawMessage, recordedByUserId);
-}
-
-async function recordInboundMessage(
-  store: ObjectStore, orgId: string, mailboxId: string, rawMessage: RawInboundMessage, recordedByUserId?: string,
-  processingFailure = false,
 ) {
   return withTx(async (tx) => {
     const { mailbox, createdBy } = await lockSourcingMailbox(tx, orgId, mailboxId);
@@ -201,14 +210,14 @@ async function recordInboundMessage(
       replyKind: replay.reply_kind as ReplyKind | null,
     };
 
-    const parsed = processingFailure ? undefined : inboundSchema.safeParse(message);
-    const valid = providerId.success && parsed?.success
+    const parsed = inboundSchema.safeParse(message);
+    const valid = providerId.success && parsed.success
       && Buffer.byteLength(JSON.stringify(parsed.data.rawHeaders ?? {})) <= 64 * 1024
-      && Buffer.byteLength(parsed.data.bodyText) <= 10 * 1024 * 1024;
+      && Buffer.byteLength(parsed.data.bodyText) <= bodyLimit;
     const raw = valid ? parsed.data : quarantineEnvelope(message, id);
     let correlation: Correlation;
     if (!valid) {
-      correlation = { reason: processingFailure ? "inbound_processing_failed" : "invalid_inbound_message" };
+      correlation = { reason: "invalid_inbound_message" };
     } else {
       const matched = await correlate(tx, mailbox, raw);
       correlation = raw.oversizedAttachmentBytes === undefined ? matched : {
@@ -326,12 +335,8 @@ export async function pollSourcingMailbox(store: ObjectStore, adapter: MailAdapt
     try {
       results.push(await ingestInboundMessage(store, orgId, mailboxId, message));
     } catch {
-      try {
-        results.push(await recordInboundMessage(store, orgId, mailboxId, message, undefined, true));
-      } catch {
-        results.push({ correlationStatus: "failed" as const, replay: false, inboundId: null,
-          quarantineReason: "inbound_processing_failed", replyId: null, replyKind: null });
-      }
+      results.push({ correlationStatus: "failed" as const, replay: false, inboundId: null,
+        quarantineReason: "inbound_processing_failed", replyId: null, replyKind: null });
     }
   }
   return results;

@@ -38,18 +38,24 @@ export interface RawInboundMessage {
   rawHeaders?: Record<string, string>;
   receivedAt: Date;
   attachments?: { filename: string; contentType: string; bytes: Buffer }[];
-  /** Size of an oversized part omitted by the adapter before handing off the message. */
+  /** Size of the first oversized part omitted by the adapter before handoff. */
   oversizedAttachmentBytes?: number;
   envelopeKind?: "bounce";
 }
 
 export function omitOversizedAttachments(message: RawInboundMessage): RawInboundMessage {
   const parts = message?.attachments;
-  const oversizedAttachmentBytes = message?.oversizedAttachmentBytes
-    ?? (Array.isArray(parts)
-      ? parts.find((part) => Buffer.isBuffer(part?.bytes) && part.bytes.length > MAX_INBOUND_ATTACHMENT_BYTES)?.bytes.length
-      : undefined);
-  return oversizedAttachmentBytes === undefined ? message : { ...message, oversizedAttachmentBytes, attachments: undefined };
+  if (!Array.isArray(parts)) return message;
+  let oversizedAttachmentBytes: number | undefined;
+  const attachments = parts.filter((part) => {
+    if (!Buffer.isBuffer(part?.bytes) || part.bytes.length <= MAX_INBOUND_ATTACHMENT_BYTES) return true;
+    oversizedAttachmentBytes ??= part.bytes.length;
+    return false;
+  });
+  return oversizedAttachmentBytes === undefined ? message : {
+    ...message, oversizedAttachmentBytes: message.oversizedAttachmentBytes ?? oversizedAttachmentBytes,
+    attachments: attachments.length ? attachments : undefined,
+  };
 }
 
 export interface MailAdapter {

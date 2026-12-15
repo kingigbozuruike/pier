@@ -334,6 +334,7 @@ describe("approved sourcing mail", () => {
       .toHaveLength(1);
   });
 
+  const atBodyBoundary = "a".repeat(10 * 1024 * 1024 - 1);
   const malformedReplies: Record<string, Partial<RawInboundMessage>> = {
     "empty-filename": { attachments: [{ filename: "", contentType: "application/pdf", bytes: Buffer.from("%PDF-1.7") }] },
     "large-headers": { rawHeaders: { "X-Pad": "é".repeat(33 * 1024) } },
@@ -344,6 +345,7 @@ describe("approved sourcing mail", () => {
     "missing-provider-id": { providerMessageId: undefined },
     "postgres-incompatible-header": { rawHeaders: { "X-Value": "a\u0000b" } },
     "invalid-attachment-shape": { attachments: [{ filename: "quote.pdf", contentType: "application/pdf", bytes: undefined as unknown as Buffer }] },
+    "over-limit-body": { bodyText: atBodyBoundary + "é" },
   };
 
   it.each(Object.entries(malformedReplies))("isolates a malformed reply (%s) across two mailbox polls", async (name, changes) => {
@@ -367,7 +369,7 @@ describe("approved sourcing mail", () => {
     expect(await pollSourcingMailbox(store, adapter, avery.orgId, mailbox.id))
       .toEqual(firstPoll.map((result) => ({ ...result, replay: true })));
     const { rows: [quarantine] } = await getPool().query(
-      `select i.provider_message_id, i.raw_payload_sha256, i.raw_headers, i.subject,
+      `select i.provider_message_id, i.raw_payload_sha256, i.raw_headers, i.subject, i.body_artifact_id,
               (select count(*)::int from inbound_attachments a where a.inbound_message_id = i.id) as attachments,
               (select count(*)::int from sourcing_run_exceptions e where e.inbound_message_id = i.id) as exceptions
          from inbound_messages i where i.org_id = $1 and i.id = $2`,
@@ -375,47 +377,103 @@ describe("approved sourcing mail", () => {
     );
     expect(quarantine).toMatchObject({
       provider_message_id: malformed.providerMessageId?.trim() || "malformed:" + quarantine.raw_payload_sha256,
-      raw_headers: {}, attachments: 0, exceptions: 1,
+      raw_headers: {}, attachments: name === "invalid-attachment-shape" ? 0 : 1, exceptions: 1,
     });
     expect(quarantine.subject.length).toBeLessThanOrEqual(1000);
+    if (name === "over-limit-body") {
+      const { bytes } = await getArtifact(store, avery, quarantine.body_artifact_id);
+      expect(bytes.length).toBe(atBodyBoundary.length);
+      expect(bytes.toString()).toBe(atBodyBoundary);
+    }
     expect((await getReplyState(avery, first.rfq_id)).replies).toEqual([]);
     expect((await getReplyState(avery, second.rfq_id)).replies).toMatchObject([{ id: firstPoll[1]!.replyId, status: "received" }]);
   });
 
-  it("isolates unexpected processing errors and reports quarantine persistence failures without dropping later replies", async () => {
+  it.each(["inline PDF", "inline PDF beside an over-limit part"])(
+    "keeps the original body and %s as private evidence on quarantine", async (scenario) => {
+      const runId = await plan("OUTBOX-QUARANTINE-EVIDENCE-" + scenario);
+      const adapter = new SyntheticMailAdapter();
+      await approve(runId, await prepareApprovalBatch(avery, runId));
+      await drainJobs(definitions(adapter));
+      const [first] = await messages(runId);
+      const bodyText = "Quote: SYN-1\nUnit price: USD 25\nTotal: USD 225";
+      const pdf = Buffer.from("%PDF-1.7 synthetic inline quote");
+      const parts = [{ filename: "", contentType: "application/pdf", bytes: pdf }];
+      if (scenario.includes("over-limit")) {
+        parts.push({ filename: "too-large.pdf", contentType: "application/pdf", bytes: Buffer.alloc(10 * 1024 * 1024 + 1) });
+      }
+      const incoming = { ...reply(first, "quarantine-evidence-" + scenario), bodyText, attachments: parts };
+      adapter.pushInbound(mailbox, incoming);
+      const firstPoll = await pollSourcingMailbox(store, adapter, avery.orgId, mailbox.id);
+      expect(firstPoll).toMatchObject([
+        { replay: false, correlationStatus: "quarantined", quarantineReason: "invalid_inbound_message", replyId: null },
+      ]);
+      const { rows } = await getPool().query(
+        `select i.body_text, i.body_artifact_id, a.artifact_id, a.filename, a.content_type
+           from inbound_messages i join inbound_attachments a
+             on a.org_id = i.org_id and a.inbound_message_id = i.id
+          where i.org_id = $1 and i.id = $2`,
+        [avery.orgId, firstPoll[0]!.inboundId],
+      );
+      expect(rows).toMatchObject([{ body_text: bodyText, filename: "attachment-1.pdf", content_type: "application/pdf" }]);
+      const [evidence] = rows;
+      expect(await getArtifact(store, avery, evidence.body_artifact_id))
+        .toMatchObject({ bytes: Buffer.from(bodyText), meta: { kind: "inbound_email" } });
+      expect(await getArtifact(store, avery, evidence.artifact_id))
+        .toMatchObject({ bytes: pdf, meta: { originalFilename: "attachment-1.pdf", kind: "inbound_attachment" } });
+      await expectAppError(getArtifact(store, sam, evidence.body_artifact_id), "not_found");
+      await expectAppError(getArtifact(store, jordan, evidence.artifact_id), "not_found");
+      expect((await getReplyState(avery, first.rfq_id)).replies).toEqual([]);
+      expect(await pollSourcingMailbox(store, adapter, avery.orgId, mailbox.id))
+        .toEqual(firstPoll.map((result) => ({ ...result, replay: true })));
+    },
+  );
+
+  it("retries a valid reply after a transient processing failure without blocking later replies", async () => {
     const runId = await plan("OUTBOX-POLL-PROCESSING-FAILURE");
     const adapter = new SyntheticMailAdapter();
     await approve(runId, await prepareApprovalBatch(avery, runId));
     await drainJobs(definitions(adapter));
     const [first, second] = await messages(runId);
-    const incoming = reply(first, "processing-failed");
+    const incoming = {
+      ...reply(first, "processing-failed"), bodyText: "Quote: SYN-9\nUnit price: USD 31\nTotal: USD 279", attachments: [],
+    };
     adapter.pushInbound(mailbox, incoming);
     adapter.pushInbound(mailbox, {
       ...reply(second, "valid-after-processing-failure"), bodyText: "Total: USD 225", attachments: [],
     });
-    let failQuarantine = true;
+    let unavailable = true;
     const flakyStore = {
       kind: store.kind,
       get: store.get.bind(store),
       put: async (key: string, bytes: Buffer) => {
-        if (bytes.toString() === incoming.bodyText || (failQuarantine && bytes.length === 0)) throw new Error("Storage write failed");
+        if (unavailable && bytes.toString() === incoming.bodyText) throw new Error("Storage write failed");
         await store.put(key, bytes);
       },
     };
     const firstPoll = await pollSourcingMailbox(flakyStore, adapter, avery.orgId, mailbox.id);
     expect(firstPoll).toMatchObject([
-      { correlationStatus: "failed", inboundId: null },
+      { correlationStatus: "failed", inboundId: null, quarantineReason: "inbound_processing_failed" },
       { correlationStatus: "correlated", replay: false },
     ]);
-    failQuarantine = false;
+    const { rows } = await getPool().query(
+      "select id from inbound_messages where org_id = $1 and mailbox_id = $2 and provider_message_id = $3",
+      [avery.orgId, mailbox.id, incoming.providerMessageId],
+    );
+    expect(rows).toEqual([]);
+    expect((await getReplyState(avery, first.rfq_id)).replies).toEqual([]);
+    expect((await getReplyState(avery, second.rfq_id)).replies)
+      .toMatchObject([{ id: firstPoll[1]!.replyId, status: "received" }]);
+    unavailable = false;
     const secondPoll = await pollSourcingMailbox(flakyStore, adapter, avery.orgId, mailbox.id);
     expect(secondPoll).toMatchObject([
-      { correlationStatus: "quarantined", quarantineReason: "inbound_processing_failed", replay: false, replyId: null },
+      { correlationStatus: "correlated", quarantineReason: null, replay: false, replyKind: "quote_received", replyId: expect.any(String) },
       { ...firstPoll[1], replay: true },
     ]);
     expect(await pollSourcingMailbox(flakyStore, adapter, avery.orgId, mailbox.id))
       .toEqual(secondPoll.map((result) => ({ ...result, replay: true })));
-    expect((await getReplyState(avery, first.rfq_id)).replies).toEqual([]);
+    expect((await getReplyState(avery, first.rfq_id)).replies)
+      .toMatchObject([{ id: secondPoll[0]!.replyId, status: "received" }]);
   });
 
   it("quarantines reference-only bounces without changing outbound status or raising bounce warnings", async () => {
