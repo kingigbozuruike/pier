@@ -1,0 +1,99 @@
+{
+  "categories": [
+    { "code": "electrical.wire", "name": "Wire and cable", "terms": ["wire", "building wire", "thhn", "cable", "mc cable"] },
+    { "code": "electrical.lighting", "name": "Lighting", "terms": ["troffer", "led troffer", "downlight", "exit sign", "light fixture"] },
+    {
+      "code": "electrical.devices",
+      "name": "Wiring devices",
+      "terms": ["receptacle", "duplex receptacle", "gfci", "switch", "toggle switch", "wire nut", "occupancy sensor"]
+    }
+  ],
+  "suppliers": [
+    {
+      "name": "Volt Supply Co (synthetic)",
+      "contacts": [{ "name": "Dana Volt", "email": "quotes@voltsupply.example", "rfqDefault": true }],
+      "capabilities": [{ "category": "electrical.wire" }, { "category": "electrical.devices" }],
+      "servicePostalPrefixes": ["787"],
+      "preferences": [{ "category": "electrical.wire", "preference": "preferred", "reason": "Reliable wire pricing on prior jobs" }]
+    },
+    {
+      "name": "Copperline Distributors (synthetic)",
+      "contacts": [{ "name": "Lee Copper", "email": "lee@copperline.example" }],
+      "capabilities": [{ "category": "electrical.wire" }],
+      "servicePostalPrefixes": ["786", "787"]
+    },
+    {
+      "name": "Metro Electric Supply (synthetic)",
+      "contacts": [
+        { "name": "Morgan Metro", "email": "rfq@metroelectric.example", "rfqDefault": true },
+        { "name": "Pat Counter", "email": "counter@metroelectric.example" }
+      ],
+      "capabilities": [{ "category": "electrical.wire" }, { "category": "electrical.lighting" }, { "category": "electrical.devices" }],
+      "servicePostalPrefixes": ["78"]
+    },
+    {
+      "name": "Faraway Wire and Cable (synthetic)",
+      "contacts": [{ "name": "Quinn Far", "email": "quinn@farawaywire.example" }],
+      "capabilities": [{ "category": "electrical.wire" }],
+      "servicePostalPrefixes": ["100", "101"]
+    },
+    {
+      "name": "Alloy Cable Co (synthetic)",
+      "contacts": [{ "name": "Ari Alloy", "email": "ari@alloycable.example" }],
+      "capabilities": [{ "category": "electrical.wire", "excludedTerms": ["aluminum"] }],
+      "servicePostalPrefixes": ["787"]
+    },
+    {
+      "name": "Brightway Electric (synthetic)",
+      "contacts": [{ "name": "Bo Bright", "email": "bo@brightway.example" }],
+      "capabilities": [{ "category": "electrical.wire" }, { "category": "electrical.devices" }],
+      "servicePostalPrefixes": ["787"],
+      "preferences": [{ "preference": "do_not_use", "reason": "Missed delivery dates on the last two jobs" }]
+    },
+    {
+      "name": "Lumen House (synthetic)",
+      "contacts": [{ "name": "Lou Lumen", "email": "lou@lumenhouse.example" }],
+      "capabilities": [{ "category": "electrical.lighting", "excludedTerms": ["exit sign"] }],
+      "servicePostalPrefixes": ["787"]
+    },
+    {
+      "name": "Beacon Lighting (synthetic)",
+      "contacts": [
+        { "name": "Bea Con", "email": "bea@beaconlighting.example" },
+        { "name": "Cy Con", "email": "cy@beaconlighting.example" }
+      ],
+      "capabilities": [{ "category": "electrical.lighting" }],
+      "servicePostalPrefixes": ["787"]
+    },
+    {
+      "name": "Northstar Fixtures (synthetic)",
+      "contacts": [{ "name": "Nia North", "email": "nia@northstarfixtures.example" }],
+      "capabilities": [{ "category": "electrical.lighting" }]
+    },
+    {
+      "name": "Switchgear Direct (synthetic)",
+      "contacts": [{ "name": "Sky Switch", "email": "sky@switchgeardirect.example" }],
+      "capabilities": [{ "category": "electrical.devices" }],
+      "servicePostalPrefixes": ["787"],
+      "preferences": [{ "preference": "preferred", "reason": "Contractor's device standard" }]
+    },
+    {
+      "name": "Outlet Depot (synthetic)",
+      "contacts": [{ "name": "Otto Outlet", "email": "otto@outletdepot.example" }],
+      "capabilities": [{ "category": "electrical.devices" }],
+      "servicePostalPrefixes": ["787"]
+    },
+    {
+      "name": "Circuit Supply House (synthetic)",
+      "contacts": [{ "name": "Cira Circuit", "email": "cira@circuitsupply.example" }],
+      "capabilities": [{ "category": "electrical.devices" }],
+      "servicePostalPrefixes": ["7870", "787"]
+    },
+    {
+      "name": "Relay Parts Co (synthetic)",
+      "contacts": [],
+      "capabilities": [{ "category": "electrical.devices" }],
+      "servicePostalPrefixes": ["787"]
+    }
+  ]
+}

@@ -1,3 +1,5 @@
+import { clipText } from "../text";
+
 /** Bump when mapping or normalization rules change; stored on every import. */
 export const MAPPING_VERSION = "map-1";
 
@@ -98,6 +100,37 @@ export interface NormalizedLine {
   quantity: string | null;
   unit: string | null;
   notes: string | null;
+  /** Set when the row is wider than the file's rows (see RowShape): its values may have shifted columns. */
+  shapeIssue: string | null;
+}
+
+/**
+ * How wide a row may be before it is treated as shifted. Extra empty cells are
+ * only a file's format when every filled row carries them (a trailing delimiter
+ * on each line); one row wider than the rest may hide a delimiter inside a value.
+ */
+export interface RowShape {
+  headerWidth: number;
+  maxWidth: number;
+}
+
+export function rowShapeOf(header: string[], rows: { cells: string[] }[]): RowShape {
+  const headerWidth = header.length;
+  const filled = rows.filter((r) => !isBlankRow(r.cells));
+  const minWidth = Math.min(...filled.map((r) => r.cells.length));
+  return { headerWidth, maxWidth: filled.length >= 2 && minWidth > headerWidth ? minWidth : headerWidth };
+}
+
+/** A row wider than its file's rows cannot be mapped safely: the extra delimiter may sit inside any value. */
+export function rowShapeIssue(cells: string[], shape: RowShape): string | null {
+  const extra = cells.slice(shape.headerWidth).filter((cell) => cell.trim() !== "");
+  if (extra.length === 0 && cells.length <= shape.maxWidth) return null;
+  const shown = extra.slice(0, 3).map((cell) => `"${truncate(cell.trim())}"`).join(", ");
+  return (
+    `Row has ${cells.length} cells under ${shape.headerWidth} headings, so values may have shifted columns` +
+    (extra.length > 0 ? ` (extra ${shown}${extra.length > 3 ? ", …" : ""})` : "") +
+    `. Check the line against the file and save it`
+  );
 }
 
 const clean = (value: string | null): string | null => {
@@ -106,7 +139,7 @@ const clean = (value: string | null): string | null => {
 };
 
 /** Maps one source row. Raw values are kept exactly; normalized values are trimmed and validated. */
-export function normalizeRow(cells: string[], mapping: ColumnMapping): NormalizedLine {
+export function normalizeRow(cells: string[], mapping: ColumnMapping, shape: RowShape): NormalizedLine {
   const raw = emptyMapping() as unknown as Record<TakeoffField, string | null>;
   for (const field of TAKEOFF_FIELDS) {
     const index = mapping[field];
@@ -125,6 +158,7 @@ export function normalizeRow(cells: string[], mapping: ColumnMapping): Normalize
     quantity: quantity && "value" in quantity ? quantity.value : null,
     unit: text("unit"),
     notes: text("notes"),
+    shapeIssue: rowShapeIssue(cells, shape),
   };
 }
 
@@ -139,11 +173,14 @@ export interface LineValues {
   description: string | null;
   quantity: string | null;
   unit: string | null;
+  /** The row's shape problem from import, until the buyer checks and saves the line. */
+  shapeIssue?: string | null;
 }
 
 /** Reasons a line cannot be in scope yet. Empty means the line is complete. */
 export function lineIssues(line: LineValues): string[] {
   const issues: string[] = [];
+  if (line.shapeIssue) issues.push(line.shapeIssue);
   if (!line.description) {
     issues.push(tooLong(line.rawDescription, FIELD_MAX.description) ? "Description is too long" : "Description is missing");
   }
@@ -166,7 +203,7 @@ export function lineIssues(line: LineValues): string[] {
 }
 
 const tooLong = (raw: string | null | undefined, max: number) => (raw?.trim().length ?? 0) > max;
-const truncate = (text: string) => (text.length > 40 ? `${text.slice(0, 40)}…` : text);
+const truncate = (text: string) => clipText(text, 41);
 
 export const normalizedLineIssues = (n: NormalizedLine): string[] =>
   lineIssues({
@@ -188,6 +225,12 @@ export interface LookAlikes {
   positions: number[];
 }
 
+/** Lines with equal keys look the same: same item reference, description, specification and unit. */
+export const lookAlikeKey = (line: { description: string | null; spec: string | null; unit: string | null; itemRef: string | null }) =>
+  [line.itemRef, line.description, line.spec, line.unit]
+    .map((part) => (part ?? "").trim().replace(/\s+/g, " ").toLowerCase())
+    .join("\u001f");
+
 /** Lines that look the same get a warning, never a merge. Returns line id -> its look-alikes. */
 export function findLookAlikes<T extends { id: string; position: number; description: string | null; spec: string | null; unit: string | null; itemRef: string | null }>(
   lines: T[],
@@ -195,9 +238,7 @@ export function findLookAlikes<T extends { id: string; position: number; descrip
   const groups = new Map<string, T[]>();
   for (const line of lines) {
     if (!line.description) continue;
-    const key = [line.itemRef, line.description, line.spec, line.unit]
-      .map((part) => (part ?? "").trim().replace(/\s+/g, " ").toLowerCase())
-      .join("\u001f");
+    const key = lookAlikeKey(line);
     const group = groups.get(key);
     if (group) group.push(line);
     else groups.set(key, [line]);
