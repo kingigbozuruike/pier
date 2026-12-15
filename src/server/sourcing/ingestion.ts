@@ -25,6 +25,13 @@ type Correlation =
 const mailAddress = (value: string) => value.trim().toLowerCase();
 const messageId = (value: string) => value.trim().replace(/^<([^<>]+)>$/, "$1");
 
+const wholeRfqDecline = new RegExp([
+  "^[ \\t]*(?:we[ \\t]+)?",
+  "(?:no[ -]bid|declin(?:e|ing)[ \\t]+to[ \\t]+(?:bid|quote)|(?:cannot|unable[ \\t]+to|will[ \\t]+not(?:[ \\t]+be)?)[ \\t]+(?:bid(?:ding)?|quot(?:e|ing)))",
+  "(?:[ \\t]+(?:on[ \\t]+)?(?:(?:this|the)[ \\t]+(?:one|rfq|request|project|job)))?",
+  "(?:[ \\t]*[,!.][ \\t]*(?:thanks|thank[ \\t]+you|sorry)\\b[^\\r\\n]*)?[.!]?[ \\t]*$",
+].join(""), "im");
+
 export function classifyReply(raw: RawInboundMessage): ReplyKind {
   if (raw.envelopeKind === "bounce") return "bounce";
   // Ignore quoted history and keep the unparsed original as evidence.
@@ -36,7 +43,7 @@ export function classifyReply(raw: RawInboundMessage): ReplyKind {
   if (raw.attachments?.length || /\b(?:pric(?:e|es|ing)|quote)\b[^.\n;]*\b(?:attached|below|enclosed)\b/i.test(text)) {
     return "needs_review";
   }
-  if (/^\s*(?:no[ -]bid|declin(?:e|ing) to (?:bid|quote)|(?:cannot|unable to) (?:bid|quote))(?: (?:on )?(?:this (?:one|rfq|request)|the (?:rfq|request)))?[.!]?\s*$/im.test(text)) {
+  if (wholeRfqDecline.test(text)) {
     return "no_bid";
   }
   return "needs_review";
@@ -74,6 +81,10 @@ async function correlate(tx: pg.PoolClient, mailbox: Mailbox, raw: RawInboundMes
   if (matching.length > 1) return { reason: "ambiguous_conversation", scopedRunId };
 
   const candidate = matching[0]!;
+  if (raw.envelopeKind === "bounce" && !(thread && thread === candidate.provider_thread_id)
+    && !(parent && parent === candidate.provider_message_id)) {
+    return { reason: "bounce_requires_provider_identifier", scopedRunId };
+  }
   if (canonicalHash(candidate.mailbox_snapshot) !== canonicalHash(mailboxIdentity(mailbox))) {
     return { reason: "mailbox_changed", scopedRunId };
   }
@@ -84,7 +95,7 @@ async function correlate(tx: pg.PoolClient, mailbox: Mailbox, raw: RawInboundMes
   const supplierDomain = validEmail && sender.split("@")[1] === domain;
   const trustedDsnSender = raw.envelopeKind === "bounce" && (sender === "<>"
     || (validEmail && /^(?:mailer-daemon|postmaster)@/.test(sender)));
-  if (sender !== expected && !trustedDsnSender && !(supplierDomain && (thread || parent || raw.envelopeKind === "bounce"))) {
+  if (sender !== expected && !trustedDsnSender && !(supplierDomain && (thread || parent))) {
     return { reason: "sender_mismatch", scopedRunId };
   }
   return { candidate };

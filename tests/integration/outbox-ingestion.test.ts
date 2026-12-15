@@ -267,6 +267,52 @@ describe("approved sourcing mail", () => {
     );
   });
 
+  it("records a mailer-daemon bounce linked by the original message ID or provider thread", async () => {
+    const runId = await plan("OUTBOX-LINKED-DSN");
+    await approve(runId, await prepareApprovalBatch(avery, runId));
+    await drainJobs(definitions(new SyntheticMailAdapter()));
+    const sent = (await messages(runId)).slice(0, 2);
+    expect(sent).toHaveLength(2);
+    for (const [index, message] of sent.entries()) {
+      const result = await ingestInboundMessage(store, avery.orgId, mailbox.id, {
+        ...reply(message, "linked-dsn-" + index),
+        envelopeKind: "bounce", senderEmail: "mailer-daemon@mx.round1a.example",
+        providerThreadId: index === 0 ? undefined : message.provider_thread_id,
+        inReplyTo: index === 1 ? undefined : "<" + message.provider_message_id + ">",
+        subject: "Delivery failed", bodyText: "", attachments: [],
+      });
+      expect(result).toMatchObject({ correlationStatus: "correlated", replyKind: "bounce" });
+    }
+    expect((await messages(runId)).slice(0, 2).map((message) => message.status)).toEqual(["bounced", "bounced"]);
+    expect((await getSourcingRun(avery, runId)).exceptions).toContainEqual(
+      expect.objectContaining({ kind: "outbound_bounced", severity: "warning" }),
+    );
+  });
+
+  it("quarantines reference-only bounces without changing outbound status or raising bounce warnings", async () => {
+    const runId = await plan("OUTBOX-REF-ONLY-DSN");
+    await approve(runId, await prepareApprovalBatch(avery, runId));
+    await drainJobs(definitions(new SyntheticMailAdapter()));
+    const [message] = await messages(runId);
+    expect(message.status).toBe("provider_accepted");
+    const senders = [
+      "mailer-daemon@evil.example", "postmaster@evil.example", "<>",
+      "anyone@" + message.recipient_email.split("@")[1], message.recipient_email,
+    ];
+    for (const [index, senderEmail] of senders.entries()) {
+      const result = await ingestInboundMessage(store, avery.orgId, mailbox.id, {
+        ...reply(message, "reference-only-dsn-" + index),
+        envelopeKind: "bounce", senderEmail, providerThreadId: undefined, inReplyTo: undefined,
+        subject: "Undeliverable: Request for quote " + message.rfq_reference, bodyText: "Delivery failed", attachments: [],
+      });
+      expect(result).toMatchObject({ correlationStatus: "quarantined", replyId: null });
+    }
+    expect((await messages(runId))[0]?.status).toBe("provider_accepted");
+    expect((await getSourcingRun(avery, runId)).exceptions).not.toContainEqual(
+      expect.objectContaining({ kind: "outbound_bounced" }),
+    );
+  });
+
   it("continues other sends after bounce, failure and ambiguous interruption without retrying uncertainty", async () => {
     const runId = await plan("OUTBOX-FAILURES");
     const batch = await prepareApprovalBatch(avery, runId, { mailboxId: mailbox.id });

@@ -63,4 +63,24 @@ describe("mail adapter and reply classification", () => {
     expect(classifyReply({ ...inbound, subject: "Undeliverable" })).toBe("needs_review");
     expect(classifyReply({ ...inbound, envelopeKind: "bounce" })).toBe("bounce");
   });
+
+  it.each([
+    "No bid, thanks.",
+    "No bid. Thanks, Mike",
+    "Unable to quote this one, sorry.",
+    "We decline to bid on this project.",
+    "We will not be bidding this job.",
+  ])("recognizes a whole-RFQ decline: %s", (bodyText) => {
+    expect(classifyReply({ ...inbound, bodyText, attachments: [] })).toBe("no_bid");
+  });
+
+  it("prefers quote evidence over decline language", () => {
+    const bodyText = "Unable to quote the 4/0 aluminum feeder; pricing for everything else is attached.";
+    expect(classifyReply({ ...inbound, bodyText, attachments: [
+      { filename: "q.pdf", contentType: "application/pdf", bytes: Buffer.from("%PDF-1.7 x") },
+    ] })).toBe("quote_received");
+    expect(classifyReply({ ...inbound, bodyText: "No bid. Thanks, Mike\nTotal: USD 400" })).toBe("quote_received");
+    expect(classifyReply({ ...inbound, bodyText: "No bid. Thanks, Mike\nPricing for everything else is attached." }))
+      .toBe("needs_review");
+  });
 });
