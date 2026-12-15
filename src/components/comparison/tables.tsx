@@ -204,7 +204,7 @@ export function ComparisonTables({ packageHref, input, result }: { packageHref: 
                         <span className="block text-xs text-slate-500">Reviewed by {i.quote.reviewedByName}</span>
                       </>
                     ) : (
-                      <span className="text-slate-600">{REPLIES[i.replyStatus]}</span>
+                      <span className="text-slate-600">{i.replyIngestionPending ? "Reply received — processing retry pending" : REPLIES[i.replyStatus]}</span>
                     )}
                   </td>
                 ))}

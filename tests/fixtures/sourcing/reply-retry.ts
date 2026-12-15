@@ -13,7 +13,7 @@ import { electricalJob } from "./harness";
 import { quoteText } from "./quote-evidence";
 
 /** Real synthetic ingestion failures and recovery; no exception/status rows are fabricated. */
-export async function openReplyRetryScenario(actor: Actor, store: ObjectStore) {
+export async function openReplyRetryScenario(actor: Actor, store: ObjectStore, failedAttempts: 1 | 3 = 3) {
   let now = new Date("2099-01-01T12:00:00Z");
   let failingBody: string | undefined;
   const adapter = new SyntheticMailAdapter();
@@ -26,7 +26,7 @@ export async function openReplyRetryScenario(actor: Actor, store: ObjectStore) {
   };
   await importSupplierDirectory(actor, {
     categories: [{ code: "ui.retry", name: "Retry wire (synthetic)", terms: ["synthetic retry test wire"] }],
-    suppliers: ["Cedar", "Maple"].map((name) => ({
+    suppliers: ["Cedar", "Maple", "Oak"].map((name) => ({
       name: `${name} retry fixture (synthetic)`, contacts: [{ name: `${name} desk`, email: `rfq@${name.toLowerCase()}-retry.example`, rfqDefault: true }],
       capabilities: [{ category: "ui.retry" }], servicePostalPrefixes: ["787"],
     })),
@@ -41,10 +41,12 @@ export async function openReplyRetryScenario(actor: Actor, store: ObjectStore) {
   await approveBatch(actor, runId, { approvalId: batch.approvalId, expectedBatchSha256: batch.batchSha256, mailboxId: mailbox.id });
   await cycle();
   const { rows: sent } = await getPool().query<{
-    id: string; rfq_reference: string; provider_thread_id: string; provider_message_id: string; recipient_email: string; subject: string;
-  }>("select * from outbound_messages where org_id = $1 and run_id = $2 order by recipient_email", [actor.orgId, runId]);
-  assert.equal(sent.length, 2);
-  for (const [index, message] of sent.entries()) {
+    id: string; rfq_reference: string; provider_thread_id: string; provider_message_id: string; recipient_email: string; subject: string; supplier_name: string;
+  }>(`select o.*, s.name as supplier_name from outbound_messages o join suppliers s on s.org_id = o.org_id and s.id = o.supplier_id
+      where o.org_id = $1 and o.run_id = $2 order by o.recipient_email`, [actor.orgId, runId]);
+  assert.equal(sent.length, 3);
+  // Cedar's received reply fails to ingest; Maple replies normally; Oak never replies.
+  for (const [index, message] of sent.slice(0, 2).entries()) {
     const price = index ? 10 : 5;
     const bodyText = quoteText({ reference: message.rfq_reference, through: day(now, 21), deliveryBy: day(now, 30), price, freight: 1, total: price * 10 + 1, lines: [{ quantity: "10", unit: "FT" }] });
     if (!index) failingBody = bodyText;
@@ -52,16 +54,16 @@ export async function openReplyRetryScenario(actor: Actor, store: ObjectStore) {
       inReplyTo: message.provider_message_id, senderEmail: message.recipient_email, recipientEmail: mailbox.address,
       subject: `Re: ${message.subject}`, receivedAt: now, bodyText });
   }
-  for (let i = 0; i < 3; i++) await cycle();
+  for (let i = 1; i < failedAttempts; i++) await cycle();
   now = new Date(day(now, 3) + "T00:00:00Z");
-  await cycle();
   await cycle();
   const initial = await getSourcingRun(actor, runId);
   assert.equal(initial.recommendations.length, 1);
-  assert.equal(initial.exceptions.filter((e) => e.kind === "inbound_processing_failed").length, 1);
-  assert.equal(initial.exceptions.filter((e) => e.kind === "rfq_overdue").length, 0);
+  assert.equal(initial.exceptions.filter((e) => e.kind === "inbound_processing_failed").length, failedAttempts === 3 ? 1 : 0);
+  assert.equal(initial.exceptions.filter((e) => e.kind === "rfq_overdue").length, 1);
   return {
     runId, failedRfq: sent[0]!.rfq_reference,
+    overdueRfq: sent[2]!.rfq_reference, overdueSupplier: sent[2]!.supplier_name,
     async recover() { failingBody = undefined; await cycle(); await cycle(); },
     async close() { await configureSourcingMailbox(actor, { id: mailbox.id, address: mailbox.address, displayName: mailbox.displayName, enabled: false }); },
   };
