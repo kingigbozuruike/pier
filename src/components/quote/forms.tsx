@@ -7,7 +7,7 @@ import {
   type QuoteRoute,
 } from "@/app/projects/[projectId]/packages/[packageId]/rfqs/[rfqId]/quotes/actions";
 import { FormMessage, type FormAction } from "@/components/package/forms";
-import { INITIAL_ACTION_STATE } from "@/server/action-state";
+import { INITIAL_ACTION_STATE, type ActionState } from "@/server/action-state";
 
 /**
  * Submits without React's automatic form reset, which would snap controlled selects and radios back to
