@@ -27,7 +27,7 @@ const today = () => new Date().toISOString().slice(0, 10);
 const sha256 = (text: string) => createHash("sha256").update(text, "utf8").digest("hex");
 const dec = (v: string | null) => (v === null ? null : trimDecimal(v));
 
-type ComparisonScope = { packageRevisionId: string; rfqRevisionIds: string[] };
+type ComparisonScope = { runId: string; packageRevisionId: string; rfqRevisionIds: string[] };
 
 async function currentPins(db: Db, orgId: string, packageId: string, scope?: ComparisonScope) {
   const { rows: revs } = await db.query(
@@ -49,7 +49,9 @@ async function currentPins(db: Db, orgId: string, packageId: string, scope?: Com
               (select p.status from rfq_replies p where p.org_id = r.org_id and p.rfq_id = r.id
                 order by p.stated_replied_at desc, p.created_at desc, p.id limit 1),
               'awaiting') as reply_status,
-            aq.id as quote_id
+            aq.id as quote_id,
+            exists (select 1 from inbound_delivery_failures f
+                     where f.org_id = r.org_id and f.correlated_run_id = $4 and f.correlated_rfq_id = r.id) as reply_ingestion_pending
        from rfqs r
        left join quote_revisions aq on aq.org_id = r.org_id and aq.rfq_id = r.id and aq.is_active
        left join rfq_replies ar on ar.org_id = aq.org_id and ar.id = aq.reply_id
@@ -57,7 +59,7 @@ async function currentPins(db: Db, orgId: string, packageId: string, scope?: Com
        join rfq_revisions v on v.org_id = r.org_id and v.rfq_id = r.id and v.status = 'marked_sent'
       where r.org_id = $1 and r.package_id = $2 and ($3::uuid[] is null or v.id = any($3))
       order by lower(s.name), r.id`,
-    [orgId, packageId, scope?.rfqRevisionIds ?? null],
+    [orgId, packageId, scope?.rfqRevisionIds ?? null, scope?.runId ?? null],
   );
   return { revision: revs[0] ?? null, rfqs: rows };
 }
@@ -188,6 +190,7 @@ export async function buildComparison(
       scopeCurrent: r.package_revision_id === revision.id,
       askedIds: asked.filter((a) => a.rfq_revision_id === r.rfq_revision_id).map((a) => a.takeoff_line_id),
       replyStatus: r.reply_status,
+      ...(r.reply_ingestion_pending && { replyIngestionPending: true }),
       quote: quoteFor(r),
     })),
   };

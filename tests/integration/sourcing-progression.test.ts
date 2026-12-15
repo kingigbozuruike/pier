@@ -141,7 +141,7 @@ it("closes at the end of the UTC response date and marks overdue RFQs even when 
   expect(rows.map((r) => r.status)).toEqual(run.sent.map(() => "overdue"));
 });
 
-it("issues a deadline recommendation without marking a persistently failing reply overdue", async () => {
+it.each([1, 2, 3])("records the unreadable reply in the deadline recommendation on failed attempt %i", async (attempt) => {
   let now = base;
   let blockedBody: string | undefined;
   const adapter = new SyntheticMailAdapter();
@@ -155,44 +155,68 @@ it("issues a deadline recommendation without marking a persistently failing repl
   };
   const cycle = () => runSourcingWorkerCycle({ store: flakyStore, adapter, clock: () => now });
   const run = await openSyntheticRecommendationRun({
-    actor: avery, store: flakyStore, mailbox, cycle, jobReference: "AUTO-FAILED-REPLY", now, dueInDays: 2,
+    actor: avery, store: flakyStore, mailbox, cycle, jobReference: `AUTO-FAILED-REPLY-${attempt}`, now, dueInDays: 2,
   });
   const [failing, answered] = run.sent;
   const failedReply = run.quote(failing!, 5);
   blockedBody = failedReply.bodyText;
   adapter.pushInbound(mailbox, failedReply);
   adapter.pushInbound(mailbox, run.quote(answered!, 10));
-  for (let i = 0; i < 3; i++) await cycle();
+  for (let i = 1; i < attempt; i++) await cycle();
 
   const read = () => getSourcingRun(avery, run.runId);
   const warnings = (view: Awaited<ReturnType<typeof read>>) =>
     view.exceptions.filter((entry) => entry.kind === "inbound_processing_failed");
   const before = await read();
   expect(before).toMatchObject({ status: "awaiting_quotes", recommendations: [] });
-  expect(warnings(before)).toMatchObject([{
-    severity: "warning",
-    message: `A reply to ${failing!.rfq_reference} could not be processed and will be retried`,
-  }]);
+  expect(warnings(before)).toEqual([]);
 
   now = new Date(day(base, 3) + "T00:00:00Z");
-  await cycle();
   await cycle();
   const deadline = await read();
   expect(deadline).toMatchObject({
     status: "recommendation_ready",
     recommendations: [{ versionNo: 1, triggerKind: "response_deadline", planStatus: "provisional", lotEvidence: [{ comparableOffers: 1 }] }],
   });
-  expect(warnings(deadline)).toEqual(warnings(before));
+  expect(warnings(deadline)).toMatchObject(attempt === 3 ? [{
+    severity: "warning",
+    message: `A reply to ${failing!.rfq_reference} could not be processed and will be retried`,
+  }] : []);
   expect(deadline.exceptions.filter((entry) => entry.kind === "rfq_overdue")).toHaveLength(run.sent.length - 2);
   const { rows: tracking } = await getPool().query(
-    `select o.id, t.status from sourcing_rfq_tracking t
+    `select o.id, t.rfq_id, t.status, o.rfq_reference, s.name as supplier_name from sourcing_rfq_tracking t
        join outbound_messages o on o.org_id = t.org_id and o.run_id = t.run_id and o.rfq_id = t.rfq_id
+       join suppliers s on s.org_id = o.org_id and s.id = o.supplier_id
       where t.org_id = $1 and t.run_id = $2`,
     [avery.orgId, run.runId],
   );
-  expect(tracking).toEqual(expect.arrayContaining(run.sent.map(({ id }) => ({
+  expect(tracking).toEqual(expect.arrayContaining(run.sent.map(({ id }) => expect.objectContaining({
     id, status: id === failing!.id ? "awaiting_reply" : id === answered!.id ? "quote_received" : "overdue",
   }))));
+  const overdue = tracking.filter((row) => row.status === "overdue");
+  expect(deadline.exceptions.filter((entry) => entry.kind === "rfq_overdue").map((entry) => entry.message).sort())
+    .toEqual(overdue.map((row) => `The response deadline passed for ${row.rfq_reference} (${row.supplier_name}).`).sort());
+  const failedRfqId = tracking.find((row) => row.id === failing!.id).rfq_id;
+  const stored = async () => (await getPool().query(
+    `select input, result from sourcing_run_recommendations where org_id = $1 and run_id = $2 order by version_no`,
+    [avery.orgId, run.runId],
+  )).rows;
+  const [v1] = await stored();
+  expect(v1.input.offers).toContainEqual(expect.objectContaining({ rfqId: failedRfqId, replyIngestionPending: true, quote: null }));
+  expect(v1.result.offers).toContainEqual(expect.objectContaining({
+    rfqId: failedRfqId,
+    reasons: ["A reply was received but could not yet be read. Pier will retry processing it, and the recommendation may change."],
+  }));
+  expect(v1.result.offers).toContainEqual(expect.objectContaining({
+    rfqId: overdue[0]!.rfq_id, reasons: ["No reply has been recorded."],
+  }));
+
+  for (let i = 0; i < 5; i++) await cycle();
+  const stillFailing = await read();
+  expect(warnings(stillFailing)).toHaveLength(1);
+  expect(stillFailing.recommendations).toEqual(deadline.recommendations);
+  expect(await stored()).toEqual([v1]);
+  if (attempt < 3) return;
 
   blockedBody = undefined;
   await cycle();
@@ -203,6 +227,12 @@ it("issues a deadline recommendation without marking a persistently failing repl
   expect(recovered.recommendations[1]).toMatchObject({
     versionNo: 2, triggerKind: "late_quote", lotEvidence: [{ comparableOffers: 2 }],
   });
+  expect(recovered.recommendations[1]!.factsVersion).not.toBe(recovered.recommendations[0]!.factsVersion);
+  const [preserved, v2] = await stored();
+  expect(preserved).toEqual(v1);
+  const recoveredOffer = v2.input.offers.find((offer: { rfqId: string }) => offer.rfqId === failedRfqId);
+  expect(recoveredOffer).toMatchObject({ replyStatus: "received", quote: expect.objectContaining({ id: expect.any(String) }) });
+  expect(recoveredOffer).not.toHaveProperty("replyIngestionPending");
 });
 
 it("uses the run's configured evidence minimum instead of the default", async () => {

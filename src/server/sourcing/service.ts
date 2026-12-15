@@ -809,13 +809,19 @@ export async function getSourcingRun(actor: Actor, runId: string): Promise<RunVi
       [actor.orgId, r.package_revision_id],
     ),
     db.query(
-      `select e.kind, e.severity, e.takeoff_line_id, e.lot_id, e.message, e.inbound_message_id, e.detail
+      `select e.kind, e.severity, e.takeoff_line_id, e.lot_id,
+              case when s.id is not null then 'The response deadline passed for ' || f.reference || ' (' || s.name || ').'
+                   else e.message end as message,
+              e.inbound_message_id, e.detail
          from sourcing_run_exceptions e
+         left join rfqs f on e.kind = 'rfq_overdue' and f.org_id = e.org_id and f.package_id = $3
+           and f.id::text = e.detail->>'rfqId'
+         left join suppliers s on s.org_id = f.org_id and s.id = f.supplier_id
         where e.org_id = $1 and e.run_id = $2
           and (e.kind <> 'inbound_processing_failed' or exists (
             select 1 from inbound_delivery_failures f where f.org_id = e.org_id and f.exception_id = e.id))
         order by e.id`,
-      [actor.orgId, runId],
+      [actor.orgId, runId, r.package_id],
     ),
     db.query(
       `select e.from_status, e.to_status, e.actor_kind, u.display_name, e.reason, e.occurred_at

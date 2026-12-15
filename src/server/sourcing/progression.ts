@@ -52,7 +52,7 @@ export function createEvaluateSourcingRunJob(clock: () => Date = () => new Date(
 
       const minimum = run.min_comparable_offers_per_lot;
       const built = await buildComparison(tx, orgId, { id: run.package_id, name: run.package_name, project: { name: run.project_name } }, {
-        scope: { packageRevisionId: run.package_revision_id, rfqRevisionIds: outbound.map((o) => o.rfq_revision_id) },
+        scope: { runId, packageRevisionId: run.package_revision_id, rfqRevisionIds: outbound.map((o) => o.rfq_revision_id) },
         now,
         sourcingPlanPolicy: { ...DEFAULT_PLAN_POLICY, minOffersPerLine: minimum },
       });
