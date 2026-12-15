@@ -4,11 +4,16 @@ import { omitOversizedAttachments, type MailAdapter, type Mailbox, type RawInbou
 type Status = SendOutcome["status"];
 
 function copyMessage(message: RawInboundMessage): RawInboundMessage {
+  if (!message || typeof message !== "object" || Array.isArray(message)) return message;
   return {
     ...message,
-    receivedAt: new Date(message.receivedAt),
-    rawHeaders: message.rawHeaders && { ...message.rawHeaders },
-    attachments: message.attachments?.map((part) => ({ ...part, bytes: Buffer.from(part.bytes) })),
+    receivedAt: message.receivedAt instanceof Date ? new Date(message.receivedAt) : message.receivedAt,
+    rawHeaders: message.rawHeaders && Object.getPrototypeOf(message.rawHeaders) === Object.prototype
+      ? { ...message.rawHeaders } : message.rawHeaders,
+    attachments: Array.isArray(message.attachments) ? message.attachments.map((part) =>
+      part && typeof part === "object" && !Array.isArray(part)
+        ? { ...part, bytes: Buffer.isBuffer(part.bytes) ? Buffer.from(part.bytes) : part.bytes }
+        : part) : message.attachments,
   };
 }
 

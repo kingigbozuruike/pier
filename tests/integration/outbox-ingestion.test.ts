@@ -526,6 +526,90 @@ describe("approved sourcing mail", () => {
       .toHaveLength(1);
   });
 
+  const malformedReplies: Record<string, Partial<RawInboundMessage>> = {
+    "empty-filename": { attachments: [{ filename: "", contentType: "application/pdf", bytes: Buffer.from("%PDF-1.7") }] },
+    "large-headers": { rawHeaders: { "X-Pad": "é".repeat(33 * 1024) } },
+    "empty-sender": { senderEmail: "" },
+    "invalid-date": { receivedAt: new Date("not-a-date") },
+    "long-subject": { subject: "S".repeat(1001) },
+    "blank-provider-id": { providerMessageId: "   " },
+    "missing-provider-id": { providerMessageId: undefined },
+    "postgres-incompatible-header": { rawHeaders: { "X-Value": "a\u0000b" } },
+    "invalid-attachment-shape": { attachments: [{ filename: "quote.pdf", contentType: "application/pdf", bytes: undefined as unknown as Buffer }] },
+  };
+
+  it.each(Object.entries(malformedReplies))("isolates a malformed reply (%s) across two mailbox polls", async (name, changes) => {
+    const runId = await plan("OUTBOX-MALFORMED-" + name);
+    const adapter = new SyntheticMailAdapter();
+    await approve(runId, await prepareApprovalBatch(avery, runId));
+    await drainJobs(definitions(adapter));
+    const [first, second] = await messages(runId);
+    expect(first.supplier_id).not.toBe(second.supplier_id);
+    const malformed = { ...reply(first, "malformed-" + name), ...changes };
+    adapter.pushInbound(mailbox, malformed);
+    adapter.pushInbound(mailbox, {
+      ...reply(second, "valid-after-" + name), bodyText: "Unit price: USD 25\nTotal: USD 225", attachments: [],
+    });
+
+    const firstPoll = await pollSourcingMailbox(store, adapter, avery.orgId, mailbox.id);
+    expect(firstPoll).toMatchObject([
+      { replay: false, correlationStatus: "quarantined", quarantineReason: "invalid_inbound_message", replyId: null },
+      { replay: false, correlationStatus: "correlated", replyKind: "quote_received", replyId: expect.any(String) },
+    ]);
+    expect(await pollSourcingMailbox(store, adapter, avery.orgId, mailbox.id))
+      .toEqual(firstPoll.map((result) => ({ ...result, replay: true })));
+    const { rows: [quarantine] } = await getPool().query(
+      `select i.provider_message_id, i.raw_payload_sha256, i.raw_headers, i.subject,
+              (select count(*)::int from inbound_attachments a where a.inbound_message_id = i.id) as attachments,
+              (select count(*)::int from sourcing_run_exceptions e where e.inbound_message_id = i.id) as exceptions
+         from inbound_messages i where i.org_id = $1 and i.id = $2`,
+      [avery.orgId, firstPoll[0]!.inboundId],
+    );
+    expect(quarantine).toMatchObject({
+      provider_message_id: malformed.providerMessageId?.trim() || "malformed:" + quarantine.raw_payload_sha256,
+      raw_headers: {}, attachments: 0, exceptions: 1,
+    });
+    expect(quarantine.subject.length).toBeLessThanOrEqual(1000);
+    expect((await getReplyState(avery, first.rfq_id)).replies).toEqual([]);
+    expect((await getReplyState(avery, second.rfq_id)).replies).toMatchObject([{ id: firstPoll[1]!.replyId, status: "received" }]);
+  });
+
+  it("isolates unexpected processing errors and reports quarantine persistence failures without dropping later replies", async () => {
+    const runId = await plan("OUTBOX-POLL-PROCESSING-FAILURE");
+    const adapter = new SyntheticMailAdapter();
+    await approve(runId, await prepareApprovalBatch(avery, runId));
+    await drainJobs(definitions(adapter));
+    const [first, second] = await messages(runId);
+    const incoming = { ...reply(first, "processing-failed"), attachments: [] };
+    adapter.pushInbound(mailbox, incoming);
+    adapter.pushInbound(mailbox, {
+      ...reply(second, "valid-after-processing-failure"), bodyText: "Total: USD 225", attachments: [],
+    });
+    let failQuarantine = true;
+    const flakyStore = {
+      kind: store.kind,
+      get: store.get.bind(store),
+      put: async (key: string, bytes: Buffer) => {
+        if (bytes.toString() === incoming.bodyText || (failQuarantine && bytes.length === 0)) throw new Error("Storage write failed");
+        await store.put(key, bytes);
+      },
+    };
+    const firstPoll = await pollSourcingMailbox(flakyStore, adapter, avery.orgId, mailbox.id);
+    expect(firstPoll).toMatchObject([
+      { correlationStatus: "failed", inboundId: null },
+      { correlationStatus: "correlated", replay: false },
+    ]);
+    failQuarantine = false;
+    const secondPoll = await pollSourcingMailbox(flakyStore, adapter, avery.orgId, mailbox.id);
+    expect(secondPoll).toMatchObject([
+      { correlationStatus: "quarantined", quarantineReason: "inbound_processing_failed", replay: false, replyId: null },
+      { ...firstPoll[1], replay: true },
+    ]);
+    expect(await pollSourcingMailbox(flakyStore, adapter, avery.orgId, mailbox.id))
+      .toEqual(secondPoll.map((result) => ({ ...result, replay: true })));
+    expect((await getReplyState(avery, first.rfq_id)).replies).toEqual([]);
+  });
+
   it("quarantines reference-only bounces without changing outbound status or raising bounce warnings", async () => {
     const runId = await plan("OUTBOX-REF-ONLY-DSN");
     await approve(runId, await prepareApprovalBatch(avery, runId));

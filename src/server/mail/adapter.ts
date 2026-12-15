@@ -44,8 +44,11 @@ export interface RawInboundMessage {
 }
 
 export function omitOversizedAttachments(message: RawInboundMessage): RawInboundMessage {
-  const oversizedAttachmentBytes = message.oversizedAttachmentBytes
-    ?? message.attachments?.find((part) => part.bytes.length > MAX_INBOUND_ATTACHMENT_BYTES)?.bytes.length;
+  const parts = message?.attachments;
+  const oversizedAttachmentBytes = message?.oversizedAttachmentBytes
+    ?? (Array.isArray(parts)
+      ? parts.find((part) => Buffer.isBuffer(part?.bytes) && part.bytes.length > MAX_INBOUND_ATTACHMENT_BYTES)?.bytes.length
+      : undefined);
   return oversizedAttachmentBytes === undefined ? message : { ...message, oversizedAttachmentBytes, attachments: undefined };
 }
 
