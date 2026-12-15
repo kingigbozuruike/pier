@@ -1,14 +1,15 @@
 import { recordAudit } from "../audit";
 import { compare, type ComparatorInput, type ComparisonResult } from "../comparison/comparator";
 import { buildComparison } from "../comparison/service";
-import type { SourcingPlanResult } from "../comparison/sourcing-plan";
+import { DEFAULT_PLAN_POLICY, type SourcingPlanResult } from "../comparison/sourcing-plan";
 import type { JobDefinition } from "../workflow/jobs";
 import { canonicalHash } from "./canonical";
 import { evaluateLotEvidence, type LotEvidence, type LotScope } from "./evidence";
 import { markOverdueRfqs } from "./ingestion";
 import { recordRunEvent } from "./service";
 
-type Trigger = "sufficient_evidence" | "response_deadline" | "late_quote";
+type Trigger = "sufficient_evidence" | "response_deadline" | "late_quote" | "supplier_withdrawal";
+const isWithdrawal = (status: ComparatorInput["offers"][number]["replyStatus"]) => status === "no_bid" || status === "declined";
 
 export interface RunRecommendation {
   id: string;
@@ -49,18 +50,27 @@ export function createEvaluateSourcingRunJob(clock: () => Date = () => new Date(
       );
       if (!outbound.length) return;
 
+      const minimum = run.min_comparable_offers_per_lot;
       const built = await buildComparison(tx, orgId, { id: run.package_id, name: run.package_name, project: { name: run.project_name } }, {
         scope: { packageRevisionId: run.package_revision_id, rfqRevisionIds: outbound.map((o) => o.rfq_revision_id) },
         now,
+        sourcingPlanPolicy: { ...DEFAULT_PLAN_POLICY, minOffersPerLine: minimum },
       });
       if (!built) throw new Error("The sourcing run's reviewed scope is unavailable");
       const { rows: [latest] } = await tx.query<{ version_no: number; input: ComparatorInput }>(
         `select version_no, input from sourcing_run_recommendations
           where org_id = $1 and run_id = $2 order by version_no desc limit 1`, [orgId, runId],
       );
+      let revisionTrigger: Trigger | null = null;
       if (latest) {
-        const previousQuotes = new Map(latest.input.offers.map((o) => [o.rfqId, o.quote?.id]));
-        if (!built.input.offers.some((o) => o.quote?.id && o.quote.id !== previousQuotes.get(o.rfqId))) return;
+        const previousOffers = new Map(latest.input.offers.map((o) => [o.rfqId, o]));
+        const withdrawn = built.input.offers.some((offer) => {
+          const previous = previousOffers.get(offer.rfqId);
+          return previous?.quote && !isWithdrawal(previous.replyStatus) && isWithdrawal(offer.replyStatus);
+        });
+        const newQuote = built.input.offers.some((o) => o.quote && o.quote.id !== previousOffers.get(o.rfqId)?.quote?.id);
+        if (!withdrawn && !newQuote) return;
+        revisionTrigger = withdrawn ? "supplier_withdrawal" : "late_quote";
       }
       // A date-only response window closes at the end of its UTC day.
       const deadline = run.status === "awaiting_quotes" && run.response_due !== null && run.response_due < built.input.asOfDate;
@@ -73,13 +83,16 @@ export function createEvaluateSourcingRunJob(clock: () => Date = () => new Date(
            left join sourcing_lot_lines i on i.org_id = l.org_id and i.run_id = l.run_id and i.lot_id = l.id
           where l.org_id = $1 and l.run_id = $2 group by l.id order by l.lot_no`, [orgId, runId],
       );
-      const minimum = run.min_comparable_offers_per_lot;
       // This job runs in the standalone workflow worker, not the web request process.
       const result = compare(built.input);
       const plan = result.sourcingPlan!;
       const { sufficient, lotEvidence } = evaluateLotEvidence(lots, built.input.offers, plan.coverage, minimum);
       if (!latest && !deadline && !sufficient) return;
-      const trigger: Trigger = latest ? "late_quote" : deadline ? "response_deadline" : "sufficient_evidence";
+      if (!sufficient && plan.best && !plan.notices.includes("thin_evidence")) {
+        plan.notices.push("thin_evidence");
+        plan.status = "provisional";
+      }
+      const trigger: Trigger = revisionTrigger ?? (deadline ? "response_deadline" : "sufficient_evidence");
       if (deadline) await markOverdueRfqs(tx, orgId, runId, now);
 
       const versionNo = (latest?.version_no ?? 0) + 1;

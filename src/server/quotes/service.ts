@@ -12,6 +12,7 @@ import { CURRENCIES } from "../packages/options";
 import { trimDecimal } from "../packages/service";
 import { requireRfq } from "../rfqs/service";
 import type { ObjectStore } from "../storage/object-store";
+import { enqueueJob } from "../workflow/jobs";
 import { isQuoteDate, QUOTE_PARSER_VERSION } from "./inbound-format";
 import { ADJUSTMENTS, LEAD_TIME_TRIGGERS, MAX_EXTRA_QUOTE_LINES, TAX_BASES, type AdjustmentKey } from "./options";
 
@@ -503,6 +504,12 @@ async function requireQuote(db: Db, actor: Actor, quoteId: string) {
 /** Locks an open quote revision and checks the caller saw its current version. */
 async function lockQuote(tx: pg.PoolClient, actor: Actor, quoteId: string, expectedVersion: number, allowed: QuoteStatus) {
   const quote = await requireQuote(tx, actor, quoteId);
+  return lockAuthorizedQuote(tx, actor, quote, expectedVersion, allowed);
+}
+
+async function lockAuthorizedQuote(
+  tx: pg.PoolClient, actor: Actor, quote: Awaited<ReturnType<typeof requireQuote>>, expectedVersion: number, allowed: QuoteStatus,
+) {
   // Serialise with review and activation on the parent RFQ.
   await tx.query(`select 1 from rfqs where org_id = $1 and id = $2 for update`, [actor.orgId, quote.rfq.id]);
   const { rows } = await tx.query(
@@ -997,7 +1004,19 @@ export async function reviewQuote(
   input: { confirmed: boolean; discrepanciesAcknowledged: boolean },
 ): Promise<void> {
   await withTx(async (tx) => {
-    const quote = await lockQuote(tx, actor, quoteId, expectedVersion, "needs_review");
+    const authorized = await requireQuote(tx, actor, quoteId);
+    // Ingestion takes the run lock before the RFQ lock.
+    const { rows: [run] } = await tx.query<{ id: string; status: string }>(
+      `select r.id, r.status
+         from quote_revisions q
+         join outbound_messages o on o.org_id = q.org_id and o.rfq_revision_id = q.rfq_revision_id
+           and o.rfq_id = q.rfq_id
+         join sourcing_runs r on r.org_id = o.org_id and r.id = o.run_id
+        where q.org_id = $1 and q.id = $2 and o.provider = 'synthetic' and o.accepted_at is not null
+          and r.status in ('dispatching', 'awaiting_quotes', 'recommendation_ready')
+        for no key update of r`, [actor.orgId, authorized.id],
+    );
+    const quote = await lockAuthorizedQuote(tx, actor, authorized, expectedVersion, "needs_review");
     const view = await loadQuote(tx, actor, quote.id);
     if (view.blockers.length > 0) throw invalid(`This quote is not ready for review. ${view.blockers[0]}`);
     const errors: FieldErrors = {};
@@ -1007,6 +1026,9 @@ export async function reviewQuote(
     }
     if (Object.keys(errors).length > 0) throw invalid("Confirm the review", errors);
     await activateQuote(tx, actor, quote, view.discrepancies.length);
+    if (run && (run.status === "awaiting_quotes" || run.status === "recommendation_ready")) {
+      await enqueueJob(tx, { orgId: actor.orgId, runId: run.id, kind: "evaluate_sourcing_run", idempotencyKey: "evaluate:quote:" + quote.id });
+    }
   });
 }
 

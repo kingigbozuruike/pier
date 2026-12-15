@@ -2,6 +2,7 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { closePool, getPool } from "../../src/server/db/pool";
 import type { Mailbox } from "../../src/server/mail/adapter";
 import { SyntheticMailAdapter } from "../../src/server/mail/synthetic";
+import { captureCorrelatedReply, getQuoteView, reviewQuote, saveQuoteRevision, submitQuoteForReview } from "../../src/server/quotes/service";
 import { configureSourcingMailbox } from "../../src/server/sourcing/approval";
 import { importSupplierDirectory } from "../../src/server/sourcing/directory";
 import { getSourcingRun } from "../../src/server/sourcing/service";
@@ -18,7 +19,10 @@ let mailbox: Mailbox;
 
 beforeAll(async () => {
   store = await tempStore();
-  await importSupplierDirectory(avery, electricalDirectory());
+  const directory = electricalDirectory();
+  const bundleSupplier = directory.suppliers.find((supplier) => supplier.name === "Metro Electric Supply (synthetic)")!;
+  bundleSupplier.preferences = [{ category: "electrical.wire", preference: "preferred", reason: "Multi-lot fixture" }];
+  await importSupplierDirectory(avery, directory);
   mailbox = await configureSourcingMailbox(avery, mailboxConfig);
 });
 
@@ -148,5 +152,132 @@ it("uses the run's configured evidence minimum instead of the default", async ()
   expect(await getSourcingRun(avery, run.runId)).toMatchObject({
     status: "recommendation_ready",
     recommendations: [{ versionNo: 1, triggerKind: "sufficient_evidence", minComparableOffersPerLot: 1, lotEvidence: [{ comparableOffers: 1 }] }],
+  });
+});
+
+it("marks a deadline recommendation provisional when the configured minimum is not met", async () => {
+  let now = base;
+  const adapter = new SyntheticMailAdapter();
+  const cycle = () => runSourcingWorkerCycle({ store, adapter, clock: () => now });
+  const run = await openSyntheticRecommendationRun({
+    actor: avery, store, mailbox, cycle, jobReference: "AUTO-DEADLINE-THIN", now, dueInDays: 2, minimum: 3,
+  });
+  adapter.pushInbound(mailbox, run.quote(run.sent[0]!, 10));
+  adapter.pushInbound(mailbox, run.quote(run.sent[1]!, 11));
+  await cycle();
+  expect(await getSourcingRun(avery, run.runId)).toMatchObject({ status: "awaiting_quotes", recommendations: [] });
+  now = new Date(day(base, 3) + "T00:00:00Z");
+  await cycle();
+  expect(await getSourcingRun(avery, run.runId)).toMatchObject({
+    status: "recommendation_ready",
+    recommendations: [{
+      versionNo: 1, triggerKind: "response_deadline", planStatus: "provisional", minComparableOffersPerLot: 3,
+      lotEvidence: [{ comparableOffers: 2 }],
+      result: { sourcingPlan: { status: "provisional", policy: { minOffersPerLine: 3 }, notices: expect.arrayContaining(["thin_evidence"]) } },
+    }],
+  });
+});
+
+it("evaluates manually reviewed retained quotes for both the first recommendation and a later revision", async () => {
+  const adapter = new SyntheticMailAdapter();
+  const cycle = () => runSourcingWorkerCycle({ store, adapter, clock: () => base });
+  const run = await openSyntheticRecommendationRun({
+    actor: avery, store, mailbox, cycle, jobReference: "AUTO-MANUAL-REVIEW", now: base, dueInDays: 6,
+  });
+  const read = () => getSourcingRun(avery, run.runId);
+  const sender = run.sent[1]!;
+  adapter.pushInbound(mailbox, run.quote(run.sent[0]!, 10));
+  await cycle();
+
+  const capture = async (price: number, delay: number) => {
+    const reply = run.quote(sender, price, new Date(base.getTime() + delay));
+    adapter.pushInbound(mailbox, { ...reply, bodyText: "Hello, our quote is attached below." });
+    await cycle();
+    const { rows: [inbound] } = await getPool().query(
+      `select correlated_rfq_id, rfq_reply_id, body_artifact_id from inbound_messages
+        where org_id = $1 and correlated_run_id = $2 and provider_message_id = $3`,
+      [avery.orgId, run.runId, reply.providerMessageId],
+    );
+    const { quoteId } = await captureCorrelatedReply(avery, inbound.correlated_rfq_id, inbound.rfq_reply_id, inbound.body_artifact_id);
+    const view = await getQuoteView(avery, quoteId);
+    await saveQuoteRevision(avery, quoteId, view.lockVersion, {
+      currency: "USD", taxBasis: "exclusive", freightStatus: "known", freightAmount: "1",
+      taxStatus: "not_applicable", feesStatus: "not_applicable", discountStatus: "not_applicable",
+      deliveryLatestDate: day(base, 30), deliveryCommitmentSource: "Retained email body",
+      lines: view.requested.map((r) => ({
+        description: r.description, quantity: r.quantity, unit: r.unit, unitPrice: String(price), matchStatus: "matched", rfqLineId: r.id,
+      })),
+    });
+    await submitQuoteForReview(avery, quoteId, view.lockVersion + 1);
+    return { quoteId, version: view.lockVersion + 2 };
+  };
+
+  const review = ({ quoteId, version }: { quoteId: string; version: number }) =>
+    reviewQuote(avery, quoteId, version, { confirmed: true, discrepanciesAcknowledged: true });
+  const original = await capture(11, 1_000);
+  await cycle();
+  expect(await read()).toMatchObject({ status: "awaiting_quotes", recommendations: [] });
+  await expectAppError(reviewQuote(avery, original.quoteId, original.version, {
+    confirmed: false, discrepanciesAcknowledged: true,
+  }), "validation");
+  await cycle();
+  expect(await read()).toMatchObject({ status: "awaiting_quotes", recommendations: [] });
+  await review(original);
+  await cycle();
+  const first = await read();
+  expect(first).toMatchObject({
+    status: "recommendation_ready",
+    recommendations: [{ versionNo: 1, triggerKind: "sufficient_evidence", planStatus: "recommended", lotEvidence: [{ comparableOffers: 2 }] }],
+  });
+
+  const revised = await capture(8, 2_000);
+  expect((await read()).recommendations).toEqual(first.recommendations);
+  await review(revised);
+  await cycle();
+  await cycle();
+  const second = await read();
+  expect(second.recommendations).toHaveLength(2);
+  expect(second.recommendations[0]).toEqual(first.recommendations[0]);
+  expect(second.recommendations[1]).toMatchObject({
+    versionNo: 2, triggerKind: "late_quote",
+    result: { sourcingPlan: { best: { offers: [{ quoteRevisionId: revised.quoteId }] } } },
+  });
+});
+
+it("reissues a recommendation when its selected supplier withdraws and does not reissue on replay", async () => {
+  const adapter = new SyntheticMailAdapter();
+  const cycle = () => runSourcingWorkerCycle({ store, adapter, clock: () => base });
+  const run = await openSyntheticRecommendationRun({
+    actor: avery, store, mailbox, cycle, jobReference: "AUTO-WITHDRAWAL", now: base, dueInDays: 6,
+  });
+  const [cheap, other] = run.sent;
+  const offeredAt = new Date(base.getTime() + 1_000);
+  adapter.pushInbound(mailbox, run.quote(cheap!, 5, offeredAt));
+  adapter.pushInbound(mailbox, run.quote(other!, 50, offeredAt));
+  await cycle();
+  const read = () => getSourcingRun(avery, run.runId);
+  const first = await read();
+  expect(first.recommendations[0]?.result.sourcingPlan?.best?.landedTotal).toBe("51.00");
+  const withdrawnRfq = first.recommendations[0]!.result.sourcingPlan!.best!.offers[0]!.rfqId;
+
+  const noBid = { ...run.quote(cheap!, 5, base), providerMessageId: "earlier-no-bid-" + run.runId, bodyText: "We cannot quote this one." };
+  adapter.pushInbound(mailbox, noBid);
+  await cycle();
+  expect((await read()).recommendations).toEqual(first.recommendations);
+  const withdrawal = { ...noBid, providerMessageId: "later-no-bid-" + run.runId, receivedAt: new Date(base.getTime() + 2_000) };
+  adapter.pushInbound(mailbox, withdrawal);
+  await cycle();
+  adapter.pushInbound(mailbox, withdrawal);
+  await cycle();
+  const updated = await read();
+  expect(updated.status).toBe("recommendation_ready");
+  expect(updated.recommendations).toHaveLength(2);
+  expect(updated.recommendations[0]).toEqual(first.recommendations[0]);
+  expect(updated.recommendations[1]).toMatchObject({
+    versionNo: 2, triggerKind: "supplier_withdrawal", planStatus: "provisional", lotEvidence: [{ comparableOffers: 1 }],
+    result: { sourcingPlan: {
+      best: { landedTotal: "501.00" },
+      offers: expect.arrayContaining([expect.objectContaining({ rfqId: withdrawnRfq, issues: ["withdrawn"] })]),
+    } },
   });
 });

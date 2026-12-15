@@ -10,7 +10,7 @@ import { DELIVERY_BASES } from "../packages/options";
 import { ADJUSTMENTS, LEAD_TIME_TRIGGERS, type AdjustmentKey } from "../quotes/options";
 import { classifyChoice, COMPARATOR_VERSION, type ComparatorInput, type ComparisonResult, type OfferInput, type QuoteInput } from "./comparator";
 import { PreviewCache } from "./preview-cache";
-import { DEFAULT_PLAN_POLICY, SOURCING_PLAN_VERSION } from "./sourcing-plan";
+import { DEFAULT_PLAN_POLICY, SOURCING_PLAN_VERSION, type PlanPolicy } from "./sourcing-plan";
 import { ComparisonUnavailable, compareInWorker, decodeComparison } from "./worker";
 
 type Pin = { rfqId: string; rfqRevisionId: string; replyStatus: OfferInput["replyStatus"]; quoteRevisionId: string | null };
@@ -65,7 +65,7 @@ async function currentPins(db: Db, orgId: string, packageId: string, scope?: Com
 /** Reads every reviewed input for the package and shapes it for the comparator. Null until a scope is reviewed. */
 export async function buildComparison(
   db: Db, orgId: string, pkg: Pick<PackageRef, "id" | "name"> & { project: { name: string } },
-  options: { scope?: ComparisonScope; now?: Date } = {},
+  options: { scope?: ComparisonScope; now?: Date; sourcingPlanPolicy?: PlanPolicy } = {},
 ): Promise<Built | null> {
   const packageId = pkg.id;
   const { revision, rfqs } = await currentPins(db, orgId, packageId, options.scope);
@@ -166,7 +166,7 @@ export async function buildComparison(
     ...(revision.delivery_basis && { packageDelivery: {
       deliveryBasis: revision.delivery_basis, deliveryLocation: revision.delivery_location, deliveryNotes: revision.delivery_notes,
     } }),
-    sourcingPlanPolicy: DEFAULT_PLAN_POLICY,
+    sourcingPlanPolicy: options.sourcingPlanPolicy ?? DEFAULT_PLAN_POLICY,
     requested: requested.map((r) => ({
       id: r.id,
       position: r.position,
