@@ -330,6 +330,10 @@ describe("input validation", () => {
   it("requires complete job context", async () => {
     const file = electricalTakeoff();
     await expectAppError(startSourcingFromTakeoff(store, avery, electricalJob({ deliveryPostalCode: null }), file, opts), "validation");
+    await expectAppError(
+      startSourcingFromTakeoff(store, avery, electricalJob({ deliveryBasis: "other", deliveryNotes: "Crane lift (synthetic)", deliveryPostalCode: null }), file, opts),
+      "validation",
+    );
     await expectAppError(startSourcingFromTakeoff(store, avery, electricalJob({ needBy: "2026-12-01" }), file, opts), "validation");
     await expectAppError(startSourcingFromTakeoff(store, avery, electricalJob({ responseDue: "2027-04-01" }), file, opts), "validation");
     await expectAppError(startSourcingFromTakeoff(store, avery, electricalJob({ currency: "BTC" as "USD" }), file, opts), "validation");

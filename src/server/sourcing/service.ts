@@ -80,7 +80,8 @@ const jobContextSchema = z
     if (v.deliveryBasis !== "supplier_pickup") {
       if (!v.deliveryLocation) ctx.addIssue({ code: "custom", path: ["deliveryLocation"], message: "Enter where the materials are delivered" });
     }
-    if (v.deliveryBasis === "delivered_to_site" && !v.deliveryPostalCode) {
+    // Suppliers are routed by service area, so anything delivered needs the postal code.
+    if (v.deliveryBasis !== "supplier_pickup" && !v.deliveryPostalCode) {
       ctx.addIssue({ code: "custom", path: ["deliveryPostalCode"], message: "Enter the delivery postal code so suppliers can be matched to the site" });
     }
     if (v.deliveryBasis === "other" && !v.deliveryNotes) {
