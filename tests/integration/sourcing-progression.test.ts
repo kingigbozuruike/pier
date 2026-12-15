@@ -141,6 +141,50 @@ it("closes at the end of the UTC response date and marks overdue RFQs even when 
   expect(rows.map((r) => r.status)).toEqual(run.sent.map(() => "overdue"));
 });
 
+it("marks only genuinely unanswered RFQs overdue when a buyer records replies manually", async () => {
+  let now = base;
+  const adapter = new SyntheticMailAdapter();
+  const cycle = () => runSourcingWorkerCycle({ store, adapter, clock: () => now });
+  const run = await openSyntheticRecommendationRun({
+    actor: avery, store, mailbox, cycle, jobReference: "AUTO-MANUAL-ANSWER-DEADLINE", now, dueInDays: 2,
+  });
+  const { rows: [declined, offered] } = await getPool().query(
+    `select rfq_id, id from outbound_messages where org_id = $1 and run_id = $2
+        and id = any($3::uuid[]) order by array_position($3::uuid[], id)`,
+    [avery.orgId, run.runId, run.sent.slice(0, 2).map(({ id }) => id)],
+  );
+  await recordReply(store, avery, declined.rfq_id, { status: "declined", repliedAt: new Date() });
+  const { quoteId } = await recordReply(store, avery, offered.rfq_id, {
+    status: "received", repliedAt: new Date(), evidence: { sourceKind: "human_entry", sourceRef: "Supplier phone call" },
+  });
+  const view = await getQuoteView(avery, quoteId!);
+  await saveQuoteRevision(avery, quoteId!, view.lockVersion, {
+    currency: "USD", taxBasis: "exclusive", freightStatus: "known", freightAmount: "1",
+    taxStatus: "not_applicable", feesStatus: "not_applicable", discountStatus: "not_applicable",
+    deliveryLatestDate: day(base, 30), deliveryCommitmentSource: "Supplier phone call",
+    lines: view.requested.map((r) => ({
+      description: r.description, quantity: r.quantity, unit: r.unit, unitPrice: "10", matchStatus: "matched", rfqLineId: r.id,
+    })),
+  });
+  await submitQuoteForReview(avery, quoteId!, view.lockVersion + 1);
+  await reviewQuote(avery, quoteId!, view.lockVersion + 2, { confirmed: true, discrepanciesAcknowledged: true });
+  await cycle();
+  expect(await getSourcingRun(avery, run.runId)).toMatchObject({ status: "awaiting_quotes", recommendations: [] });
+  now = new Date(day(base, 3) + "T00:00:00Z");
+  await cycle();
+  const after = await getSourcingRun(avery, run.runId);
+  expect(after).toMatchObject({
+    recommendations: [{ triggerKind: "response_deadline", lotEvidence: [{ comparableOffers: 1 }] }],
+  });
+  expect(after.exceptions.filter(({ kind }) => kind === "rfq_overdue")).toHaveLength(run.sent.length - 2);
+  const { rows: overdue } = await getPool().query(
+    "select rfq_id from sourcing_rfq_tracking where org_id = $1 and run_id = $2 and status = 'overdue'",
+    [avery.orgId, run.runId],
+  );
+  expect(overdue).toHaveLength(run.sent.length - 2);
+  for (const reply of [declined, offered]) expect(overdue).not.toContainEqual({ rfq_id: reply.rfq_id });
+});
+
 it.each([1, 2, 3])("records the unreadable reply in the deadline recommendation on failed attempt %i", async (attempt) => {
   let now = base;
   let blockedBody: string | undefined;
