@@ -203,6 +203,51 @@ describe("approved sourcing mail", () => {
     });
   });
 
+  it("keeps the newer automatically reviewed quote active when confirming an older manual fallback draft", async () => {
+    const runId = await plan("OUTBOX-STALE-MANUAL-REVIEW");
+    await approve(runId, await prepareApprovalBatch(avery, runId));
+    await drainJobs(definitions(new SyntheticMailAdapter()));
+    const [sent] = await messages(runId);
+    const oldMessage = reply(sent, "older-manual-quote");
+    const older = await ingestInboundMessage(store, avery.orgId, mailbox.id, oldMessage);
+    const { rows: [evidence] } = await getPool().query(
+      "select artifact_id from inbound_attachments where inbound_message_id = $1", [older.inboundId],
+    );
+    const draft = await captureCorrelatedReply(avery, sent.rfq_id, older.replyId!, evidence.artifact_id);
+    const view = await getQuoteView(avery, draft.quoteId);
+    const deliveryBy = "2027-03-01";
+    await saveQuoteRevision(avery, draft.quoteId, view.lockVersion, {
+      currency: "USD", deliveryLatestDate: deliveryBy, deliveryCommitmentSource: "Supplier PDF, page 1",
+      lines: view.requested.map((line) => ({
+        description: line.description, quantity: line.quantity, unit: line.unit, unitPrice: "1",
+        matchStatus: "matched", rfqLineId: line.id,
+      })),
+    });
+    await submitQuoteForReview(avery, draft.quoteId, view.lockVersion + 1);
+
+    const price = 2;
+    await ingestInboundMessage(store, avery.orgId, mailbox.id, {
+      ...reply(sent, "newer-automatic-quote"),
+      receivedAt: new Date(oldMessage.receivedAt.getTime() + 1000),
+      bodyText: quoteText({
+        reference: sent.rfq_reference, through: "2027-03-12", deliveryBy, price, freight: 1,
+        total: 1 + view.requested.reduce((sum, line) => sum + Number(line.quantity) * price, 0), lines: view.requested,
+      }),
+      attachments: [],
+    });
+    const newer = (await getReplyState(avery, sent.rfq_id)).quotes.find((q) => q.isActive);
+    expect(newer).toMatchObject({ status: "reviewed", revisionNo: 2 });
+
+    await expect(reviewQuote(avery, draft.quoteId, view.lockVersion + 2, { confirmed: true, discrepanciesAcknowledged: true }))
+      .rejects.toMatchObject({ code: "conflict", message: expect.stringContaining("a newer supplier quote is already active") });
+    expect(await getQuoteView(avery, draft.quoteId)).toMatchObject({
+      status: "needs_review", isActive: false, source: { artifact: { id: evidence.artifact_id } },
+    });
+    expect(await getQuoteView(avery, newer!.id)).toMatchObject({ status: "reviewed", isActive: true });
+    const { comparison } = await previewComparison(avery, view.pkg.id);
+    expect(comparison?.input.offers.find((o) => o.rfqId === sent.rfq_id)?.quote?.id).toBe(newer!.id);
+  });
+
   it("serializes approval and takeoff resubmission, returning a conflict to the loser", async () => {
     for (let attempt = 0; attempt < 8; attempt++) {
       const jobReference = "OUTBOX-RACE-" + attempt;

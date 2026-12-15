@@ -1014,11 +1014,27 @@ async function activateQuote(
   tx: pg.PoolClient, actor: Actor, quote: Awaited<ReturnType<typeof lockQuote>>, discrepanciesAcknowledged: number,
   automaticParser: string | null = null,
 ) {
-    const { rows: superseded } = await tx.query(
-      `update quote_revisions set status = 'superseded', is_active = false, updated_at = now()
-        where org_id = $1 and rfq_id = $2 and is_active returning revision_no`,
-      [actor.orgId, quote.rfq.id],
+    const { rows: [previous] } = await tx.query(
+      `with active as (
+         select q.id, exists (
+           select 1 from quote_revisions draft
+            join rfq_replies incoming_reply on incoming_reply.org_id = draft.org_id and incoming_reply.id = draft.reply_id
+            join inbound_messages i on i.org_id = incoming_reply.org_id and i.rfq_reply_id = incoming_reply.id
+              and i.correlation_status = 'correlated'
+            join rfq_replies active_reply on active_reply.org_id = q.org_id and active_reply.id = q.reply_id
+           where draft.org_id = q.org_id and draft.id = $3
+             and (active_reply.stated_replied_at, active_reply.created_at) >
+                 (incoming_reply.stated_replied_at, incoming_reply.created_at)
+         ) as is_newer
+          from quote_revisions q where q.org_id = $1 and q.rfq_id = $2 and q.is_active
+       ), superseded as (
+         update quote_revisions q set status = 'superseded', is_active = false, updated_at = now()
+          from active a where q.id = a.id and not a.is_newer returning q.id, q.revision_no
+       )
+       select a.is_newer, s.revision_no from active a left join superseded s on s.id = a.id`,
+      [actor.orgId, quote.rfq.id, quote.id],
     );
+    if (previous?.is_newer) throw conflict("This quote is stale: a newer supplier quote is already active. The newer quote remains active for comparison.");
     await tx.query(
       `update quote_revisions set status = 'reviewed', is_active = true, reviewed_by = $3, reviewed_at = now(),
               automatic_parser = $4, lock_version = lock_version + 1, updated_at = now()
@@ -1041,7 +1057,7 @@ async function activateQuote(
       metadata: {
         rfqId: quote.rfq.id,
         revisionNo: quote.row.revision_no,
-        supersededRevisionNo: superseded[0]?.revision_no ?? null,
+        supersededRevisionNo: previous?.revision_no ?? null,
         discrepanciesAcknowledged,
         ...(automaticParser && { actorKind: "system", parserVersion: automaticParser }),
       },
