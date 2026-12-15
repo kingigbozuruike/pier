@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { closePool, getPool, withTx } from "../../src/server/db/pool";
 import { createPackage } from "../../src/server/packages/service";
 import { attestSent, createRfq, finaliseRfq, getRfqView } from "../../src/server/rfqs/service";
-import { importSupplierDirectory } from "../../src/server/sourcing/directory";
+import { directoryLockKey, importSupplierDirectory } from "../../src/server/sourcing/directory";
 import {
   getSourcingRun,
   planSourcingRunJob,
@@ -441,6 +441,25 @@ describe("durable planning jobs", () => {
     await drainJobs(JOB_DEFINITIONS);
     expect((await getSourcingRun(avery, retried.runId)).status).toBe("needs_batch_approval");
     expect(await startSourcingFromTakeoff(store, avery, job, electricalTakeoff(), opts)).toMatchObject({ runId: retried.runId, replay: true });
+  });
+});
+
+describe("directory changes during planning", () => {
+  it("plans from one directory version: planning waits for an import in progress", async () => {
+    const { runId } = await startSourcingFromTakeoff(store, avery, electricalJob({ jobReference: "NB-DIR-LOCK" }), electricalTakeoff(), opts);
+    const importer = await getPool().connect();
+    try {
+      await importer.query("begin");
+      await importer.query(`select pg_advisory_xact_lock(hashtext($1))`, [directoryLockKey(avery.orgId)]);
+      const draining = drainJobs(JOB_DEFINITIONS);
+      await new Promise((r) => setTimeout(r, 300));
+      expect((await getSourcingRun(avery, runId)).status).toBe("planning");
+      await importer.query("commit");
+      expect(await draining).toMatchObject({ succeeded: 1, failed: 0 });
+    } finally {
+      importer.release();
+    }
+    expect((await getSourcingRun(avery, runId)).status).toBe("needs_batch_approval");
   });
 });
 

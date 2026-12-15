@@ -22,6 +22,7 @@ import { FIELD_LABELS, REQUIRED_FIELDS, isBlankRow, lineIssues, lookAlikeKey, no
 import { fieldErrorsFrom } from "../validation";
 import { enqueueJob, type JobContext, type JobDefinition } from "../workflow/jobs";
 import { canonicalHash } from "./canonical";
+import { directoryLockKey } from "./directory";
 import {
   DEFAULT_ROUTING_POLICY,
   PLANNER_VERSION,
@@ -515,6 +516,7 @@ async function recordRunEvent(
 
 /** Reads every fact planning depends on, in a canonical order, so the input hash is stable. */
 export async function loadPlanningInput(db: Db, orgId: string, runId: string): Promise<PlanningInput> {
+  await db.query(`select pg_advisory_xact_lock_shared(hashtext($1))`, [directoryLockKey(orgId)]);
   const { rows: runRows } = await db.query(
     `select r.package_revision_id, r.delivery_postal_code, r.response_due,
             v.currency, v.need_by, v.delivery_basis, v.delivery_location
