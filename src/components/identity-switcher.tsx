@@ -31,11 +31,6 @@ export function IdentitySwitcher({ options, current }: { options: IdentityOption
           </option>
         ))}
       </select>
-      <noscript>
-        <button type="submit" className="ml-2 rounded-md border border-white/20 px-2 py-1.5 text-sm text-white">
-          Switch buyer
-        </button>
-      </noscript>
     </form>
   );
 }

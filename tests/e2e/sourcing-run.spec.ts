@@ -1,5 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { E2E_ORIGIN } from "./origin";
 import { expect, test, type Page } from "@playwright/test";
+import { sam } from "../integration/helpers";
 
 let worker: ChildProcess;
 test.beforeAll(async () => {
@@ -91,9 +93,7 @@ for (const javaScriptEnabled of [true, false]) {
     expect(replay.recommendations).toHaveLength(1);
     await page.reload();
     expect((await (await page.request.get(`${runUrl}/replay`)).json()).touchpoints).toHaveLength(3);
-    await page.goto("/");
-    const other = await page.locator("#identity option").filter({ hasText: "Southgate" }).getAttribute("value");
-    await context.addCookies([{ name: "pier_local_identity", value: other!, url: "http://localhost:3000" }]);
+    await context.addCookies([{ name: "pier_local_identity", value: `${sam.userId}:${sam.orgId}`, url: E2E_ORIGIN }]);
     const missing = await page.goto(runUrl);
     expect(missing?.status()).toBe(404);
     await expect(page.getByRole("heading", { name: "Not found", exact: true })).toBeVisible();

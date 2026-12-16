@@ -58,7 +58,7 @@ export function UploadRunForm({ action: serverAction, requestId }: { action: Act
     <Field name="deliveryBasis" label="Delivery basis" error={state.fieldErrors?.deliveryBasis}><select id="deliveryBasis" name="deliveryBasis" className="input" defaultValue={state.values?.deliveryBasis ?? "delivered_to_site"}>{Object.entries(DELIVERY_BASES).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Field>
     {field("deliveryLocation", "Delivery location", "text", false)}{field("deliveryPostalCode", "Delivery postal code", "text", false)}{field("deliveryNotes", "Delivery notes", "text", false)}
     <Field name="file" label="Takeoff file" error={state.fieldErrors?.file} hint="UTF-8 CSV, up to 10 MB. Columns: Item, Description, Spec, Qty, UOM, Notes."><input id="file" name="file" type="file" accept=".csv,text/csv" className="input" required /></Field>
-    <p className="text-sm text-slate-600">Pier creates the job, groups the scope and prepares requests. Nothing goes to suppliers before your one batch approval.</p>
+    <p className="text-sm text-muted">Pier creates the job, groups the scope and prepares requests. Nothing goes to suppliers before your one batch approval.</p>
     <button className="btn btn-primary" disabled={pending}>{pending ? "Uploading…" : "Start sourcing"}</button>
   </form>;
 }
@@ -80,7 +80,7 @@ export function RunRefresh() {
     document.addEventListener("visibilitychange", refresh);
     return () => { clearInterval(timer); document.removeEventListener("visibilitychange", refresh); };
   }, [router]);
-  return <p className="text-xs text-slate-500">Progress updates automatically with JavaScript. Without it, reload to see background work.</p>;
+  return <p className="text-xs text-muted">Progress updates automatically with JavaScript. Without it, reload to see background work.</p>;
 }
 
 export function RunChangeForm({ action: serverAction, requestId: initialRequestId, recommendationId, expectedOverrideVersion, offers, permalink, enabled = true }: {
@@ -99,14 +99,14 @@ export function RunChangeForm({ action: serverAction, requestId: initialRequestI
     <input type="hidden" name="recommendationId" value={state.values?.recommendationId ?? draft.recommendationId} />
     <input type="hidden" name="expectedOverrideVersion" value={state.values?.expectedOverrideVersion ?? draft.expectedOverrideVersion} />
     {offers && <fieldset className="space-y-2"><legend className="mb-2 font-medium">Complete supplier offers</legend>
-      <p className="text-sm text-slate-600">Choose offers covering the whole package. Each offer keeps its quoted scope together; eligibility, costs and need-by constraints are checked again.</p>
+      <p className="text-sm text-muted">Choose offers covering the whole package. Each offer keeps its quoted scope together; eligibility, costs and need-by constraints are checked again.</p>
       {offers.map((o) => <label key={o.id} className="flex gap-2 text-sm"><input type="checkbox" name="rfqIds" value={o.id} defaultChecked={selected ? selected.has(o.id) : initialSelection.has(o.id)} />{o.label}</label>)}
       {state.fieldErrors?.rfqIds && <p className="text-sm text-red-700">{state.fieldErrors.rfqIds}</p>}
     </fieldset>}
     <Field name={override ? "overrideReason" : "revisionReason"} label={override ? "Override reason" : "Reason for revised run"} error={state.fieldErrors?.reason}>
       <textarea id={override ? "overrideReason" : "revisionReason"} name="reason" className="input" required maxLength={2000} defaultValue={state.values?.reason} />
     </Field>
-    <p className="text-sm text-slate-600">{override ? "This saves an internal package choice, not a new lowest-cost recommendation. Nothing is sent or committed." : "This records your request only. It does not start re-planning or send messages. Any new outbound batch requires fresh approval."}</p>
+    <p className="text-sm text-muted">{override ? "This saves an internal package choice, not a new lowest-cost recommendation. Nothing is sent or committed." : "This records your request only. It does not start re-planning or send messages. Any new outbound batch requires fresh approval."}</p>
     <button className="btn btn-primary" disabled={pending || !enabled}>{pending ? "Saving…" : override ? "Save package override" : "Request revised run"}</button>
   </form>;
 }

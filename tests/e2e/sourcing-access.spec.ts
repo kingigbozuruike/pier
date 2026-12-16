@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { E2E_ORIGIN } from "./origin";
 import { expect, test, type Page } from "@playwright/test";
 import { loadLocalEnv } from "../../scripts/env";
 import { previewComparison, reviewRecommendation } from "../../src/server/comparison/service";
@@ -22,7 +23,7 @@ test("linked quote, RFQ and comparison denials are readable without JavaScript; 
   const fixture = await openSplitRecommendationScenario(avery, getObjectStore());
   const context = await browser.newContext({ javaScriptEnabled: false });
   try {
-    await context.addCookies([{ name: "pier_local_identity", value: `${avery.userId}:${avery.orgId}`, url: "http://localhost:3000" }]);
+    await context.addCookies([{ name: "pier_local_identity", value: `${avery.userId}:${avery.orgId}`, url: E2E_ORIGIN }]);
     const page = await context.newPage();
     await page.goto(`/sourcing/${fixture.runId}`);
     const quote = (await page.getByRole("link", { name: /^Quote revision/ }).first().getAttribute("href"))!;
@@ -40,7 +41,7 @@ test("linked quote, RFQ and comparison denials are readable without JavaScript; 
       `${comparison}/${randomUUID()}`, `${comparison}/malformed`,
     ];
     for (const actor of [sam, jordan]) {
-      await context.addCookies([{ name: "pier_local_identity", value: `${actor.userId}:${actor.orgId}`, url: "http://localhost:3000" }]);
+      await context.addCookies([{ name: "pier_local_identity", value: `${actor.userId}:${actor.orgId}`, url: E2E_ORIGIN }]);
       for (const path of [...real, ...missing]) {
         const response = await page.goto(path);
         expect(response!.status()).toBe(404);
@@ -64,7 +65,7 @@ for (const kind of ["override", "revised run"] as const) {
     const fixture = await openSplitRecommendationScenario(avery, getObjectStore());
     const context = await browser.newContext({ javaScriptEnabled: false });
     try {
-      await context.addCookies([{ name: "pier_local_identity", value: `${avery.userId}:${avery.orgId}`, url: "http://localhost:3000" }]);
+      await context.addCookies([{ name: "pier_local_identity", value: `${avery.userId}:${avery.orgId}`, url: E2E_ORIGIN }]);
       const page = await context.newPage();
       const path = `/sourcing/${fixture.runId}`;
       await page.goto(path);
@@ -78,12 +79,8 @@ for (const kind of ["override", "revised run"] as const) {
       const before = await getRunWorkspace(avery, fixture.runId);
       const outbound = await getPool().query("select * from outbound_messages where run_id = $1 order by id", [fixture.runId]);
       const approvals = await getPool().query("select * from sourcing_batch_approvals where run_id = $1 order by id", [fixture.runId]);
-      const switcher = await context.newPage();
-      await switcher.goto("/");
-      await switcher.getByLabel("Synthetic buyer").selectOption(`${sam.userId}:${sam.orgId}`);
-      await switcher.getByRole("button", { name: "Switch buyer", exact: true }).click();
-      await expect(switcher.getByRole("banner").getByText("Southgate Construction (synthetic)", { exact: true })).toBeVisible();
-      await page.bringToFront();
+      // Another tab switches the synthetic buyer while this form is open.
+      await context.addCookies([{ name: "pier_local_identity", value: `${sam.userId}:${sam.orgId}`, url: E2E_ORIGIN }]);
       const post = page.waitForResponse((r) => r.request().method() === "POST" && new URL(r.url()).pathname === path);
       await page.getByRole("button", { name: kind === "override" ? "Save package override" : "Request revised run", exact: true }).click();
       expect((await post).status()).toBe(303);

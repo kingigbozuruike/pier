@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { E2E_ORIGIN } from "./origin";
 import { expect, test } from "@playwright/test";
 import { loadLocalEnv } from "../../scripts/env";
 import { closePool } from "../../src/server/db/pool";
@@ -82,7 +83,7 @@ test("private sourcing pages have a native visible 404 for an excluded project b
     for (const actor of [jordan, sam]) {
       const context = await browser.newContext({ javaScriptEnabled: false });
       try {
-        await context.addCookies([{ name: "pier_local_identity", value: `${actor.userId}:${actor.orgId}`, url: "http://localhost:3000" }]);
+        await context.addCookies([{ name: "pier_local_identity", value: `${actor.userId}:${actor.orgId}`, url: E2E_ORIGIN }]);
         const page = await context.newPage();
         const response = await page.goto(`/sourcing/${fixture.runId}`);
         expect(response!.status()).toBe(404);
