@@ -54,6 +54,7 @@ export default async function RunPage({ params, searchParams }: { params: Promis
     .map((o) => ({ id: o.rfqId, checked: chosen.has(o.rfqId), label: `${o.supplierName} · ${o.rfqReference} · ${input.requested.filter((l) => o.askedIds.includes(l.id)).map((l) => `${l.description} (${l.quantity} ${l.unit})`).join(", ")}` }));
   const packageHref = `/projects/${run.project.id}/packages/${run.packageId}`;
   const [statusTitle, statusText] = STATUS[run.status];
+  const coverageWarnings = activeExceptions.filter((e) => e.kind === "thin_coverage").map((e) => ({ id: e.id, label: `Accept single-source coverage: ${e.message}` }));
   const scopeBlockers = activeExceptions.filter((e) => e.severity === "blocking" && SCOPE_KINDS.has(e.kind));
   const requests = summarizeRequests(messages);
   const afterApproval = run.status === "dispatching" || run.status === "awaiting_quotes";
@@ -146,7 +147,7 @@ export default async function RunPage({ params, searchParams }: { params: Promis
 
     {batch && <Card><CardHeader title={batch.status === "draft" ? "One batch approval" : "Approved batch"} description={`Version ${batch.batch_version} · From ${batch.mailbox_snapshot.address} · synthetic adapter. Each recipient sees only its own request.`} />
       <div className="space-y-4 px-5 py-4">{batch.items.map((item) => <details key={item.contact_email} open={batch.status === "draft"}><summary className="cursor-pointer text-sm font-medium">{item.contact_name} &lt;{item.contact_email}&gt;</summary><h3 className="mt-2 text-sm font-semibold">{item.subject}</h3><pre className="mt-2 whitespace-pre-wrap break-words rounded bg-hover p-3 text-xs">{item.body_text}</pre></details>)}</div>
-      {batch.status === "draft" && run.status === "needs_batch_approval" && batch.mailbox_snapshot.provider === "synthetic" && <RunBoundaryForm action={approveRunAction.bind(null, runId)} requestId={randomUUID()} batch={{ id: batch.id, hash: batch.batch_sha256 }} />}
+      {batch.status === "draft" && run.status === "needs_batch_approval" && batch.mailbox_snapshot.provider === "synthetic" && <RunBoundaryForm action={approveRunAction.bind(null, runId)} requestId={randomUUID()} batch={{ id: batch.id, hash: batch.batch_sha256 }} warnings={coverageWarnings} />}
     </Card>}
 
     {!!reviews.length && <Card><CardHeader title="Contractor decision and request history" description="Immutable, internal records tied to their recommendation version. Nothing here authorizes supplier contact." />

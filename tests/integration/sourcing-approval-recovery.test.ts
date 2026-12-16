@@ -72,7 +72,7 @@ it("invalidates a pending batch when its recipient is archived and only re-batch
     }), "conflict");
     expect(adapter.sends).toEqual([]);
 
-    await approveBatch(avery, runId, { approvalId: second.approvalId, expectedBatchSha256: second.batchSha256, mailboxId: mailbox.id });
+    await approveBatch(avery, runId, { approvalId: second.approvalId, expectedBatchSha256: second.batchSha256, mailboxId: mailbox.id, acknowledgedWarningIds: second.coverageWarningIds });
     await cycle();
     expect(adapter.sends.map((s) => s.recipientEmail).sort())
       .toEqual([vendors[1]!.email, `replacement@${tag}.recovery.example`].sort());

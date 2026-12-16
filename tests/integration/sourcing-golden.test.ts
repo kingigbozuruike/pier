@@ -49,6 +49,7 @@ it("replays one three-lot takeoff through one approval, scoped once-only sends, 
     await cycle();
     expect(adapter.sends).toEqual([]);
     expect((await getPool().query("select id from outbound_messages where run_id = $1", [runId])).rows).toEqual([]);
+    expect(batch.coverageWarningIds).toEqual([]);
     await approveBatch(avery, runId, { approvalId: batch.approvalId, expectedBatchSha256: batch.batchSha256, mailboxId: mailbox.id });
     await cycle();
     const sends = adapter.sends;

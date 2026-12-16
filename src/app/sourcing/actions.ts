@@ -46,7 +46,8 @@ export async function approveRunAction(runId: string, _previous: ActionState, da
     const { batch } = await getRunWorkspace(actor, runId);
     if (!batch || batch.mailbox_snapshot.provider !== "synthetic") return { ok: false, message: "An authorized synthetic batch is not ready" };
     if (data.get("confirmed") !== "on") return { ok: false, message: "Review the exact batch and confirm before approving" };
-    await approveBatch(actor, runId, { approvalId: text(data, "approvalId"), expectedBatchSha256: text(data, "batchSha256"), mailboxId: batch.mailbox_id });
+    await approveBatch(actor, runId, { approvalId: text(data, "approvalId"), expectedBatchSha256: text(data, "batchSha256"), mailboxId: batch.mailbox_id,
+      acknowledgedWarningIds: data.getAll("acknowledgedWarningId").map(String) });
     await recordTouchpoint(actor, runId, "batch_approval", text(data, "requestId"), text(data, "activeMs"));
   } catch (error) { return failed(error, data); }
   revalidatePath(`/sourcing/${runId}`);

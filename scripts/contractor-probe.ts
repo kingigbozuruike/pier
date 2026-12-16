@@ -53,7 +53,7 @@ try {
   assert.ok(batch.items.every(i => i.contact_email.endsWith(".example")));
   const { rows: [before] } = await db.query("select count(*)::int as n from outbound_messages where run_id=$1", [runId]);
   assert.equal(before.n, 0);
-  const approval = await approveBatch(actor, runId, { approvalId: batch.approvalId, expectedBatchSha256: batch.batchSha256, mailboxId: mailbox.id });
+  const approval = await approveBatch(actor, runId, { approvalId: batch.approvalId, expectedBatchSha256: batch.batchSha256, mailboxId: mailbox.id, acknowledgedWarningIds: batch.coverageWarningIds });
   say("ONE APPROVAL", { ...approval, batch: batch.batchSha256, recipients: batch.items.map(i => i.contact_email), adapterSendsBeforeWorker: adapter.sends.length });
   assert.equal(adapter.sends.length, 0);
   await drainJobs(definitions);

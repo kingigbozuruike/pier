@@ -27,7 +27,7 @@ async function revisedRfq() {
   const { runId } = await startSourcingFromTakeoff(store, avery, electricalJob({ jobReference: `RFQ-${key}` }), electricalTakeoff(), { today: FIXTURE_TODAY });
   await drainJobs(JOB_DEFINITIONS);
   const batch = await prepareApprovalBatch(avery, runId, { mailboxId: mailbox.id });
-  await approveBatch(avery, runId, { approvalId: batch.approvalId, expectedBatchSha256: batch.batchSha256, mailboxId: mailbox.id });
+  await approveBatch(avery, runId, { approvalId: batch.approvalId, expectedBatchSha256: batch.batchSha256, mailboxId: mailbox.id, acknowledgedWarningIds: batch.coverageWarningIds });
   await drainJobs({ ...JOB_DEFINITIONS, dispatch_outbox: createDispatchOutboxJob(new SyntheticMailAdapter()) });
   const { rows: [sent] } = await getPool().query(
     "select * from outbound_messages where org_id = $1 and run_id = $2 order by recipient_email limit 1", [avery.orgId, runId],

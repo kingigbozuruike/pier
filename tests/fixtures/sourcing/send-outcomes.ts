@@ -36,7 +36,7 @@ export async function openSendOutcomeScenario(actor: Actor, store: ObjectStore) 
   await cycle();
   const batch = await prepareApprovalBatch(actor, runId, { mailboxId: mailbox.id });
   assert.equal(batch.items.length, 4);
-  await approveBatch(actor, runId, { approvalId: batch.approvalId, expectedBatchSha256: batch.batchSha256, mailboxId: mailbox.id });
+  await approveBatch(actor, runId, { approvalId: batch.approvalId, expectedBatchSha256: batch.batchSha256, mailboxId: mailbox.id, acknowledgedWarningIds: batch.coverageWarningIds });
   await cycle();
   const { rows: sent } = await getPool().query<{
     id: string; status: string; rfq_reference: string; provider_thread_id: string; provider_message_id: string; recipient_email: string; subject: string;

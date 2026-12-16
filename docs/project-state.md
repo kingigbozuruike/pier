@@ -18,6 +18,8 @@ Start in [sourcing](../src/server/sourcing/), [the worker entry point](../script
 
 ## In flight
 
+The contractor sourcing redesign starts with the Review Queue read model and approval contract (PIER-41). The read model uses the frozen planning directory for supplier evidence, labels excluded contacts as planning-time information, and reads the prepared batch without writing drafts. The existing approval screen requires each current thin-coverage warning to be acknowledged; the server validates the exact warning IDs and records them in the audit and run history with the approval. No extra acknowledgement is needed if there are no warnings. Blocking scope gaps still stay out of the exact batch and do not stop eligible outreach. The Review Queue, Search Workbench and responsive redesign are separate follow-ups.
+
 The recovered operator stack (#31–#33) is merged. Inherited [#26](https://github.com/kingigbozuruike/pier/pull/26), [#16](https://github.com/kingigbozuruike/pier/pull/16), [#23](https://github.com/kingigbozuruike/pier/pull/23), [#27](https://github.com/kingigbozuruike/pier/pull/27), and [#28](https://github.com/kingigbozuruike/pier/pull/28) were still open at this baseline. Their selected backbone, residual fixes, progression and UI were recovered via #31–#33; the inherited stack should not be merged wholesale. Check ancestry and compare behavior before deciding what remains. The live-mail work below is not part of the shipped recovery.
 
 ## Validation
@@ -32,6 +34,8 @@ The [CI workflow](../.github/workflows/ci.yml) uses Node 24, `npm ci`, typecheck
 | #35 code at [`691067e`](https://github.com/kingigbozuruike/pier/commit/691067ef50425a7858fb91b469d6d0d3efeb48ac) | All five jobs green in [PR CI](https://github.com/kingigbozuruike/pier/actions/runs/49810956753); locally 272 unit/integration tests and 54 Playwright tests after a database reset. [Progression tests](../tests/integration/sourcing-progression.test.ts) cover the last reply closing scope early then a late quote versioning, all requests bounced, and an uncertain send that keeps waiting; [migration coverage](../tests/integration/migrations.test.ts) adds an upgrade from 0016. The later #35 head adds only this note and the gap-report copy with its [browser assertion](../tests/e2e/sourcing-run.spec.ts); see the PR for its CI. |
 
 For a focused engine replay after [local setup](../README.md#running-locally), use `npm test -- tests/integration/sourcing-golden.test.ts tests/integration/sourcing-progression.test.ts tests/integration/sourcing-approval-recovery.test.ts tests/integration/migrations.test.ts`. For a focused buyer replay, use `npm run test:e2e -- tests/e2e/sourcing-run.spec.ts tests/e2e/sourcing-review-pin.spec.ts tests/e2e/sourcing-send-outcomes.spec.ts`. Use disposable databases and see [test setup](../tests/README.md) for prerequisites.
+
+The [queue contract integration tests](../tests/integration/sourcing-review-queue.test.ts) cover pinned excluded-supplier evidence, prepared batch counts and lot mappings, and rejection of missing, stale or duplicate warning IDs before dispatch. The golden replay checks approval with no warnings.
 
 ## Limits and next work
 

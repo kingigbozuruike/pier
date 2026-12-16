@@ -27,7 +27,7 @@ it("refreshes a changed draft recipient, rejects the old approval and does not p
     originalContact = { id: item.contact_id, email: item.contact_email };
     const newEmail = `${randomUUID()}@updated-recipient.example`;
     await getPool().query("update supplier_contacts set email = $2 where id = $1", [item.contact_id, newEmail]);
-    const approve = (batch: typeof initial) => approveBatch(avery, run.runId, { approvalId: batch.approvalId, expectedBatchSha256: batch.batchSha256, mailboxId: mailbox.id });
+    const approve = (batch: typeof initial) => approveBatch(avery, run.runId, { approvalId: batch.approvalId, expectedBatchSha256: batch.batchSha256, mailboxId: mailbox.id, acknowledgedWarningIds: batch.coverageWarningIds });
     await expectAppError(approve(initial), "conflict");
     await preparePendingBatches();
     expect((await getPool().query("select status from sourcing_batch_approvals where id = $1", [initial.approvalId])).rows[0]?.status).toBe("invalidated");
