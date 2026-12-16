@@ -48,6 +48,7 @@ it("invalidates a pending batch when its recipient is archived and only re-batch
     expect(run.exceptions).toEqual(expect.arrayContaining([expect.objectContaining({
       kind: "contact_archived", severity: "blocking", message: expect.stringContaining(vendors[0]!.name),
     })]));
+    expect(run.exceptions.find((e) => e.kind === "contact_archived")).not.toHaveProperty("resolution");
     await expectAppError(approveBatch(avery, runId, {
       approvalId: first.approvalId, expectedBatchSha256: first.batchSha256, mailboxId: mailbox.id,
     }), "conflict");
@@ -62,6 +63,10 @@ it("invalidates a pending batch when its recipient is archived and only re-batch
     expect(second.items.find((i) => i.supplier_id === archivedItem.supplier_id)).toMatchObject({
       contact_id: replacement.id, contact_email: `replacement@${tag}.recovery.example`,
     });
+    const archivedExceptions = async () => (await getSourcingRun(avery, runId)).exceptions.filter((e) => e.kind === "contact_archived");
+    expect(await archivedExceptions()).toEqual([expect.objectContaining({
+      severity: "blocking", resolution: expect.stringContaining("no longer holds the run"),
+    })]);
     await expectAppError(approveBatch(avery, runId, {
       approvalId: first.approvalId, expectedBatchSha256: first.batchSha256, mailboxId: mailbox.id,
     }), "conflict");

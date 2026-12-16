@@ -867,6 +867,7 @@ export interface RunView {
   exceptions: {
     kind: string; severity: "blocking" | "warning"; lineId: string | null; lotId: string | null; message: string;
     quoteReview?: { inboundId: string; replyId: string; rfqId: string; reason: string };
+    resolution?: string;
   }[];
   events: { from: RunStatus | null; to: RunStatus; actor: string; reason: string; occurredAt: Date }[];
   jobs: { kind: string; status: string; attempts: number; lastError: string | null }[];
@@ -903,7 +904,14 @@ export async function getSourcingRun(actor: Actor, runId: string): Promise<RunVi
       `select e.kind, e.severity, e.takeoff_line_id, e.lot_id,
               case when s.id is not null then 'The response deadline passed for ' || f.reference || ' (' || s.name || ').'
                    else e.message end as message,
-              e.inbound_message_id, e.detail
+              e.inbound_message_id, e.detail,
+              case when e.kind = 'contact_archived' and exists (
+                select 1 from sourcing_batch_approvals b
+                  join sourcing_batch_items i on i.org_id = b.org_id and i.approval_id = b.id
+                 where b.org_id = e.org_id and b.run_id = e.run_id and b.status <> 'invalidated' and b.created_at >= e.created_at
+                   and i.supplier_id::text = e.detail->>'supplierId' and i.contact_id::text <> e.detail->>'contactId')
+                then 'A replacement batch with an active contact was prepared. This exception no longer holds the run.'
+              end as resolution
          from sourcing_run_exceptions e
          left join rfqs f on e.kind = 'rfq_overdue' and f.org_id = e.org_id and f.package_id = $3
            and f.id::text = e.detail->>'rfqId'
@@ -970,6 +978,7 @@ export async function getSourcingRun(actor: Actor, runId: string): Promise<RunVi
     })),
     exceptions: exceptions.rows.map((e) => ({
       kind: e.kind, severity: e.severity, lineId: e.takeoff_line_id, lotId: e.lot_id, message: e.message,
+      ...(e.resolution && { resolution: e.resolution }),
       ...(e.kind === "quote_extraction_needs_review" && {
         quoteReview: { inboundId: e.inbound_message_id, replyId: e.detail.replyId, rfqId: e.detail.rfqId, reason: e.detail.reason },
       }),
