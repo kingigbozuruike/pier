@@ -199,7 +199,7 @@ test("takeoff to reviewed comparison, decision and internal export", async ({ pa
   expect((await page.request.get(`${snapshotUrl}/download`)).status()).toBe(404);
 });
 
-test("shows the split package plan and uncovered lines in live and saved comparisons", async ({ page }) => {
+test("shows RFQ-only delivery deadlines and uncovered lines in live and saved comparisons", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("link", { name: /Riverside/ }).first().click();
   await page.getByLabel("Package name").fill(`Sourcing plan ${Date.now()}`);
@@ -230,6 +230,7 @@ test("shows the split package plan and uncovered lines in live and saved compari
     await expect(panel.getByText("Not comparable — no definitive winner")).toBeVisible();
     await expect(panel.getByRole("heading", { name: "Uncovered lines" })).toBeVisible();
     await expect(panel.getByText("Line 2: Device — 4 EA")).toBeVisible();
+    await expect(panel.getByRole("heading", { name: "Awaiting delivery commitments" })).toBeVisible();
     await expect(panel.getByText(/landed cost/i)).toHaveCount(0);
   };
   const saveSnapshot = async () => {
@@ -248,25 +249,22 @@ test("shows the split package plan and uncovered lines in live and saved compari
   await recordQuote(page, ironline, "25", "5");
   await recordQuote(page, summit, "35", "20", "7");
   await page.goto(`${packageUrl}/comparison`);
-  const expectSplit = async () => {
-    await expect(panel.getByText("Definitive recommendation")).toBeVisible();
-    await expect(panel.getByText("Landed cost: 210.00 USD")).toBeVisible();
-    for (const [supplier, line] of [[SUPPLIERS[0]!, "Line 1: Wire — 2 EA"], [SUPPLIERS[1]!, "Line 2: Device — 4 EA"]]) {
-      const assignment = panel.getByRole("heading", { name: supplier, exact: true }).locator("..");
-      await expect(assignment.getByText(`${line} · Source: Synthetic quote, page 1`)).toBeVisible();
-      await expect(assignment.getByRole("link", { name: "Quote revision 1" })).toBeVisible();
-      await expect(assignment.getByText("Fixed adjustments counted once: Freight: 5.00 USD")).toBeVisible();
-    }
-    await expect(panel.getByText(/Higher complete-plan cost \(230.00 USD\)/)).toBeVisible();
-    await expect(panel.getByText(/Faster alternative:.*7 days after order.*20.00 USD more/)).toBeVisible();
+  const expectPending = async () => {
+    await expect(panel.getByText("Not comparable — no definitive winner")).toBeVisible();
+    await expect(panel.getByText("Ranking is waiting on verified delivery commitments for the need-by date.")).toBeVisible();
+    await expect(panel.getByRole("heading", { name: "Awaiting delivery commitments" })).toBeVisible();
+    await expect(panel.getByRole("heading", { name: "Uncovered lines" })).toHaveCount(0);
+    await expect(panel.getByText("Line 1: Wire — 2 EA")).toBeVisible();
+    await expect(panel.getByText("Line 2: Device — 4 EA")).toBeVisible();
+    await expect(panel.getByText(/landed cost/i)).toHaveCount(0);
     await expect(page.getByRole("heading", { name: "Per-supplier quote details" })).toBeVisible();
     await expect(page.getByText("One comparable offer — not a competitive result")).toHaveCount(0);
     await expect(page.getByText("Lowest landed total", { exact: true })).toHaveCount(0);
   };
-  await expectSplit();
+  await expectPending();
   const completeSnapshot = await saveSnapshot();
   await page.goto(completeSnapshot);
-  await expectSplit();
+  await expectPending();
   const manualDecision = page.locator("section").filter({ has: page.getByRole("heading", { name: "Manual single-supplier decision" }) });
   await expect(manualDecision.getByText("Insufficient evidence to choose")).toBeVisible();
   await page.goto(`${packageUrl}/comparison`);
@@ -274,13 +272,13 @@ test("shows the split package plan and uncovered lines in live and saved compari
   await page.goto(incompleteSnapshot);
   await expectGap();
 
-  // Summit revises its offer and becomes the definitive single-supplier recommendation.
+  // Lower cost and shorter lead time still do not establish a delivery commitment.
   await recordQuote(page, summit, "33", "2", "7", true);
   await page.goto(`${packageUrl}/comparison`);
-  await expect(panel.getByText("Landed cost: 200.00 USD")).toBeVisible();
+  await expectPending();
   await page.getByLabel(/Choose Summit/).check();
-  await page.getByLabel("Reasons", { exact: true }).fill("Matches the package recommendation.");
+  await page.getByLabel("Why you are overriding the comparison").fill("Synthetic single-supplier override.");
   await page.getByRole("button", { name: "Record decision" }).click();
   await page.waitForURL(/\/comparison\/[0-9a-f-]{36}/);
-  await expect(page.getByText(`Supplier chosen: ${SUPPLIERS[2]}`, { exact: true })).toBeVisible();
+  await expect(page.getByText(`Supplier chosen as an override: ${SUPPLIERS[2]}`, { exact: true })).toBeVisible();
 });

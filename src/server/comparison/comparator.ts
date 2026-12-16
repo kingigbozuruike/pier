@@ -79,6 +79,8 @@ export interface OfferInput {
   rfqRevisionNo: number;
   supplierName: string;
   supplierId?: string;
+  /** Need-by date on the sent RFQ, when captured. */
+  needBy?: string | null;
   /** What the sent RFQ asked the supplier to price: delivered, pickup, or something described in words. */
   deliveryBasis: "delivered_to_site" | "supplier_pickup" | "other";
   deliveryLocation: string | null;
@@ -101,6 +103,7 @@ export interface ComparatorInput {
   /** UTC evaluation instant, pinned alongside the UTC date used by day-granular quote rules. */
   evaluatedAt?: string;
   scopeRevisionNo: number;
+  unacknowledgedScopeRows?: number[];
   currency: string | null;
   needBy: string | null;
   packageDelivery?: Pick<OfferInput, "deliveryBasis" | "deliveryLocation" | "deliveryNotes">;

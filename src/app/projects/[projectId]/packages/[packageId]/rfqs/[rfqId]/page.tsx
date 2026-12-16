@@ -270,7 +270,11 @@ export default async function RfqPage({
                     . Pier does not read your mailbox.
                   </>
                 }
-                actions={<Badge tone={REPLY_STATUS[replies.status].tone}>{REPLY_STATUS[replies.status].label}</Badge>}
+                actions={<Badge tone={REPLY_STATUS[replies.status].tone}>
+                  {replies.status === "awaiting" ? `Awaiting reply to rev ${replies.sentRevisionNo}` :
+                    replies.status === "received" && replies.quotes.some((quote) => quote.isActive && quote.rfqRevisionNo === replies.sentRevisionNo)
+                      ? "Quote reviewed" : REPLY_STATUS[replies.status].label}
+                </Badge>}
               />
               <div className="grid @min-[850px]:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
                 <div className="min-w-0 border-b border-divider @min-[850px]:border-r @min-[850px]:border-b-0">

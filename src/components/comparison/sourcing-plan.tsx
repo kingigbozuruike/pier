@@ -5,6 +5,7 @@ import type { PackagePlan, SourcingPlanResult } from "@/server/comparison/sourci
 import { ADJUSTMENTS, LEAD_TIME_TRIGGERS } from "@/server/quotes/options";
 
 const NOTICES: Record<SourcingPlanResult["notices"][number], string> = {
+  unresolved_scope: "The takeoff contains excluded rows that have not been explicitly resolved. This plan prices only the verified scope.",
   search_bound: "Search limit hit. The plan may not be optimal.",
   coverage_gap: "Not all requested lines have an eligible offer.",
   delivery_commitments_pending: "Ranking is waiting on verified delivery commitments for the need-by date.",

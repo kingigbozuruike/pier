@@ -1,14 +1,14 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
-import { csvCell, downloadReviewedSnapshot, getSnapshot, previewComparison, reviewRecommendation } from "../../src/server/comparison/service";
+import { csvCell, downloadReviewedSnapshot, getSnapshot, previewComparison, renderSnapshotCsv, reviewRecommendation } from "../../src/server/comparison/service";
 import { COMPARATOR_VERSION } from "../../src/server/comparison/comparator";
 import { solveSourcingPlan } from "../../src/server/comparison/sourcing-plan";
 import * as comparisonWorker from "../../src/server/comparison/worker";
 import { closePool, getPool } from "../../src/server/db/pool";
 import { startRevision, applyMapping, createPackage, getImport, getPackageView, reviewScope, savePackage, uploadTakeoff } from "../../src/server/packages/service";
 import { getQuoteView, recordReply, reviewQuote, saveQuoteRevision, submitQuoteForReview } from "../../src/server/quotes/service";
-import { attestSent, createRfq, finaliseRfq, getRfqView } from "../../src/server/rfqs/service";
+import { attestSent, createRfq, finaliseRfq, getRfqView, saveRfqDraft } from "../../src/server/rfqs/service";
 import { suggestMapping } from "../../src/server/takeoff/lines";
 import { PROJECT_A, avery, expectAppError, jordan, sam, tempStore, unknownId } from "./helpers";
 
@@ -24,21 +24,27 @@ beforeAll(async () => {
   store = await tempStore();
 });
 
-async function reviewedPackage() {
+async function reviewedPackage(needBy: string | null = "2027-02-15") {
   const { id: pkg } = await createPackage(avery, PROJECT_A, { name: "Concrete accessories" });
   const upload = await uploadTakeoff(store, avery, pkg, { filename: "takeoff.csv", bytes: readFileSync("tests/fixtures/takeoff-synthetic.csv") });
   const imp = await getImport(avery, upload.importId);
   await applyMapping(avery, upload.importId, imp.draftLockVersion!, suggestMapping(imp.header));
-  await savePackage(avery, pkg, (await getPackageView(avery, pkg)).revision.lockVersion, { name: "Concrete accessories", currency: "USD", needBy: "2027-02-15", deliveryBasis: "supplier_pickup" });
+  await savePackage(avery, pkg, (await getPackageView(avery, pkg)).revision.lockVersion, { name: "Concrete accessories", currency: "USD", needBy, deliveryBasis: "supplier_pickup" });
   await reviewScope(avery, pkg, (await getPackageView(avery, pkg)).revision.lockVersion, { okToSource: true });
   return pkg;
 }
-async function sentRfq(pkg: string, supplierId: string) {
+async function sentRfq(pkg: string, supplierId: string, positions?: number[]) {
   const { id } = await createRfq(avery, pkg, supplierId);
   const exp = async () => {
     const { revision } = await getRfqView(avery, id);
     return { revisionNo: revision.revisionNo, version: revision.lockVersion };
   };
+  if (positions) {
+    const { revision, lines } = await getRfqView(avery, id);
+    await saveRfqDraft(avery, id, await exp(), {
+      ...revision, needBy: "2099-02-15", lineIds: lines.filter((line) => positions.includes(line.position)).map((line) => line.takeoffLineId),
+    });
+  }
   await finaliseRfq(avery, id, await exp());
   await attestSent(avery, id, await exp(), { sentAt: new Date(), confirmed: true });
   return id;
@@ -49,7 +55,10 @@ async function reviewedQuote(rfq: string, prices: [string, string, string], patc
   const id = quoteId!;
   const version = async () => (await getQuoteView(avery, id)).lockVersion;
   const { requested } = await getQuoteView(avery, id);
-  const line = (i: number, quantity: string, unit: string, unitPrice: string) => ({ description: `Line ${i + 1}`, quantity, unit, unitPrice, matchStatus: "matched", rfqLineId: requested[i]!.id, sourceRef: `row ${i + 1}` });
+  const lines = requested.map(({ id, quantity, unit }, i) => {
+    const unitPrice = unit === "LF" ? prices[0] : unit === "EA" ? prices[1] : prices[2];
+    return { description: `Line ${i + 1}`, quantity, unit, unitPrice, matchStatus: "matched", rfqLineId: id, sourceRef: `row ${i + 1}` };
+  });
   await saveQuoteRevision(avery, id, await version(), {
     currency: "USD",
     validUntil: "2099-01-31",
@@ -62,7 +71,7 @@ async function reviewedQuote(rfq: string, prices: [string, string, string], patc
     leadTimeDays: "14",
     leadTimeTrigger: "after_order",
     leadTimeSource: "terms",
-    lines: [line(0, "1200", "LF", prices[0]), line(1, "48", "EA", prices[1]), line(2, "48", "EA", prices[1]), line(3, "12.5", "GAL", prices[2])],
+    lines,
     ...patch,
   });
   await submitQuoteForReview(avery, id, await version());
@@ -122,15 +131,16 @@ describe("golden path: one package, three RFQs, three quotes, reviewed export", 
     }
 
     const beforeSave = Date.now();
+    const beforeDatabaseSave = (await getPool().query("select clock_timestamp() as now")).rows[0].now.getTime();
     const first = await reviewRecommendation(avery, pkg, inputVersion, { decision: "choose", rfqId: ironline, rationale: "Lowest landed total; same lead time." });
-    const afterSave = Date.now();
+    const afterDatabaseSave = (await getPool().query("select clock_timestamp() as now")).rows[0].now.getTime();
     expect(first.outcome).toBe("override");
     const snap = await getSnapshot(avery, first.snapshotId);
     expect(snap).toMatchObject({ inputSha256: expect.stringMatching(/^[a-f0-9]{64}$/), comparatorVersion: COMPARATOR_VERSION, replaced: false });
     expect(snap.asOf.getTime()).toBeGreaterThanOrEqual(beforePreview);
     expect(snap.asOf.getTime()).toBeLessThanOrEqual(beforeSave);
-    expect(snap.recommendation.reviewedAt.getTime()).toBeGreaterThanOrEqual(beforeSave);
-    expect(snap.recommendation.reviewedAt.getTime()).toBeLessThanOrEqual(afterSave);
+    expect(snap.recommendation.reviewedAt.getTime()).toBeGreaterThanOrEqual(beforeDatabaseSave);
+    expect(snap.recommendation.reviewedAt.getTime()).toBeLessThanOrEqual(afterDatabaseSave);
     expect(snap.asOf.toISOString()).toBe(snap.input.evaluatedAt);
     expect(snap.asOf.toISOString()).toBe(input.evaluatedAt);
     expect(snap.asOf.toISOString()).toBe(snap.result.sourcingPlan?.evaluatedAt);
@@ -153,13 +163,16 @@ describe("golden path: one package, three RFQs, three quotes, reviewed export", 
       '"Awaiting delivery commitments","',
       '"Chosen supplier","Ironline Building Materials (synthetic)"',
       '"Reviewed by","Avery Chen"',
-      '"Ironline Building Materials (synthetic) has the lowest landed total, at 1766.50 USD."',
       '"Comparable","1766.50","1616.50","150.00","Does not apply"',
       '"Not ranked","","708.50","Not stated"',
       '"Not stated: freight. An unknown amount is not treated as zero."',
     ]) {
       expect(csv).toContain(part);
     }
+    const legacyWinner = '"Ironline Building Materials (synthetic) has the lowest landed total, at 1766.50 USD."';
+    expect(csv).not.toContain(legacyWinner);
+    expect(csv).not.toContain('"SUMMARY"');
+    expect(renderSnapshotCsv({ ...snap, result: { ...snap.result, sourcingPlan: undefined } })).toContain(legacyWinner);
     for (const actor of [sam, jordan]) {
       await expectAppError(getSnapshot(actor, first.snapshotId), "not_found");
       await expectAppError(downloadReviewedSnapshot(actor, first.snapshotId), "not_found");
@@ -211,6 +224,37 @@ describe("golden path: one package, three RFQs, three quotes, reviewed export", 
   });
 });
 
+it("marks a reviewed split plan stale after a component quote expires without a manual choice", async () => {
+  const now = new Date();
+  const validUntil = now.toISOString().slice(0, 10);
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(now);
+  onTestFinished(() => { vi.useRealTimers(); });
+  const pkg = await reviewedPackage(null);
+  const cascade = await sentRfq(pkg, SUPPLIERS.cascade, [1]);
+  const ironline = await sentRfq(pkg, SUPPLIERS.ironline, [2, 3, 5]);
+  await reviewedQuote(cascade, ["1", "2", "3"], { validUntil });
+  await reviewedQuote(ironline, ["1", "2", "3"]);
+
+  // Replay the rule used by older snapshots, before sent RFQ deadlines were checked.
+  const runWorker = comparisonWorker.compareInWorker;
+  const solve = vi.spyOn(comparisonWorker, "compareInWorker").mockImplementationOnce((orgId, input) =>
+    runWorker(orgId, { ...input, offers: input.offers.map((offer) => ({ ...offer, needBy: null })) }),
+  );
+  onTestFinished(() => { solve.mockRestore(); });
+  const { comparison } = await previewComparison(avery, pkg);
+  expect(new Set(comparison?.result.sourcingPlan?.best?.offers.map((offer) => offer.rfqId))).toEqual(new Set([cascade, ironline]));
+  const { snapshotId } = await reviewRecommendation(avery, pkg, comparison!.inputVersion, { decision: "insufficient_evidence", rationale: "No manual single-supplier choice." });
+  expect((await getSnapshot(avery, snapshotId)).recommendation).toMatchObject({ selectedRfqId: null, staleReasons: [] });
+
+  vi.setSystemTime(now.getTime() + 24 * 60 * 60 * 1000);
+  const reason = `Cascade Rebar Supply (synthetic): a package-plan quote expired on ${validUntil}.`;
+  const saved = await getSnapshot(avery, snapshotId);
+  expect(saved.recommendation.staleReasons).toEqual([reason]);
+  expect(saved.result).toEqual(comparison!.result);
+  expect((await previewComparison(avery, pkg)).recommendations[0]?.staleReasons).toEqual([reason]);
+});
+
 describe("which reply counts", () => {
   it("goes by when the supplier replied: an earlier decline typed in late changes nothing, a later one withdraws the quote", async () => {
     const pkg = await reviewedPackage();
@@ -255,7 +299,7 @@ describe("export safety", () => {
     const { text } = await downloadReviewedSnapshot(avery, snapshotId);
     expect(text).toContain(`"'=cmd|' /C calc'!A0"`);
     expect(text).toContain(`"'@Q-1"`);
-    expect(text).toMatch(/only comparable offer.*not a competitive result/);
+    expect(text).not.toMatch(/only comparable offer.*not a competitive result/);
     expect(text).not.toMatch(/(^|,)"?[=@]/m);
   });
 });

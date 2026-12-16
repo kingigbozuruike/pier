@@ -78,6 +78,7 @@ const jobContextSchema = z
       .transform((v) => (v ? v.replace(/[\s-]+/g, "").toUpperCase() : null))
       .refine((v) => v === null || /^[0-9A-Z]{3,10}$/.test(v), "Enter a postal code of 3 to 10 letters or digits"),
     responseDue: optionalDate,
+    excludeSourceRows: z.array(z.number().int().min(2).max(5001)).max(5000).default([]),
   })
   .superRefine((v, ctx) => {
     if (v.deliveryBasis !== "supplier_pickup") {
@@ -149,8 +150,14 @@ export async function startSourcingFromTakeoff(
     );
   }
   const nonBlank = csv.rows.filter((r) => !isBlankRow(r.cells));
+  const excluded = [...new Set(job.excludeSourceRows)].sort((a, b) => a - b);
+  const excludedSet = new Set(excluded);
+  const presentRows = new Set(nonBlank.map((row) => row.rowNumber));
+  if (excluded.some((rowNumber) => !presentRows.has(rowNumber))) {
+    throw invalid("Exclude only source rows present in this takeoff");
+  }
   const shape = rowShapeOf(csv.header, csv.rows);
-  const usable = nonBlank.filter((r) => normalizedLineIssues(normalizeRow(r.cells, mapping, shape)).length === 0).length;
+  const usable = nonBlank.filter((r) => !excludedSet.has(r.rowNumber) && normalizedLineIssues(normalizeRow(r.cells, mapping, shape)).length === 0).length;
   if (usable === 0) {
     throw invalid("No row in this takeoff has a description, quantity and unit, so there is nothing to source.", {
       file: "Every row needs a description, a numeric quantity and a unit",
@@ -176,10 +183,17 @@ export async function startSourcingFromTakeoff(
         for update of r`,
       [actor.orgId, project.id, sha256, packageName],
     );
-    const counts = rowCounts(csv.rows.length, nonBlank.length, usable);
+    const counts = rowCounts(csv.rows.length, nonBlank.length, usable + excluded.length);
     const same = replayRows[0];
     if (same) {
       const changed = changedJobContext(same, job);
+      const { rows: recorded } = await tx.query<{ source_row_number: number }>(
+        `select l.source_row_number from takeoff_lines l where l.org_id = $1 and l.package_revision_id = $2
+          and exists (select 1 from takeoff_line_edits e where e.org_id = l.org_id and e.takeoff_line_id = l.id
+            and e.field = 'selected' and e.new_value = 'false') order by l.source_row_number`,
+        [actor.orgId, same.package_revision_id],
+      );
+      if (canonicalHash(recorded.map((row) => row.source_row_number)) !== canonicalHash(excluded)) changed.push("excluded source rows");
       // A run whose planning failed has no plan to replay; resubmitting is how the buyer retries it.
       const retry = changed.length === 0 && same.planning_failed === true;
       // The directory has changed who this takeoff would go to (a supplier fix): plan again rather than replay.
@@ -210,6 +224,15 @@ export async function startSourcingFromTakeoff(
         );
       }
       const draft = await copyScopeToNewRevision(tx, actor, pkg, same.package_revision_id, replacing.id, changed);
+      if (recorded.length > 0) {
+        await tx.query(`update takeoff_lines l set selected = true
+          from takeoff_lines prev where l.org_id = $1 and l.package_revision_id = $2
+            and prev.org_id = l.org_id and prev.package_revision_id = $3 and prev.position = l.position
+            and exists (select 1 from takeoff_line_edits e where e.org_id = prev.org_id and e.takeoff_line_id = prev.id
+              and e.field = 'selected' and e.old_value = 'true' and e.new_value = 'false')`,
+        [actor.orgId, draft.id, same.package_revision_id]);
+      }
+      await recordScopeExclusions(tx, actor, draft.id, excluded);
       return createRun(tx, actor, job, {
         pkg,
         draft,
@@ -233,6 +256,7 @@ export async function startSourcingFromTakeoff(
     const { pkg, draft, replacing } = await openDraftForTakeoff(tx, actor, project, packageName, sha256);
     const upload = await insertImport(tx, store, actor, pkg, file, sha256);
     const added = await addImportLines(tx, actor, pkg, draft, upload.importId, mapping);
+    await recordScopeExclusions(tx, actor, draft.id, excluded);
     return createRun(tx, actor, job, {
       pkg,
       draft,
@@ -244,6 +268,21 @@ export async function startSourcingFromTakeoff(
       rows: counts,
     });
   });
+}
+
+async function recordScopeExclusions(tx: pg.PoolClient, actor: Actor, revisionId: string, sourceRows: number[]) {
+  if (sourceRows.length === 0) return;
+  await tx.query(
+    `insert into takeoff_line_edits (org_id, takeoff_line_id, field, old_value, new_value, edited_by)
+     select org_id, id, 'selected', selected::text, 'false', $4
+       from takeoff_lines where org_id = $1 and package_revision_id = $2 and source_row_number = any($3::int[])`,
+    [actor.orgId, revisionId, sourceRows, actor.userId],
+  );
+  await tx.query(
+    `update takeoff_lines set selected = false, updated_by = $4
+      where org_id = $1 and package_revision_id = $2 and source_row_number = any($3::int[])`,
+    [actor.orgId, revisionId, sourceRows, actor.userId],
+  );
 }
 
 type JobDetails = z.output<typeof jobContextSchema>;
@@ -556,8 +595,10 @@ export async function loadPlanningInput(db: Db, orgId: string, runId: string): P
   if (!run) throw notFound("Sourcing run");
   const { rows: lineRows } = await db.query(
     `select id, position, source_row_number, item_ref, description, spec, quantity::text as quantity, unit, selected,
-            raw_item_ref, raw_spec, raw_description, raw_quantity, raw_unit, source_shape_issue
-       from takeoff_lines where org_id = $1 and package_revision_id = $2 order by position`,
+            raw_item_ref, raw_spec, raw_description, raw_quantity, raw_unit, source_shape_issue,
+            exists (select 1 from takeoff_line_edits e where e.org_id = l.org_id and e.takeoff_line_id = l.id
+              and e.field = 'selected' and e.new_value = 'false') as confirmed_exclusion
+       from takeoff_lines l where org_id = $1 and package_revision_id = $2 order by position`,
     [orgId, run.package_revision_id],
   );
   const selected = lineRows.filter((l) => l.selected);
@@ -631,7 +672,7 @@ export async function loadPlanningInput(db: Db, orgId: string, runId: string): P
       unit: l.unit,
     })),
     excludedLines: lineRows
-      .filter((l) => !l.selected)
+      .filter((l) => !l.selected && !l.confirmed_exclusion)
       .map((l) => {
         const issues = lineIssues({
           itemRef: l.item_ref,

@@ -71,6 +71,19 @@ describe("package-wide sourcing", () => {
     expect(partial.coverage.find((line) => line.requestedId === devices.id)?.pendingDeliveryRfqIds).toEqual([]);
   });
 
+  it("requires each delivery commitment to meet both the package and its sent RFQ deadline", () => {
+    const offer = bid("wire", [wire], "90", "25");
+    offer.needBy = "2026-12-18";
+    const input = runInput([offer], [wire]);
+    expect(solveSourcingPlan(input).offers[0]?.issues).toEqual(["need_by_unverified"]);
+
+    offer.quote!.deliveryCommitment = { latestDate: "2026-12-19", sourceRef: "Written commitment" };
+    expect(solveSourcingPlan({ ...input, needBy: "2026-12-20" }).offers[0]?.issues).toEqual(["after_need_by"]);
+    offer.needBy = "2026-12-20";
+    expect(solveSourcingPlan({ ...input, needBy: "2026-12-18" }).offers[0]?.issues).toEqual(["after_need_by"]);
+    expect(solveSourcingPlan(input).offers[0]?.issues).toEqual([]);
+  });
+
   it("explains a split which fails solely because of mismatched tax bases", () => {
     const offers = wholePlan();
     offers[0]!.quote!.adjustments.tax = known("7");
@@ -83,6 +96,12 @@ describe("package-wide sourcing", () => {
     const overlap = solveSourcingPlan(runInput([offers[0]!, bid("both", [wire, devices], "100", "10")]));
     expect(overlap.offers.find((o) => o.rfqId === "wire")?.issues).toEqual([]);
   });
+  it("keeps a priced plan provisional while imported scope has unresolved exclusions", () => {
+    const input = { ...runInput(wholePlan()), unacknowledgedScopeRows: [9] };
+    const result = solveSourcingPlan(input);
+    expect(result).toMatchObject({ status: "provisional", notices: ["unresolved_scope"], best: { landedTotal: "210.00" } });
+  });
+
   it("recommends $210 including one $10 freight charge rather than $230 for two superficially cheaper lots", () => {
     const input = runInput(wholePlan());
     const result = solveSourcingPlan(input);

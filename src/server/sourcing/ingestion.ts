@@ -11,7 +11,7 @@ import { MAX_INBOUND_ATTACHMENT_BYTES, omitOversizedAttachments, type MailAdapte
 import { currentEmailText, parseInboundQuote, QUOTE_PARSER_VERSION, readQuotePdf } from "../quotes/inbound-format";
 import { materializeInboundQuote } from "../quotes/service";
 import type { ObjectStore } from "../storage/object-store";
-import { lockSourcingMailbox, mailboxIdentity, mayUseMailbox } from "./approval";
+import { lockSourcingMailbox, mayUseMailbox } from "./approval";
 import { canonicalHash, sha256Hex } from "./canonical";
 
 type ReplyKind = "quote_received" | "no_bid" | "needs_review" | "bounce";
@@ -19,7 +19,9 @@ type ReplyKind = "quote_received" | "no_bid" | "needs_review" | "bounce";
 type Candidate = {
   id: string; run_id: string; rfq_id: string; rfq_revision_id: string; rfq_reference: string; revision_no: number;
   recipient_email: string; provider_thread_id: string | null; provider_message_id: string | null;
-  project_id: string; package_id: string; approved_by: string; mailbox_snapshot: unknown; batch_item_id: string;
+  has_inbound_parent: boolean;
+  project_id: string; package_id: string; approved_by: string; batch_item_id: string;
+  mailbox_snapshot: Pick<Mailbox, "id" | "provider" | "address">;
 };
 
 type Correlation =
@@ -59,7 +61,13 @@ async function correlate(tx: pg.PoolClient, mailbox: Mailbox, raw: RawInboundMes
   const refs = [...(raw.subject + "\n" + raw.bodyText).matchAll(/\b(RFQ-[A-Z0-9]{4}-[A-Z0-9]{4})(?:[ \t]+rev[ \t]+(\d+))?\b/gi)];
   const tokens = [...new Set(refs.map((ref) => ref[1]!.toLowerCase()))];
   const { rows } = await tx.query<Candidate>(
-    `select o.*, r.project_id, r.package_id, a.approved_by, a.mailbox_snapshot, v.revision_no
+    `select o.*, r.project_id, r.package_id, a.approved_by, a.mailbox_snapshot, v.revision_no,
+            exists (
+              select 1 from inbound_messages i
+               where i.org_id = o.org_id and i.mailbox_id = o.mailbox_id
+                 and i.provider_message_id = $4 and i.provider_thread_id = $3
+                 and i.correlation_status = 'correlated' and i.correlated_outbound_id = o.id
+            ) as has_inbound_parent
        from outbound_messages o
        join sourcing_runs r on r.org_id = o.org_id and r.id = o.run_id
        join sourcing_batch_approvals a on a.org_id = o.org_id and a.id = o.approval_id
@@ -77,7 +85,8 @@ async function correlate(tx: pg.PoolClient, mailbox: Mailbox, raw: RawInboundMes
 
   const matching = rows.filter((row) =>
     (!thread || row.provider_thread_id === thread)
-    && (!parent || row.provider_message_id === parent)
+    && (!parent || row.provider_message_id === parent
+      || (thread && raw.envelopeKind !== "bounce" && row.has_inbound_parent))
     && refs.every((ref) => ref[1]!.toLowerCase() === row.rfq_reference.toLowerCase()
       && (!ref[2] || Number(ref[2]) === row.revision_no)),
   );
@@ -89,7 +98,8 @@ async function correlate(tx: pg.PoolClient, mailbox: Mailbox, raw: RawInboundMes
     && !(parent && parent === candidate.provider_message_id)) {
     return { reason: "bounce_requires_provider_identifier", scopedRunId };
   }
-  if (canonicalHash(candidate.mailbox_snapshot) !== canonicalHash(mailboxIdentity(mailbox))) {
+  const snapshot = candidate.mailbox_snapshot;
+  if (snapshot.id !== mailbox.id || snapshot.provider !== mailbox.provider || mailAddress(snapshot.address) !== mailbox.address) {
     return { reason: "mailbox_changed", scopedRunId };
   }
   const sender = mailAddress(raw.senderEmail);
@@ -239,6 +249,14 @@ export async function ingestInboundMessage(
       };
     }
     const candidate = correlation.candidate;
+    let superseded = false;
+    if (candidate) {
+      await tx.query("select id from rfqs where org_id = $1 and id = $2 for key share", [orgId, candidate.rfq_id]);
+      const { rows: [revision] } = await tx.query<{ status: string }>(
+        "select status from rfq_revisions where org_id = $1 and id = $2 for share", [orgId, candidate.rfq_revision_id],
+      );
+      superseded = revision?.status === "superseded";
+    }
     const actor = await recordingActor(tx, orgId, recordedByUserId ?? candidate?.approved_by ?? createdBy);
     const projectId = candidate?.project_id ?? null;
     const body = !valid || raw.oversizedAttachmentBytes !== undefined || !raw.attachments?.length
@@ -262,12 +280,12 @@ export async function ingestInboundMessage(
     });
     const replyKind = candidate ? classifyReply(raw) : null;
     let replyId: string | null = null;
-    if (candidate) {
+    if (candidate && replyKind !== "bounce") {
       const { rows: [reply] } = await tx.query(
         `insert into rfq_replies (org_id, rfq_id, rfq_revision_id, status, stated_replied_at, recorded_by)
          values ($1,$2,$3,$4,$5,$6) returning id`,
         [orgId, candidate.rfq_id, candidate.rfq_revision_id,
-          replyKind === "bounce" ? "declined" : replyKind === "no_bid" ? "no_bid" : "received", raw.receivedAt, actor.userId],
+          replyKind === "no_bid" ? "no_bid" : "received", raw.receivedAt, actor.userId],
       );
       replyId = reply.id;
     }
@@ -292,7 +310,7 @@ export async function ingestInboundMessage(
         [orgId, inboundId, artifact.id, part.filename, part.contentType, artifact.byteSize, artifact.sha256],
       );
     }
-    if (candidate) {
+    if (candidate && !superseded) {
       let reviewReason: string | null = null;
       if (replyKind === "quote_received" || replyKind === "needs_review") {
         const email = currentEmailText(raw.bodyText);
@@ -333,8 +351,9 @@ export async function ingestInboundMessage(
       const status = reviewReason ? "needs_review" : replyKind === "bounce" ? "bounced" : replyKind;
       // A delayed replay of an older message is retained but does not reset the latest signal.
       const tracking = await tx.query(
-        `update sourcing_rfq_tracking t set status = $4, latest_inbound_id = $5, latest_reply_id = $6,
-               reply_count = reply_count + 1, updated_at = now()
+        `update sourcing_rfq_tracking t set status = $4, latest_inbound_id = $5,
+               latest_reply_id = coalesce($6::uuid, t.latest_reply_id),
+               reply_count = reply_count + case when $6::uuid is null then 0 else 1 end, updated_at = now()
           where t.org_id = $1 and t.run_id = $2 and t.rfq_id = $3
             and (t.latest_inbound_id is null or $7 >= (
               select received_at from inbound_messages where org_id = t.org_id and id = t.latest_inbound_id))`,
@@ -346,21 +365,26 @@ export async function ingestInboundMessage(
             where org_id = $1 and id = $2`,
           [orgId, candidate.id, replyKind === "bounce" ? "bounced" : "replied"],
         );
-      } else {
+      } else if (replyId) {
         await tx.query(
           `update sourcing_rfq_tracking set reply_count = reply_count + 1, updated_at = now()
             where org_id = $1 and run_id = $2 and rfq_id = $3`, [orgId, candidate.run_id, candidate.rfq_id],
         );
       }
-      if (replyKind === "bounce") {
-        await tx.query(
-          `insert into sourcing_run_exceptions (org_id, run_id, lot_id, kind, severity, message, detail)
-           select $1,$2,unnest(lot_ids),'outbound_bounced','warning','An approved RFQ returned a bounce',$4
-             from sourcing_batch_items where org_id = $1 and id = $3`,
-          [orgId, candidate.run_id, candidate.batch_item_id, { outboundId: candidate.id, rfqId: candidate.rfq_id, inboundId }],
-        );
+    }
+    if (candidate && replyKind === "bounce") {
+      if (superseded) {
+        await tx.query("update outbound_messages set status = 'bounced', updated_at = now() where org_id = $1 and id = $2",
+          [orgId, candidate.id]);
       }
-    } else {
+      await tx.query(
+        `insert into sourcing_run_exceptions (org_id, run_id, lot_id, kind, severity, message, detail)
+         select $1,$2,unnest(lot_ids),'outbound_bounced','warning','An approved RFQ returned a bounce',$4
+           from sourcing_batch_items where org_id = $1 and id = $3`,
+        [orgId, candidate.run_id, candidate.batch_item_id, { outboundId: candidate.id, rfqId: candidate.rfq_id, inboundId }],
+      );
+    }
+    if (!candidate) {
       await tx.query(
         `insert into sourcing_run_exceptions (org_id,run_id,inbound_message_id,kind,severity,message,detail)
          values ($1,$2,$3,'inbound_quarantined','warning','A sourcing mailbox message was quarantined',$4)`,

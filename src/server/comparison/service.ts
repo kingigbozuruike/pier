@@ -34,7 +34,7 @@ async function currentPins(db: Db, actor: Actor, packageId: string) {
     [actor.orgId, packageId],
   );
   const { rows } = await db.query(
-    `select r.id, r.reference, s.id as supplier_id, s.name, v.id as rfq_revision_id, v.revision_no, v.package_revision_id, v.delivery_basis, v.delivery_location, v.delivery_notes,
+    `select r.id, r.reference, s.id as supplier_id, s.name, v.id as rfq_revision_id, v.revision_no, v.package_revision_id, v.need_by::text as need_by, v.delivery_basis, v.delivery_location, v.delivery_notes,
             -- A later decline or no bid on the current RFQ revision withdraws its active quote,
             -- even if a replacement is waiting for review.
             coalesce(
@@ -68,6 +68,19 @@ async function build(db: Db, actor: Actor, pkg: PackageRef): Promise<Built | nul
   const { rows: requested } = await db.query(
     `select id, position, item_ref, description, spec, quantity::text as quantity, unit
        from takeoff_lines where org_id = $1 and package_revision_id = $2 and selected order by position`,
+    [actor.orgId, revision.id],
+  );
+  const { rows: unresolved } = await db.query<{ row_number: number }>(
+    `select coalesce(l.source_row_number, l.position) as row_number
+       from takeoff_lines l
+      where l.org_id = $1 and l.package_revision_id = $2 and not l.selected
+        and exists (select 1 from sourcing_runs r where r.org_id = l.org_id and r.package_revision_id = l.package_revision_id)
+        and not exists (
+          select 1 from takeoff_line_edits e
+          where e.org_id = l.org_id and e.takeoff_line_id = l.id
+            and e.field = 'selected' and e.new_value = 'false' and e.edited_by is not null
+        )
+      order by l.position`,
     [actor.orgId, revision.id],
   );
   const { rows: asked } = await db.query(
@@ -157,6 +170,7 @@ async function build(db: Db, actor: Actor, pkg: PackageRef): Promise<Built | nul
     projectName: pkg.project.name,
     asOfDate: evaluatedAt.slice(0, 10),
     scopeRevisionNo: revision.revision_no,
+    ...(unresolved.length > 0 && { unacknowledgedScopeRows: unresolved.map((row) => row.row_number) }),
     currency: revision.currency,
     needBy: revision.need_by,
     ...(revision.delivery_basis && { packageDelivery: {
@@ -178,6 +192,7 @@ async function build(db: Db, actor: Actor, pkg: PackageRef): Promise<Built | nul
       rfqRevisionNo: r.revision_no,
       supplierName: r.name,
       supplierId: r.supplier_id,
+      needBy: r.need_by,
       deliveryBasis: r.delivery_basis,
       deliveryLocation: r.delivery_location,
       deliveryNotes: r.delivery_notes,
@@ -239,7 +254,7 @@ export interface RecommendationSummary {
 }
 
 /** Derived, never stored: what has changed since a snapshot was taken. */
-function staleReasons(snapshot: { packageRevisionId: string; input: ComparatorInput; pins: Pin[]; selectedRfqId: string | null }, now: Awaited<ReturnType<typeof currentPins>>): string[] {
+function staleReasons(snapshot: { packageRevisionId: string; input: ComparatorInput; pins: Pin[]; selectedRfqId: string | null; planRfqIds: string[] }, now: Awaited<ReturnType<typeof currentPins>>): string[] {
   const reasons: string[] = [];
   if (now.revision && now.revision.id !== snapshot.packageRevisionId) reasons.push(`The scope was reviewed again (now revision ${now.revision.revision_no}).`);
   const name = new Map(snapshot.input.offers.map((o) => [o.rfqId, o.supplierName]));
@@ -252,8 +267,13 @@ function staleReasons(snapshot: { packageRevisionId: string; input: ComparatorIn
     else if (cur.reply_status !== pin.replyStatus) reasons.push(`${who}: a new reply has been recorded since.`);
   }
   for (const cur of now.rfqs) if (!snapshot.pins.some((p) => p.rfqId === cur.id)) reasons.push(`${cur.name}: an RFQ has been sent since.`);
-  const chosen = snapshot.input.offers.find((o) => o.rfqId === snapshot.selectedRfqId);
-  if (chosen?.quote?.validUntil && chosen.quote.validUntil < today()) reasons.push(`The chosen quote expired on ${chosen.quote.validUntil}.`);
+  const asOfDate = today();
+  const planRfqIds = new Set(snapshot.planRfqIds);
+  for (const { rfqId, quote, supplierName } of snapshot.input.offers) {
+    if (!quote?.validUntil || quote.validUntil >= asOfDate) continue;
+    if (rfqId === snapshot.selectedRfqId) reasons.push(`The chosen quote expired on ${quote.validUntil}.`);
+    else if (planRfqIds.has(rfqId)) reasons.push(`${supplierName}: a package-plan quote expired on ${quote.validUntil}.`);
+  }
   return reasons;
 }
 
@@ -261,6 +281,10 @@ async function history(db: Db, actor: Actor, packageId: string, now: Awaited<Ret
   const { rows } = await db.query(
     `select c.id, c.snapshot_id, c.outcome, c.selected_rfq_id, c.rationale, c.reviewed_at, u.display_name,
             s.package_revision_id, s.input,
+            array(select jsonb_array_elements(
+              coalesce(s.result #> '{sourcingPlan,best,offers}', '[]'::jsonb) ||
+              coalesce(s.result #> '{sourcingPlan,fasterAlternative,plan,offers}', '[]'::jsonb)
+            ) ->> 'rfqId') as plan_rfq_ids,
             (select coalesce(json_agg(json_build_object('rfqId', i.rfq_id, 'rfqRevisionId', i.rfq_revision_id,
                       'replyStatus', i.reply_status, 'quoteRevisionId', i.quote_revision_id)), '[]'::json)
                from comparison_snapshot_inputs i where i.org_id = s.org_id and i.snapshot_id = s.id) as pins
@@ -281,7 +305,7 @@ async function history(db: Db, actor: Actor, packageId: string, now: Awaited<Ret
       rationale: r.rationale,
       reviewedByName: r.display_name,
       reviewedAt: r.reviewed_at,
-      staleReasons: staleReasons({ packageRevisionId: r.package_revision_id, input, pins: r.pins, selectedRfqId: r.selected_rfq_id }, now),
+      staleReasons: staleReasons({ packageRevisionId: r.package_revision_id, input, pins: r.pins, selectedRfqId: r.selected_rfq_id, planRfqIds: r.plan_rfq_ids }, now),
     };
   });
 }
@@ -502,10 +526,11 @@ export function renderSnapshotCsv(view: SnapshotView): string {
   rows.push(["Snapshot", view.id], ["Input SHA-256", view.inputSha256]);
   rows.push([MANUAL_DECISION, OUTCOMES[rec.outcome]], ["Chosen supplier", rec.selectedSupplierName], ["Reasons", rec.rationale]);
   rows.push(["Reviewed by", rec.reviewedByName], ["Reviewed at", rec.reviewedAt.toISOString()]);
-  rows.push([], ["SUMMARY"]);
-  for (const line of [...result.summary.statements, result.summary.schedule]) rows.push([line]);
-
   const plan = result.sourcingPlan;
+  if (!plan) {
+    rows.push([], ["SUMMARY"]);
+    for (const line of [...result.summary.statements, result.summary.schedule]) rows.push([line]);
+  }
   if (plan) {
     rows.push([], ["PACKAGE SOURCING PLAN"], ["Status", plan.status], ["Notices", plan.notices.join(", ")]);
     rows.push(["Solver version", plan.version], ["Expansions", plan.search.expansions], ["Search limit", plan.policy.maxExpansions],

@@ -2,14 +2,14 @@ import { compareDecimals, multiply, subtractMoney, sumMoney } from "../money";
 import { validatePackageOffer, type NormalizedOffer, type OfferSchedule, type QuoteIssue } from "../quotes/validation";
 import type { ComparatorInput, LineCell, OfferInput, OfferResult, QuoteInput, RequestedItem } from "./comparator";
 
-export const SOURCING_PLAN_VERSION = "sourcing-plan-3";
+export const SOURCING_PLAN_VERSION = "sourcing-plan-5";
 export const DEFAULT_PLAN_POLICY = { maxExpansions: 20_000, minOffersPerLine: 2 } as const;
 export interface PlanPolicy { maxExpansions: number; minOffersPerLine: number }
 
 type PlanSchedule =
   | { kind: "date"; value: string }
   | { kind: "lead_time"; value: number; trigger: Extract<OfferSchedule, { kind: "lead_time" }>["trigger"] };
-type PlanNotice = "search_bound" | "coverage_gap" | "delivery_commitments_pending" | "no_exact_cover" | "thin_evidence" | "unresolved_quote" | "mixed_cost_basis" | "incomparable_schedule";
+type PlanNotice = "search_bound" | "coverage_gap" | "delivery_commitments_pending" | "no_exact_cover" | "thin_evidence" | "unresolved_quote" | "mixed_cost_basis" | "incomparable_schedule" | "unresolved_scope";
 type OfferDecision = "selected" | "equal_cost_alternative" | "higher_plan_cost" | "no_feasible_combination" | "not_ranked";
 
 export interface PackagePlan {
@@ -162,6 +162,7 @@ export function solveSourcingPlan(input: ComparatorInput, policy: PlanPolicy = D
   const lineOrder = [...byLine.keys()].sort((a, b) => byLine.get(a)!.length - byLine.get(b)!.length || byId(a, b));
   const missing = lineOrder.length === 0 || lineOrder.some((id) => byLine.get(id)!.length === 0);
   const notices: PlanNotice[] = [];
+  if (input.unacknowledgedScopeRows?.length) notices.push("unresolved_scope");
   if (!coverage.length || coverage.some((line) => !line.eligibleRfqIds.length && !line.pendingDeliveryRfqIds.length)) notices.push("coverage_gap");
   if (coverage.some((line) => !line.eligibleRfqIds.length && line.pendingDeliveryRfqIds.length)) notices.push("delivery_commitments_pending");
 

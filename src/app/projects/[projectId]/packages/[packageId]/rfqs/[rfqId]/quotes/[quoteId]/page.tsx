@@ -341,7 +341,7 @@ export default async function QuotePage({ params }: { params: Promise<{ projectI
                   {view.source.sourceRef ? <Term label="Source note">{view.source.sourceRef}</Term> : null}
                   {view.reply.note ? <Term label="Reply note">{view.reply.note}</Term> : null}
                 </dl>
-                {view.status === "captured" ? (
+                {editable ? (
                   <details className="border-t border-divider pt-3">
                     <summary className="cursor-pointer font-medium text-link">Wrong evidence? Replace it</summary>
                     <div className="mt-3">
@@ -354,7 +354,7 @@ export default async function QuotePage({ params }: { params: Promise<{ projectI
           </aside>
 
           <div className="min-w-0 xl:col-start-1 xl:row-start-1">
-            {view.status === "captured" ? (
+            {editable ? (
               <Card className="overflow-hidden">
                 <CardHeader
                   title="Enter the quote"
@@ -390,17 +390,17 @@ export default async function QuotePage({ params }: { params: Promise<{ projectI
               />
               <div className="space-y-4 p-4 wrap-anywhere sm:p-5">
                 <Findings view={view} />
-                {view.status === "captured" ? (
+                {editable ? (
                   <div className="space-y-3 border-t border-divider pt-4">
                     <SubmitForReviewButton route={route} quoteId={view.id} version={view.lockVersion} disabled={view.blockers.length > 0} />
                     <p className="text-sm text-muted">Save any changes first. Sending for review closes the form until it is reopened.</p>
                   </div>
                 ) : null}
-                {view.status === "needs_review" ? <ReopenQuoteButton route={route} quoteId={view.id} version={view.lockVersion} /> : null}
+                {reviewable ? <ReopenQuoteButton route={route} quoteId={view.id} version={view.lockVersion} /> : null}
               </div>
             </Card>
 
-            {view.status === "needs_review" ? (
+            {reviewable ? (
               <Card>
                 <CardHeader title="Review" description="Check the quote against the supplier evidence before locking this revision." />
                 <ReviewQuoteForm

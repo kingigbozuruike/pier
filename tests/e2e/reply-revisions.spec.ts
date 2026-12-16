@@ -64,7 +64,7 @@ async function expectReplyBadges(page: Page, fixture: Awaited<ReturnType<typeof 
   await expect(row.getByText(label, { exact: true })).toBeVisible();
   await expect(row.getByText("Earlier replies · history", { exact: true })).toBeVisible();
   await page.goto(fixture.rfq);
-  const header = page.getByRole("heading", { name: "Supplier reply" }).locator("../..");
+  const header = page.getByRole("heading", { name: "Supplier replies", exact: true }).locator("../..");
   if (evidence) await header.locator("..").screenshot({ path: screenshot("rfq") });
   await expect(header.getByText(label, { exact: true })).toBeVisible();
 }
