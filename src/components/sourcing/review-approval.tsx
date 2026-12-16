@@ -8,6 +8,7 @@ import { INITIAL_ACTION_STATE, type ActionState } from "@/server/action-state";
 import { ReviewDialog } from "./review-dialog";
 import { Timing } from "./forms";
 import { Callout } from "../ui";
+import { useReviewWorkspace } from "./review-workspace";
 
 type Gate = { id: string; lotNo: number | null; label: string };
 
@@ -26,13 +27,19 @@ function ReviewApproval({ action, requestId, batch, job, context, coverageWarnin
   onClose: () => void;
 }) {
   const [state, submit, pending] = useActionState(action, INITIAL_ACTION_STATE);
+  const { rejectedBatch, setRejectedBatch } = useReviewWorkspace();
+  const batchKey = `${batch.id}:${batch.sha256}`;
+  const message = state.message || (rejectedBatch?.key === batchKey ? rejectedBatch.message : "");
   const [confirmed, setConfirmed] = useState(false);
   const alert = useRef<HTMLDivElement>(null);
   const remaining = coverageWarnings.filter((warning) => !accepted.has(warning.id));
   const count = batch.items.length;
   useEffect(() => {
-    if (open && !pending && state.message) alert.current?.focus();
-  }, [open, pending, state]);
+    if (state.message) setRejectedBatch({ key: batchKey, message: state.message });
+  }, [state, batchKey, setRejectedBatch]);
+  useEffect(() => {
+    if (open && !pending && message) alert.current?.focus();
+  }, [open, pending, message]);
   const close = () => {
     setConfirmed(false);
     onClose();
@@ -89,13 +96,13 @@ function ReviewApproval({ action, requestId, batch, job, context, coverageWarnin
           I reviewed every recipient, scope and exact message in this synthetic batch.
         </label>
       </div>
-      {state.message && !pending && <div ref={alert} tabIndex={-1} role="alert" className="rounded-lg bg-danger-fill p-3 text-sm text-danger">
-        <p>{state.message}</p>
+      {message && !pending && <div ref={alert} tabIndex={-1} role="alert" className="rounded-lg bg-danger-fill p-3 text-sm text-danger">
+        <p>{message}</p>
         <p className="mt-1 font-semibold">Nothing was approved.</p>
       </div>}
       <div className="flex flex-wrap justify-end gap-2 border-t border-divider pt-4">
         <button type="button" className="btn btn-secondary" disabled={pending} onClick={close}>Close</button>
-        {state.message && !pending
+        {message && !pending
           ? <button type="button" className="btn btn-primary" onClick={onReload}>Reload batch</button>
           : <button type="submit" className="btn btn-primary" disabled={pending || !confirmed || remaining.length > 0}>
             {pending ? "Approving…" : <>Approve {count} synthetic {count === 1 ? "RFQ" : "RFQs"} <ArrowRight className="size-4" aria-hidden="true" /></>}
@@ -111,6 +118,7 @@ export function BatchReviewControl({ batch: draft, heading, ...review }: Omit<Pa
   heading: RefObject<HTMLHeadingElement | null>;
 }) {
   const router = useRouter();
+  const { setRejectedBatch } = useReviewWorkspace();
   const trigger = useRef<HTMLButtonElement>(null);
   const [batch, setBatch] = useState<QueueBatch | null>(null);
   const [open, setOpen] = useState(false);
@@ -132,7 +140,7 @@ export function BatchReviewControl({ batch: draft, heading, ...review }: Omit<Pa
     {batch && <ReviewApproval key={`${batch.id}:${batch.sha256}`} {...review} batch={batch} open={open}
       onDecision={(id, lotNo) => { setOpen(false); review.onDecision(id, lotNo); }}
       onClose={close}
-      onReload={() => { close(); setBatch(null); reload(() => router.refresh()); }}
+      onReload={() => { close(); setBatch(null); setRejectedBatch(null); reload(() => router.refresh()); }}
     />}
   </>;
 }

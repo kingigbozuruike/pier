@@ -90,7 +90,7 @@ export function SupplierWorkbench({ run, lots, scopeExceptions, coverageWarnings
 
   const visible = rows.flatMap((row) => {
     const routes = focusedRoutes(row, lotNo);
-    if (lotNo !== null && routes.length === 0) return [];
+    if (lotNo !== null && routes.length === 0 && routing !== "unqualified") return [];
     if ((recipient === "ready" && !row.rfqContact) || (recipient === "missing" && row.rfqContact)) return [];
     const matchesRouting = routes.filter(({ candidate }) => routing === "preferred"
       ? candidate.preference?.preference === "preferred" : candidate.decision === routing);

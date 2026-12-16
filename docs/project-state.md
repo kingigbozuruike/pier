@@ -20,7 +20,7 @@ Start in [sourcing](../src/server/sourcing/), [the worker entry point](../script
 
 ## In flight
 
-PIER-41 slice 3 adds the Search Workbench at `/sourcing/[runId]/suppliers` for investigating exceptions. The selected lot is in the URL, and suppliers, contacts, service ZIPs and routing reasons are labelled **as planned**. The current Suppliers directory is linked separately. The selected queue lot, warning acknowledgements and up to three comparison pins survive navigation between the two views. Pins do not persist on reload and do not alter routing, eligibility, recipients or approval. The final responsive and accessibility pass is a separate follow-up.
+PIER-41 slice 3 adds the Search Workbench at `/sourcing/[runId]/suppliers` for investigating exceptions. The selected lot is in the URL, and suppliers, contacts, service ZIPs and routing reasons are labelled **as planned**. The current Suppliers directory is linked separately. The selected queue lot, warning acknowledgements and up to three comparison pins survive navigation between the two views. Pins do not persist on reload and do not alter routing, eligibility, recipients or approval. Compare and supplier evidence label a proposed supplier's contact "Planned RFQ recipient" and keep the "not an RFQ recipient" caveat for excluded suppliers. "Not qualified for these lots" with a lot selected lists suppliers with no route for that lot. A stale-batch rejection keeps its reload requirement when moving between the queue and the workbench. The final responsive and accessibility pass is a separate follow-up.
 
 The recovered operator stack (#31–#33) is merged. Inherited [#26](https://github.com/kingigbozuruike/pier/pull/26), [#16](https://github.com/kingigbozuruike/pier/pull/16), [#23](https://github.com/kingigbozuruike/pier/pull/23), [#27](https://github.com/kingigbozuruike/pier/pull/27), and [#28](https://github.com/kingigbozuruike/pier/pull/28) were still open at this baseline. Their selected backbone, residual fixes, progression and UI were recovered via #31–#33; the inherited stack should not be merged wholesale. Check ancestry and compare behavior before deciding what remains. The live-mail work below is not part of the shipped recovery.
 
@@ -45,7 +45,7 @@ Blocked-scope copy in the queue, the approval dialog and the run page names one 
 
 Closing and reopening a conflicted draft keeps the reload requirement. Once exact-batch approval commits, a failure writing the optional timing record cannot change the receipt or invite another approval.
 
-The [workbench browser tests](../tests/e2e/sourcing-workbench.spec.ts) cover the lot filter across reload, focus and state across views, clearing a search with no matches, touch-width recipient filters, the three-pin limit, and an unchanged exact batch after comparing suppliers.
+The [workbench browser tests](../tests/e2e/sourcing-workbench.spec.ts) cover the lot filter across reload, focus and state across views, clearing a search with no matches, touch-width recipient filters, the three-pin limit, Compare contact labels, the not-qualified filter with a lot selected, and an unchanged exact batch after comparing suppliers. The queue test also keeps a stale-batch rejection across a round trip through the workbench.
 
 ## Limits and next work
 

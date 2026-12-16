@@ -130,6 +130,19 @@ test("queue explains routing, accepts and undoes coverage, and guards a frozen b
     await review.click();
     await expect(error).toBeFocused();
     await expect(approve).toHaveCount(0);
+    await dialog.getByRole("button", { name: "Close dialog" }).click();
+    await page.getByRole("link", { name: "Search all suppliers", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Find suppliers" })).toBeFocused();
+    await review.click();
+    await expect(error).toBeFocused();
+    await expect(error).toContainText("Nothing was approved.");
+    await expect(approve).toHaveCount(0);
+    await dialog.getByRole("button", { name: "Close dialog" }).click();
+    await page.getByRole("link", { name: "Back to review queue" }).click();
+    await expect(page.getByRole("heading", { name: "Review suppliers" })).toBeFocused();
+    await review.click();
+    await expect(error).toBeFocused();
+    await expect(approve).toHaveCount(0);
 
     const replacement = await prepareApprovalBatch(avery, runId, { mailboxId: mailbox.id });
     await dialog.getByRole("button", { name: "Reload batch" }).click();

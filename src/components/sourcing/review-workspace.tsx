@@ -12,6 +12,8 @@ type Workspace = {
   toggleAcceptance: (warningId: string) => void;
   pins: SupplierPin[];
   togglePin: (pin: SupplierPin) => boolean;
+  rejectedBatch: { key: string; message: string } | null;
+  setRejectedBatch: (rejected: { key: string; message: string } | null) => void;
 };
 
 const ReviewWorkspaceContext = createContext<Workspace | null>(null);
@@ -20,6 +22,7 @@ export function SupplierReviewWorkspace({ children }: { children: ReactNode }) {
   const [selectedLot, selectLot] = useState<number | null>(null);
   const [accepted, setAccepted] = useState<Set<string>>(() => new Set());
   const [pins, setPins] = useState<SupplierPin[]>([]);
+  const [rejectedBatch, setRejectedBatch] = useState<Workspace["rejectedBatch"]>(null);
 
   const toggleAcceptance = (warningId: string) => setAccepted((previous) => {
     const next = new Set(previous);
@@ -36,7 +39,7 @@ export function SupplierReviewWorkspace({ children }: { children: ReactNode }) {
     setPins([...pins, pin]);
     return true;
   };
-  return <ReviewWorkspaceContext.Provider value={{ selectedLot, selectLot, accepted, toggleAcceptance, pins, togglePin }}>
+  return <ReviewWorkspaceContext.Provider value={{ selectedLot, selectLot, accepted, toggleAcceptance, pins, togglePin, rejectedBatch, setRejectedBatch }}>
     {children}
   </ReviewWorkspaceContext.Provider>;
 }

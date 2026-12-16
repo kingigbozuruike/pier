@@ -5,7 +5,7 @@ import { useRef, useState, type RefObject } from "react";
 import { Callout, EmptyState } from "../ui";
 import { ReviewDialog } from "./review-dialog";
 import { useReviewWorkspace, type SupplierPin } from "./review-workspace";
-import { exclusionLabel, focusedRoutes, routingLabel, type SupplierRow } from "./supplier-evidence";
+import { exclusionLabel, focusedRoutes, plannedContact, routingLabel, type SupplierRow } from "./supplier-evidence";
 
 export function PinSupplier({ row, lotNo, pinned, onPin }: {
   row: Pick<SupplierRow, "supplierId" | "name">;
@@ -58,6 +58,7 @@ export function useCompareTools(rows: SupplierRow[], heading: RefObject<HTMLHead
               const row = rows.find((supplier) => supplier.supplierId === pin.supplierId);
               if (!row) return null;
               const routes = focusedRoutes(row, pin.lotNo);
+              const { label, contact } = plannedContact(row, routes);
               return <li key={row.supplierId} className="min-w-0 rounded-lg border border-divider bg-rail p-3 text-sm">
                 <div className="flex items-start justify-between gap-2">
                   <h3 className="font-semibold [overflow-wrap:anywhere]">{row.name}</h3>
@@ -73,8 +74,8 @@ export function useCompareTools(rows: SupplierRow[], heading: RefObject<HTMLHead
                       <li key={lotNo}>{lotName} · {routingLabel(candidate)}{candidate.decision === "excluded" ? ` — ${exclusionLabel(candidate)}` : ""}
                         {candidate.preference?.preference === "preferred" ? " · Preferred" : ""}</li>)}</ul> : routingLabel()}</dd></div>
                   <div><dt className="font-medium">Service ZIP prefixes</dt><dd className="text-muted [overflow-wrap:anywhere]">{row.servicePostalPrefixes.join(", ") || "None recorded"}</dd></div>
-                  <div><dt className="font-medium">Directory contact (not an approved recipient)</dt>
-                    <dd className="text-muted [overflow-wrap:anywhere]">{row.rfqContact ? `${row.rfqContact.name} <${row.rfqContact.email}>` : "None designated"}</dd></div>
+                  <div><dt className="font-medium">{label}</dt>
+                    <dd className="text-muted [overflow-wrap:anywhere]">{contact ? `${contact.name} <${contact.email}>` : "None designated"}</dd></div>
                 </dl>
               </li>;
             })}

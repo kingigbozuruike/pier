@@ -78,6 +78,11 @@ test("preserves lot, acknowledgement and three pins across both views without ch
   await expect(compare.getByRole("status")).toContainText("Comparison full");
   await expect(compare.getByRole("heading", { level: 3 })).toHaveCount(3);
   await expect(compare.getByRole("heading", { name: label("Arc & Field") })).toHaveCount(0);
+  const card = (name: string) => compare.getByRole("listitem").filter({ has: page.getByRole("heading", { name: label(name), exact: true }) });
+  await expect(card("Lumen Works")).toContainText("Planned RFQ recipientAna Ruiz");
+  await expect(card("Lumen Works")).not.toContainText("not an RFQ recipient");
+  await expect(card("Alto Lighting")).toContainText("Directory contact as planned (not an RFQ recipient for this scope)Sara Finn");
+  await expect(card("Northbeam Supply")).not.toContainText("Planned RFQ recipient");
   await page.keyboard.press("Escape");
   await expect(fourth).toBeFocused();
   await expect(fourth).toHaveAttribute("aria-pressed", "false");
@@ -111,6 +116,11 @@ test("restores the mobile lot filter from the URL and filters the planning snaps
     await expect(page).toHaveURL(lightingUrl);
     await expect(page.getByRole("status").filter({ hasText: "4 suppliers in Lighting" })).toBeVisible();
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+    await page.goto(`${lightingUrl}&routing=unqualified`);
+    await expect(page.getByRole("button", { name: label("Copperline"), exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: label("Lumen Works"), exact: true })).toHaveCount(0);
+    await expect(page.getByRole("status").filter({ hasText: /^[1-9]\d* suppliers? in Lighting$/ })).toBeVisible();
+    await page.goto(lightingUrl);
     const filters = page.getByRole("button", { name: "Filters (1 active)" });
     await filters.click();
     const filterDialog = page.getByRole("dialog", { name: "Filter suppliers" });

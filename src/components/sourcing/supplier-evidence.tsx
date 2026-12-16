@@ -45,16 +45,25 @@ export function focusedRoutes(row: SupplierRow, lotNo: number | null) {
   return lotNo === null ? row.routes : row.routes.filter((route) => route.lotNo === lotNo);
 }
 
+export function plannedContact(row: SupplierRow, routes: SupplierRoute[]) {
+  const invited = routes.find((route) => route.candidate.decision === "invited");
+  if (invited) return { label: "Planned RFQ recipient", contact: invited.candidate.plannedContact ?? row.rfqContact };
+  const excluded = routes.every((route) => route.candidate.decision === "excluded");
+  return {
+    label: excluded ? "Directory contact as planned (not an RFQ recipient for this scope)" : "Directory RFQ contact as planned",
+    contact: row.rfqContact,
+  };
+}
+
 export function SupplierEvidence({ row, lotNo, onClose }: { row: SupplierRow; lotNo: number | null; onClose: () => void }) {
   const routes = focusedRoutes(row, lotNo);
-  const contact = row.rfqContact;
-  const excluded = routes.length === 0 || routes.every((route) => route.candidate.decision === "excluded");
+  const { label, contact } = plannedContact(row, routes);
   return <ReviewDialog title={row.name} onClose={onClose}>
     <div className="space-y-4 p-5 text-sm">
       <dl className="space-y-3 rounded-lg border border-divider bg-rail p-3">
         <div><dt className="font-semibold">Service ZIP prefixes as planned</dt>
           <dd className="text-muted [overflow-wrap:anywhere]">{row.servicePostalPrefixes.join(", ") || "None recorded"}</dd></div>
-        <div><dt className="font-semibold">{excluded ? "Directory contact as planned (not an RFQ recipient for this scope)" : "Directory RFQ contact as planned"}</dt>
+        <div><dt className="font-semibold">{label}</dt>
           <dd className="text-muted [overflow-wrap:anywhere]">{contact ? `${contact.name} <${contact.email}>` : "None designated"}</dd></div>
       </dl>
       <section aria-label="Routing evidence">
