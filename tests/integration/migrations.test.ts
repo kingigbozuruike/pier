@@ -24,6 +24,7 @@ describe("migrations", () => {
     await recreateDatabase(url);
     const first = await migrate(url);
     expect(first.applied.length).toBeGreaterThanOrEqual(5);
+    expect(new Set(first.applied.map((file) => file.slice(0, 4))).size).toBe(first.applied.length);
     const second = await migrate(url);
     expect(second.applied).toEqual([]);
     expect(second.alreadyApplied).toEqual(first.applied);

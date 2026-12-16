@@ -1,7 +1,10 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { csvCell, downloadReviewedSnapshot, getSnapshot, previewComparison, reviewRecommendation } from "../../src/server/comparison/service";
+import { COMPARATOR_VERSION } from "../../src/server/comparison/comparator";
+import { solveSourcingPlan } from "../../src/server/comparison/sourcing-plan";
+import * as comparisonWorker from "../../src/server/comparison/worker";
 import { closePool, getPool } from "../../src/server/db/pool";
 import { startRevision, applyMapping, createPackage, getImport, getPackageView, reviewScope, savePackage, uploadTakeoff } from "../../src/server/packages/service";
 import { getQuoteView, recordReply, reviewQuote, saveQuoteRevision, submitQuoteForReview } from "../../src/server/quotes/service";
@@ -83,7 +86,11 @@ describe("golden path: one package, three RFQs, three quotes, reviewed export", 
     // Summit: cheapest on paper, but freight is not stated, so it is not ranked.
     await reviewedQuote(summit, ["0.5", "1", "1"], { freightStatus: "unknown", freightAmount: "" });
 
-    const preview = await previewComparison(avery, pkg);
+    const solve = vi.spyOn(comparisonWorker, "compareInWorker");
+    onTestFinished(() => { solve.mockRestore(); });
+    const beforePreview = Date.now();
+    const [preview, concurrent] = await Promise.all([previewComparison(avery, pkg), previewComparison(avery, pkg)]);
+    expect(solve).toHaveBeenCalledTimes(1);
     const { input, result, inputVersion } = preview.comparison!;
     expect(input.requested.map((r) => [r.position, r.quantity, r.unit])).toEqual([[1, "1200", "LF"], [2, "48", "EA"], [3, "48", "EA"], [5, "12.5", "GAL"]]);
     const by = (rfqId: string) => result.offers.find((o) => o.rfqId === rfqId)!;
@@ -91,10 +98,18 @@ describe("golden path: one package, three RFQs, three quotes, reviewed export", 
     expect(by(ironline)).toMatchObject({ state: "comparable", landedTotal: "1766.50" });
     expect(by(summit)).toMatchObject({ state: "not_comparable", landedTotal: null, coveredSubtotal: "708.50", reasons: ["Not stated: freight. An unknown amount is not treated as zero."] });
     expect(result.summary).toMatchObject({ kind: "lowest_cost", comparableRfqIds: [cascade, ironline], lowestCostRfqIds: [ironline], suggestedRfqId: ironline });
-    // The same inputs give the same comparison and the same fingerprint.
-    const again = (await previewComparison(avery, pkg)).comparison!;
-    expect(again.inputVersion).toBe(inputVersion);
-    expect(again.result).toEqual(result);
+    expect(result.sourcingPlan).toMatchObject({ status: "no_complete_plan", best: null, notices: ["delivery_commitments_pending", "unresolved_quote"] });
+    expect(result.sourcingPlan!.offers.find((o) => o.rfqId === ironline)?.issues).toEqual(["need_by_unverified"]);
+    expect(concurrent.comparison).toEqual({ input, result, inputVersion });
+
+    // Both requests arrive after the first solve has populated the packed cache.
+    const replays = await Promise.all([previewComparison(avery, pkg), previewComparison(avery, pkg)]);
+    for (const { comparison } of replays) {
+      expect(comparison?.inputVersion).toBe(inputVersion);
+      expect(comparison?.result).toEqual(result);
+      expect(comparison?.input).toEqual(input);
+    }
+    expect(solve).toHaveBeenCalledTimes(1);
 
     // Decisions validate their input and never run on a comparison the buyer has not seen.
     await expect(reviewRecommendation(avery, pkg, inputVersion, { decision: "choose", rfqId: ironline, rationale: " " })).rejects.toMatchObject({ fieldErrors: { rationale: expect.any(String) } });
@@ -106,11 +121,21 @@ describe("golden path: one package, three RFQs, three quotes, reviewed export", 
       await expectAppError(reviewRecommendation(actor, pkg, inputVersion, { decision: "choose", rfqId: ironline, rationale: "x" }), "not_found");
     }
 
+    const beforeSave = Date.now();
     const first = await reviewRecommendation(avery, pkg, inputVersion, { decision: "choose", rfqId: ironline, rationale: "Lowest landed total; same lead time." });
-    expect(first.outcome).toBe("selected");
+    const afterSave = Date.now();
+    expect(first.outcome).toBe("override");
     const snap = await getSnapshot(avery, first.snapshotId);
-    expect(snap).toMatchObject({ inputSha256: inputVersion, comparatorVersion: "comparator-1", replaced: false });
-    expect(snap.recommendation).toMatchObject({ outcome: "selected", selectedSupplierName: "Ironline Building Materials (synthetic)", reviewedByName: "Avery Chen", staleReasons: [] });
+    expect(snap).toMatchObject({ inputSha256: expect.stringMatching(/^[a-f0-9]{64}$/), comparatorVersion: COMPARATOR_VERSION, replaced: false });
+    expect(snap.asOf.getTime()).toBeGreaterThanOrEqual(beforePreview);
+    expect(snap.asOf.getTime()).toBeLessThanOrEqual(beforeSave);
+    expect(snap.recommendation.reviewedAt.getTime()).toBeGreaterThanOrEqual(beforeSave);
+    expect(snap.recommendation.reviewedAt.getTime()).toBeLessThanOrEqual(afterSave);
+    expect(snap.asOf.toISOString()).toBe(snap.input.evaluatedAt);
+    expect(snap.asOf.toISOString()).toBe(input.evaluatedAt);
+    expect(snap.asOf.toISOString()).toBe(snap.result.sourcingPlan?.evaluatedAt);
+    expect(solveSourcingPlan(snap.input, snap.input.sourcingPlanPolicy)).toEqual(snap.result.sourcingPlan);
+    expect(snap.recommendation).toMatchObject({ outcome: "override", selectedSupplierName: "Ironline Building Materials (synthetic)", reviewedByName: "Avery Chen", staleReasons: [] });
     expect(snap.result).toEqual(result);
 
     const exported = await downloadReviewedSnapshot(avery, first.snapshotId);
@@ -119,9 +144,13 @@ describe("golden path: one package, three RFQs, three quotes, reviewed export", 
     expect(csv.split("\r\n")[0]).toBe('\uFEFF"Internal only — not an award or purchase order"');
     for (const part of [
       `"Snapshot","${first.snapshotId}"`,
-      `"Input SHA-256","${inputVersion}"`,
-      '"Comparison rules version","comparator-1"',
-      '"Decision","Supplier chosen"',
+      `"Input SHA-256","${snap.inputSha256}"`,
+      `"Compared as of","${snap.input.evaluatedAt}"`,
+      `"Comparison rules version","${COMPARATOR_VERSION}"`,
+      '"PACKAGE SOURCING PLAN"',
+      '"Status","no_complete_plan"',
+      '"Manual single-supplier decision","Supplier chosen as an override"',
+      '"Awaiting delivery commitments","',
       '"Chosen supplier","Ironline Building Materials (synthetic)"',
       '"Reviewed by","Avery Chen"',
       '"Ironline Building Materials (synthetic) has the lowest landed total, at 1766.50 USD."',
@@ -147,11 +176,11 @@ describe("golden path: one package, three RFQs, three quotes, reviewed export", 
     await expectAppError(reviewRecommendation(avery, pkg, inputVersion, { decision: "choose", rfqId: ironline, rationale: "x" }), "conflict");
     expect((await getQuoteView(avery, cascadeQuote)).status).toBe("superseded");
     const stale = await getSnapshot(avery, first.snapshotId);
-    expect(stale.result).toEqual(result);
+    expect(stale.result).toEqual(snap.result);
     expect(stale.input).toEqual(input);
     expect((await downloadReviewedSnapshot(avery, first.snapshotId)).text).toBe(csv);
 
-    // A later decision is a new record. Staying with Ironline is now an override and says so.
+    // A later decision is a new record. Staying with Ironline is still an override.
     const second = await reviewRecommendation(avery, pkg, later.comparison!.inputVersion, { decision: "choose", rfqId: ironline, rationale: "Existing account terms." });
     expect(second.outcome).toBe("override");
     const third = await reviewRecommendation(avery, pkg, later.comparison!.inputVersion, { decision: "insufficient_evidence", rationale: "Waiting on Summit freight." });
@@ -160,7 +189,7 @@ describe("golden path: one package, three RFQs, three quotes, reviewed export", 
     expect(all.map((r) => [r.outcome, r.selectedSupplierName, r.staleReasons.length])).toEqual([
       ["insufficient_evidence", null, 0],
       ["override", "Ironline Building Materials (synthetic)", 0],
-      ["selected", "Ironline Building Materials (synthetic)", 1],
+      ["override", "Ironline Building Materials (synthetic)", 1],
     ]);
     expect((await getSnapshot(avery, first.snapshotId)).replaced).toBe(true);
 
@@ -231,10 +260,10 @@ describe("export safety", () => {
   });
 });
 
-describe("no send, order or award capability", () => {
+describe("no live send, order or award capability", () => {
   const files = (dir: string): string[] => readdirSync(dir).flatMap((f) => (statSync(path.join(dir, f)).isDirectory() ? files(path.join(dir, f)) : [path.join(dir, f)]));
 
-  it("the app has no outbound mail, HTTP client, or purchasing operation", () => {
+  it("the app has no live mail, HTTP client, or purchasing operation", () => {
     const pkg = JSON.parse(readFileSync("package.json", "utf8"));
     const deps = Object.keys({ ...pkg.dependencies, ...pkg.devDependencies }).join(" ");
     expect(deps).not.toMatch(/nodemailer|sendgrid|mailgun|postmark|resend|twilio|aws-sdk|@aws-sdk|smtp|imap|axios|node-fetch|stripe/i);
@@ -242,11 +271,14 @@ describe("no send, order or award capability", () => {
     for (const file of source) {
       const text = readFileSync(file, "utf8");
       expect(text, file).not.toMatch(/\bfetch\(|XMLHttpRequest|net\.connect|createTransport|mailto:/);
-      // Exported operations: nothing sends, orders, awards or pays.
+      // Only the synthetic sourcing outbox may dispatch.
       const exported = [...text.matchAll(/export (?:async )?function (\w+)/g)].map((m) => m[1]!);
-      for (const name of exported) expect(name, file).not.toMatch(/^(send|email|dispatch|order|purchase|award|pay|createPo|createPurchaseOrder|negotiate)/i);
+      for (const name of exported) {
+        if (file === path.join("src", "server", "sourcing", "outbox.ts") && name === "dispatchOutboxJob") continue;
+        expect(name, file).not.toMatch(/^(send|email|dispatch|order|purchase|award|pay|createPo|createPurchaseOrder|negotiate)/i);
+      }
     }
     const tables = readdirSync("db/migrations").map((f) => readFileSync(path.join("db/migrations", f), "utf8")).join("\n");
-    expect([...tables.matchAll(/create table (\w+)/g)].map((m) => m[1]).join(" ")).not.toMatch(/order|award|payment|invoice|outbox|email/);
+    expect([...tables.matchAll(/create table (\w+)/g)].map((m) => m[1]).join(" ")).not.toMatch(/order|award|payment|invoice/);
   });
 });

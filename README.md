@@ -28,6 +28,9 @@ Headless sourcing demo (synthetic electrical takeoff and suppliers, prints the d
 
 Checks: `npm run typecheck`, `npm run lint`, `npm test`, `npm run build`. Integration tests rebuild a separate `pier_test` database. The browser golden path is `npm run test:e2e` (first run: `npx playwright install chromium`); it uses the local dev database and server.
 
+Use `npm run build` before `npm start` in production; the build also writes the comparison worker to `.next/comparison-worker.cjs`.
+The process-local comparison preview cache defaults to 32 MiB. Set `PIER_COMPARISON_CACHE_BYTES` to override its byte budget.
+
 ## Repository layout
 
 | Path | Purpose |

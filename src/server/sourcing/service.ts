@@ -23,6 +23,7 @@ import { fieldErrorsFrom } from "../validation";
 import { enqueueJob, type JobContext, type JobDefinition } from "../workflow/jobs";
 import { canonicalHash } from "./canonical";
 import { directoryLockKey } from "./directory";
+import { lockSourcingJob } from "./job-lock";
 import {
   DEFAULT_ROUTING_POLICY,
   PLANNER_VERSION,
@@ -159,7 +160,7 @@ export async function startSourcingFromTakeoff(
 
   return withTx(async (tx) => {
     // Serialize submissions for one job so concurrent identical uploads resolve to one run.
-    await tx.query(`select pg_advisory_xact_lock(hashtext($1))`, [`sourcing:${actor.orgId}:${job.jobReference.toLowerCase()}`]);
+    await lockSourcingJob(tx, actor.orgId, job.jobReference);
     const project = await findOrCreateProject(tx, actor, job.jobReference, job.projectName);
 
     const { rows: replayRows } = await tx.query(
@@ -296,6 +297,12 @@ async function createRun(
     await tx.query(
       `update sourcing_runs set status = 'superseded', superseded_by = $3, updated_at = now() where org_id = $1 and id = $2`,
       [actor.orgId, replacing.id, runId],
+    );
+    await tx.query(
+      `update sourcing_batch_approvals
+          set status = 'invalidated', invalidated_reason = 'run_superseded', updated_at = now()
+        where org_id = $1 and run_id = $2 and status = 'draft'`,
+      [actor.orgId, replacing.id],
     );
     await recordRunEvent(tx, actor.orgId, replacing.id, replacing.status, "superseded", { userId: actor.userId }, args.reason);
   }
@@ -777,7 +784,7 @@ async function persistPlan(tx: pg.PoolClient, orgId: string, runId: string, outp
   );
 }
 
-export const planSourcingRunJob: JobDefinition = {
+export const planSourcingRunJob: Extract<JobDefinition, { run: unknown }> = {
   run: planSourcingRun,
   async onFinalFailure(tx, job, message) {
     const { rows } = await tx.query(`select status from sourcing_runs where org_id = $1 and id = $2 for update`, [job.orgId, job.runId]);
@@ -810,7 +817,10 @@ export interface RunView {
   createdAt: Date;
   plan: PlanningOutput | null;
   lines: { id: string; position: number; sourceRowNumber: number | null; itemRef: string | null; description: string | null; quantity: string | null; unit: string | null; selected: boolean }[];
-  exceptions: { kind: string; severity: "blocking" | "warning"; lineId: string | null; lotId: string | null; message: string }[];
+  exceptions: {
+    kind: string; severity: "blocking" | "warning"; lineId: string | null; lotId: string | null; message: string;
+    quoteReview?: { inboundId: string; replyId: string; rfqId: string; reason: string };
+  }[];
   events: { from: RunStatus | null; to: RunStatus; actor: string; reason: string; occurredAt: Date }[];
   jobs: { kind: string; status: string; attempts: number; lastError: string | null }[];
 }
@@ -842,7 +852,12 @@ export async function getSourcingRun(actor: Actor, runId: string): Promise<RunVi
       [actor.orgId, r.package_revision_id],
     ),
     db.query(
-      `select kind, severity, takeoff_line_id, lot_id, message from sourcing_run_exceptions where org_id = $1 and run_id = $2 order by id`,
+      `select e.kind, e.severity, e.takeoff_line_id, e.lot_id, e.message, e.inbound_message_id, e.detail
+         from sourcing_run_exceptions e
+        where e.org_id = $1 and e.run_id = $2
+          and (e.kind <> 'inbound_processing_failed' or exists (
+            select 1 from inbound_delivery_failures f where f.org_id = e.org_id and f.exception_id = e.id))
+        order by e.id`,
       [actor.orgId, runId],
     ),
     db.query(
@@ -890,7 +905,12 @@ export async function getSourcingRun(actor: Actor, runId: string): Promise<RunVi
       unit: l.unit,
       selected: l.selected,
     })),
-    exceptions: exceptions.rows.map((e) => ({ kind: e.kind, severity: e.severity, lineId: e.takeoff_line_id, lotId: e.lot_id, message: e.message })),
+    exceptions: exceptions.rows.map((e) => ({
+      kind: e.kind, severity: e.severity, lineId: e.takeoff_line_id, lotId: e.lot_id, message: e.message,
+      ...(e.kind === "quote_extraction_needs_review" && {
+        quoteReview: { inboundId: e.inbound_message_id, replyId: e.detail.replyId, rfqId: e.detail.rfqId, reason: e.detail.reason },
+      }),
+    })),
     events: events.rows.map((e) => ({
       from: e.from_status,
       to: e.to_status,

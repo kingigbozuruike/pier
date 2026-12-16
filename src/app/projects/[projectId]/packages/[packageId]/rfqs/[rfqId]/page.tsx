@@ -10,12 +10,13 @@ import {
   StartRfqRevisionButton,
   UpdateScopeButton,
 } from "@/components/rfq/forms";
-import { RecordReplyForm } from "@/components/quote/forms";
+import { CaptureCorrelatedReplyForm, RecordReplyForm } from "@/components/quote/forms";
 import { Badge, Card, CardHeader, Callout, EmptyState, PageHeader, formatDateTime, type Tone } from "@/components/ui";
 import { requireActor } from "@/server/auth/session";
 import { AppError } from "@/server/errors";
 import { getReplyState } from "@/server/quotes/service";
 import { getRfqView } from "@/server/rfqs/service";
+import { captureCorrelatedReplyAction } from "./quotes/actions";
 
 const REPLY_STATUS = {
   awaiting: { label: "Awaiting reply", tone: "neutral" },
@@ -43,7 +44,6 @@ export default async function RfqPage({
 
   const route = { projectId, packageId, rfqId: view.id };
   const replies = view.isLatest ? await getReplyState(actor, view.id) : null;
-  const openQuote = replies?.quotes.find((q) => q.status === "captured" || q.status === "needs_review");
   const packageHref = `/projects/${projectId}/packages/${packageId}`;
   const base = `${packageHref}/rfqs/${view.id}`;
   const r = view.revision;
@@ -284,6 +284,14 @@ export default async function RfqPage({
                             <time dateTime={reply.statedRepliedAt.toISOString()} className="text-xs text-muted">{formatDateTime(reply.statedRepliedAt)}</time>
                           </div>
                           {reply.note ? <p className="wrap-anywhere text-fg">{reply.note}</p> : null}
+                          {reply.answersSupersededRevision ? <Badge>Earlier revision · history</Badge> : null}
+                          {reply.status === "received" && reply.retainedEvidence.length > 0 ? (
+                            reply.answersSupersededRevision ? (
+                              <p className="text-muted">This reply answers a superseded RFQ revision and cannot become a quote.</p>
+                            ) : !replies.hasOpenQuote ? (
+                              <CaptureCorrelatedReplyForm evidence={reply.retainedEvidence} capture={captureCorrelatedReplyAction.bind(null, route, reply.id)} />
+                            ) : null
+                          ) : null}
                           <p className="text-xs text-muted">
                             <Link href={`${base}?rev=${reply.rfqRevisionNo}`} className="underline underline-offset-4">RFQ rev {reply.rfqRevisionNo}</Link>
                             {" · Recorded by "}{reply.recordedByName}
@@ -304,7 +312,8 @@ export default async function RfqPage({
                               <span className="min-w-0 space-y-1 text-sm">
                                 <span className="block font-medium wrap-anywhere text-fg">Quote revision {q.revisionNo}{q.supplierQuoteRef ? ` · ${q.supplierQuoteRef}` : ""}</span>
                                 <span className="block text-xs text-muted">Answers RFQ rev {q.rfqRevisionNo} · recorded {formatDateTime(q.createdAt)}</span>
-                                {q.isActive ? <Badge tone="success">Reviewed · used for comparison</Badge> : null}
+                                {q.rfqRevisionNo !== replies.sentRevisionNo ? <Badge>Earlier revision · history</Badge> :
+                                  q.isActive ? <Badge tone="success">Reviewed · used for comparison</Badge> : null}
                                 {q.status === "captured" ? <Badge tone="warning">Being entered</Badge> : null}
                                 {q.status === "needs_review" ? <Badge tone="info">Needs review</Badge> : null}
                                 {q.status === "superseded" ? <Badge>Superseded</Badge> : null}
@@ -317,7 +326,7 @@ export default async function RfqPage({
                     </div>
                   ) : null}
                 </div>
-                <RecordReplyForm key={replies.replies.length} route={route} hasEarlierQuote={replies.quotes.length > 0} openQuote={Boolean(openQuote)} />
+                <RecordReplyForm key={replies.replies.length} route={route} hasEarlierQuote={replies.quotes.length > 0} openQuote={replies.hasOpenQuote} />
               </div>
             </Card>
           </div>

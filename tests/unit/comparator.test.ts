@@ -247,7 +247,8 @@ describe("summary", () => {
       offer("beaten", { leadTimeDays: 20, lines: [line({ unitPrice: "4" })] }),
     ]);
     expect(r.summary).toMatchObject({ kind: "tradeoff", lowestCostRfqIds: ["cheap"], fastestRfqIds: ["fast"], tradeoffRfqIds: ["middle", "fast"] });
-    expect(["cheap", "middle", "fast", "beaten"].map((id) => classifyChoice(r, id))).toEqual(["selected", "selected", "selected", "override"]);
+    const legacy = { ...r, sourcingPlan: undefined };
+    expect(["cheap", "middle", "fast", "beaten"].map((id) => classifyChoice(legacy, id))).toEqual(["selected", "selected", "selected", "override"]);
   });
 
   it("lead times with different starting points are not compared", () => {

@@ -6,17 +6,19 @@ import { getPool, isUuid, type Db } from "../db/pool";
 import { invalid, notFound } from "../errors";
 import type { ObjectStore } from "../storage/object-store";
 
-export type ArtifactKind = "takeoff_csv" | "quote_evidence";
-export type ArtifactContentType = "text/csv" | "application/pdf" | "image/png" | "image/jpeg";
+export type ArtifactKind = "takeoff_csv" | "quote_evidence" | "inbound_email" | "inbound_attachment";
+export type ArtifactContentType = "text/csv" | "application/pdf" | "image/png" | "image/jpeg" | "text/plain" | "application/octet-stream";
 
 export const ARTIFACT_LIMITS: Record<ArtifactKind, { maxBytes: number; types: ArtifactContentType[] }> = {
   takeoff_csv: { maxBytes: 2 * 1024 * 1024, types: ["text/csv"] },
   quote_evidence: { maxBytes: 10 * 1024 * 1024, types: ["application/pdf", "image/png", "image/jpeg"] },
+  inbound_email: { maxBytes: 10 * 1024 * 1024, types: ["text/plain"] },
+  inbound_attachment: { maxBytes: 10 * 1024 * 1024, types: ["application/octet-stream"] },
 };
 
 export interface ArtifactMeta {
   id: string;
-  projectId: string;
+  projectId: string | null;
   kind: ArtifactKind;
   sha256: string;
   byteSize: number;
@@ -47,11 +49,13 @@ function looksLikeText(bytes: Buffer): boolean {
   }
 }
 
-const EXTENSIONS: Record<ArtifactContentType, string[]> = {
+const EXTENSIONS = {
   "text/csv": [".csv"],
   "application/pdf": [".pdf"],
   "image/png": [".png"],
   "image/jpeg": [".jpg", ".jpeg"],
+  "text/plain": [".txt"],
+  "application/octet-stream": [],
 };
 
 function cleanFilename(name: string): string {
@@ -62,7 +66,7 @@ function cleanFilename(name: string): string {
 }
 
 export interface StoreArtifactInput {
-  projectId: string;
+  projectId: string | null;
   kind: ArtifactKind;
   filename: string;
   bytes: Buffer;
@@ -75,21 +79,24 @@ export async function storeArtifact(
   actor: Actor,
   input: StoreArtifactInput,
 ): Promise<ArtifactMeta> {
-  const project = await requireProject(db, actor, input.projectId);
+  const inbound = input.kind === "inbound_email" || input.kind === "inbound_attachment";
+  const projectId = input.projectId === null && inbound && actor.role === "admin"
+    ? null : (await requireProject(db, actor, input.projectId ?? "")).id;
   const limits = ARTIFACT_LIMITS[input.kind];
-  if (input.bytes.length === 0) throw invalid("The file is empty", { file: "The file is empty" });
+  if (!inbound && input.bytes.length === 0) throw invalid("The file is empty", { file: "The file is empty" });
   if (input.bytes.length > limits.maxBytes) {
     const mb = Math.round(limits.maxBytes / (1024 * 1024));
     throw invalid("The file is too large", { file: `The file is larger than the ${mb} MB limit` });
   }
   const filename = cleanFilename(input.filename);
-  const contentType = sniffContentType(input.bytes);
+  const contentType = input.kind === "inbound_email" ? "text/plain"
+    : input.kind === "inbound_attachment" ? "application/octet-stream" : sniffContentType(input.bytes);
   if (!contentType || !limits.types.includes(contentType)) {
     const allowed = input.kind === "takeoff_csv" ? "a UTF-8 CSV file" : "a PDF, PNG or JPEG file";
     throw invalid("Unsupported file type", { file: `Upload ${allowed}` });
   }
   const lower = filename.toLowerCase();
-  if (!EXTENSIONS[contentType].some((ext) => lower.endsWith(ext))) {
+  if (!inbound && !EXTENSIONS[contentType].some((ext) => lower.endsWith(ext))) {
     throw invalid("File type mismatch", {
       file: `The file name does not match its contents (expected ${EXTENSIONS[contentType].join(" or ")})`,
     });
@@ -103,18 +110,18 @@ export async function storeArtifact(
        (id, org_id, project_id, kind, storage_key, sha256, byte_size, content_type, original_filename, uploaded_by)
      values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
      returning created_at`,
-    [id, actor.orgId, project.id, input.kind, storageKey, sha256, input.bytes.length, contentType, filename, actor.userId],
+    [id, actor.orgId, projectId, input.kind, storageKey, sha256, input.bytes.length, contentType, filename, actor.userId],
   );
   await recordAudit(db, actor, {
     eventType: "artifact.stored",
     entityType: "artifact",
     entityId: id,
-    projectId: project.id,
+    projectId,
     metadata: { kind: input.kind, sha256, byteSize: input.bytes.length, contentType },
   });
   return {
     id,
-    projectId: project.id,
+    projectId,
     kind: input.kind,
     sha256,
     byteSize: input.bytes.length,
@@ -134,7 +141,8 @@ async function findArtifact(db: Db, actor: Actor, artifactId: string) {
   const row = rows[0];
   if (!row) throw notFound("File");
   try {
-    await requireProject(db, actor, row.project_id);
+    if (row.project_id !== null) await requireProject(db, actor, row.project_id);
+    else if (actor.role !== "admin") throw notFound("File");
   } catch {
     throw notFound("File");
   }
