@@ -415,6 +415,37 @@ it.each(["declined", "no_bid"])("versions a recommendation after the buyer recor
   });
 });
 
+it("issues a successor when the recommended offers expire with no new mail, keeping the old version", async () => {
+  const adapter = new SyntheticMailAdapter();
+  let now = base;
+  const cycle = () => runSourcingWorkerCycle({ store, adapter, clock: () => now });
+  const run = await openSyntheticRecommendationRun({
+    actor: avery, store, mailbox, cycle, jobReference: "AUTO-EXPIRY", now: base, dueInDays: 6,
+  });
+  adapter.pushInbound(mailbox, run.quote(run.sent[0]!, 5));
+  adapter.pushInbound(mailbox, run.quote(run.sent[1]!, 50));
+  await cycle();
+  const before = await getSourcingRun(avery, run.runId);
+  expect(before.recommendations).toHaveLength(1);
+  expect(before.recommendations[0]!.planStatus).toBe("recommended");
+
+  now = new Date(day(base, 21) + "T23:00:00Z");
+  await cycle();
+  expect((await getSourcingRun(avery, run.runId)).recommendations).toHaveLength(1);
+
+  now = new Date(day(base, 22) + "T00:00:01Z");
+  await cycle();
+  await cycle();
+  const after = await getSourcingRun(avery, run.runId);
+  expect(after.recommendations).toHaveLength(2);
+  expect(after.recommendations[0]).toEqual(before.recommendations[0]);
+  expect(after.recommendations[1]).toMatchObject({
+    versionNo: 2, triggerKind: "offer_expired", planStatus: "no_complete_plan",
+    result: { sourcingPlan: { best: null, offers: expect.arrayContaining([expect.objectContaining({ issues: ["expired"] })]) } },
+  });
+  expect(after.status).toBe("recommendation_ready");
+});
+
 it("marks a deadline recommendation provisional when the configured minimum is not met", async () => {
   let now = base;
   const adapter = new SyntheticMailAdapter();

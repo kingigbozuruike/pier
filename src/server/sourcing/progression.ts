@@ -9,7 +9,7 @@ import { evaluateLotEvidence, type LotEvidence, type LotScope } from "./evidence
 import { markOverdueRfqs } from "./ingestion";
 import { recordRunEvent } from "./service";
 
-type Trigger = "sufficient_evidence" | "response_deadline" | "late_quote" | "supplier_withdrawal";
+type Trigger = "sufficient_evidence" | "response_deadline" | "late_quote" | "supplier_withdrawal" | "offer_expired";
 const isWithdrawal = (status: ComparatorInput["offers"][number]["replyStatus"]) => status === "no_bid" || status === "declined";
 
 export interface RunRecommendation {
@@ -63,6 +63,10 @@ export function createEvaluateSourcingRunJob(clock: () => Date = () => new Date(
         sourcingPlanPolicy: { ...DEFAULT_PLAN_POLICY, minOffersPerLine: minimum },
       });
       if (!built) throw new Error("The sourcing run's reviewed scope is unavailable");
+      const asOf = built.input.asOfDate;
+      const expired = built.input.offers
+        .filter((o) => !isWithdrawal(o.replyStatus) && o.quote?.validUntil && o.quote.validUntil < asOf)
+        .map((o) => o.rfqId).sort();
       const { rows: [latest] } = await tx.query<{ version_no: number; input: ComparatorInput }>(
         `select version_no, input from sourcing_run_recommendations
           where org_id = $1 and run_id = $2 order by version_no desc limit 1`, [orgId, runId],
@@ -75,8 +79,12 @@ export function createEvaluateSourcingRunJob(clock: () => Date = () => new Date(
           return previous?.quote && !isWithdrawal(previous.replyStatus) && isWithdrawal(offer.replyStatus);
         });
         const newQuote = built.input.offers.some((o) => o.quote && o.quote.id !== previousOffers.get(o.rfqId)?.quote?.id);
-        if (!withdrawn && !newQuote) return;
-        revisionTrigger = withdrawn ? "supplier_withdrawal" : "late_quote";
+        const newlyExpired = built.input.offers.some((o) => {
+          const validUntil = previousOffers.get(o.rfqId)?.quote?.validUntil;
+          return expired.includes(o.rfqId) && validUntil === o.quote?.validUntil && validUntil! >= latest.input.asOfDate;
+        });
+        if (!withdrawn && !newQuote && !newlyExpired) return;
+        revisionTrigger = withdrawn ? "supplier_withdrawal" : newQuote ? "late_quote" : "offer_expired";
       }
       if (!latest && !deadline && !built.pins.some((pin) => pin.quoteRevisionId)) return;
 
@@ -104,7 +112,7 @@ export function createEvaluateSourcingRunJob(clock: () => Date = () => new Date(
       }
       const trigger: Trigger = revisionTrigger ?? (deadline ? "response_deadline" : "sufficient_evidence");
       const versionNo = (latest?.version_no ?? 0) + 1;
-      const factsVersion = canonicalHash({ comparison: built.factsVersion, lots, minimum });
+      const factsVersion = canonicalHash({ comparison: built.factsVersion, lots, minimum, ...(expired.length && { expired }) });
       const { rows: [recommendation] } = await tx.query<{ id: string }>(
         `insert into sourcing_run_recommendations
            (org_id,run_id,version_no,trigger_kind,facts_version,input_sha256,plan_status,min_comparable_offers_per_lot,lot_evidence,input,result)

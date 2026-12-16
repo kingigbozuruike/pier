@@ -41,10 +41,21 @@ export async function runSourcingWorkerCycle(options: {
      on conflict (org_id, idempotency_key) do nothing`,
     [options.clock?.() ?? new Date()],
   );
+  const { rowCount: expiryJobs } = await db.query(
+    `insert into workflow_jobs (org_id, run_id, kind, idempotency_key)
+     select distinct r.org_id, r.id, 'evaluate_sourcing_run', 'evaluate:expiry:' || r.id || ':' || q.valid_until
+       from sourcing_runs r
+       join outbound_messages o on o.org_id = r.org_id and o.run_id = r.id and o.provider = 'synthetic' and o.accepted_at is not null
+       join quote_revisions q on q.org_id = o.org_id and q.rfq_id = o.rfq_id and q.is_active
+      where r.status = 'recommendation_ready'
+        and q.valid_until < ($1::timestamptz at time zone 'UTC')::date
+     on conflict (org_id, idempotency_key) do nothing`,
+    [options.clock?.() ?? new Date()],
+  );
   const jobs = await drainJobs({
     ...JOB_DEFINITIONS,
     dispatch_outbox: createDispatchOutboxJob(options.adapter),
     ...(options.clock && { evaluate_sourcing_run: createEvaluateSourcingRunJob(options.clock) }),
   }, options);
-  return { jobs, failedMailboxIds, deadlineJobsQueued: rowCount ?? 0 };
+  return { jobs, failedMailboxIds, deadlineJobsQueued: rowCount ?? 0, expiryJobsQueued: expiryJobs ?? 0 };
 }
