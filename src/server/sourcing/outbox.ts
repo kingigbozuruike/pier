@@ -64,11 +64,11 @@ async function pendingMessage(tx: pg.PoolClient, job: JobContext, id: string | n
 
 async function finishDispatch(tx: pg.PoolClient, job: JobContext) {
   const { rows: [result] } = await tx.query(
-    `select bool_or(accepted_at is not null) as accepted
+    `select bool_or(accepted_at is not null) as accepted, bool_or(status = 'bounced') as bounced
        from outbound_messages where org_id = $1 and run_id = $2`,
     [job.orgId, job.runId],
   );
-  const scopeRepliesComplete = await canCloseUnresolvedScope(tx, job.orgId, job.runId);
+  const scopeRepliesComplete = (result.accepted || result.bounced) && await canCloseUnresolvedScope(tx, job.orgId, job.runId);
   const status = result.accepted || scopeRepliesComplete ? "awaiting_quotes" : "blocked";
   const changed = await tx.query(
     `update sourcing_runs set status = $3, updated_at = now()
