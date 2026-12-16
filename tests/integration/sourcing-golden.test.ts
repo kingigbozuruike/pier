@@ -50,7 +50,6 @@ it("replays one three-lot takeoff through one approval, scoped once-only sends, 
     expect(adapter.sends).toEqual([]);
     expect((await getPool().query("select id from outbound_messages where run_id = $1", [runId])).rows).toEqual([]);
     await approveBatch(avery, runId, { approvalId: batch.approvalId, expectedBatchSha256: batch.batchSha256, mailboxId: mailbox.id });
-    const approvedAt = new Date();
     await cycle();
     const sends = adapter.sends;
     const payloads = (requests: readonly typeof sends[number][]) => requests.map(({ idempotencyKey, recipientName, recipientEmail, subject, bodyText, rfqReference }) =>
@@ -107,8 +106,9 @@ it("replays one three-lot takeoff through one approval, scoped once-only sends, 
     for (const vendor of vendors) expect(trace).toContain(vendor.email);
     expect(first.inputs[0]!.input.offers).toHaveLength(6);
     const { rows: buyerActions } = await getPool().query(
-      `select event_type from audit_events where org_id = $1 and actor_user_id = $2 and occurred_at >= $3
-          and (package_id = $4 or metadata->>'runId' = $5::text)`, [avery.orgId, avery.userId, approvedAt, first.run.packageId, runId]);
+      `select event_type from audit_events where org_id = $1 and actor_user_id = $2
+          and occurred_at > (select approved_at from sourcing_batch_approvals where org_id = $1 and run_id = $4 and status = 'approved')
+          and (package_id = $3 or metadata->>'runId' = $4::text)`, [avery.orgId, avery.userId, first.run.packageId, runId]);
     expect(buyerActions).toEqual([]); // Headless: no hidden buyer quote entry or manual review after the one approval.
     expect((await getPool().query("select id from sourcing_batch_approvals where run_id = $1 and status = 'approved'", [runId])).rows).toHaveLength(1);
     adapter = new SyntheticMailAdapter(); // Restart/replay does not send another message or rewrite v1.
