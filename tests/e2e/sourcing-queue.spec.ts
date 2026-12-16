@@ -66,7 +66,7 @@ test("queue explains routing, accepts and undoes coverage, and guards a frozen b
     await excluded.click();
     const evidence = page.getByRole("dialog", { name: `Alto Lighting (${tag})` });
     await expect(evidence.getByRole("heading", { name: `Alto Lighting (${tag})` })).toBeFocused();
-    await expect(evidence).toContainText("does not deliver to the site's postal area");
+    await expect(evidence).toContainText("Does not deliver to the site's postal area");
     await expect(evidence).toContainText("750");
     await expect(evidence).toContainText("not an RFQ recipient");
     await page.keyboard.press("Escape");

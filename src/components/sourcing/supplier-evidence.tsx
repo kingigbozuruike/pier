@@ -32,6 +32,8 @@ export function supplierRows(suppliers: PlannedSupplier[], lots: QueueLot[]): Su
   return suppliers.map((supplier) => ({ ...supplier, routes: routes.get(supplier.supplierId) ?? [] }));
 }
 
+const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
 export function routingLabel(candidate?: QueueCandidate) {
   return SUPPLIER_GROUPS.find((group) => group.key === candidate?.decision)?.label ?? "Not qualified for these lots";
 }
@@ -71,7 +73,7 @@ export function SupplierEvidence({ row, lotNo, onClose }: { row: SupplierRow; lo
         {!routes.length && <p className="mt-2 text-muted">Not qualified for these lots in the planning snapshot.</p>}
         {routes.map(({ lotNo: routeLot, lotName, candidate }) => <div key={routeLot} className="mt-3 border-t border-divider pt-3">
           <p className="font-semibold">{lotName} · {routingLabel(candidate)}</p>
-          <ul className="mt-2 list-disc space-y-1 pl-5">{candidate.reasons.map((reason) => <li key={reason}>{REASON_TEXT[reason]}</li>)}</ul>
+          <ul className="mt-2 list-disc space-y-1 pl-5">{candidate.reasons.map((reason) => <li key={reason}>{sentence(REASON_TEXT[reason])}</li>)}</ul>
           {candidate.detail.doNotUseReason && <p className="mt-2"><strong>Do not use:</strong> {candidate.detail.doNotUseReason}</p>}
           {candidate.preference?.preference === "preferred" && <p className="mt-2"><strong>Preferred:</strong> {candidate.preference.reason}</p>}
         </div>)}

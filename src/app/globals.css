@@ -97,6 +97,12 @@ body {
 }
 
 @layer base {
+  html {
+    scroll-padding-top: 4rem;
+  }
+  :where(h1, h2, h3)[tabindex="-1"]:focus {
+    outline: none;
+  }
   :where(a, button, input, select, textarea, summary, [tabindex="0"]):focus-visible {
     outline: 2px solid var(--pier-focus);
     outline-offset: 2px;

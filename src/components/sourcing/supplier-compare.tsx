@@ -50,9 +50,9 @@ export function useCompareTools(rows: SupplierRow[], heading: RefObject<HTMLHead
       <div className="space-y-4 p-4 sm:p-5">
         <p className="text-sm text-muted">Evidence as planned. Pins are for this review only. They don’t change routing or the RFQ batch.</p>
         {dialog === "full" && <Callout role="status" tone="warning" title="Comparison full">
-          <p className="flex gap-2"><TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />Remove a bookmark to make room.</p>
+          <p className="flex gap-2"><TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />Remove a pin to make room.</p>
         </Callout>}
-        {pins.length === 0 ? <EmptyState title="No suppliers pinned">Use the bookmark beside a supplier to add it here.</EmptyState> :
+        {pins.length === 0 ? <EmptyState title="No suppliers pinned">Use the pin beside a supplier to add it here.</EmptyState> :
           <ul className="grid gap-3 min-[701px]:grid-cols-3">
             {pins.map((pin) => {
               const row = rows.find((supplier) => supplier.supplierId === pin.supplierId);
