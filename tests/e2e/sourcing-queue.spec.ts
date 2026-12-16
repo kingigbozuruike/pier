@@ -111,13 +111,34 @@ test("queue explains routing, accepts and undoes coverage, and guards a frozen b
     await expect(error).toContainText("Nothing was approved.");
     expect((await getPool().query("select id from outbound_messages where run_id = $1", [runId])).rows).toEqual([]);
 
-    await prepareApprovalBatch(avery, runId, { mailboxId: mailbox.id });
+    await dialog.getByRole("button", { name: "Close dialog" }).click();
+    await expect(review).toBeFocused();
+    await review.click();
+    await expect(error).toBeFocused();
+    await expect(approve).toHaveCount(0);
+
+    const replacement = await prepareApprovalBatch(avery, runId, { mailboxId: mailbox.id });
     await dialog.getByRole("button", { name: "Reload batch" }).click();
     await expect(dialog).toHaveCount(0);
     await expect(review).toBeFocused();
     await review.click();
     await expect(dialog.getByText(`replacement-${tag}@lumen.example`, { exact: false })).toBeVisible();
     await expect(approve).toBeDisabled();
+    await dialog.getByRole("checkbox", { name: /I reviewed every recipient/ }).check();
+    await dialog.locator("form").evaluate((form) => form.addEventListener("formdata", (event) => {
+      (event as FormDataEvent).formData.set("requestId", "invalid-timing-id");
+    }, { once: true }));
+    await approve.click();
+    const receipt = page.getByRole("dialog", { name: "Approval recorded" });
+    await expect(receipt.getByRole("status")).toContainText("2 RFQs were queued");
+    await expect(page.getByText("Nothing was approved.")).toHaveCount(0);
+    await receipt.getByRole("button", { name: "Continue to run" }).click();
+    await expect(review).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "View approval" })).toBeVisible();
+    const { rows: outbound } = await getPool().query("select approval_id from outbound_messages where run_id = $1", [runId]);
+    expect(outbound).toEqual([{ approval_id: replacement.approvalId }, { approval_id: replacement.approvalId }]);
+    const { rows: touchpoints } = await getPool().query("select id from sourcing_human_touchpoints where run_id = $1 and kind = 'batch_approval'", [runId]);
+    expect(touchpoints).toEqual([]);
   } finally {
     await configureSourcingMailbox(avery, { ...mailbox, enabled: false });
   }

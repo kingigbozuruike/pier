@@ -40,6 +40,8 @@ The [queue contract integration tests](../tests/integration/sourcing-review-queu
 
 The [queue browser tests](../tests/e2e/sourcing-queue.spec.ts) cover selecting lots, excluded supplier evidence, acknowledging and undoing thin coverage, locking the dialog during approval, and re-review after a recipient changes. The [buyer replay](../tests/e2e/sourcing-run.spec.ts) covers successful exact-batch approval with and without JavaScript and confirms unclassified scope never appears in a request.
 
+Closing and reopening a conflicted draft keeps the reload requirement. Once exact-batch approval commits, a failure writing the optional timing record cannot change the receipt or invite another approval.
+
 ## Limits and next work
 
 - **Synthetic only.** The [worker](../scripts/worker.ts) uses simulated mail. The [live gate](../src/server/mail/live-gated.ts) can wrap a transport but is not a provider integration. Synthetic acceptance is not delivery, and invented replies are not supplier evidence. There is no production sign-in, hosted storage or live deployment evidenced here. No real supplier traffic, arbitrary quote processing or customer savings has been verified.

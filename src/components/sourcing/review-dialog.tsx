@@ -3,8 +3,9 @@
 import { X } from "lucide-react";
 import { useEffect, useId, useRef, type ReactNode } from "react";
 
-export function ReviewDialog({ title, locked = false, onClose, children }: {
+export function ReviewDialog({ title, open = true, locked = false, onClose, children }: {
   title: string;
+  open?: boolean;
   locked?: boolean;
   onClose: () => void;
   children: ReactNode;
@@ -15,11 +16,11 @@ export function ReviewDialog({ title, locked = false, onClose, children }: {
 
   useEffect(() => {
     const node = dialog.current;
-    if (!node) return;
+    if (!node || !open) return;
     node.showModal();
     heading.current?.focus();
     return () => node.close();
-  }, []);
+  }, [open]);
 
   return <dialog
     ref={dialog}

@@ -10,7 +10,7 @@ import { Callout } from "../ui";
 
 type Gate = { id: string; lotNo: number | null; label: string };
 
-export function ReviewApproval({ action, requestId, batch, job, context, coverageWarnings, accepted, blockers, onDecision, onReload, onClose }: {
+export function ReviewApproval({ action, requestId, batch, job, context, coverageWarnings, accepted, blockers, open, onDecision, onReload, onClose }: {
   action: (state: ActionState, data: FormData) => Promise<ActionState>;
   requestId: string;
   batch: QueueBatch;
@@ -19,6 +19,7 @@ export function ReviewApproval({ action, requestId, batch, job, context, coverag
   coverageWarnings: SourcingReview["coverageWarnings"];
   accepted: Set<string>;
   blockers: Gate[];
+  open: boolean;
   onDecision: (id: string, lotNo: number | null) => void;
   onReload: () => void;
   onClose: () => void;
@@ -29,10 +30,18 @@ export function ReviewApproval({ action, requestId, batch, job, context, coverag
   const remaining = coverageWarnings.filter((warning) => !accepted.has(warning.id));
   const count = batch.items.length;
   useEffect(() => {
-    if (!pending && state.message) alert.current?.focus();
-  }, [pending, state]);
+    if (open && !pending && state.message) alert.current?.focus();
+  }, [open, pending, state]);
+  const close = () => {
+    setConfirmed(false);
+    onClose();
+  };
+  const showDecision = (id: string, lotNo: number | null) => {
+    setConfirmed(false);
+    onDecision(id, lotNo);
+  };
 
-  return <ReviewDialog title="One batch approval" locked={pending} onClose={onClose}>
+  return <ReviewDialog title="One batch approval" open={open} locked={pending} onClose={close}>
     <form action={submit} aria-busy={pending} className="space-y-4 p-4 sm:p-5">
       <Timing requestId={requestId} />
       <input type="hidden" name="approvalId" value={batch.id} />
@@ -55,12 +64,12 @@ export function ReviewApproval({ action, requestId, batch, job, context, coverag
         {blockers.length > 0 && <Callout title="Not in this batch" tone="warning">
           <p>Pier will report this scope as a gap. Approval only queues the requests listed below.</p>
           <ul className="mt-2 space-y-2">{blockers.map((gate) => <li key={gate.id}>
-            <button type="button" className="text-left underline" onClick={() => onDecision(gate.id, gate.lotNo)}>{gate.label}</button>
+            <button type="button" className="text-left underline" onClick={() => showDecision(gate.id, gate.lotNo)}>{gate.label}</button>
           </li>)}</ul>
         </Callout>}
         {remaining.length > 0 && <Callout title="Accept the thin-coverage warnings before approving" tone="warning">
           <ul className="space-y-2">{remaining.map((warning) => <li key={warning.id}>
-            <button type="button" className="text-left underline" onClick={() => onDecision(warning.id, warning.lotNo)}>{warning.message}</button>
+            <button type="button" className="text-left underline" onClick={() => showDecision(warning.id, warning.lotNo)}>{warning.message}</button>
           </li>)}</ul>
         </Callout>}
         <div className="divide-y divide-divider rounded-lg border border-divider">
@@ -84,7 +93,7 @@ export function ReviewApproval({ action, requestId, batch, job, context, coverag
         <p className="mt-1 font-semibold">Nothing was approved.</p>
       </div>}
       <div className="flex flex-wrap justify-end gap-2 border-t border-divider pt-4">
-        <button type="button" className="btn btn-secondary" disabled={pending} onClick={onClose}>Close</button>
+        <button type="button" className="btn btn-secondary" disabled={pending} onClick={close}>Close</button>
         {state.message && !pending
           ? <button type="button" className="btn btn-primary" onClick={onReload}>Reload batch</button>
           : <button type="submit" className="btn btn-primary" disabled={pending || !confirmed || remaining.length > 0}>

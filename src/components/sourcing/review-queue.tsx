@@ -74,6 +74,7 @@ export function ReviewQueue({ run, linesInScope, lineLabels, packageHref, lots, 
   const [accepted, setAccepted] = useState<Set<string>>(() => new Set());
   const [evidence, setEvidence] = useState<QueueCandidate | null>(null);
   const [reviewBatch, setReviewBatch] = useState<QueueBatch | null>(null);
+  const [reviewOpen, setReviewOpen] = useState(false);
   const [rules, setRules] = useState(false);
   const [reloading, reload] = useTransition();
   const trigger = useRef<HTMLElement | null>(null);
@@ -88,7 +89,7 @@ export function ReviewQueue({ run, linesInScope, lineLabels, packageHref, lots, 
     if (target?.isConnected) target.focus();
     else document.getElementById("review-suppliers-heading")?.focus();
   });
-  const closeBatch = () => { setReviewBatch(null); restoreFocus(); };
+  const closeBatch = () => { setReviewOpen(false); restoreFocus(); };
   const toggleAcceptance = (warningId: string) => setAccepted((previous) => {
     const next = new Set(previous);
     if (next.has(warningId)) next.delete(warningId);
@@ -148,7 +149,7 @@ export function ReviewQueue({ run, linesInScope, lineLabels, packageHref, lots, 
       {run.status !== "planning" && <div className="flex flex-wrap items-center gap-2">
         <Link href="/suppliers" className="btn btn-secondary" aria-label="Open supplier directory"><Search className="size-4" aria-hidden="true" /><span className="hidden min-[480px]:inline">Suppliers</span></Link>
         {draft && <button type="button" className="btn btn-primary" aria-haspopup="dialog" aria-disabled={reloading} onClick={(event) => {
-          if (!reloading) { beginDialog(event.currentTarget); setReviewBatch(draft); }
+          if (!reloading) { beginDialog(event.currentTarget); setReviewBatch(draft); setReviewOpen(true); }
         }}>
           Review {draft.items.length} {draft.items.length === 1 ? "RFQ" : "RFQs"} <ArrowRight className="size-4" aria-hidden="true" />
         </button>}
@@ -259,12 +260,13 @@ export function ReviewQueue({ run, linesInScope, lineLabels, packageHref, lots, 
       </div>
     </ReviewDialog>}
     {evidence && <CandidateEvidence candidate={evidence} onClose={() => { setEvidence(null); restoreFocus(); }} />}
-    {reviewBatch && <ReviewApproval action={action} requestId={requestId} batch={reviewBatch} job={run.job}
+    {reviewBatch && <ReviewApproval key={`${reviewBatch.id}:${reviewBatch.sha256}`} open={reviewOpen}
+      action={action} requestId={requestId} batch={reviewBatch} job={run.job}
       context={`${run.project.name} · ${run.packageName} · Rev ${run.revisionNo}`} coverageWarnings={coverageWarnings} accepted={accepted}
       blockers={gaps.map((e) => ({ id: e.id, lotNo: e.lotNo, label: e.message }))}
-      onDecision={(id, lotNo) => { setReviewBatch(null); if (lotNo !== null) setSelected(lotNo); focusId(`decision-${id}`); }}
+      onDecision={(id, lotNo) => { setReviewOpen(false); if (lotNo !== null) setSelected(lotNo); focusId(`decision-${id}`); }}
       onClose={closeBatch}
-      onReload={() => { closeBatch(); reload(() => router.refresh()); }}
+      onReload={() => { closeBatch(); setReviewBatch(null); reload(() => router.refresh()); }}
     />}
     </div>
   </>;

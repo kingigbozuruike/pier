@@ -50,8 +50,13 @@ export async function approveRunAction(runId: string, _previous: ActionState, da
     const approval = await approveBatch(actor, runId, { approvalId: text(data, "approvalId"), expectedBatchSha256: text(data, "batchSha256"), mailboxId: batch.mailbox_id,
       acknowledgedWarningIds: data.getAll("acknowledgedWarningId").map(String) });
     approvalId = approval.approvalId;
-    await recordTouchpoint(actor, runId, "batch_approval", text(data, "requestId"), text(data, "activeMs"));
   } catch (error) { return failed(error, data); }
+
+  try {
+    await recordTouchpoint(actor, runId, "batch_approval", text(data, "requestId"), text(data, "activeMs"));
+  } catch {
+    console.warn("Batch approval committed; recording the timing touchpoint failed", { runId, approvalId });
+  }
   revalidatePath(`/sourcing/${runId}`);
   redirect(`/sourcing/${runId}${fromQueue ? `?approval=${approvalId}` : ""}`);
 }
