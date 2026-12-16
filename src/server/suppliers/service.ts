@@ -3,6 +3,7 @@ import type { Actor } from "../actor";
 import { recordAudit } from "../audit";
 import { getPool, isUniqueViolation, isUuid, withTx, type Db } from "../db/pool";
 import { conflict, invalid, notFound } from "../errors";
+import { invalidateBatchesForArchivedContact, lockRunsPendingOnContact } from "../sourcing/approval";
 import { fieldErrorsFrom } from "../validation";
 
 export interface ContactView {
@@ -154,14 +155,19 @@ export async function saveContact(
 export async function setContactArchived(actor: Actor, contactId: string, archived: boolean): Promise<void> {
   if (!isUuid(contactId)) throw notFound("Contact");
   await withTx(async (tx) => {
+    const pendingRuns = archived ? await lockRunsPendingOnContact(tx, actor.orgId, contactId) : [];
     const { rows } = await tx.query(
       `update supplier_contacts set archived = $3, updated_at = now() where org_id = $1 and id = $2 returning id`,
       [actor.orgId, contactId, archived],
     );
     if (!rows[0]) throw notFound("Contact");
     if (archived) {
+      await invalidateBatchesForArchivedContact(tx, actor, contactId, pendingRuns);
       const { rows: inUse } = await tx.query(
-        `select 1 from rfq_revisions where org_id = $1 and contact_id = $2 and status = 'draft' and output_text is not null limit 1`,
+        `select 1 from rfq_revisions v where v.org_id = $1 and v.contact_id = $2 and v.status = 'draft' and v.output_text is not null
+            and not exists (select 1 from sourcing_batch_items i join sourcing_batch_approvals a on a.org_id = i.org_id and a.id = i.approval_id
+                             where i.org_id = v.org_id and i.rfq_revision_id = v.id and a.status = 'invalidated')
+          limit 1`,
         [actor.orgId, contactId],
       );
       if (inUse.length > 0) {
