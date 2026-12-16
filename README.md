@@ -20,11 +20,11 @@ npm run dev               # http://localhost:3000
 
 Headless sourcing demo (synthetic electrical takeoff and suppliers, prints the decision trace): `npm run sourcing:demo`. Background jobs run with `npm run worker`.
 
-To replay the buyer workflow on a disposable seeded database, run `npm run sourcing:ui-demo` alongside the dev server and open `/sourcing`. Use the sample takeoff, approve the exact batch, and review the recommendation. The demo uses invented supplier replies; it does not contact suppliers.
+To replay the buyer workflow on a disposable seeded database, run `npm run sourcing:ui-demo` alongside the dev server instead of `npm run worker` on that database, then open `/sourcing`. Use the sample takeoff, approve the exact batch, and review the recommendation. The demo uses invented supplier replies; it does not contact suppliers.
 
 Checks: `npm run typecheck`, `npm run lint`, `npm test`, `npm run build`. Integration tests rebuild a separate `pier_test` database. The browser golden path is `npm run test:e2e` (first run: `npx playwright install chromium`); it uses the local dev database and server.
 
-Use `npm run build` before `npm start` in production; the build also writes the comparison worker to `.next/comparison-worker.cjs`.
+To run a production build locally, use `npm run build` before `npm start`. The build also writes the comparison worker to `.next/comparison-worker.cjs`. This is not a supported deployment: the app refuses to start in deployed mode with local-only adapters.
 The process-local comparison preview cache defaults to 32 MiB. Set `PIER_COMPARISON_CACHE_BYTES` to override its byte budget.
 
 ## Repository layout
