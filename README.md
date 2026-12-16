@@ -4,13 +4,7 @@ Pier aims to be the purchasing department businesses can't afford to hire: an AI
 
 ## Status
 
-Early stage. We are in customer discovery and have not validated a first workflow.
-
-- Commercial construction is the first market we are exploring.
-- Round 1A is a local, synthetic-data baseline for one buyer workspace: takeoff CSV in, supplier RFQ drafts, manually captured quotes, a deterministic comparison, and an internal recommendation. Pier does not send messages, award, order, or spend.
-- Built so far: app shell, database schema, tenancy, private evidence storage, audit trail, package setup, takeoff CSV import with column mapping, scope review, supplier contacts, and per-supplier RFQ drafts that the buyer sends and marks sent, supplier replies, manual quote entry with evidence and review, a deterministic quote comparison, a recorded internal recommendation, and an internal-only CSV export of each reviewed comparison.
-- Headless sourcing engine (no UI yet): a takeoff CSV plus job context (job reference, currency, need-by, delivery basis and postal code) creates the job, package and frozen scope in one call, then a background planning job groups lines into category lots, routes each lot to eligible suppliers from the contractor's own directory with a recorded reason for every pick and exclusion, and freezes a replayable plan that waits for one batch approval. Unknown, ambiguous and malformed lines and thin coverage stay visible as exceptions. Nothing is sent.
-- There is no real sign-in, hosted storage, or deployment. The app refuses to start outside local mode with the local-only adapters.
+Pier is in customer discovery, starting with commercial construction. Round 1A runs locally with synthetic data and mail. It does not send real supplier mail, award, order, or spend. See [current project state](docs/project-state.md) for shipped behavior, in-flight work, and validation evidence, and [AGENTS.md](AGENTS.md) for engineering boundaries and how to resume work.
 
 ## Running locally
 
@@ -19,12 +13,14 @@ Requires Node 24 and Docker.
 ```sh
 cp .env.example .env.local
 docker compose up -d      # local Postgres on 127.0.0.1:54329
-npm install
+npm ci                    # install the locked dependencies
 npm run db:reset          # recreate, migrate, load synthetic seed
 npm run dev               # http://localhost:3000
 ```
 
 Headless sourcing demo (synthetic electrical takeoff and suppliers, prints the decision trace): `npm run sourcing:demo`. Background jobs run with `npm run worker`.
+
+To replay the buyer workflow on a disposable seeded database, run `npm run sourcing:ui-demo` alongside the dev server and open `/sourcing`. Use the sample takeoff, approve the exact batch, and review the recommendation. The demo uses invented supplier replies; it does not contact suppliers.
 
 Checks: `npm run typecheck`, `npm run lint`, `npm test`, `npm run build`. Integration tests rebuild a separate `pier_test` database. The browser golden path is `npm run test:e2e` (first run: `npx playwright install chromium`); it uses the local dev database and server.
 
