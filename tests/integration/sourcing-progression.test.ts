@@ -164,12 +164,13 @@ it("marks only genuinely unanswered RFQs overdue when a buyer records replies ma
   expect(await tracking(declined.rfq_id)).toEqual({
     status: "no_bid", latest_reply_id: declinedId, latest_inbound_id: null, reply_count: 1,
   });
+  const offeredAt = new Date(offered.accepted_at.getTime() + 2_000);
   await expectAppError(recordReply(store, avery, offered.rfq_id, {
-    status: "received", repliedAt: new Date(), evidence: { sourceKind: "human_entry" },
+    status: "received", repliedAt: offeredAt, evidence: { sourceKind: "human_entry" },
   }), "validation");
   expect(await tracking(offered.rfq_id)).toMatchObject({ status: "awaiting_reply", latest_reply_id: null, reply_count: 0 });
   const { replyId, quoteId } = await recordReply(store, avery, offered.rfq_id, {
-    status: "received", repliedAt: new Date(), evidence: { sourceKind: "human_entry", sourceRef: "Supplier phone call" },
+    status: "received", repliedAt: offeredAt, evidence: { sourceKind: "human_entry", sourceRef: "Supplier phone call" },
   });
   expect(await tracking(offered.rfq_id)).toEqual({
     status: "needs_review", latest_reply_id: replyId, latest_inbound_id: null, reply_count: 1,
