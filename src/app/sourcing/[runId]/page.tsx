@@ -21,6 +21,8 @@ const STATUS: Record<RunStatus, [string, string]> = {
   blocked: ["This run needs attention", "Review the scoped exceptions below. Blocked scope has not been sent."],
   superseded: ["Replaced by a newer takeoff", "This run is retained for replay. Use the replacement run for current work."],
 };
+const SCOPE_KINDS = new Set(["incomplete_line", "unclassified_line", "ambiguous_category", "no_eligible_supplier"]);
+const SCOPE_NEXT_STEP = "This row was not sent to any supplier, so Pier cannot recommend a complete package. To source it, add a matching material category and supplier to the directory and upload it in a new takeoff.";
 const HUMAN: Record<string, string> = { upload: "Upload takeoff", batch_approval: "Approve RFQ batch", recommendation_review: "Review recommendation", package_override: "Override package plan", revision_request: "Request revised run" };
 const EVENT_TEXT: Record<string, string> = {
   batch_approved: "You approved the exact RFQ batch. Pier queued the approved requests.",
@@ -49,38 +51,37 @@ export default async function RunPage({ params, searchParams }: { params: Promis
   const offers = input?.offers.filter((o) => o.quote && plan?.offers.some((p) => p.rfqId === o.rfqId && !p.issues.length))
     .map((o) => ({ id: o.rfqId, checked: chosen.has(o.rfqId), label: `${o.supplierName} · ${o.rfqReference} · ${input.requested.filter((l) => o.askedIds.includes(l.id)).map((l) => `${l.description} (${l.quantity} ${l.unit})`).join(", ")}` }));
   const packageHref = `/projects/${run.project.id}/packages/${run.packageId}`;
-  const [title, waiting] = STATUS[run.status];
+  const [statusTitle, statusText] = STATUS[run.status];
+  const scopeBlockers = activeExceptions.filter((e) => e.severity === "blocking" && SCOPE_KINDS.has(e.kind));
+  const waitingOnSuppliers = messages.some((m) => m.status === "queued" || m.status === "sending" || m.reply_status === "awaiting_reply");
+  const afterApproval = run.status === "dispatching" || run.status === "awaiting_quotes";
+  const blocked = afterApproval && scopeBlockers.length > 0;
+  const allReplied = afterApproval && messages.length > 0 && !waitingOnSuppliers;
+  const title = blocked
+    ? `${scopeBlockers.length} takeoff ${scopeBlockers.length === 1 ? "row cannot" : "rows cannot"} be sourced`
+    : allReplied ? `All ${messages.length} approved suppliers have replied` : statusTitle;
+  const quotesDue = run.job.responseDue ? `when quotes are due on ${run.job.responseDue}` : "when the quote deadline passes";
   const replyNeedsAttention = messages.some((message) => message.inbound_retry_pending);
   const autoRefresh = replyNeedsAttention || ["planning", "dispatching", "awaiting_quotes", "recommendation_ready"].includes(run.status) || (run.status === "needs_batch_approval" && !batch);
   const measuredTouchpoints = touchpoints.filter((touchpoint) => touchpoint.active_ms !== null);
   return <div className="space-y-6">
     <PageHeader title={run.project.name} eyebrow={<Link href="/sourcing" className="underline">Sourcing runs</Link>} description={`${run.project.jobReference} · ${run.packageName} · scope revision ${run.revisionNo}`} />
-    <Callout title={title} tone={run.status === "blocked" ? "warning" : "info"}>
-      <p>{waiting}</p><p className="mt-2">{run.job.currency} · Need by {run.job.needBy} · Quotes due {run.job.responseDue ?? "not configured"} · {DELIVERY_BASES[run.job.deliveryBasis]} {run.job.deliveryLocation}</p>
+    <section aria-label="Run status"><Callout title={title} tone={run.status === "blocked" || blocked ? "warning" : "info"}>
+      {blocked ? <>
+        <ul className="list-disc space-y-1 pl-5">{scopeBlockers.map((e, i) => { const line = run.lines.find((l) => l.id === e.lineId); return <li key={i}>{line ? `Takeoff row ${line.sourceRowNumber}: ${line.description} — ${line.quantity} ${line.unit}. ` : ""}{e.message}</li>; })}</ul>
+        <p className="mt-2">{SCOPE_NEXT_STEP} Pier will show the best known plan for the covered scope, with these rows as gaps, {quotesDue}.</p>
+        <p className="mt-2">{allReplied ? `All ${messages.length} approved suppliers have replied.` : `Waiting on ${messages.filter((m) => m.reply_status === "awaiting_reply" || m.status === "queued" || m.status === "sending").length} of ${messages.length} approved suppliers for the covered scope.`}</p>
+      </> : allReplied ? <p>Pier is comparing the replies. A recommendation is issued as soon as each lot has sufficient comparable evidence, or {quotesDue}.</p> : <p>{statusText}</p>}<p className="mt-2">{run.job.currency} · Need by {run.job.needBy} · Quotes due {run.job.responseDue ?? "not configured"} · {DELIVERY_BASES[run.job.deliveryBasis]} {run.job.deliveryLocation}</p>
       {replyNeedsAttention && <p className="mt-2">A supplier reply was received but needs processing attention. Pier is retrying; the recommendation uses only successfully processed evidence.</p>}
       <p className="mt-2">Synthetic mail only. No award, purchase order, negotiation or live send is available.</p>
       {autoRefresh && <RunRefresh />}
       {run.supersededBy && <Link className="underline" href={`/sourcing/${run.supersededBy}`}>Open replacement run</Link>}
-    </Callout>
-
-    <Card><CardHeader title="What Pier has done" /><ol className="space-y-3 px-5 py-4 text-sm">{run.events.map((e, i) => <li key={i}><time className="text-xs text-muted">{e.occurredAt.toISOString()}</time><p>{e.actor}: {EVENT_TEXT[e.reason] ?? e.reason}</p></li>)}</ol>
-      {!!messages.length && <div className="border-t border-divider px-5 py-4"><h3 className="font-medium">Approved requests</h3><ul className="mt-2 space-y-2 text-sm">{messages.map((m) => <li key={m.id}>{m.rfq_reference} · {m.recipient_email} — {m.status.replaceAll("_", " ")}{m.inbound_retry_pending ? " · reply received, needs attention" : m.reply_status ? ` · ${m.reply_status.replaceAll("_", " ")}` : ""}{m.last_error && <p className="text-fg">{m.last_error} — no blind retry; needs operator investigation.</p>}</li>)}</ul><p className="mt-2 text-xs text-muted">Provider accepted means accepted by the adapter, not confirmed delivery.</p></div>}
-      {run.jobs.some((j) => j.status === "failed") && <Callout tone="warning">Background work failed. An operator must investigate; this run is not complete.</Callout>}
-    </Card>
+    </Callout></section>
 
     <Card><CardHeader title="Exceptions needing attention" description="Only the affected scope needs intervention; other approved work continues." /><div className="space-y-3 px-5 py-4 text-sm">
       {!activeExceptions.length && <p>No exceptions currently need you.</p>}
-      {activeExceptions.map((e, i) => { const line = run.lines.find((l) => l.id === e.lineId); return <div key={i} className="rounded border border-divider bg-warning-fill p-3"><Badge tone="warning">{e.severity}</Badge>{e.kind === "inbound_processing_failed" && <h3 className="mt-1 font-medium">Reply received, needs attention</h3>}<p className="mt-1">{e.message}</p>{line && <p>Takeoff row {line.sourceRowNumber}: {line.description} — {line.quantity} {line.unit}</p>}{e.kind === "inbound_processing_failed" ? <p className="mt-1 text-muted">Pier has this reply and will retry processing it automatically. Ask your team to investigate if this persists; do not repeat the approval or ask the supplier to resend.</p> : e.quoteReview ? <Link className="text-link underline" href={`${packageHref}/rfqs/${e.quoteReview.rfqId}`}>Review reply evidence and correct this quote</Link> : <p className="mt-1 text-muted">{["planning", "needs_batch_approval", "blocked"].includes(run.status) ? "Correct the source CSV or supplier directory, then upload the corrected takeoff with the same job reference before approval." : "Review the missing evidence with your team; Pier will not invent a quote or send an unapproved follow-up."}</p>}</div>; })}
+      {activeExceptions.map((e, i) => { const line = run.lines.find((l) => l.id === e.lineId); return <div key={i} className="rounded border border-divider bg-warning-fill p-3"><Badge tone="warning">{e.severity}</Badge>{e.kind === "inbound_processing_failed" && <h3 className="mt-1 font-medium">Reply received, needs attention</h3>}<p className="mt-1">{e.message}</p>{line && <p>Takeoff row {line.sourceRowNumber}: {line.description} — {line.quantity} {line.unit}</p>}{e.kind === "inbound_processing_failed" ? <p className="mt-1 text-muted">Pier has this reply and will retry processing it automatically. Ask your team to investigate if this persists; do not repeat the approval or ask the supplier to resend.</p> : e.quoteReview ? <Link className="text-link underline" href={`${packageHref}/rfqs/${e.quoteReview.rfqId}`}>Review reply evidence and correct this quote</Link> : <p className="mt-1 text-muted">{["planning", "needs_batch_approval", "blocked"].includes(run.status) ? "Correct the source CSV or supplier directory, then upload the corrected takeoff with the same job reference before approval." : SCOPE_KINDS.has(e.kind) ? SCOPE_NEXT_STEP : "Review the missing evidence with your team; Pier will not invent a quote or send an unapproved follow-up."}</p>}</div>; })}
     </div></Card>
-
-    {!!resolvedExceptions.length && <Card><CardHeader title="Resolved exception history" description="Past deadline misses, not outstanding supplier replies. Recommendation versions retain their original evidence." /><ul className="space-y-3 px-5 py-4 text-sm">{resolvedExceptions.map((e) => <li key={e.id} className="rounded border border-divider bg-hover p-3"><Badge tone="success">Resolved</Badge><p className="mt-1">{e.message}</p><p>{e.resolution}</p><time className="text-xs text-muted">Deadline event recorded {e.recordedAt.toISOString()}</time></li>)}</ul></Card>}
-
-    {run.plan && <Card><CardHeader title="Scope and supplier selection" description={`${run.plan.summary.linesInLots} lines in ${run.plan.summary.lots} lots. Unknown or blocked lines remain exceptions.`} /><div className="space-y-3 px-5 py-4 text-sm">{run.plan.lots.map((lot) => <details key={lot.lotNo}><summary className="cursor-pointer font-medium">{lot.categoryName} · {lot.coverage} · {lot.invitedCount} invited</summary><ul className="mt-2 space-y-2">{lot.candidates.map((c) => <li key={c.supplierId}>{c.supplierName}: {c.decision.replaceAll("_", " ")} — {c.reasons.map((r) => REASON_TEXT[r]).join("; ")}</li>)}</ul></details>)}</div></Card>}
-
-    {batch && <Card><CardHeader title={batch.status === "draft" ? "One batch approval" : "Approved batch"} description={`Version ${batch.batch_version} · From ${batch.mailbox_snapshot.address} · synthetic adapter. Each recipient sees only its own request.`} />
-      <div className="space-y-4 px-5 py-4">{batch.items.map((item) => <details key={item.contact_email} open><summary className="cursor-pointer text-sm font-medium">{item.contact_name} &lt;{item.contact_email}&gt;</summary><h3 className="mt-2 text-sm font-semibold">{item.subject}</h3><pre className="mt-2 whitespace-pre-wrap break-words rounded bg-hover p-3 text-xs">{item.body_text}</pre></details>)}</div>
-      {batch.status === "draft" && run.status === "needs_batch_approval" && batch.mailbox_snapshot.provider === "synthetic" && <RunBoundaryForm action={approveRunAction.bind(null, runId)} requestId={randomUUID()} batch={{ id: batch.id, hash: batch.batch_sha256 }} />}
-    </Card>}
 
     {override?.plan && <Card><CardHeader title="Contractor package override" description={`Internal choice for recommendation version ${recommendation!.versionNo} only — not Pier's lowest-cost recommendation.`} />
       <section aria-label="Contractor package override" className="space-y-3 px-5 py-4 text-sm">
@@ -115,6 +116,20 @@ export default async function RunPage({ params, searchParams }: { params: Promis
         <RunChangeForm key={formKey} permalink={`${permalink}${review ? "&" : "?"}form=revision_request`} action={changeRunAction.bind(null, runId, "revision_request")} requestId={randomUUID()} recommendationId={recommendation.id} expectedOverrideVersion={0} />
       </Card>
     </>}
+
+    <Card><CardHeader title="What Pier has done" /><ol className="space-y-3 px-5 py-4 text-sm">{run.events.map((e, i) => <li key={i}><time className="text-xs text-muted">{e.occurredAt.toISOString()}</time><p>{e.actor}: {EVENT_TEXT[e.reason] ?? e.reason}</p></li>)}</ol>
+      {!!messages.length && <div className="border-t border-divider px-5 py-4"><h3 className="font-medium">Approved requests</h3><ul className="mt-2 space-y-2 text-sm">{messages.map((m) => <li key={m.id}>{m.rfq_reference} · {m.recipient_email} — {m.status.replaceAll("_", " ")}{m.inbound_retry_pending ? " · reply received, needs attention" : m.reply_status && m.status !== "queued" && m.status !== "sending" ? ` · ${m.reply_status.replaceAll("_", " ")}` : ""}{m.last_error && <p className="text-fg">{m.last_error} — no blind retry; needs operator investigation.</p>}</li>)}</ul><p className="mt-2 text-xs text-muted">Provider accepted means accepted by the adapter, not confirmed delivery.</p></div>}
+      {run.jobs.some((j) => j.status === "failed") && <Callout tone="warning">Background work failed. An operator must investigate; this run is not complete.</Callout>}
+    </Card>
+
+    {!!resolvedExceptions.length && <Card><CardHeader title="Resolved exception history" description="Past deadline misses, not outstanding supplier replies. Recommendation versions retain their original evidence." /><ul className="space-y-3 px-5 py-4 text-sm">{resolvedExceptions.map((e) => <li key={e.id} className="rounded border border-divider bg-hover p-3"><Badge tone="success">Resolved</Badge><p className="mt-1">{e.message}</p><p>{e.resolution}</p><time className="text-xs text-muted">Deadline event recorded {e.recordedAt.toISOString()}</time></li>)}</ul></Card>}
+
+    {run.plan && <Card><CardHeader title="Scope and supplier selection" description={`${run.plan.summary.linesInLots} lines in ${run.plan.summary.lots} lots. Unknown or blocked lines remain exceptions.`} /><div className="space-y-3 px-5 py-4 text-sm">{run.plan.lots.map((lot) => <details key={lot.lotNo}><summary className="cursor-pointer font-medium">{lot.categoryName} · {lot.coverage} · {lot.invitedCount} invited</summary><ul className="mt-2 space-y-2">{lot.candidates.map((c) => <li key={c.supplierId}>{c.supplierName}: {c.decision.replaceAll("_", " ")} — {c.reasons.map((r) => REASON_TEXT[r]).join("; ")}</li>)}</ul></details>)}</div></Card>}
+
+    {batch && <Card><CardHeader title={batch.status === "draft" ? "One batch approval" : "Approved batch"} description={`Version ${batch.batch_version} · From ${batch.mailbox_snapshot.address} · synthetic adapter. Each recipient sees only its own request.`} />
+      <div className="space-y-4 px-5 py-4">{batch.items.map((item) => <details key={item.contact_email} open={batch.status === "draft"}><summary className="cursor-pointer text-sm font-medium">{item.contact_name} &lt;{item.contact_email}&gt;</summary><h3 className="mt-2 text-sm font-semibold">{item.subject}</h3><pre className="mt-2 whitespace-pre-wrap break-words rounded bg-hover p-3 text-xs">{item.body_text}</pre></details>)}</div>
+      {batch.status === "draft" && run.status === "needs_batch_approval" && batch.mailbox_snapshot.provider === "synthetic" && <RunBoundaryForm action={approveRunAction.bind(null, runId)} requestId={randomUUID()} batch={{ id: batch.id, hash: batch.batch_sha256 }} />}
+    </Card>}
 
     {!!reviews.length && <Card><CardHeader title="Contractor decision and request history" description="Immutable, internal records tied to their recommendation version. Nothing here authorizes supplier contact." />
       <ol className="space-y-3 px-5 py-4 text-sm">{reviews.map((r) => <li key={r.id}>

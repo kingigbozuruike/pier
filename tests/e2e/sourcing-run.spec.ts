@@ -78,6 +78,13 @@ for (const javaScriptEnabled of [true, false]) {
     await expect(progress).toContainText("Pier finished dispatching the approved requests.");
     await expect(progress).toContainText("Pier issued a recommendation from the available quote evidence.");
     await expect(progress).not.toContainText(/batch_approved|dispatch_complete|sourcing\.recommendation_issued/);
+    // When ready, the recommendation leads and the approved messages collapse into history.
+    const headings = await page.getByRole("heading").allTextContents();
+    expect(headings.indexOf("Recommendation · version 1")).toBeLessThan(headings.indexOf("What Pier has done"));
+    expect(headings.indexOf("Recommendation · version 1")).toBeLessThan(headings.indexOf("Approved batch"));
+    const approvedBatch = page.locator("section").filter({ has: page.getByRole("heading", { name: "Approved batch", exact: true }) });
+    await expect(approvedBatch.locator("details[open]")).toHaveCount(0);
+    await expect(approvedBatch.locator("pre").first()).toBeHidden();
     await expect(page.getByText("No exceptions currently need you.")).toBeVisible();
     await expect(page.getByText("Definitive recommendation", { exact: true })).toBeVisible();
     await expect(page.getByText(/^Landed cost: \$?223\.00( USD)? · 3 suppliers/)).toBeVisible();
@@ -136,4 +143,18 @@ test("scopes unknown material exceptions and preserves failed upload details", a
   await expect(page.getByRole("heading", { name: "One batch approval", exact: true })).toBeVisible();
   const exactMessages = await page.locator("pre").allTextContents();
   expect(exactMessages.every((body) => !body.includes("Unclassified widget"))).toBe(true);
+  await page.getByRole("checkbox", { name: /I reviewed every recipient/ }).check();
+  await page.getByRole("button", { name: "Approve synthetic RFQ batch" }).click();
+  const progress = page.locator("section").filter({ has: page.getByRole("heading", { name: "What Pier has done", exact: true }) });
+  await expect(async () => {
+    await page.reload();
+    await expect(progress.getByText("quote received")).toHaveCount(6, { timeout: 1000 });
+  }).toPass({ timeout: 40_000, intervals: [1500] });
+  // Every approved supplier has replied: the page leads with the real blocker, not supplier waiting.
+  const status = page.getByRole("region", { name: "Run status", exact: true });
+  await expect(status).toContainText("1 takeoff row cannot be sourced");
+  await expect(status).toContainText("Takeoff row 5: Unclassified widget");
+  await expect(status).toContainText("All 6 approved suppliers have replied.");
+  await expect(status).not.toContainText("Waiting for supplier replies");
+  await expect(page.getByText(/Review the missing evidence with your team/)).toHaveCount(0);
 });

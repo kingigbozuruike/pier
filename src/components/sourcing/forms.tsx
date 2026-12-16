@@ -47,7 +47,7 @@ function Timing({ requestId }: { requestId: string }) {
 
 export function UploadRunForm({ action: serverAction, requestId, maxFileMb }: { action: Action; requestId: string; maxFileMb: number }) {
   const [state, action, pending] = useActionState(serverAction, INITIAL_ACTION_STATE);
-  const field = (name: string, label: string, type = "text", required = true) => <Field key={name} name={name} label={label} error={state.fieldErrors?.[name]}>
+  const field = (name: string, label: string, type = "text", required = true, hint?: string) => <Field key={name} name={name} label={label} error={state.fieldErrors?.[name]} hint={hint}>
     <input id={name} name={name} type={type} required={required} className="input" defaultValue={state.values?.[name]} aria-invalid={!!state.fieldErrors?.[name]} />
   </Field>;
   return <form action={action} className="space-y-4 px-5 py-4" noValidate>
@@ -56,7 +56,7 @@ export function UploadRunForm({ action: serverAction, requestId, maxFileMb }: { 
     <div className="grid gap-4 sm:grid-cols-2">{field("needBy", "Need-by date", "date")}{field("responseDue", "Quotes due", "date")}</div>
     <Field name="currency" label="Currency" error={state.fieldErrors?.currency}><select id="currency" name="currency" className="input" defaultValue={state.values?.currency ?? "USD"}>{CURRENCIES.map((c) => <option key={c}>{c}</option>)}</select></Field>
     <Field name="deliveryBasis" label="Delivery basis" error={state.fieldErrors?.deliveryBasis}><select id="deliveryBasis" name="deliveryBasis" className="input" defaultValue={state.values?.deliveryBasis ?? "delivered_to_site"}>{Object.entries(DELIVERY_BASES).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Field>
-    {field("deliveryLocation", "Delivery location", "text", false)}{field("deliveryPostalCode", "Delivery postal code", "text", false)}{field("deliveryNotes", "Delivery notes", "text", false)}
+    {field("deliveryLocation", "Delivery location", "text", false, "Required when delivered to site.")}{field("deliveryPostalCode", "Delivery postal code", "text", false, "Required when delivered to site; used to match suppliers who serve the area.")}{field("deliveryNotes", "Delivery notes", "text", false)}
     <Field name="file" label="Takeoff file" error={state.fieldErrors?.file} hint={`UTF-8 CSV, up to ${maxFileMb} MB. Columns: Item, Description, Spec, Qty, UOM, Notes.`}><input id="file" name="file" type="file" accept=".csv,text/csv" className="input" required /></Field>
     <p className="text-sm text-muted">Pier creates the job, groups the scope and prepares requests. Nothing goes to suppliers before your one batch approval.</p>
     <button className="btn btn-primary" disabled={pending}>{pending ? "Uploading…" : "Start sourcing"}</button>
