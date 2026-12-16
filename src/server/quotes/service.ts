@@ -545,7 +545,7 @@ export async function materializeInboundQuote(
   if (reply.rfqRevisionId !== (await sentRevision(tx, actor, rfq.id))?.id) return "stale_rfq_revision";
   const { rows: [newer] } = await tx.query(
     `select 1 from rfq_replies other join rfq_replies current on current.org_id = other.org_id and current.id = $3
-      where other.org_id = $1 and other.rfq_id = $2
+      where other.org_id = $1 and other.rfq_id = $2 and other.rfq_revision_id = current.rfq_revision_id
         and (other.stated_replied_at, other.created_at) > (current.stated_replied_at, current.created_at) limit 1`,
     [actor.orgId, rfq.id, reply.id],
   );

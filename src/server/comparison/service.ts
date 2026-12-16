@@ -47,7 +47,7 @@ async function currentPins(db: Db, orgId: string, packageId: string, scope?: Com
                   and (p.stated_replied_at, p.created_at) > (ar.stated_replied_at, ar.created_at)
                 order by p.stated_replied_at desc, p.created_at desc, p.id limit 1),
               case when aq.id is not null then 'received' end,
-              (select p.status from rfq_replies p where p.org_id = r.org_id and p.rfq_id = r.id
+              (select p.status from rfq_replies p where p.org_id = r.org_id and p.rfq_id = r.id and p.rfq_revision_id = v.id
                 order by p.stated_replied_at desc, p.created_at desc, p.id limit 1),
               'awaiting') as reply_status,
             aq.id as quote_id,
