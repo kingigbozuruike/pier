@@ -104,6 +104,82 @@ it("advances on sufficient evidence for every lot, recovers an expired job lease
   await expectAppError(getSourcingRun(sam, run.runId), "not_found");
 });
 
+it("issues a provisional result for unresolved scope only after the last response, then versions a late quote", async () => {
+  const adapter = new SyntheticMailAdapter();
+  const cycle = () => runSourcingWorkerCycle({ store, adapter, clock: () => base });
+  const run = await openSyntheticRecommendationRun({
+    actor: avery, store, mailbox, cycle, jobReference: "AUTO-TERMINAL-SCOPE", now: base,
+    dueInDays: 6, unresolvedScope: true,
+  });
+  expect(run.sent).toHaveLength(4);
+  const [first, second, third, fourth] = run.sent;
+  const view = () => getSourcingRun(avery, run.runId);
+  const approvedSends = adapter.sends;
+  const receivedAt = new Date();
+  adapter.pushInbound(mailbox, run.quote(first!, 5, receivedAt));
+  for (const message of [third!, fourth!]) {
+    adapter.pushInbound(mailbox, { ...run.quote(message, 8, receivedAt), bodyText: "No bid.", attachments: [] });
+  }
+  await cycle();
+  expect(await view()).toMatchObject({ status: "awaiting_quotes", recommendations: [] });
+
+  adapter.pushInbound(mailbox, { ...run.quote(second!, 8, receivedAt), envelopeKind: "bounce" });
+  await cycle();
+  const [v1] = (await view()).recommendations;
+  expect(v1).toMatchObject({
+    versionNo: 1, triggerKind: "scope_replies_complete", planStatus: "provisional",
+    result: { sourcingPlan: { best: null, notices: expect.arrayContaining(["coverage_gap"]) } },
+  });
+  await cycle();
+  expect((await view()).recommendations).toEqual([v1]);
+
+  adapter.pushInbound(mailbox, run.quote(second!, 9, new Date(receivedAt.getTime() + 2_000)));
+  await cycle();
+  const [retained, v2] = (await view()).recommendations;
+  expect(retained).toEqual(v1);
+  expect(v2).toMatchObject({ versionNo: 2, triggerKind: "late_quote", result: { sourcingPlan: { best: null } } });
+  expect(adapter.sends).toEqual(approvedSends);
+});
+
+it("issues a provisional result even if every request bounced before provider acceptance", async () => {
+  class BouncingAdapter extends SyntheticMailAdapter {
+    override async send() {
+      return { status: "bounced" as const, reason: "Synthetic bounce" };
+    }
+  }
+  const adapter = new BouncingAdapter();
+  const cycle = () => runSourcingWorkerCycle({ store, adapter, clock: () => base });
+  const run = await openSyntheticRecommendationRun({
+    actor: avery, store, mailbox, cycle, jobReference: "AUTO-ALL-BOUNCED-SCOPE", now: base,
+    dueInDays: 6, unresolvedScope: true,
+  });
+  expect(await getSourcingRun(avery, run.runId)).toMatchObject({
+    status: "recommendation_ready",
+    recommendations: [{ versionNo: 1, triggerKind: "scope_replies_complete", planStatus: "provisional" }],
+  });
+});
+
+it("does not close unresolved scope early when an approved send is still uncertain", async () => {
+  class UncertainAdapter extends SyntheticMailAdapter {
+    private first = true;
+
+    override async send(request: Parameters<SyntheticMailAdapter["send"]>[0]) {
+      if (!this.first) return super.send(request);
+      this.first = false;
+      return { status: "uncertain" as const, reason: "Synthetic unknown send result" };
+    }
+  }
+  const adapter = new UncertainAdapter();
+  const cycle = () => runSourcingWorkerCycle({ store, adapter, clock: () => base });
+  const run = await openSyntheticRecommendationRun({
+    actor: avery, store, mailbox, cycle, jobReference: "AUTO-UNCERTAIN-SCOPE", now: base,
+    dueInDays: 6, unresolvedScope: true,
+  });
+  for (const message of run.sent.filter((entry) => entry.provider_message_id)) adapter.pushInbound(mailbox, run.quote(message, 5));
+  await cycle();
+  expect(await getSourcingRun(avery, run.runId)).toMatchObject({ status: "awaiting_quotes", recommendations: [] });
+});
+
 it("closes at the end of the UTC response date and marks overdue RFQs even when mailbox polling fails", async () => {
   let now = base;
   let pollingUnavailable = false;

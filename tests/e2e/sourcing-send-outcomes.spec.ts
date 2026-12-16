@@ -13,7 +13,7 @@ test("failed and uncertain sends are shown as send problems, never as replies", 
   try {
     await page.goto(`/sourcing/${fixture.runId}`);
     const status = page.getByRole("region", { name: "Run status", exact: true });
-    await expect(status).toContainText("2 approved requests did not reach their supplier");
+    await expect(status).toContainText("2 approved requests need delivery attention");
     await expect(status).toContainText(`${fixture.failedRfq}: the send failed`);
     await expect(status).toContainText(`${fixture.uncertainRfq}: the send outcome is uncertain`);
     await expect(status).toContainText("2 of 4 approved suppliers have replied.");

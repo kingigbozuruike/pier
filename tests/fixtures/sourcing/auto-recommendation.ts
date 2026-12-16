@@ -14,7 +14,7 @@ export const day = (now: Date, days: number) => new Date(now.getTime() + days * 
 export async function openSyntheticRecommendationRun(input: {
   actor: Actor; store: ObjectStore; mailbox: Mailbox; jobReference: string; now: Date; dueInDays: number;
   cycle: () => ReturnType<typeof runSourcingWorkerCycle>;
-  twoLots?: boolean; minimum?: number;
+  twoLots?: boolean; minimum?: number; unresolvedScope?: boolean;
 }) {
   const { actor, store, mailbox, now, cycle } = input;
   const { runId, packageId } = await startSourcingFromTakeoff(
@@ -24,7 +24,8 @@ export async function openSyntheticRecommendationRun(input: {
     }),
     { filename: "synthetic-takeoff.csv", bytes: Buffer.from(
       "Item,Description,Spec,Qty,UOM,Notes\nW-01,THHN copper building wire,UL 83,10,FT,\n" +
-      (input.twoLots ? "L-01,LED troffer 2x4,4000K,10,EA,\n" : ""),
+      (input.twoLots ? "L-01,LED troffer 2x4,4000K,10,EA,\n" : "") +
+      (input.unresolvedScope ? "X-01,Unclassified widget,Unknown,2,EA,\n" : ""),
     ) },
   );
   await cycle();

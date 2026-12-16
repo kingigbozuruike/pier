@@ -9,7 +9,7 @@ import { AppError } from "@/server/errors";
 import { DELIVERY_BASES } from "@/server/packages/options";
 import { getRunWorkspace } from "@/server/sourcing/workspace";
 import type { RunStatus } from "@/server/sourcing/service";
-import { summarizeRequests } from "@/server/sourcing/request-progress";
+import { SCOPE_BLOCKER_KINDS, summarizeRequests } from "@/server/sourcing/request-progress";
 import { REASON_TEXT } from "@/server/sourcing/trace";
 import { approveRunAction, changeRunAction, reviewRunAction } from "../actions";
 
@@ -23,7 +23,7 @@ const STATUS: Record<RunStatus, [string, string]> = {
   superseded: ["Replaced by a newer takeoff", "This run is retained for replay. Use the replacement run for current work."],
 };
 const SEND_PROBLEM_NEXT_STEP = "Pier does not resend automatically. For a failed or bounced request, check the supplier contact in the directory. For an uncertain one, confirm with the supplier whether it arrived before anything else is sent.";
-const SCOPE_KINDS = new Set(["incomplete_line", "unclassified_line", "ambiguous_category", "no_eligible_supplier"]);
+const SCOPE_KINDS = new Set(SCOPE_BLOCKER_KINDS);
 const SCOPE_NEXT_STEP = "This row was not sent to any supplier, so Pier cannot recommend a complete package. To source it, add a matching material category and supplier to the directory and upload it in a new takeoff.";
 const HUMAN: Record<string, string> = { upload: "Upload takeoff", batch_approval: "Approve RFQ batch", recommendation_review: "Review recommendation", package_override: "Override package plan", revision_request: "Request revised run" };
 const EVENT_TEXT: Record<string, string> = {
@@ -57,13 +57,14 @@ export default async function RunPage({ params, searchParams }: { params: Promis
   const scopeBlockers = activeExceptions.filter((e) => e.severity === "blocking" && SCOPE_KINDS.has(e.kind));
   const requests = summarizeRequests(messages);
   const afterApproval = run.status === "dispatching" || run.status === "awaiting_quotes";
-  const blocked = afterApproval && scopeBlockers.length > 0;
-  const sendProblems = afterApproval ? requests.sendProblems : [];
+  const scopeClosed = run.recommendations[0]?.triggerKind === "scope_replies_complete" && run.status === "recommendation_ready";
+  const blocked = (afterApproval || scopeClosed) && scopeBlockers.length > 0;
+  const sendProblems = afterApproval || scopeClosed ? requests.sendProblems : [];
   const allReplied = afterApproval && requests.total > 0 && requests.replied === requests.total;
   const noneWaiting = afterApproval && requests.total > 0 && requests.waiting === 0;
   const title = blocked
     ? `${scopeBlockers.length} takeoff ${scopeBlockers.length === 1 ? "row cannot" : "rows cannot"} be sourced`
-    : sendProblems.length ? `${sendProblems.length} approved ${sendProblems.length === 1 ? "request did not reach its supplier" : "requests did not reach their supplier"}`
+    : sendProblems.length ? `${sendProblems.length} approved ${sendProblems.length === 1 ? "request needs delivery attention" : "requests need delivery attention"}`
     : allReplied ? `All ${requests.total} approved suppliers have replied` : noneWaiting ? "No more supplier replies are expected" : statusTitle;
   const planTiming = `when it has enough comparable evidence, or by the quote deadline${run.job.responseDue ? ` (${run.job.responseDue})` : ""}`;
   const replyLine = `${requests.replied} of ${requests.total} approved suppliers have replied.${requests.waiting ? ` Waiting on ${requests.waiting}.` : ""}${requests.overdue ? ` ${requests.overdue} did not reply by the deadline.` : ""}`;
@@ -75,7 +76,9 @@ export default async function RunPage({ params, searchParams }: { params: Promis
     <section aria-label="Run status"><Callout title={title} tone={run.status === "blocked" || blocked ? "warning" : "info"}>
       {blocked ? <>
         <ul className="list-disc space-y-1 pl-5">{scopeBlockers.map((e, i) => { const line = run.lines.find((l) => l.id === e.lineId); return <li key={i}>{line ? `Takeoff row ${line.sourceRowNumber}: ${line.description} — ${line.quantity} ${line.unit}. ` : ""}{e.message}</li>; })}</ul>
-        <p className="mt-2">{SCOPE_NEXT_STEP} Pier will show the best known plan for the covered scope, with these rows as gaps, {planTiming}.</p>
+        <p className="mt-2">{SCOPE_NEXT_STEP} {scopeClosed
+          ? "Pier issued a provisional result for the covered scope without waiting for the deadline."
+          : "Pier will compare the covered scope when it has enough comparable evidence, no more supplier replies are expected, or the quote deadline passes."}</p>
         <p className="mt-2">{replyLine}</p>
       </> : sendProblems.length || noneWaiting ? <>
         <p>{replyLine} Pier will issue a recommendation from the replies it has {planTiming}.</p>

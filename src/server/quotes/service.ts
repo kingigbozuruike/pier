@@ -459,10 +459,11 @@ export async function recordReply(
         );
       }
     }
+    if (run?.rfq_revision_id === reply.rfqRevisionId &&
+        (run.status === "awaiting_quotes" || (run.status === "recommendation_ready" && reply.status !== "received"))) {
+      await enqueueJob(tx, { orgId: actor.orgId, runId: run.id, kind: "evaluate_sourcing_run", idempotencyKey: "evaluate:reply:" + reply.id });
+    }
     if (reply.status !== "received") {
-      if (run?.rfq_revision_id === reply.rfqRevisionId && (run.status === "awaiting_quotes" || run.status === "recommendation_ready")) {
-        await enqueueJob(tx, { orgId: actor.orgId, runId: run.id, kind: "evaluate_sourcing_run", idempotencyKey: "evaluate:reply:" + reply.id });
-      }
       return { replyId: reply.id, quoteId: null };
     }
 

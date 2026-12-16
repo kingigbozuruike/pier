@@ -68,7 +68,8 @@ async function finishDispatch(tx: pg.PoolClient, job: JobContext) {
        from outbound_messages where org_id = $1 and run_id = $2`,
     [job.orgId, job.runId],
   );
-  const status = result.accepted ? "awaiting_quotes" : "blocked";
+  const scopeRepliesComplete = await canCloseUnresolvedScope(tx, job.orgId, job.runId);
+  const status = result.accepted || scopeRepliesComplete ? "awaiting_quotes" : "blocked";
   const changed = await tx.query(
     `update sourcing_runs set status = $3, updated_at = now()
       where org_id = $1 and id = $2 and status = 'dispatching'`,
@@ -87,7 +88,7 @@ async function finishDispatch(tx: pg.PoolClient, job: JobContext) {
           where t.org_id = $1 and t.run_id = $2 and t.reply_count > 0 and o.provider = 'synthetic' limit 1`,
         [job.orgId, job.runId],
       );
-      if (rowCount) {
+      if (rowCount || scopeRepliesComplete) {
         await enqueueJob(tx, { orgId: job.orgId, runId: job.runId, kind: "evaluate_sourcing_run", idempotencyKey: "evaluate:dispatch:" + job.runId });
       }
     }
@@ -158,3 +159,4 @@ export function createDispatchOutboxJob(adapter: MailAdapter): JobDefinition {
 }
 
 export const syntheticMailAdapter = new SyntheticMailAdapter();
+import { canCloseUnresolvedScope } from "./request-progress";

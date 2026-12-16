@@ -158,6 +158,9 @@ test("scopes unknown material exceptions and preserves failed upload details", a
   await expect(status).toContainText("1 takeoff row cannot be sourced");
   await expect(status).toContainText("Takeoff row 5: Unclassified widget");
   await expect(status).toContainText("6 of 6 approved suppliers have replied.");
+  await expect(status).toContainText("Pier issued a provisional result for the covered scope without waiting for the deadline.");
+  await expect(page.getByRole("heading", { name: "Recommendation · version 1", exact: true })).toBeVisible();
+  await expect(page.getByText("Definitive recommendation", { exact: true })).toHaveCount(0);
   await expect(status).not.toContainText("Waiting for supplier replies");
   await expect(page.getByText(/Review the missing evidence with your team/)).toHaveCount(0);
 });
