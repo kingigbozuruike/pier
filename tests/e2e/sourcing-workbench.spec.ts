@@ -61,10 +61,12 @@ test("preserves lot, acknowledgement and three pins across both views without ch
   const searchAll = page.getByRole("link", { name: "Search all suppliers", exact: true });
   const footer = page.getByRole("link", { name: "Search all suppliers for lighting" });
   await expect(footer).toHaveAttribute("href", await searchAll.getAttribute("href") ?? "");
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
   await footer.click();
   await expect(page).toHaveURL(/\/suppliers\?lot=\d+$/);
   const find = page.getByRole("heading", { name: "Find suppliers" });
   await expect(find).toBeFocused();
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
   await expect(page.getByText("Directory as planned", { exact: true })).toBeVisible();
   await expect(page.getByRole("status").filter({ hasText: "4 suppliers in Lighting" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Lighting reviewed" })).toBeVisible();
@@ -93,8 +95,10 @@ test("preserves lot, acknowledgement and three pins across both views without ch
   await page.getByRole("region", { name: "Suppliers as planned" }).getByRole("button", { name: "Clear search & filters" }).click();
   expect(plannedSupplierCount).toBeGreaterThanOrEqual(5);
   await expect(page.getByRole("status")).toHaveText(`${plannedSupplierCount} suppliers`);
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
   await page.getByRole("link", { name: "Back to review queue" }).click();
   await expect(page.getByRole("heading", { name: "Review suppliers" })).toBeFocused();
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
   await expect(page.getByRole("button", { name: /Lighting 1 proposed/ })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("heading", { name: "Single source accepted" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Compare 3" })).toBeVisible();
