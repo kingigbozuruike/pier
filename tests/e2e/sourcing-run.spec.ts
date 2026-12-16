@@ -80,6 +80,9 @@ for (const javaScriptEnabled of [true, false]) {
     await expect(progress).not.toContainText(/batch_approved|dispatch_complete|sourcing\.recommendation_issued/);
     // When ready, the recommendation leads and the approved messages collapse into history.
     const headings = await page.getByRole("heading").allTextContents();
+    expect(headings).toContain("Recommendation · version 1");
+    expect(headings).toContain("What Pier has done");
+    expect(headings).toContain("Approved batch");
     expect(headings.indexOf("Recommendation · version 1")).toBeLessThan(headings.indexOf("What Pier has done"));
     expect(headings.indexOf("Recommendation · version 1")).toBeLessThan(headings.indexOf("Approved batch"));
     const approvedBatch = page.locator("section").filter({ has: page.getByRole("heading", { name: "Approved batch", exact: true }) });
@@ -154,7 +157,7 @@ test("scopes unknown material exceptions and preserves failed upload details", a
   const status = page.getByRole("region", { name: "Run status", exact: true });
   await expect(status).toContainText("1 takeoff row cannot be sourced");
   await expect(status).toContainText("Takeoff row 5: Unclassified widget");
-  await expect(status).toContainText("All 6 approved suppliers have replied.");
+  await expect(status).toContainText("6 of 6 approved suppliers have replied.");
   await expect(status).not.toContainText("Waiting for supplier replies");
   await expect(page.getByText(/Review the missing evidence with your team/)).toHaveCount(0);
 });

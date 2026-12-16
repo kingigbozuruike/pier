@@ -9,6 +9,7 @@ import { AppError } from "@/server/errors";
 import { DELIVERY_BASES } from "@/server/packages/options";
 import { getRunWorkspace } from "@/server/sourcing/workspace";
 import type { RunStatus } from "@/server/sourcing/service";
+import { summarizeRequests } from "@/server/sourcing/request-progress";
 import { REASON_TEXT } from "@/server/sourcing/trace";
 import { approveRunAction, changeRunAction, reviewRunAction } from "../actions";
 
@@ -21,6 +22,7 @@ const STATUS: Record<RunStatus, [string, string]> = {
   blocked: ["This run needs attention", "Review the scoped exceptions below. Blocked scope has not been sent."],
   superseded: ["Replaced by a newer takeoff", "This run is retained for replay. Use the replacement run for current work."],
 };
+const SEND_PROBLEM_NEXT_STEP = "Pier does not resend automatically. For a failed or bounced request, check the supplier contact in the directory. For an uncertain one, confirm with the supplier whether it arrived before anything else is sent.";
 const SCOPE_KINDS = new Set(["incomplete_line", "unclassified_line", "ambiguous_category", "no_eligible_supplier"]);
 const SCOPE_NEXT_STEP = "This row was not sent to any supplier, so Pier cannot recommend a complete package. To source it, add a matching material category and supplier to the directory and upload it in a new takeoff.";
 const HUMAN: Record<string, string> = { upload: "Upload takeoff", batch_approval: "Approve RFQ batch", recommendation_review: "Review recommendation", package_override: "Override package plan", revision_request: "Request revised run" };
@@ -53,14 +55,18 @@ export default async function RunPage({ params, searchParams }: { params: Promis
   const packageHref = `/projects/${run.project.id}/packages/${run.packageId}`;
   const [statusTitle, statusText] = STATUS[run.status];
   const scopeBlockers = activeExceptions.filter((e) => e.severity === "blocking" && SCOPE_KINDS.has(e.kind));
-  const waitingOnSuppliers = messages.some((m) => m.status === "queued" || m.status === "sending" || m.reply_status === "awaiting_reply");
+  const requests = summarizeRequests(messages);
   const afterApproval = run.status === "dispatching" || run.status === "awaiting_quotes";
   const blocked = afterApproval && scopeBlockers.length > 0;
-  const allReplied = afterApproval && messages.length > 0 && !waitingOnSuppliers;
+  const sendProblems = afterApproval ? requests.sendProblems : [];
+  const allReplied = afterApproval && requests.total > 0 && requests.replied === requests.total;
+  const noneWaiting = afterApproval && requests.total > 0 && requests.waiting === 0;
   const title = blocked
     ? `${scopeBlockers.length} takeoff ${scopeBlockers.length === 1 ? "row cannot" : "rows cannot"} be sourced`
-    : allReplied ? `All ${messages.length} approved suppliers have replied` : statusTitle;
-  const quotesDue = run.job.responseDue ? `when quotes are due on ${run.job.responseDue}` : "when the quote deadline passes";
+    : sendProblems.length ? `${sendProblems.length} approved ${sendProblems.length === 1 ? "request did not reach its supplier" : "requests did not reach their supplier"}`
+    : allReplied ? `All ${requests.total} approved suppliers have replied` : noneWaiting ? "No more supplier replies are expected" : statusTitle;
+  const planTiming = `when it has enough comparable evidence, or by the quote deadline${run.job.responseDue ? ` (${run.job.responseDue})` : ""}`;
+  const replyLine = `${requests.replied} of ${requests.total} approved suppliers have replied.${requests.waiting ? ` Waiting on ${requests.waiting}.` : ""}${requests.overdue ? ` ${requests.overdue} did not reply by the deadline.` : ""}`;
   const replyNeedsAttention = messages.some((message) => message.inbound_retry_pending);
   const autoRefresh = replyNeedsAttention || ["planning", "dispatching", "awaiting_quotes", "recommendation_ready"].includes(run.status) || (run.status === "needs_batch_approval" && !batch);
   const measuredTouchpoints = touchpoints.filter((touchpoint) => touchpoint.active_ms !== null);
@@ -69,9 +75,15 @@ export default async function RunPage({ params, searchParams }: { params: Promis
     <section aria-label="Run status"><Callout title={title} tone={run.status === "blocked" || blocked ? "warning" : "info"}>
       {blocked ? <>
         <ul className="list-disc space-y-1 pl-5">{scopeBlockers.map((e, i) => { const line = run.lines.find((l) => l.id === e.lineId); return <li key={i}>{line ? `Takeoff row ${line.sourceRowNumber}: ${line.description} — ${line.quantity} ${line.unit}. ` : ""}{e.message}</li>; })}</ul>
-        <p className="mt-2">{SCOPE_NEXT_STEP} Pier will show the best known plan for the covered scope, with these rows as gaps, {quotesDue}.</p>
-        <p className="mt-2">{allReplied ? `All ${messages.length} approved suppliers have replied.` : `Waiting on ${messages.filter((m) => m.reply_status === "awaiting_reply" || m.status === "queued" || m.status === "sending").length} of ${messages.length} approved suppliers for the covered scope.`}</p>
-      </> : allReplied ? <p>Pier is comparing the replies. A recommendation is issued as soon as each lot has sufficient comparable evidence, or {quotesDue}.</p> : <p>{statusText}</p>}<p className="mt-2">{run.job.currency} · Need by {run.job.needBy} · Quotes due {run.job.responseDue ?? "not configured"} · {DELIVERY_BASES[run.job.deliveryBasis]} {run.job.deliveryLocation}</p>
+        <p className="mt-2">{SCOPE_NEXT_STEP} Pier will show the best known plan for the covered scope, with these rows as gaps, {planTiming}.</p>
+        <p className="mt-2">{replyLine}</p>
+      </> : sendProblems.length || noneWaiting ? <>
+        <p>{replyLine} Pier will issue a recommendation from the replies it has {planTiming}.</p>
+      </> : <p>{statusText}</p>}
+      {!!sendProblems.length && <>
+        <ul className="mt-2 list-disc space-y-1 pl-5">{sendProblems.map(({ message: m, state }) => <li key={m.id}>{m.rfq_reference}: {state === "send_uncertain" ? "the send outcome is uncertain" : m.status === "bounced" || m.reply_status === "bounced" ? "the message bounced" : "the send failed"} ({m.recipient_email})</li>)}</ul>
+        <p className="mt-2">{SEND_PROBLEM_NEXT_STEP}</p>
+      </>}<p className="mt-2">{run.job.currency} · Need by {run.job.needBy} · Quotes due {run.job.responseDue ?? "not configured"} · {DELIVERY_BASES[run.job.deliveryBasis]} {run.job.deliveryLocation}</p>
       {replyNeedsAttention && <p className="mt-2">A supplier reply was received but needs processing attention. Pier is retrying; the recommendation uses only successfully processed evidence.</p>}
       <p className="mt-2">Synthetic mail only. No award, purchase order, negotiation or live send is available.</p>
       {autoRefresh && <RunRefresh />}
