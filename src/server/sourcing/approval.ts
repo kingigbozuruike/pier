@@ -12,6 +12,7 @@ import { newReference } from "../rfqs/service";
 import { enqueueJob } from "../workflow/jobs";
 import { canonicalHash, sha256Hex } from "./canonical";
 import { lockSourcingJob } from "./job-lock";
+import { chooseContact, type PlanningContact } from "./planner";
 
 const mailboxInput = z.object({
   id: z.uuid().optional(),
@@ -194,11 +195,23 @@ export async function prepareApprovalBatch(actor: Actor, runId: string, options:
       if (lineIds.some((line) => !proposal.takeoff_line_ids.includes(line))) {
         throw invalid("A supplier's request can only include lines proposed for that supplier");
       }
-      const contactId = edit?.contactId ?? prior?.contact_id ?? proposal.contact_id;
-      const { rows: [contact] } = await tx.query(
+      let contactId: string = edit?.contactId ?? prior?.contact_id ?? proposal.contact_id;
+      let { rows: [contact] } = await tx.query(
         `select name, email from supplier_contacts where org_id = $1 and supplier_id = $2 and id = $3 and not archived`,
         [actor.orgId, proposal.supplier_id, contactId],
       );
+      if (!contact && !edit?.contactId) {
+        const { rows: active } = await tx.query<PlanningContact>(
+          `select id, name, email, rfq_default as "rfqDefault" from supplier_contacts
+            where org_id = $1 and supplier_id = $2 and not archived order by id`, [actor.orgId, proposal.supplier_id],
+        );
+        const choice = chooseContact(active);
+        if (!("contact" in choice)) {
+          throw conflict(`${proposal.supplier_name} has no eligible RFQ contact. Add or designate an active contact before preparing the batch.`);
+        }
+        contactId = choice.contact.id;
+        contact = choice.contact;
+      }
       if (!contact || !z.email().safeParse(contact.email).success) throw invalid("Choose an active supplier contact with a valid email");
       const { rows: lines } = await tx.query<RfqOutputLine & { id: string; lot_id: string }>(
         `select l.id, sl.lot_id, l.item_ref as "itemRef", l.description, l.spec, l.quantity::text, l.unit, l.notes
@@ -306,6 +319,45 @@ export async function prepareApprovalBatch(actor: Actor, runId: string, options:
     });
     return { approvalId: approval.id, batchVersion: approval.batch_version, batchSha256: hash, mailbox, items };
   });
+}
+
+/** Locks the runs whose pending batch sends to this contact, before the contact row, matching approval's lock order. */
+export async function lockRunsPendingOnContact(tx: pg.PoolClient, orgId: string, contactId: string): Promise<string[]> {
+  const { rows } = await tx.query<{ id: string }>(
+    `select r.id from sourcing_runs r
+      where r.org_id = $1 and r.status = 'needs_batch_approval' and exists (
+        select 1 from sourcing_batch_approvals a join sourcing_batch_items i on i.org_id = a.org_id and i.approval_id = a.id
+         where a.org_id = r.org_id and a.run_id = r.id and a.status = 'draft' and i.contact_id = $2)
+      order by r.id for update of r`, [orgId, contactId],
+  );
+  return rows.map((r) => r.id);
+}
+
+/** An archived recipient invalidates the pending batch; a replacement needs a newly eligible contact and fresh approval. */
+export async function invalidateBatchesForArchivedContact(tx: pg.PoolClient, actor: Actor, contactId: string, runIds: string[]) {
+  if (!runIds.length) return [];
+  const { rows } = await tx.query<{ id: string; run_id: string; supplier_id: string; supplier_name: string; contact_name: string; contact_email: string }>(
+    `update sourcing_batch_approvals a set status = 'invalidated', invalidated_reason = 'contact_archived', updated_at = now()
+       from sourcing_batch_items i join suppliers s on s.org_id = i.org_id and s.id = i.supplier_id
+      where a.org_id = $1 and a.run_id = any($2::uuid[]) and a.status = 'draft'
+        and i.org_id = a.org_id and i.approval_id = a.id and i.contact_id = $3
+      returning a.id, a.run_id, i.supplier_id, s.name as supplier_name, i.contact_name, i.contact_email`,
+    [actor.orgId, runIds, contactId],
+  );
+  for (const r of rows) {
+    await tx.query(
+      `insert into sourcing_run_exceptions (org_id, run_id, kind, severity, message, detail)
+       values ($1, $2, 'contact_archived', 'blocking', $3, $4)`,
+      [actor.orgId, r.run_id,
+        `${r.supplier_name}: recipient ${r.contact_name} was archived, so the pending batch was withdrawn. Nothing was sent. Add or designate an active contact, then review and approve the new batch.`,
+        JSON.stringify({ approvalId: r.id, supplierId: r.supplier_id, contactId, contactEmail: r.contact_email })],
+    );
+    await recordAudit(tx, actor, {
+      eventType: "sourcing.batch_invalidated", entityType: "sourcing_batch_approval", entityId: r.id,
+      metadata: { runId: r.run_id, reason: "contact_archived", supplierId: r.supplier_id, contactId },
+    });
+  }
+  return rows;
 }
 
 export async function approveBatch(

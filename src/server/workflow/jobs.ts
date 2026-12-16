@@ -10,7 +10,7 @@ import type pg from "pg";
 import { getPool, withTx } from "../db/pool";
 import { clipText } from "../text";
 
-export type JobKind = "plan_sourcing_run" | "dispatch_outbox";
+export type JobKind = "plan_sourcing_run" | "dispatch_outbox" | "evaluate_sourcing_run";
 
 export interface JobContext {
   jobId: string;

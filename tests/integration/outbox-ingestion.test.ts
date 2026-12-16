@@ -5,7 +5,7 @@ import { closePool, getPool, withTx } from "../../src/server/db/pool";
 import { AppError } from "../../src/server/errors";
 import type { Mailbox, RawInboundMessage } from "../../src/server/mail/adapter";
 import { SyntheticMailAdapter } from "../../src/server/mail/synthetic";
-import { captureCorrelatedReply, getQuoteView, getReplyState, listReplyStatuses, recordReply, reopenQuote, reviewQuote, saveQuoteRevision, submitQuoteForReview } from "../../src/server/quotes/service";
+import { captureCorrelatedReply, getQuoteView, getReplyState, listReplyStatuses, materializeInboundQuote, recordReply, reopenQuote, reviewQuote, saveQuoteRevision, submitQuoteForReview } from "../../src/server/quotes/service";
 import { validatePackageOffer } from "../../src/server/quotes/validation";
 import { attestSent, finaliseRfq, getRfqView, listRfqs, startRfqRevision } from "../../src/server/rfqs/service";
 import { approveBatch, configureSourcingMailbox, prepareApprovalBatch } from "../../src/server/sourcing/approval";
@@ -352,6 +352,83 @@ describe("approved sourcing mail", () => {
     await expect(captureCorrelatedReply(avery, sent.rfq_id, oldReply.id, oldReply.retainedEvidence[0]!.id))
       .rejects.toMatchObject({ code: "conflict", message: expect.stringContaining("superseded RFQ revision") });
     expect((await state()).quotes).toHaveLength(1);
+  });
+
+  async function revisedRfqAwaitingReply(jobReference: string) {
+    const runId = await plan(jobReference);
+    await approve(runId, await prepareApprovalBatch(avery, runId));
+    await drainJobs(definitions(new SyntheticMailAdapter()));
+    const [sent] = await messages(runId);
+    await startRfqRevision(avery, sent.rfq_id);
+    const expected = async () => {
+      const { revision } = await getRfqView(avery, sent.rfq_id);
+      return { revisionNo: revision.revisionNo, version: revision.lockVersion, id: revision.id };
+    };
+    await finaliseRfq(avery, sent.rfq_id, await expected());
+    await attestSent(avery, sent.rfq_id, await expected(), { sentAt: new Date(), confirmed: true });
+    return { sent, current: await expected() };
+  }
+
+  it("takes the run lock before the RFQ lock, like manual replies and quote review", async () => {
+    const runId = await plan("OUTBOX-LOCK-ORDER");
+    await approve(runId, await prepareApprovalBatch(avery, runId));
+    await drainJobs(definitions(new SyntheticMailAdapter()));
+    const [sent] = await messages(runId);
+    const holder = await getPool().connect();
+    try {
+      await holder.query("begin");
+      await holder.query("select id from sourcing_runs where id = $1 for update", [runId]);
+      const ingestion = ingestInboundMessage(store, avery.orgId, mailbox.id, reply(sent, "lock-order-reply"));
+      const { rows: [{ pid }] } = await holder.query("select pg_backend_pid() as pid");
+      let waiting = false;
+      for (let i = 0; i < 100 && !waiting; i++) {
+        const { rows } = await getPool().query(
+          "select 1 from pg_stat_activity where $1 = any(pg_blocking_pids(pid))", [pid]);
+        waiting = rows.length > 0;
+        if (!waiting) await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      expect(waiting).toBe(true);
+      await expect(holder.query("select id from rfqs where id = $1 for update nowait", [sent.rfq_id])).resolves.toMatchObject({ rowCount: 1 });
+      await holder.query("rollback");
+      expect(await ingestion).toMatchObject({ correlationStatus: "correlated", replyId: expect.any(String) });
+    } finally {
+      await holder.query("rollback").catch(() => undefined);
+      holder.release();
+    }
+  });
+
+  it("does not report an old-revision reply as the current revision's reply status", async () => {
+    const { sent } = await revisedRfqAwaitingReply("OUTBOX-OLD-REPLY-STATUS");
+    const late = await ingestInboundMessage(store, avery.orgId, mailbox.id, {
+      ...reply(sent, "old-revision-no-bid-status"), receivedAt: new Date(Date.now() + 60_000), bodyText: "No bid.", attachments: [],
+    });
+    expect(late).toMatchObject({ correlationStatus: "correlated", replyKind: "no_bid", replyId: expect.any(String) });
+    const packageId = (await getRfqView(avery, sent.rfq_id)).pkg.id;
+    const { comparison } = await previewComparison(avery, packageId);
+    expect(comparison!.input.offers.find((o) => o.rfqId === sent.rfq_id)).toMatchObject({ replyStatus: "awaiting", quote: null });
+  });
+
+  it("does not hold a current-revision extraction for review because of a later old-revision reply", async () => {
+    const { sent, current } = await revisedRfqAwaitingReply("OUTBOX-OLD-REPLY-EXTRACTION");
+    const currentAt = new Date(Date.now() + 30_000);
+    const late = await ingestInboundMessage(store, avery.orgId, mailbox.id, {
+      ...reply(sent, "old-revision-later-reply"), receivedAt: new Date(currentAt.getTime() + 60_000),
+    });
+    const { rows: [evidence] } = await getPool().query(
+      `select coalesce(i.body_artifact_id, (select t.artifact_id from inbound_attachments t
+                where t.org_id = i.org_id and t.inbound_message_id = i.id limit 1)) as body_artifact_id
+         from inbound_messages i where i.org_id = $1 and i.id = $2`, [avery.orgId, late.inboundId]);
+    expect(evidence.body_artifact_id).toEqual(expect.any(String));
+    const outcome = await withTx(async (tx) => {
+      const { rows: [currentReply] } = await tx.query(
+        `insert into rfq_replies (org_id, rfq_id, rfq_revision_id, status, stated_replied_at, recorded_by)
+         values ($1, $2, $3, 'received', $4, $5) returning id`,
+        [avery.orgId, sent.rfq_id, current.id, currentAt, avery.userId],
+      );
+      return materializeInboundQuote(tx, avery, sent.rfq_id, { id: currentReply.id, rfqRevisionId: current.id },
+        { artifactId: evidence.body_artifact_id, sourceRef: "Synthetic current revision email" }, {});
+    }).catch((error: unknown) => error);
+    expect(outcome).toBe("quote_validation_failed");
   });
 
   it("does not withdraw the current-revision quote on a late no-bid to the old thread", async () => {

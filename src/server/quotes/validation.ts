@@ -28,6 +28,10 @@ export function deliveryKey(offer: Pick<OfferInput, "deliveryBasis" | "deliveryL
   return JSON.stringify([offer.deliveryBasis, flat(offer.deliveryLocation), flat(offer.deliveryNotes)]);
 }
 
+export function costBasisKey(delivery: string, tax: OfferResult["taxTreatment"]): string {
+  return JSON.stringify([delivery, tax]);
+}
+
 /** A quote is one awardable offer. Its fixed amounts cannot be allocated to a subset without separately accepted terms. */
 export function validatePackageOffer(
   input: ComparatorInput,
@@ -113,5 +117,5 @@ export function validatePackageOffer(
     else if ((input.needBy && schedule.value > input.needBy) || (rfqNeedBy && schedule.value > rfqNeedBy)) issues.push("after_need_by");
   }
   if (issues.length || evaluation.landedTotal === null) return excluded(...issues);
-  return { normalized: { evaluation: { ...evaluation, landedTotal: evaluation.landedTotal }, requested, basis: JSON.stringify([delivery, evaluation.taxTreatment]), schedule }, issues: [], gaps: [] };
+  return { normalized: { evaluation: { ...evaluation, landedTotal: evaluation.landedTotal }, requested, basis: costBasisKey(delivery, evaluation.taxTreatment), schedule }, issues: [], gaps: [] };
 }

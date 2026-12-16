@@ -10,7 +10,7 @@ import { DELIVERY_BASES } from "../packages/options";
 import { ADJUSTMENTS, LEAD_TIME_TRIGGERS, type AdjustmentKey } from "../quotes/options";
 import { classifyChoice, COMPARATOR_VERSION, type ComparatorInput, type ComparisonResult, type OfferInput, type QuoteInput } from "./comparator";
 import { PreviewCache } from "./preview-cache";
-import { DEFAULT_PLAN_POLICY, SOURCING_PLAN_VERSION } from "./sourcing-plan";
+import { DEFAULT_PLAN_POLICY, SOURCING_PLAN_VERSION, type PlanPolicy } from "./sourcing-plan";
 import { ComparisonUnavailable, compareInWorker, decodeComparison } from "./worker";
 
 type Pin = { rfqId: string; rfqRevisionId: string; replyStatus: OfferInput["replyStatus"]; quoteRevisionId: string | null };
@@ -27,11 +27,14 @@ const today = () => new Date().toISOString().slice(0, 10);
 const sha256 = (text: string) => createHash("sha256").update(text, "utf8").digest("hex");
 const dec = (v: string | null) => (v === null ? null : trimDecimal(v));
 
-async function currentPins(db: Db, actor: Actor, packageId: string) {
+type ComparisonScope = { runId: string; packageRevisionId: string; rfqRevisionIds: string[] };
+
+async function currentPins(db: Db, orgId: string, packageId: string, scope?: ComparisonScope) {
   const { rows: revs } = await db.query(
     `select id, revision_no, currency, need_by::text as need_by, delivery_basis, delivery_location, delivery_notes from package_revisions
-      where org_id = $1 and package_id = $2 and status = 'reviewed' order by revision_no desc limit 1`,
-    [actor.orgId, packageId],
+      where org_id = $1 and package_id = $2 and ($3::uuid is null or id = $3)
+        and status = 'reviewed' order by revision_no desc limit 1`,
+    [orgId, packageId, scope?.packageRevisionId ?? null],
   );
   const { rows } = await db.query(
     `select r.id, r.reference, s.id as supplier_id, s.name, v.id as rfq_revision_id, v.revision_no, v.package_revision_id, v.need_by::text as need_by, v.delivery_basis, v.delivery_location, v.delivery_notes,
@@ -44,31 +47,36 @@ async function currentPins(db: Db, actor: Actor, packageId: string) {
                   and (p.stated_replied_at, p.created_at) > (ar.stated_replied_at, ar.created_at)
                 order by p.stated_replied_at desc, p.created_at desc, p.id limit 1),
               case when aq.id is not null then 'received' end,
-              (select p.status from rfq_replies p where p.org_id = r.org_id and p.rfq_id = r.id
+              (select p.status from rfq_replies p where p.org_id = r.org_id and p.rfq_id = r.id and p.rfq_revision_id = v.id
                 order by p.stated_replied_at desc, p.created_at desc, p.id limit 1),
               'awaiting') as reply_status,
-            aq.id as quote_id
+            aq.id as quote_id,
+            exists (select 1 from inbound_delivery_failures f
+                     where f.org_id = r.org_id and f.correlated_run_id = $4 and f.correlated_rfq_id = r.id) as reply_ingestion_pending
        from rfqs r
        left join quote_revisions aq on aq.org_id = r.org_id and aq.rfq_id = r.id and aq.is_active
        left join rfq_replies ar on ar.org_id = aq.org_id and ar.id = aq.reply_id
        join suppliers s on s.org_id = r.org_id and s.id = r.supplier_id
        join rfq_revisions v on v.org_id = r.org_id and v.rfq_id = r.id and v.status = 'marked_sent'
-      where r.org_id = $1 and r.package_id = $2
+      where r.org_id = $1 and r.package_id = $2 and ($3::uuid[] is null or v.id = any($3))
       order by lower(s.name), r.id`,
-    [actor.orgId, packageId],
+    [orgId, packageId, scope?.rfqRevisionIds ?? null, scope?.runId ?? null],
   );
   return { revision: revs[0] ?? null, rfqs: rows };
 }
 
 /** Reads every reviewed input for the package and shapes it for the comparator. Null until a scope is reviewed. */
-async function build(db: Db, actor: Actor, pkg: PackageRef): Promise<Built | null> {
+export async function buildComparison(
+  db: Db, orgId: string, pkg: Pick<PackageRef, "id" | "name"> & { project: { name: string } },
+  options: { scope?: ComparisonScope; now?: Date; sourcingPlanPolicy?: PlanPolicy } = {},
+): Promise<Built | null> {
   const packageId = pkg.id;
-  const { revision, rfqs } = await currentPins(db, actor, packageId);
+  const { revision, rfqs } = await currentPins(db, orgId, packageId, options.scope);
   if (!revision) return null;
   const { rows: requested } = await db.query(
     `select id, position, item_ref, description, spec, quantity::text as quantity, unit
        from takeoff_lines where org_id = $1 and package_revision_id = $2 and selected order by position`,
-    [actor.orgId, revision.id],
+    [orgId, revision.id],
   );
   const { rows: unresolved } = await db.query<{ row_number: number }>(
     `select coalesce(l.source_row_number, l.position) as row_number
@@ -81,11 +89,11 @@ async function build(db: Db, actor: Actor, pkg: PackageRef): Promise<Built | nul
             and e.field = 'selected' and e.new_value = 'false' and e.edited_by is not null
         )
       order by l.position`,
-    [actor.orgId, revision.id],
+    [orgId, revision.id],
   );
   const { rows: asked } = await db.query(
     `select rfq_revision_id, takeoff_line_id from rfq_lines where org_id = $1 and rfq_revision_id = any($2::uuid[]) order by position`,
-    [actor.orgId, rfqs.map((r) => r.rfq_revision_id)],
+    [orgId, rfqs.map((r) => r.rfq_revision_id)],
   );
   const quoteIds = rfqs.map((r) => r.quote_id).filter(Boolean);
   const { rows: quotes } = await db.query(
@@ -96,7 +104,7 @@ async function build(db: Db, actor: Actor, pkg: PackageRef): Promise<Built | nul
        left join users u on u.id = q.reviewed_by
        left join artifacts a on a.org_id = q.org_id and a.id = q.artifact_id
       where q.org_id = $1 and q.id = any($2::uuid[])`,
-    [actor.orgId, quoteIds],
+    [orgId, quoteIds],
   );
   const { rows: lines } = await db.query(
     `select l.quote_revision_id, l.position, l.description, l.supplier_item_ref, l.quantity::text as quantity, l.unit,
@@ -108,7 +116,7 @@ async function build(db: Db, actor: Actor, pkg: PackageRef): Promise<Built | nul
        left join rfq_lines rl on rl.org_id = m.org_id and rl.id = m.rfq_line_id
       where l.org_id = $1 and l.quote_revision_id = any($2::uuid[])
       order by l.quote_revision_id, l.position`,
-    [actor.orgId, quoteIds],
+    [orgId, quoteIds],
   );
 
   const quoteFor = (rfq: (typeof rfqs)[number]): QuoteInput | null => {
@@ -164,11 +172,10 @@ async function build(db: Db, actor: Actor, pkg: PackageRef): Promise<Built | nul
     };
   };
 
-  const evaluatedAt = new Date().toISOString();
-  const facts: ComparatorInput = {
+  const evaluatedAt = (options.now ?? new Date()).toISOString();
+  const facts: Omit<ComparatorInput, "asOfDate" | "evaluatedAt"> = {
     packageName: pkg.name,
     projectName: pkg.project.name,
-    asOfDate: evaluatedAt.slice(0, 10),
     scopeRevisionNo: revision.revision_no,
     ...(unresolved.length > 0 && { unacknowledgedScopeRows: unresolved.map((row) => row.row_number) }),
     currency: revision.currency,
@@ -176,7 +183,7 @@ async function build(db: Db, actor: Actor, pkg: PackageRef): Promise<Built | nul
     ...(revision.delivery_basis && { packageDelivery: {
       deliveryBasis: revision.delivery_basis, deliveryLocation: revision.delivery_location, deliveryNotes: revision.delivery_notes,
     } }),
-    sourcingPlanPolicy: DEFAULT_PLAN_POLICY,
+    sourcingPlanPolicy: options.sourcingPlanPolicy ?? DEFAULT_PLAN_POLICY,
     requested: requested.map((r) => ({
       id: r.id,
       position: r.position,
@@ -199,15 +206,17 @@ async function build(db: Db, actor: Actor, pkg: PackageRef): Promise<Built | nul
       scopeCurrent: r.package_revision_id === revision.id,
       askedIds: asked.filter((a) => a.rfq_revision_id === r.rfq_revision_id).map((a) => a.takeoff_line_id),
       replyStatus: r.reply_status,
+      ...(r.reply_ingestion_pending && { replyIngestionPending: true }),
       quote: quoteFor(r),
     })),
   };
   const pins: Pin[] = rfqs.map((r) => ({ rfqId: r.id, rfqRevisionId: r.rfq_revision_id, replyStatus: r.reply_status, quoteRevisionId: r.quote_id }));
+  const dated = { ...facts, asOfDate: evaluatedAt.slice(0, 10) };
   return {
-    packageRevisionId: revision.id, input: { ...facts, evaluatedAt }, pins,
+    packageRevisionId: revision.id, input: { ...dated, evaluatedAt }, pins,
     factsVersion: sha256(JSON.stringify({
       comparator: COMPARATOR_VERSION, solver: SOURCING_PLAN_VERSION,
-      orgId: actor.orgId, packageId: pkg.id, packageRevisionId: revision.id, pins, input: facts,
+      orgId, packageId: pkg.id, packageRevisionId: revision.id, pins, input: options.scope ? facts : dated,
     })),
   };
 }
@@ -325,8 +334,8 @@ export interface ComparisonPreview {
 export async function previewComparison(actor: Actor, packageId: string): Promise<ComparisonPreview> {
   const db = getPool();
   const pkg = await requirePackage(db, actor, packageId);
-  const built = await build(db, actor, pkg);
-  const now = await currentPins(db, actor, pkg.id);
+  const built = await buildComparison(db, actor.orgId, pkg);
+  const now = await currentPins(db, actor.orgId, pkg.id);
   const { rows } = await db.query(
     `select count(*)::int as n from rfqs r where r.org_id = $1 and r.package_id = $2 and not exists (
        select 1 from rfq_revisions v where v.org_id = r.org_id and v.rfq_id = r.id and v.status = 'marked_sent')`,
@@ -381,7 +390,7 @@ export async function reviewRecommendation(
     const d = parsed.data;
     // Serialise decisions on one package, then check that the reviewed inputs are still current.
     await tx.query(`select 1 from packages where org_id = $1 and id = $2 for update`, [actor.orgId, pkg.id]);
-    const built = await build(tx, actor, pkg);
+    const built = await buildComparison(tx, actor.orgId, pkg);
     if (!built) throw conflict("Review the package scope before recording a decision.");
     const reviewed = previews.ready.get(built.factsVersion);
     if (!reviewed || reviewed.inputVersion !== inputVersion) {
@@ -461,7 +470,7 @@ async function loadSnapshot(db: Db, actor: Actor, snapshotId: string): Promise<S
   );
   const s = snaps[0];
   if (!s) throw notFound("Comparison");
-  const all = await history(db, actor, pkg.id, await currentPins(db, actor, pkg.id));
+  const all = await history(db, actor, pkg.id, await currentPins(db, actor.orgId, pkg.id));
   const index = all.findIndex((r) => r.snapshotId === snapshotId);
   return {
     id: snapshotId,
