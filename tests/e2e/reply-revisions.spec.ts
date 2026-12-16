@@ -104,12 +104,22 @@ for (const javaScriptEnabled of [true, false]) {
         ["bounce", "Synthetic delivery failure"],
       ] as const;
       for (const [index, [kind, body]] of cases.entries()) {
-        expect(await fixture.oldReply(body, kind === "bounce", (index + 1) * 1000)).toMatchObject({
-          correlationStatus: "correlated", replyKind: kind === "bounce" ? "bounce" : "no_bid",
+        const bounced = kind === "bounce";
+        const old = await fixture.oldReply(body, bounced, (index + 1) * 1000);
+        expect(old).toMatchObject({
+          correlationStatus: "correlated", replyKind: bounced ? "bounce" : "no_bid",
+          replyId: bounced ? null : expect.any(String),
         });
         await expectReplyBadges(page, fixture, "Quote reviewed", `-${kind}`);
         await expect(page.getByText("Reviewed · used for comparison", { exact: true })).toBeVisible();
-        await expect(page.getByText("Earlier revision · history", { exact: true })).toHaveCount(index + 1);
+        await expect(page.getByText("Earlier revision · history", { exact: true })).toHaveCount(bounced ? index : index + 1);
+        if (bounced) {
+          const { rows } = await getPool().query(
+            "select reply_kind, rfq_reply_id, correlated_rfq_id from inbound_messages where org_id = $1 and id = $2",
+            [avery.orgId, old.inboundId],
+          );
+          expect(rows).toEqual([{ reply_kind: "bounce", rfq_reply_id: null, correlated_rfq_id: fixture.rfqId }]);
+        }
       }
       const { comparison } = await previewComparison(avery, fixture.packageId);
       expect(comparison?.input.offers.find((offer) => offer.rfqId === fixture.rfqId)).toMatchObject({

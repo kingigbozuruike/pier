@@ -202,6 +202,7 @@ test("takeoff to reviewed comparison, decision and internal export", async ({ pa
 test("shows RFQ-only delivery deadlines and uncovered lines in live and saved comparisons", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("link", { name: /Riverside/ }).first().click();
+  await page.getByRole("button", { name: "New package" }).click();
   await page.getByLabel("Package name").fill(`Sourcing plan ${Date.now()}`);
   await page.getByRole("button", { name: "Create package" }).click();
   await page.waitForURL(/\/packages\/[0-9a-f-]{36}/);
