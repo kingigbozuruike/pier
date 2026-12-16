@@ -22,3 +22,28 @@ export function summarizeRequests<T extends { status: string; reply_status: stri
     sendProblems: states.filter((s) => s.state === "send_failed" || s.state === "send_uncertain"),
   };
 }
+import type { Db } from "../db/pool";
+
+export const SCOPE_BLOCKER_KINDS = ["incomplete_line", "unclassified_line", "ambiguous_category", "no_eligible_supplier"];
+
+export async function canCloseUnresolvedScope(db: Db, orgId: string, runId: string): Promise<boolean> {
+  const { rows: [row] } = await db.query<{ ready: boolean }>(
+    `select exists (
+       select 1 from sourcing_run_exceptions e
+        where e.org_id = $1 and e.run_id = $2 and e.severity = 'blocking' and e.kind = any($3::text[])
+     ) and exists (
+       select 1 from outbound_messages o where o.org_id = $1 and o.run_id = $2
+     ) and not exists (
+       select 1 from outbound_messages o
+       left join sourcing_rfq_tracking t on t.org_id = o.org_id and t.run_id = o.run_id and t.rfq_id = o.rfq_id
+        where o.org_id = $1 and o.run_id = $2 and (
+          o.provider <> 'synthetic' or o.status in ('queued', 'sending', 'uncertain')
+          or t.status is null or t.status not in ('quote_received', 'no_bid', 'needs_review', 'bounced', 'failed')
+        )
+     ) and not exists (
+       select 1 from inbound_delivery_failures f where f.org_id = $1 and f.correlated_run_id = $2
+     ) as ready`,
+    [orgId, runId, SCOPE_BLOCKER_KINDS],
+  );
+  return row!.ready;
+}

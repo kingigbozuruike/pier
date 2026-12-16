@@ -7,9 +7,10 @@ import type { JobDefinition } from "../workflow/jobs";
 import { canonicalHash } from "./canonical";
 import { evaluateLotEvidence, type LotEvidence, type LotScope } from "./evidence";
 import { markOverdueRfqs } from "./ingestion";
+import { canCloseUnresolvedScope } from "./request-progress";
 import { recordRunEvent } from "./service";
 
-type Trigger = "sufficient_evidence" | "response_deadline" | "late_quote" | "supplier_withdrawal" | "offer_expired";
+type Trigger = "sufficient_evidence" | "response_deadline" | "late_quote" | "supplier_withdrawal" | "offer_expired" | "scope_replies_complete";
 const isWithdrawal = (status: ComparatorInput["offers"][number]["replyStatus"]) => status === "no_bid" || status === "declined";
 
 export interface RunRecommendation {
@@ -49,7 +50,8 @@ export function createEvaluateSourcingRunJob(clock: () => Date = () => new Date(
           where org_id = $1 and run_id = $2 and provider = 'synthetic' and accepted_at is not null`,
         [orgId, runId],
       );
-      if (!outbound.length) return;
+      const scopeRepliesComplete = run.status === "awaiting_quotes" && await canCloseUnresolvedScope(tx, orgId, runId);
+      if (!outbound.length && !scopeRepliesComplete) return;
 
       // A date-only response window closes at the end of its UTC day.
       const deadlinePassed = run.response_due !== null && run.response_due < now.toISOString().slice(0, 10);
@@ -86,7 +88,7 @@ export function createEvaluateSourcingRunJob(clock: () => Date = () => new Date(
         if (!withdrawn && !newQuote && !newlyExpired) return;
         revisionTrigger = withdrawn ? "supplier_withdrawal" : newQuote ? "late_quote" : "offer_expired";
       }
-      if (!latest && !deadline && !built.pins.some((pin) => pin.quoteRevisionId)) return;
+      if (!latest && !deadline && !scopeRepliesComplete && !built.pins.some((pin) => pin.quoteRevisionId)) return;
 
       const { rows: lots } = await tx.query<LotScope>(
         `select l.id as "lotId", coalesce(array_agg(i.takeoff_line_id order by i.takeoff_line_id)
@@ -105,12 +107,14 @@ export function createEvaluateSourcingRunJob(clock: () => Date = () => new Date(
         .filter((offer) => !rankable || rankedRfqs.has(offer.rfqId))
         .map((offer) => ({ ...offer, costBasis: costBasisKey(deliveryKey(offer), taxByRfq.get(offer.rfqId)!) }));
       const { sufficient, lotEvidence } = evaluateLotEvidence(lots, evidenceOffers, plan.coverage, minimum);
-      if (!latest && !deadline && (!rankable || !sufficient)) return;
+      if (!latest && !deadline && !scopeRepliesComplete && (!rankable || !sufficient)) return;
       if (!sufficient && plan.best && !plan.notices.includes("thin_evidence")) {
         plan.notices.push("thin_evidence");
         plan.status = "provisional";
       }
-      const trigger: Trigger = revisionTrigger ?? (deadline ? "response_deadline" : "sufficient_evidence");
+      const trigger: Trigger = revisionTrigger ?? (deadline && outbound.length ? "response_deadline"
+        : scopeRepliesComplete && (!rankable || !sufficient) ? "scope_replies_complete" : "sufficient_evidence");
+      if (trigger === "scope_replies_complete") plan.status = "provisional";
       const versionNo = (latest?.version_no ?? 0) + 1;
       const factsVersion = canonicalHash({ comparison: built.factsVersion, lots, minimum, ...(expired.length && { expired }) });
       const { rows: [recommendation] } = await tx.query<{ id: string }>(
