@@ -182,7 +182,8 @@ test("keyboard focus follows the specified order and stays visible below the sti
   };
 
   await page.goto(`/sourcing/${runId}`);
-  await page.getByRole("heading", { name: "Review suppliers" }).focus();
+  await expect(page.getByRole("heading", { name: "Review suppliers" })).toBeFocused();
+  await expect(page.getByRole("heading", { name: "Review suppliers" })).toHaveCSS("outline-style", "none");
   const queue = await tabOrder(13);
   expect(queue.slice(0, 3)).toEqual(["Search all suppliers", "Compare 0", "Review 2 RFQs"]);
   expect(queue.slice(3, 5).map((lot) => lot.replace(/(proposed|gap)$/, ""))).toEqual(
