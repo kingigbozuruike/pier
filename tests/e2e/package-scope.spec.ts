@@ -116,3 +116,22 @@ test("map a takeoff, retain excluded lines, and revisit the locked scope", async
   await expect(page.getByText("2 ready for scope · 1 needs attention · 1 blank row skipped", { exact: true })).toBeVisible();
   await expect(commit).toBeHidden();
 });
+
+test("preview accepts consistent trailing cells but flags a wider shifted row", async ({ page }) => {
+  await page.goto(PROJECT);
+  await page.getByRole("button", { name: "New package" }).click();
+  await page.getByLabel("Package name").fill("Preview row widths");
+  await page.getByRole("button", { name: "Create package" }).click();
+  await page.getByLabel("Takeoff file").setInputFiles({
+    name: "row-widths.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from("Description,Quantity,Unit,Notes\nConduit,10,EA,ok,\nBox,5,EA,ok,\nTHHN wire,1,000,FT,,\n"),
+  });
+  await page.getByRole("button", { name: "Upload takeoff" }).click();
+
+  await expect(page.getByRole("heading", { name: "Import takeoff" })).toBeVisible();
+  const preview = page.getByRole("region", { name: "Source row preview table" });
+  await expect(preview.getByRole("row", { name: /Conduit/ }).getByText("Ready", { exact: true })).toBeVisible();
+  await expect(preview.getByRole("row", { name: /Box/ }).getByText("Ready", { exact: true })).toBeVisible();
+  await expect(preview.getByRole("row", { name: /THHN wire/ })).toContainText("Row has 6 cells under 4 headings");
+});
