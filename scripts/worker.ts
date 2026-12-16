@@ -5,6 +5,7 @@ import { runSourcingWorkerCycle } from "../src/server/sourcing/worker";
 import { getObjectStore } from "../src/server/storage/object-store";
 import { defaultWorkerId } from "../src/server/workflow/jobs";
 import { loadLocalEnv } from "./env";
+import { preparePendingBatches } from "../src/server/sourcing/prepare-pending";
 
 loadLocalEnv();
 const workerId = defaultWorkerId();
@@ -16,6 +17,7 @@ while (!stopping) {
     const { jobs: counts, failedMailboxIds } = await runSourcingWorkerCycle({
       store: getObjectStore(), adapter: syntheticMailAdapter, workerId, maxJobs: 50,
     });
+    await preparePendingBatches();
     if (counts.succeeded + counts.retry + counts.failed + counts.lease_lost > 0) console.log(new Date().toISOString(), counts);
     if (failedMailboxIds.length) console.error("worker: synthetic mailbox polling failed:", failedMailboxIds);
   } catch (error) {
