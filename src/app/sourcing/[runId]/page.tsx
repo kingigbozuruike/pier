@@ -58,6 +58,7 @@ export default async function RunPage({ params, searchParams }: { params: Promis
   const requests = summarizeRequests(messages);
   const afterApproval = run.status === "dispatching" || run.status === "awaiting_quotes";
   const scopeClosed = run.recommendations[0]?.triggerKind === "scope_replies_complete" && run.status === "recommendation_ready";
+  const rankedPlan = !!run.recommendations.at(-1)?.result.sourcingPlan?.best;
   const blocked = (afterApproval || scopeClosed) && scopeBlockers.length > 0;
   const sendProblems = afterApproval || scopeClosed ? requests.sendProblems : [];
   const allReplied = afterApproval && requests.total > 0 && requests.replied === requests.total;
@@ -77,7 +78,9 @@ export default async function RunPage({ params, searchParams }: { params: Promis
       {blocked ? <>
         <ul className="list-disc space-y-1 pl-5">{scopeBlockers.map((e, i) => { const line = run.lines.find((l) => l.id === e.lineId); return <li key={i}>{line ? `Takeoff row ${line.sourceRowNumber}: ${line.description} — ${line.quantity} ${line.unit}. ` : ""}{e.message}</li>; })}</ul>
         <p className="mt-2">{SCOPE_NEXT_STEP} {scopeClosed
-          ? "Pier issued a provisional result for the covered scope without waiting for the deadline."
+          ? rankedPlan
+            ? "Pier issued a provisional result for the covered scope without waiting for the deadline."
+            : "Pier issued a provisional gap report without waiting for the deadline. It does not include a ranked plan."
           : "Pier will compare the covered scope when it has enough comparable evidence, no more supplier replies are expected, or the quote deadline passes."}</p>
         <p className="mt-2">{replyLine}</p>
       </> : sendProblems.length || noneWaiting ? <>
