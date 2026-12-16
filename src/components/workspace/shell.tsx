@@ -30,13 +30,15 @@ export function WorkspaceShell({
       </aside>
       <div className="flex min-w-0 flex-col">
         {synthetic ? (
-          <div
-            role="note"
-            className="flex items-start justify-center gap-2 bg-warning-fill px-4 py-1.5 text-xs font-medium text-warning sm:items-center"
-          >
-            <FlaskConical aria-hidden="true" className="mt-px size-3.5 shrink-0 sm:mt-0" />
-            <span>Local synthetic workspace. Use invented data only: no real supplier, pricing or customer documents.</span>
-          </div>
+          <section aria-label="Workspace notice">
+            <div
+              role="note"
+              className="flex items-start justify-center gap-2 bg-warning-fill px-4 py-1.5 text-xs font-medium text-warning sm:items-center"
+            >
+              <FlaskConical aria-hidden="true" className="mt-px size-3.5 shrink-0 sm:mt-0" />
+              <span>Local synthetic workspace. Use invented data only: no real supplier, pricing or customer documents.</span>
+            </div>
+          </section>
         ) : null}
         <header className="sticky top-0 z-30 flex h-13 shrink-0 items-center gap-3 border-b border-divider bg-canvas px-4 sm:px-6 lg:px-8">
           <div className="flex min-w-0 items-center gap-3 lg:hidden">

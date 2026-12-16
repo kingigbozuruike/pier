@@ -34,7 +34,7 @@ export function ReviewDialog({ title, open = true, locked = false, wide = false,
   >
     <div className="flex items-start justify-between gap-3 border-b border-divider bg-rail py-3 pr-3 pl-5">
       <h2 ref={heading} id={id} tabIndex={-1} className="py-1 text-lg font-semibold">{title}</h2>
-      <button className="btn btn-ghost min-h-8 px-2" type="button" aria-label="Close dialog" disabled={locked} onClick={onClose}>
+      <button className="btn btn-ghost min-h-8 px-2 pointer-coarse:min-h-11 pointer-coarse:min-w-11" type="button" aria-label="Close dialog" disabled={locked} onClick={onClose}>
         <X className="size-4" aria-hidden="true" />
       </button>
     </div>

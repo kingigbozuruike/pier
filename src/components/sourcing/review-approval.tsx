@@ -103,8 +103,8 @@ function ReviewApproval({ action, requestId, batch, job, context, coverageWarnin
       <div className="flex flex-wrap justify-end gap-2 border-t border-divider pt-4">
         <button type="button" className="btn btn-secondary" disabled={pending} onClick={close}>Close</button>
         {message && !pending
-          ? <button type="button" className="btn btn-primary" onClick={onReload}>Reload batch</button>
-          : <button type="submit" className="btn btn-primary" disabled={pending || !confirmed || remaining.length > 0}>
+          ? <button key="reload" type="button" className="btn btn-primary" onClick={onReload}>Reload batch</button>
+          : <button key="approve" type="submit" className="btn btn-primary" disabled={pending || !confirmed || remaining.length > 0}>
             {pending ? "Approving…" : <>Approve {count} synthetic {count === 1 ? "RFQ" : "RFQs"} <ArrowRight className="size-4" aria-hidden="true" /></>}
           </button>}
       </div>

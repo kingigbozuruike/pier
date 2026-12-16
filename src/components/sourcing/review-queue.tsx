@@ -63,12 +63,12 @@ export function ReviewQueue({ run, linesInScope, packageHref, lots, scopeExcepti
       <div className="min-w-0 flex-1 basis-60">
         <h3 className="flex gap-2 font-semibold"><Icon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />{heading}</h3>
         <p className="mt-1 text-sm">{exception.displayMessage ?? exception.message}</p>
-        {isThin && !isAccepted && <Link href={workbenchHref(run.id, exception.lotNo)} className="mt-2 inline-flex min-h-6 items-center gap-1.5 text-sm font-medium underline">
+        {isThin && !isAccepted && <Link href={workbenchHref(run.id, exception.lotNo)} className="mt-2 inline-flex min-h-6 items-center gap-1.5 text-sm font-medium underline pointer-coarse:min-h-11">
           Find another {lot?.categoryName.toLowerCase()} supplier <ArrowRight className="size-4" aria-hidden="true" />
         </Link>}
         {!isThin && exception.severity === "blocking" && <p className="mt-2 flex flex-wrap gap-x-4 text-sm">
-          <Link href="/suppliers" className="underline">Open Suppliers</Link>
-          <Link href="/sourcing" className="underline">Upload a corrected takeoff</Link>
+          <Link href="/suppliers" className="inline-flex min-h-6 items-center underline pointer-coarse:min-h-11">Open Suppliers</Link>
+          <Link href="/sourcing" className="inline-flex min-h-6 items-center underline pointer-coarse:min-h-11">Upload a corrected takeoff</Link>
         </p>}
       </div>
       {isThin && <button type="button" className={`btn ${isAccepted ? "btn-secondary" : "btn-primary"} w-full sm:w-auto`} onClick={() => toggleAcceptance(exception.id)}>
@@ -88,9 +88,9 @@ export function ReviewQueue({ run, linesInScope, packageHref, lots, scopeExcepti
     <div className="flex flex-wrap items-end justify-between gap-4">
       <div className="min-w-0 space-y-2">
         <nav aria-label="Sourcing breadcrumb" className="flex flex-wrap items-center gap-1.5 text-xs text-muted">
-          <Link href="/sourcing" className="underline">Sourcing runs</Link>
+          <Link href="/sourcing" className="inline-flex min-h-6 items-center underline pointer-coarse:min-h-11">Sourcing runs</Link>
           <ChevronRight className="size-3" aria-hidden="true" />
-          <Link href={packageHref} className="max-w-full break-words underline">{run.project.name} · {run.packageName}</Link>
+          <Link href={packageHref} className="max-w-full break-words inline-flex min-h-6 items-center underline pointer-coarse:min-h-11">{run.project.name} · {run.packageName}</Link>
           <span className="rounded bg-rail px-1.5 py-0.5 tabular-nums">Rev {run.revisionNo}</span>
         </nav>
         <h1 ref={heading} tabIndex={-1} className="text-2xl font-semibold tracking-tight sm:text-3xl">Review suppliers</h1>
@@ -187,7 +187,7 @@ export function ReviewQueue({ run, linesInScope, packageHref, lots, scopeExcepti
                   <div className="col-start-1 row-start-1 flex min-w-0 items-center gap-3">
                     <span aria-hidden="true" className={`hidden size-9 shrink-0 items-center justify-center rounded-lg text-xs font-semibold min-[701px]:inline-flex ${excluded ? "bg-rail text-muted" : "bg-info-fill text-info"}`}>{initials}</span>
                     <div className="min-w-0">
-                      {row ? <button type="button" aria-haspopup="dialog" className="block min-h-6 max-w-full truncate text-left text-sm font-semibold hover:underline"
+                      {row ? <button type="button" aria-haspopup="dialog" className="block min-h-6 max-w-full truncate text-left pointer-coarse:min-h-11 text-sm font-semibold hover:underline"
                         onClick={(event) => { beginDialog(event.currentTarget); setEvidence({ row, lotNo: lot.lotNo }); }}>{candidate.supplierName}</button> : <p className="font-semibold">{candidate.supplierName}</p>}
                       <p className="truncate text-xs text-muted">{candidate.plannedContact?.name ?? "No RFQ recipient"}{candidate.preference?.preference === "preferred" && <> · <strong className="text-info">Preferred</strong></>}</p>
                     </div>

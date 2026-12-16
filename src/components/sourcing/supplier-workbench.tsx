@@ -3,7 +3,7 @@
 import { ArrowLeft, ArrowUpDown, CheckCircle2, Search, ShieldCheck, SlidersHorizontal, TriangleAlert, X } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ActionState } from "@/server/action-state";
 import type { QueueException, SourcingReview } from "@/server/sourcing/review-queue";
 import { REASON_TEXT } from "@/server/sourcing/trace";
@@ -41,6 +41,13 @@ const firstRoute = (routes: SupplierRoute[]) => routes.reduce<SupplierRoute | un
   rank(current) < rank(best) ? current : best, undefined);
 const grid = "min-[901px]:grid-cols-[minmax(0,1.35fr)_minmax(0,0.9fr)_minmax(0,0.65fr)_minmax(0,1fr)_auto]";
 
+const PHONE = "(max-width: 700px)";
+const subscribePhone = (change: () => void) => {
+  const media = window.matchMedia(PHONE);
+  media.addEventListener("change", change);
+  return () => media.removeEventListener("change", change);
+};
+
 export function SupplierWorkbench({ run, lots, scopeExceptions, coverageWarnings, batch, directory, action, requestId }: WorkbenchProps) {
   const params = useSearchParams();
   const heading = useReviewHeading();
@@ -53,6 +60,7 @@ export function SupplierWorkbench({ run, lots, scopeExceptions, coverageWarnings
   const lot = lots.find((item) => String(item.lotNo) === params.get("lot"));
   const lotNo = lot?.lotNo ?? null;
   const [query, setQuery] = useState(() => params.get("q") ?? "");
+  const phone = useSyncExternalStore(subscribePhone, () => window.matchMedia(PHONE).matches, () => false);
   const routing = ROUTING_FILTERS.some(([key]) => key === params.get("routing")) ? params.get("routing") ?? "" : "";
   const recipient = ["ready", "missing"].includes(params.get("recipient") ?? "") ? params.get("recipient") ?? "" : "";
   const sort = params.get("sort") === "name" ? "name" : "routing";
@@ -135,16 +143,16 @@ export function SupplierWorkbench({ run, lots, scopeExceptions, coverageWarnings
   </div>;
 
   return <div className="space-y-4">
-    <Link href={queueHref} className="inline-flex min-h-6 items-center gap-2 text-sm font-medium text-link underline">
+    <Link href={queueHref} className="inline-flex min-h-6 items-center gap-2 pointer-coarse:min-h-11 text-sm font-medium text-link underline">
       <ArrowLeft className="size-4" aria-hidden="true" />Back to review queue
     </Link>
     <div className="flex flex-wrap items-end justify-between gap-3">
       <div className="min-w-0 space-y-2">
-        <p className="text-xs text-muted"><Link href={packageHref} className="underline">{run.project.name} · {run.packageName}</Link> · Rev {run.revisionNo}</p>
+        <p className="text-xs text-muted"><Link href={packageHref} className="inline-flex min-h-6 items-center underline pointer-coarse:min-h-11">{run.project.name} · {run.packageName}</Link> · Rev {run.revisionNo}</p>
         <h1 ref={heading} tabIndex={-1} className="text-2xl font-semibold tracking-tight sm:text-3xl">Find suppliers</h1>
         <p className="text-sm text-muted">
           <strong>Directory as planned</strong>{directory.plannedAt ? ` · ${formatDateTime(directory.plannedAt)}` : ""}.{" "}
-          <Link href="/suppliers" className="font-medium text-link underline">Open Suppliers</Link> to check the current directory.
+          <Link href="/suppliers" className="inline-flex min-h-6 items-center font-medium text-link underline pointer-coarse:min-h-11">Open Suppliers</Link> to check the current directory.
         </p>
       </div>
       <div className="flex flex-wrap items-center gap-2">
@@ -174,12 +182,13 @@ export function SupplierWorkbench({ run, lots, scopeExceptions, coverageWarnings
           <label className="relative min-w-0 flex-1 basis-40">
             <span className="sr-only">Search directory</span>
             <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted" aria-hidden="true" />
-            <input className="input w-full pl-9 text-base" type="search" value={query} placeholder="Search supplier, item or contact"
+            <input className="input w-full pl-9 text-base" type="search" value={query} placeholder={phone ? "Search suppliers" : "Search supplier, item or contact"}
               onChange={(event) => { setQuery(event.target.value); changeFilter("q", event.target.value); }} />
           </label>
           <button type="button" className="btn btn-secondary min-[901px]:hidden" aria-haspopup="dialog"
-            aria-label={`Filters (${filterCount} active)`} onClick={(event) => show("filters", event.currentTarget)}>
-            <SlidersHorizontal className="size-4" aria-hidden="true" /><span className="hidden min-[480px]:inline">Filters</span>
+            onClick={(event) => show("filters", event.currentTarget)}>
+            <SlidersHorizontal className="size-4" aria-hidden="true" /><span className="max-[479px]:sr-only">Filters</span>
+            <span className="sr-only"> ({filterCount} active)</span>
             {filterCount > 0 && <span aria-hidden="true">{filterCount}</span>}
           </button>
           <label className="flex shrink-0 items-center gap-1.5 text-sm">
@@ -194,7 +203,7 @@ export function SupplierWorkbench({ run, lots, scopeExceptions, coverageWarnings
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-divider pt-3 text-sm">
           <div className="flex flex-wrap items-center gap-1.5">
             <p role="status" className={`font-semibold ${lot ? "rounded-full bg-info-fill px-2 py-1 text-info" : ""}`}>{resultText}</p>
-            {lot && <button className="btn btn-ghost min-h-6 px-1.5" type="button" aria-label="Show all lots" onClick={() => changeFilter("lot", "")}>
+            {lot && <button className="btn btn-ghost min-h-6 min-w-6 px-1.5 pointer-coarse:min-h-11 pointer-coarse:min-w-11" type="button" aria-label="Show all lots" onClick={() => changeFilter("lot", "")}>
               <X className="size-4" aria-hidden="true" />
             </button>}
           </div>
@@ -213,11 +222,11 @@ export function SupplierWorkbench({ run, lots, scopeExceptions, coverageWarnings
           </EmptyState>
         </div> : <div className="overflow-hidden rounded-lg border border-divider">
           <div className={`hidden items-center gap-2 bg-rail px-3 py-2 text-xs font-semibold text-muted min-[901px]:grid ${grid}`} aria-hidden="true">
-            <span>Supplier / contact</span><span>Material lot</span><span>Service ZIP</span><span>Routing</span><span>Pin</span>
+            <span>Supplier / contact</span><span>Material lot</span><span>ZIP prefix</span><span>Routing</span><span>Pin</span>
           </div>
           <ul className="divide-y divide-divider">{visible.map(({ row, routes, route }) => <li key={row.supplierId} className={`grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 p-3 text-sm ${grid}`}>
             <div className="col-start-1 row-start-1 min-w-0">
-              <button type="button" className="block min-h-6 max-w-full truncate text-left font-semibold hover:underline" aria-haspopup="dialog"
+              <button type="button" className="block min-h-6 max-w-full truncate text-left font-semibold hover:underline pointer-coarse:min-h-11" aria-haspopup="dialog"
                 onClick={(event) => show(row, event.currentTarget)}>{row.name}</button>
               <p className="truncate text-xs text-muted">{row.rfqContact?.name ?? "No clear RFQ contact"}</p>
             </div>
