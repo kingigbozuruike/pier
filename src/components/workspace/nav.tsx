@@ -1,6 +1,6 @@
 "use client";
 
-import { Building2, FolderKanban, type LucideIcon } from "lucide-react";
+import { Building2, FolderKanban, PackageSearch, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
@@ -17,6 +17,12 @@ const NAV_ITEMS: NavItem[] = [
     label: "Projects",
     icon: FolderKanban,
     matches: (p) => p === "/" || p.startsWith("/projects"),
+  },
+  {
+    href: "/sourcing",
+    label: "Sourcing",
+    icon: PackageSearch,
+    matches: (p) => p.startsWith("/sourcing"),
   },
   {
     href: "/suppliers",
