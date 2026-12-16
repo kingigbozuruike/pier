@@ -250,6 +250,11 @@ export async function ingestInboundMessage(
       };
     }
     const candidate = correlation.candidate;
+    // Lock order everywhere: outbound message, then run, then RFQ (manual replies and quote review lock run then RFQ).
+    const runStatus = candidate && (await tx.query<{ status: string }>(
+      "select status from sourcing_runs where org_id = $1 and id = $2 for no key update",
+      [orgId, candidate.run_id],
+    )).rows[0]?.status;
     let superseded = false;
     if (candidate) {
       await tx.query("select id from rfqs where org_id = $1 and id = $2 for key share", [orgId, candidate.rfq_id]);
@@ -258,10 +263,6 @@ export async function ingestInboundMessage(
       );
       superseded = revision?.status === "superseded";
     }
-    const runStatus = candidate && (await tx.query<{ status: string }>(
-      "select status from sourcing_runs where org_id = $1 and id = $2 for no key update",
-      [orgId, candidate.run_id],
-    )).rows[0]?.status;
     const actor = await recordingActor(tx, orgId, recordedByUserId ?? candidate?.approved_by ?? createdBy);
     const projectId = candidate?.project_id ?? null;
     const body = !valid || raw.oversizedAttachmentBytes !== undefined || !raw.attachments?.length

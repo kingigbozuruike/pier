@@ -432,7 +432,7 @@ export async function recordReply(
 ): Promise<{ replyId: string; quoteId: string | null }> {
   return withTx(async (tx) => {
     const rfq = await requireRfq(tx, actor, rfqId);
-    // Ingestion and quote review also take the run lock before the RFQ lock.
+    // Ingestion and quote review take the same order: run lock, then RFQ lock.
     const { rows: [run] } = await tx.query<{ id: string; status: string; rfq_revision_id: string }>(
       `select r.id, r.status, o.rfq_revision_id
          from outbound_messages o

@@ -369,6 +369,34 @@ describe("approved sourcing mail", () => {
     return { sent, current: await expected() };
   }
 
+  it("takes the run lock before the RFQ lock, like manual replies and quote review", async () => {
+    const runId = await plan("OUTBOX-LOCK-ORDER");
+    await approve(runId, await prepareApprovalBatch(avery, runId));
+    await drainJobs(definitions(new SyntheticMailAdapter()));
+    const [sent] = await messages(runId);
+    const holder = await getPool().connect();
+    try {
+      await holder.query("begin");
+      await holder.query("select id from sourcing_runs where id = $1 for update", [runId]);
+      const ingestion = ingestInboundMessage(store, avery.orgId, mailbox.id, reply(sent, "lock-order-reply"));
+      const { rows: [{ pid }] } = await holder.query("select pg_backend_pid() as pid");
+      let waiting = false;
+      for (let i = 0; i < 100 && !waiting; i++) {
+        const { rows } = await getPool().query(
+          "select 1 from pg_stat_activity where $1 = any(pg_blocking_pids(pid))", [pid]);
+        waiting = rows.length > 0;
+        if (!waiting) await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      expect(waiting).toBe(true);
+      await expect(holder.query("select id from rfqs where id = $1 for update nowait", [sent.rfq_id])).resolves.toMatchObject({ rowCount: 1 });
+      await holder.query("rollback");
+      expect(await ingestion).toMatchObject({ correlationStatus: "correlated", replyId: expect.any(String) });
+    } finally {
+      await holder.query("rollback").catch(() => undefined);
+      holder.release();
+    }
+  });
+
   it("does not report an old-revision reply as the current revision's reply status", async () => {
     const { sent } = await revisedRfqAwaitingReply("OUTBOX-OLD-REPLY-STATUS");
     const late = await ingestInboundMessage(store, avery.orgId, mailbox.id, {
