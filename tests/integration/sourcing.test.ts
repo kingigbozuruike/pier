@@ -522,8 +522,8 @@ describe("directory fixes after planning", () => {
   });
 });
 
-describe("text bounds on whole characters", () => {
-  it("pins unresolved source rows until the buyer explicitly excludes them", async () => {
+describe("unresolved source rows", () => {
+  it("pins unresolved source rows until the buyer excludes them on a re-plan", async () => {
     const takeoff = csv("Description,Qty,Unit\nTHHN copper building wire 12 AWG,500,FT\nProblem,unknown,EA\n");
     const job = electricalJob({ jobReference: "NB-ACK-SCOPE" });
     const first = await startSourcingFromTakeoff(store, avery, job, takeoff, opts);
@@ -549,6 +549,29 @@ describe("text bounds on whole characters", () => {
     expect(await startSourcingFromTakeoff(store, avery, amendedJob, takeoff, opts)).toMatchObject({ runId: amended.runId, replay: true });
   });
 
+
+  it("records an exclusion supplied with the first upload and leaves no unresolved scope", async () => {
+    const takeoff = csv("Description,Qty,Unit\nTHHN copper building wire 12 AWG,500,FT\nProblem,unknown,EA\n");
+    const job = { ...electricalJob({ jobReference: "NB-ACK-SCOPE-FIRST" }), excludeSourceRows: [3] };
+    const result = await startSourcingFromTakeoff(store, avery, job, takeoff, opts);
+    expect(result).toMatchObject({ replay: false, supersededRunId: null });
+    await drainJobs(JOB_DEFINITIONS);
+    const { comparison } = await previewComparison(avery, result.packageId);
+    expect(comparison!.input.unacknowledgedScopeRows).toBeUndefined();
+    expect(comparison!.result.sourcingPlan?.notices ?? []).not.toContain("unresolved_scope");
+    const { rows } = await getPool().query(
+      `select l.source_row_number, l.selected, e.edited_by from takeoff_line_edits e
+       join takeoff_lines l on l.org_id = e.org_id and l.id = e.takeoff_line_id
+       join sourcing_runs r on r.org_id = l.org_id and r.package_revision_id = l.package_revision_id
+       where r.id = $1 and e.field = 'selected' and e.new_value = 'false'`,
+      [result.runId],
+    );
+    expect(rows).toEqual([{ source_row_number: 3, selected: false, edited_by: avery.userId }]);
+    expect(await startSourcingFromTakeoff(store, avery, job, takeoff, opts)).toMatchObject({ runId: result.runId, replay: true });
+  });
+});
+
+describe("text bounds on whole characters", () => {
   it("plans the rest of the takeoff when a bad quantity has an emoji at the quoted cutoff", async () => {
     const takeoff = csv(`Description,Qty,Unit\nTHHN copper building wire 12 AWG,500,FT\nProblem,${"x".repeat(39)}🔌,EA\n`);
     const { runId } = await startSourcingFromTakeoff(store, avery, electricalJob({ jobReference: "NB-EMOJI-QTY" }), takeoff, opts);
