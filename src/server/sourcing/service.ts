@@ -866,12 +866,32 @@ export interface RunView {
   lines: { id: string; position: number; sourceRowNumber: number | null; itemRef: string | null; description: string | null; quantity: string | null; unit: string | null; selected: boolean }[];
   exceptions: {
     id: string; kind: string; severity: "blocking" | "warning"; lineId: string | null; lotId: string | null; message: string;
+    /** Buyer-facing wording: one takeoff row reference and category display names, never internal codes. */
+    displayMessage?: string;
     quoteReview?: { inboundId: string; replyId: string; rfqId: string; reason: string };
     resolution?: string;
   }[];
   events: { from: RunStatus | null; to: RunStatus; actor: string; reason: string; occurredAt: Date }[];
   jobs: { kind: string; status: string; attempts: number; lastError: string | null }[];
   recommendations: RunRecommendation[];
+}
+
+const listed = (items: string[]) => items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
+const COUNT_WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];
+
+function describeScopeIssue(
+  e: { kind: string; message: string; detail: { matches?: { categoryId: string; code: string }[]; issues?: string[] } | null },
+  line: { source_row_number: number | null; item_ref: string | null; description: string | null } | undefined,
+  categories: { id: string; code: string; name: string }[],
+) {
+  if (!line || !["unclassified_line", "ambiguous_category", "incomplete_line"].includes(e.kind)) return e.message;
+  const row = `Takeoff row ${line.source_row_number ?? "?"}: ${line.description ?? line.item_ref ?? "No description"}`;
+  if (e.kind === "unclassified_line") return `${row} matches no material category.`;
+  if (e.kind === "incomplete_line") return `${row} was not sourced: ${(e.detail?.issues ?? []).join("; ") || "the row is incomplete"}.`;
+  const matches = (e.detail?.matches ?? []).map((m) => ({ ...m, name: categories.find((c) => c.id === m.categoryId)?.name ?? "an archived category" }));
+  const names = matches.map((m) => matches.filter((other) => other.name === m.name).length > 1
+    ? `${m.name} (${m.code.split(".")[0]})` : m.name);
+  return `${row} matches ${COUNT_WORDS[names.length] ?? names.length} categories equally: ${listed(names)}.`;
 }
 
 /** The run with its decision trace. Cross-tenant and non-member access reads as not found. */
@@ -978,6 +998,7 @@ export async function getSourcingRun(actor: Actor, runId: string): Promise<RunVi
     })),
     exceptions: exceptions.rows.map((e) => ({
       id: e.id, kind: e.kind, severity: e.severity, lineId: e.takeoff_line_id, lotId: e.lot_id, message: e.message,
+      displayMessage: describeScopeIssue(e, lines.rows.find((l) => l.id === e.takeoff_line_id), (r.input as PlanningInput | null)?.categories ?? []),
       ...(e.resolution && { resolution: e.resolution }),
       ...(e.kind === "quote_extraction_needs_review" && {
         quoteReview: { inboundId: e.inbound_message_id, replyId: e.detail.replyId, rfqId: e.detail.rfqId, reason: e.detail.reason },

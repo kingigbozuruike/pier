@@ -96,6 +96,21 @@ it("reads the prepared batch without writing and approves it only with exactly t
   await drainJobs(JOB_DEFINITIONS);
 });
 
+it("words ambiguous rows with one takeoff row and category display names, keeping the engine message for the trace", async () => {
+  const tag = randomUUID().slice(0, 8);
+  await importSupplierDirectory(avery, { categories: [
+    { code: `electrical.${tag}`, name: "Lighting", terms: [`twin fixture ${tag}`] },
+    { code: `render.${tag}`, name: "Lighting", terms: [`twin fixture ${tag}`] },
+  ], suppliers: [] });
+  const { runId: ambiguousRun } = await startSourcingFromTakeoff(await tempStore(), avery, electricalJob({ jobReference: `AMBIG-${tag}` }),
+    { filename: "ambiguous.csv", bytes: Buffer.from(`Item,Description,Spec,Qty,UOM,Notes\nA-1,Twin fixture ${tag},4000K,2,EA,\n`) }, { today: FIXTURE_TODAY });
+  await drainJobs(JOB_DEFINITIONS);
+  const review = await getSourcingReview(avery, ambiguousRun);
+  const ambiguous = review.scopeExceptions.find((e) => e.kind === "ambiguous_category")!;
+  expect(ambiguous.displayMessage).toBe(`Takeoff row 2: Twin fixture ${tag} matches two categories equally: Lighting (electrical) and Lighting (render).`);
+  expect(ambiguous.message).toContain(`electrical.${tag}`);
+});
+
 it("selects the first blocked lot, then the first lot to review, then lot 1", () => {
   expect(initialLot([{ lotNo: 1, state: "ready" }, { lotNo: 2, state: "review" }, { lotNo: 3, state: "blocked" }])).toBe(3);
   expect(initialLot([{ lotNo: 1, state: "ready" }, { lotNo: 2, state: "review" }])).toBe(2);

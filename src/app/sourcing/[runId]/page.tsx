@@ -51,15 +51,13 @@ export default async function RunPage({ params, searchParams }: { params: Promis
   if (!version && view !== "details" && (["planning", "needs_batch_approval"].includes(run.status) || (run.status === "blocked" && !messages.length))) {
     const queue = await getSourcingReview(actor, runId);
     const { id, project, packageName, revisionNo, status, job } = queue.run;
-    const lineLabels = Object.fromEntries(queue.run.lines.filter((line) => line.sourceRowNumber !== null)
-      .map((line) => [line.id, `Takeoff row ${line.sourceRowNumber}: ${line.description ?? line.itemRef ?? "No description"}.`]));
     return <ReviewQueue key={id}
       run={{ id, project, packageName, revisionNo, status, job }}
       packageHref={packageHref}
       lots={queue.lots} scopeExceptions={queue.scopeExceptions} coverageWarnings={queue.coverageWarnings}
       initialLotNo={queue.initialLotNo} batch={queue.batch}
       linesInScope={queue.run.plan?.summary.linesInScope ?? queue.run.lines.filter((line) => line.selected).length}
-      lineLabels={lineLabels} requestId={randomUUID()} action={approveQueueAction.bind(null, runId)} />;
+      requestId={randomUUID()} action={approveQueueAction.bind(null, runId)} />;
   }
   const input = data.inputs.find((i) => i.id === recommendation?.id)?.input;
   const override = reviews.filter((r) => r.recommendation_id === recommendation?.id && r.kind === "package_override").at(-1);
@@ -94,7 +92,7 @@ export default async function RunPage({ params, searchParams }: { params: Promis
       actions={batch?.status === "approved" && batch.mailbox_snapshot.provider === "synthetic" ? <ApprovalReceipt count={batch.items.length} initiallyOpen={approval === batch.id} /> : undefined} />
     <section aria-label="Run status"><Callout title={title} tone={run.status === "blocked" || blocked ? "warning" : "info"}>
       {blocked ? <>
-        <ul className="list-disc space-y-1 pl-5">{scopeBlockers.map((e, i) => { const line = run.lines.find((l) => l.id === e.lineId); return <li key={i}>{line ? `Takeoff row ${line.sourceRowNumber}: ${line.description} — ${line.quantity} ${line.unit}. ` : ""}{e.message}</li>; })}</ul>
+        <ul className="list-disc space-y-1 pl-5">{scopeBlockers.map((e, i) => <li key={i}>{e.displayMessage ?? e.message}</li>)}</ul>
         <p className="mt-2">{SCOPE_NEXT_STEP} {scopeClosed
           ? rankedPlan
             ? "Pier issued a provisional result for the covered scope without waiting for the deadline."
@@ -116,7 +114,7 @@ export default async function RunPage({ params, searchParams }: { params: Promis
 
     <Card><CardHeader title="Exceptions needing attention" description="Only the affected scope needs intervention; other approved work continues." /><div className="space-y-3 px-5 py-4 text-sm">
       {!activeExceptions.length && <p>No exceptions currently need you.</p>}
-      {activeExceptions.map((e, i) => { const line = run.lines.find((l) => l.id === e.lineId); return <div key={i} className="rounded border border-divider bg-warning-fill p-3"><Badge tone="warning">{e.severity}</Badge>{e.kind === "inbound_processing_failed" && <h3 className="mt-1 font-medium">Reply received, needs attention</h3>}<p className="mt-1">{e.message}</p>{line && <p>Takeoff row {line.sourceRowNumber}: {line.description} — {line.quantity} {line.unit}</p>}{e.kind === "inbound_processing_failed" ? <p className="mt-1 text-muted">Pier has this reply and will retry processing it automatically. Ask your team to investigate if this persists; do not repeat the approval or ask the supplier to resend.</p> : e.quoteReview ? <Link className="text-link underline" href={`${packageHref}/rfqs/${e.quoteReview.rfqId}`}>Review reply evidence and correct this quote</Link> : <p className="mt-1 text-muted">{["planning", "needs_batch_approval", "blocked"].includes(run.status) ? "Correct the source CSV or supplier directory, then upload the corrected takeoff with the same job reference before approval." : SCOPE_KINDS.has(e.kind) ? SCOPE_NEXT_STEP : "Review the missing evidence with your team; Pier will not invent a quote or send an unapproved follow-up."}</p>}</div>; })}
+      {activeExceptions.map((e, i) => { const line = run.lines.find((l) => l.id === e.lineId); return <div key={i} className="rounded border border-divider bg-warning-fill p-3"><Badge tone="warning">{e.severity}</Badge>{e.kind === "inbound_processing_failed" && <h3 className="mt-1 font-medium">Reply received, needs attention</h3>}<p className="mt-1">{e.displayMessage ?? e.message}</p>{line && !SCOPE_KINDS.has(e.kind) && <p>Takeoff row {line.sourceRowNumber}: {line.description} — {line.quantity} {line.unit}</p>}{e.kind === "inbound_processing_failed" ? <p className="mt-1 text-muted">Pier has this reply and will retry processing it automatically. Ask your team to investigate if this persists; do not repeat the approval or ask the supplier to resend.</p> : e.quoteReview ? <Link className="text-link underline" href={`${packageHref}/rfqs/${e.quoteReview.rfqId}`}>Review reply evidence and correct this quote</Link> : <p className="mt-1 text-muted">{["planning", "needs_batch_approval", "blocked"].includes(run.status) ? "Correct the source CSV or supplier directory, then upload the corrected takeoff with the same job reference before approval." : SCOPE_KINDS.has(e.kind) ? SCOPE_NEXT_STEP : "Review the missing evidence with your team; Pier will not invent a quote or send an unapproved follow-up."}</p>}</div>; })}
     </div></Card>
 
     {override?.plan && <Card><CardHeader title="Contractor package override" description={`Internal choice for recommendation version ${recommendation!.versionNo} only — not Pier's lowest-cost recommendation.`} />

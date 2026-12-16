@@ -16,7 +16,6 @@ type QueueRun = Pick<SourcingReview["run"], "id" | "project" | "packageName" | "
 type QueueProps = Pick<SourcingReview, "lots" | "scopeExceptions" | "coverageWarnings" | "initialLotNo" | "batch"> & {
   run: QueueRun;
   linesInScope: number;
-  lineLabels: Record<string, string>;
   packageHref: string;
   requestId: string;
   action: (state: ActionState, data: FormData) => Promise<ActionState>;
@@ -68,7 +67,7 @@ function CandidateEvidence({ candidate, onClose }: { candidate: QueueCandidate; 
   </ReviewDialog>;
 }
 
-export function ReviewQueue({ run, linesInScope, lineLabels, packageHref, lots, scopeExceptions, coverageWarnings, initialLotNo, batch, requestId, action }: QueueProps) {
+export function ReviewQueue({ run, linesInScope, packageHref, lots, scopeExceptions, coverageWarnings, initialLotNo, batch, requestId, action }: QueueProps) {
   const router = useRouter();
   const [selected, setSelected] = useState(initialLotNo);
   const [accepted, setAccepted] = useState<Set<string>>(() => new Set());
@@ -102,14 +101,13 @@ export function ReviewQueue({ run, linesInScope, lineLabels, packageHref, lots, 
     const isAccepted = isThin && accepted.has(exception.id);
     const heading = isAccepted ? "Single source accepted" : isThin ? "Thin supplier coverage" : exception.severity === "blocking" ? "Blocked scope" : "Review warning";
     const Icon = isAccepted ? CheckCircle2 : TriangleAlert;
-    const lineLabel = exception.lineId ? lineLabels[exception.lineId] : null;
     return <section key={exception.id} id={`decision-${exception.id}`} tabIndex={-1}
       aria-label={heading}
       className={`flex flex-wrap items-center gap-3 rounded-lg p-4 ${isAccepted ? "bg-success-fill text-success" : "bg-warning-fill text-warning"}`}
     >
       <div className="min-w-0 flex-1 basis-60">
         <h3 className="flex gap-2 font-semibold"><Icon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />{heading}</h3>
-        <p className="mt-1 text-sm">{lineLabel && <>{lineLabel} </>}{exception.message}</p>
+        <p className="mt-1 text-sm">{exception.displayMessage ?? exception.message}</p>
         {isThin && !isAccepted && <Link href="/suppliers" className="mt-2 inline-flex min-h-6 items-center gap-1.5 text-sm font-medium underline">Check the supplier directory <ArrowRight className="size-4" aria-hidden="true" /></Link>}
         {!isThin && exception.severity === "blocking" && <p className="mt-2 flex flex-wrap gap-x-4 text-sm">
           <Link href="/suppliers" className="underline">Open Suppliers</Link>
@@ -263,7 +261,7 @@ export function ReviewQueue({ run, linesInScope, lineLabels, packageHref, lots, 
     {reviewBatch && <ReviewApproval key={`${reviewBatch.id}:${reviewBatch.sha256}`} open={reviewOpen}
       action={action} requestId={requestId} batch={reviewBatch} job={run.job}
       context={`${run.project.name} · ${run.packageName} · Rev ${run.revisionNo}`} coverageWarnings={coverageWarnings} accepted={accepted}
-      blockers={gaps.map((e) => ({ id: e.id, lotNo: e.lotNo, label: e.message }))}
+      blockers={gaps.map((e) => ({ id: e.id, lotNo: e.lotNo, label: e.displayMessage ?? e.message }))}
       onDecision={(id, lotNo) => { setReviewOpen(false); if (lotNo !== null) setSelected(lotNo); focusId(`decision-${id}`); }}
       onClose={closeBatch}
       onReload={() => { closeBatch(); setReviewBatch(null); reload(() => router.refresh()); }}

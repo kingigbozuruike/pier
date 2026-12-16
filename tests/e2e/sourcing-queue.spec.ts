@@ -51,6 +51,11 @@ test("queue explains routing, accepts and undoes coverage, and guards a frozen b
     await page.getByRole("link", { name: "Sourcing run", exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`${path}$`));
     await expect(page.getByRole("heading", { name: "Review suppliers" })).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 844 });
+    const directory = page.getByRole("link", { name: "Open supplier directory", exact: true });
+    await expect(directory).toBeVisible();
+    await expect(directory.getByText("Suppliers", { exact: true })).toBeHidden();
+    await page.setViewportSize({ width: 1280, height: 800 });
     const lightingLot = page.getByRole("button", { name: /Lighting Review gap/ });
     await expect(lightingLot).toHaveAttribute("aria-pressed", "true");
     await expect(page.getByRole("region", { name: "Lighting supplier review" })).toContainText("48 EA");
@@ -75,6 +80,15 @@ test("queue explains routing, accepts and undoes coverage, and guards a frozen b
     await dialog.getByRole("checkbox", { name: /I reviewed every recipient/ }).check();
     await expect(approve).toBeDisabled();
     await expect(dialog.getByText("Not in this batch")).toBeVisible();
+    const gapText = "Takeoff row 4: Unclassified bracket matches no material category.";
+    const blocked = page.getByRole("region", { name: "Blocked scope" });
+    await expect(blocked).toContainText(gapText);
+    await expect(blocked).not.toContainText("source row");
+    await dialog.getByRole("button", { name: gapText, exact: true }).click();
+    await expect(dialog).toBeHidden();
+    await expect(blocked).toBeFocused();
+    await review.click();
+    await dialog.getByRole("checkbox", { name: /I reviewed every recipient/ }).check();
     await dialog.getByRole("button", { name: /Prices will have little or no competition/ }).click();
     const warning = page.getByRole("region", { name: "Thin supplier coverage" });
     await expect(warning).toBeFocused();

@@ -40,6 +40,8 @@ The [queue contract integration tests](../tests/integration/sourcing-review-queu
 
 The [queue browser tests](../tests/e2e/sourcing-queue.spec.ts) cover selecting lots, excluded supplier evidence, acknowledging and undoing thin coverage, locking the dialog during approval, and re-review after a recipient changes. The [buyer replay](../tests/e2e/sourcing-run.spec.ts) covers successful exact-batch approval with and without JavaScript and confirms unclassified scope never appears in a request.
 
+Blocked-scope copy in the queue, the approval dialog and the run page names one takeoff row and category display names (for example "Takeoff row 2: LED troffer matches two categories equally: Lighting (electrical) and Lighting (render)"). Internal category codes stay only in the stored engine message and decision trace. Each "Not in this batch" entry links to its issue in the queue.
+
 Closing and reopening a conflicted draft keeps the reload requirement. Once exact-batch approval commits, a failure writing the optional timing record cannot change the receipt or invite another approval.
 
 ## Limits and next work
