@@ -10,6 +10,7 @@ import { DELIVERY_BASES } from "@/server/packages/options";
 import { getPackageView } from "@/server/packages/service";
 import { listReplyStatuses, type RfqReplySummary } from "@/server/quotes/service";
 import { listRfqs } from "@/server/rfqs/service";
+import { findPackageSourcingRun } from "@/server/sourcing/workspace";
 import { listSuppliers } from "@/server/suppliers/service";
 
 type Search = Record<string, string | string[] | undefined>;
@@ -53,6 +54,7 @@ export default async function PackagePage({
   const attention = count(search, "attention");
 
   const hasReviewedScope = view.reviewedRevisionNos.length > 0;
+  const sourcingRunId = await findPackageSourcingRun(actor, pkg.id, revision.id);
   const rfqs = hasReviewedScope ? await listRfqs(actor, pkg.id) : [];
   const showComparison = view.isLatest && rfqs.some((q) => q.sent);
   const replyStatuses = hasReviewedScope ? await listReplyStatuses(actor, pkg.id) : new Map();
@@ -105,6 +107,7 @@ export default async function PackagePage({
       <div className="space-y-6">
         <nav aria-label="Package sections" className="flex flex-wrap items-center gap-x-5 gap-y-2 border-y border-divider py-3 text-sm">
           <Badge tone={editable ? "warning" : "success"}>{editable ? "Draft scope" : "Reviewed and locked"}</Badge>
+          {sourcingRunId && <Link href={`/sourcing/${sourcingRunId}`} className="font-medium text-link hover:underline">Sourcing run</Link>}
           <Link href="#scope-lines" className="font-medium text-link hover:underline">Scope lines</Link>
           <Link href="#package-details" className="font-medium text-link hover:underline">Package details</Link>
           {view.isLatest ? <Link href="#supplier-requests" className="font-medium text-link hover:underline">Supplier requests</Link> : null}

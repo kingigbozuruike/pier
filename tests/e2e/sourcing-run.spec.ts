@@ -42,6 +42,11 @@ for (const javaScriptEnabled of [true, false]) {
     const page = await context.newPage();
     await upload(page);
     const runUrl = page.url();
+    if (javaScriptEnabled) {
+      await page.getByRole("button", { name: "Review 6 RFQs" }).click();
+    } else {
+      await page.getByRole("link", { name: "Open the basic sourcing view" }).click();
+    }
     const waitForBackground = async (name: string) => {
       await expect(async () => {
         if (!javaScriptEnabled) await page.reload();
@@ -49,7 +54,9 @@ for (const javaScriptEnabled of [true, false]) {
       }).toPass({ timeout: 40_000, intervals: [1500] });
     };
     await waitForBackground("One batch approval");
-    const batch = page.locator("section").filter({ has: page.getByRole("heading", { name: "One batch approval", exact: true }) });
+    const batch = javaScriptEnabled
+      ? page.getByRole("dialog", { name: "One batch approval" })
+      : page.locator("section").filter({ has: page.getByRole("heading", { name: "One batch approval", exact: true }) });
     // Three lots (wire, lighting, devices), two invited suppliers each; every request carries only its own lot.
     const lots = [
       { line: "Demo copper conductor 12 AWG", spec: "UL 83", vendors: ["cedar", "maple"] },
@@ -67,7 +74,13 @@ for (const javaScriptEnabled of [true, false]) {
       }
     }
     await page.getByRole("checkbox", { name: /I reviewed every recipient/ }).check();
-    await page.getByRole("button", { name: "Approve synthetic RFQ batch" }).click();
+    await batch.getByRole("button", { name: javaScriptEnabled ? "Approve 6 synthetic RFQs" : "Approve synthetic RFQ batch" }).click();
+    if (javaScriptEnabled) {
+      const receipt = page.getByRole("dialog", { name: "Approval recorded" });
+      await expect(receipt.getByRole("status")).toContainText("6 RFQs were queued");
+      await receipt.getByRole("button", { name: "Continue to run" }).click();
+      await expect(page.getByRole("button", { name: "View approval" })).toBeVisible();
+    }
     await waitForBackground("Approved batch");
     await expect(page.getByRole("button", { name: "Approve synthetic RFQ batch" })).toHaveCount(0);
     await waitForBackground("Recommendation · version 1");
@@ -143,11 +156,15 @@ test("scopes unknown material exceptions and preserves failed upload details", a
   await expect(page.getByLabel("Job reference")).toHaveValue("KEEP-MY-JOB");
   await upload(page, true);
   await expect(page.getByText(/Takeoff row 5: Unclassified widget/)).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByRole("heading", { name: "One batch approval", exact: true })).toBeVisible();
-  const exactMessages = await page.locator("pre").allTextContents();
+  await page.getByRole("button", { name: "Review 6 RFQs" }).click();
+  const batch = page.getByRole("dialog", { name: "One batch approval" });
+  await expect(batch.getByText("Not in this batch")).toBeVisible();
+  const exactMessages = await batch.locator("pre").allTextContents();
+  expect(exactMessages).toHaveLength(6);
   expect(exactMessages.every((body) => !body.includes("Unclassified widget"))).toBe(true);
-  await page.getByRole("checkbox", { name: /I reviewed every recipient/ }).check();
-  await page.getByRole("button", { name: "Approve synthetic RFQ batch" }).click();
+  await batch.getByRole("checkbox", { name: /I reviewed every recipient/ }).check();
+  await batch.getByRole("button", { name: "Approve 6 synthetic RFQs" }).click();
+  await page.getByRole("dialog", { name: "Approval recorded" }).getByRole("button", { name: "Continue to run" }).click();
   const progress = page.locator("section").filter({ has: page.getByRole("heading", { name: "What Pier has done", exact: true }) });
   await expect(async () => {
     await page.reload();

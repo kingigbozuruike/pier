@@ -40,7 +40,7 @@ function useActiveTime() {
   return input;
 }
 
-function Timing({ requestId }: { requestId: string }) {
+export function Timing({ requestId }: { requestId: string }) {
   const ref = useActiveTime();
   return <><input type="hidden" name="requestId" value={requestId} /><input ref={ref} type="hidden" name="activeMs" defaultValue="" /></>;
 }

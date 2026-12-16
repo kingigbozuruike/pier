@@ -3,15 +3,18 @@ import Link from "next/link";
 import { nativeNotFound as notFound } from "@/server/not-found";
 import { ComparisonTables } from "@/components/comparison/tables";
 import { RunBoundaryForm, RunChangeForm, RunRefresh } from "@/components/sourcing/forms";
+import { ApprovalReceipt } from "@/components/sourcing/review-approval";
+import { ReviewQueue } from "@/components/sourcing/review-queue";
 import { Badge, Callout, Card, CardHeader, PageHeader } from "@/components/ui";
 import { requireActor } from "@/server/auth/session";
 import { AppError } from "@/server/errors";
 import { DELIVERY_BASES } from "@/server/packages/options";
 import { getRunWorkspace } from "@/server/sourcing/workspace";
+import { getSourcingReview } from "@/server/sourcing/review-queue";
 import type { RunStatus } from "@/server/sourcing/service";
 import { SCOPE_BLOCKER_KINDS, summarizeRequests } from "@/server/sourcing/request-progress";
 import { REASON_TEXT } from "@/server/sourcing/trace";
-import { approveRunAction, changeRunAction, reviewRunAction } from "../actions";
+import { approveQueueAction, approveRunAction, changeRunAction, reviewRunAction } from "../actions";
 
 const STATUS: Record<RunStatus, [string, string]> = {
   planning: ["Planning the sourcing run", "Pier is validating scope, grouping lots and selecting qualified contacts. No approval or external contact yet."],
@@ -32,9 +35,9 @@ const EVENT_TEXT: Record<string, string> = {
   "sourcing.recommendation_issued": "Pier issued a recommendation from the available quote evidence.",
 };
 
-export default async function RunPage({ params, searchParams }: { params: Promise<{ runId: string }>; searchParams: Promise<{ version?: string; review?: string }> }) {
+export default async function RunPage({ params, searchParams }: { params: Promise<{ runId: string }>; searchParams: Promise<{ version?: string; review?: string; view?: string; approval?: string }> }) {
   const { runId } = await params;
-  const { version, review } = await searchParams;
+  const { version, review, view, approval } = await searchParams;
   // This URL nonce changes only after a successful submission, never because
   // another tab or background job changed the data while the buyer was editing.
   const formKey = review ?? "initial";
@@ -42,8 +45,22 @@ export default async function RunPage({ params, searchParams }: { params: Promis
   const actor = await requireActor();
   const data = await getRunWorkspace(actor, runId).catch((e) => { if (e instanceof AppError && e.code === "not_found") notFound(); throw e; });
   const { run, batch, messages, touchpoints, activeExceptions, resolvedExceptions, reviews } = data;
+  const packageHref = `/projects/${run.project.id}/packages/${run.packageId}`;
   const recommendation = version ? run.recommendations.find((r) => String(r.versionNo) === version) : run.recommendations.at(-1);
   if (version && !recommendation) notFound();
+  if (!version && view !== "details" && (["planning", "needs_batch_approval"].includes(run.status) || (run.status === "blocked" && !messages.length))) {
+    const queue = await getSourcingReview(actor, runId);
+    const { id, project, packageName, revisionNo, status, job } = queue.run;
+    const lineLabels = Object.fromEntries(queue.run.lines.filter((line) => line.sourceRowNumber !== null)
+      .map((line) => [line.id, `Takeoff row ${line.sourceRowNumber}: ${line.description ?? line.itemRef ?? "No description"}.`]));
+    return <ReviewQueue key={id}
+      run={{ id, project, packageName, revisionNo, status, job }}
+      packageHref={packageHref}
+      lots={queue.lots} scopeExceptions={queue.scopeExceptions} coverageWarnings={queue.coverageWarnings}
+      initialLotNo={queue.initialLotNo} batch={queue.batch}
+      linesInScope={queue.run.plan?.summary.linesInScope ?? queue.run.lines.filter((line) => line.selected).length}
+      lineLabels={lineLabels} requestId={randomUUID()} action={approveQueueAction.bind(null, runId)} />;
+  }
   const input = data.inputs.find((i) => i.id === recommendation?.id)?.input;
   const override = reviews.filter((r) => r.recommendation_id === recommendation?.id && r.kind === "package_override").at(-1);
   const currentVersion = recommendation?.id === run.recommendations.at(-1)?.id;
@@ -52,7 +69,6 @@ export default async function RunPage({ params, searchParams }: { params: Promis
   const chosen = new Set((override?.plan ?? plan?.best)?.offers.map((o) => o.rfqId));
   const offers = input?.offers.filter((o) => o.quote && plan?.offers.some((p) => p.rfqId === o.rfqId && !p.issues.length))
     .map((o) => ({ id: o.rfqId, checked: chosen.has(o.rfqId), label: `${o.supplierName} · ${o.rfqReference} · ${input.requested.filter((l) => o.askedIds.includes(l.id)).map((l) => `${l.description} (${l.quantity} ${l.unit})`).join(", ")}` }));
-  const packageHref = `/projects/${run.project.id}/packages/${run.packageId}`;
   const [statusTitle, statusText] = STATUS[run.status];
   const coverageWarnings = activeExceptions.filter((e) => e.kind === "thin_coverage").map((e) => ({ id: e.id, label: `Accept single-source coverage: ${e.message}` }));
   const scopeBlockers = activeExceptions.filter((e) => e.severity === "blocking" && SCOPE_KINDS.has(e.kind));
@@ -74,7 +90,8 @@ export default async function RunPage({ params, searchParams }: { params: Promis
   const autoRefresh = replyNeedsAttention || ["planning", "dispatching", "awaiting_quotes", "recommendation_ready"].includes(run.status) || (run.status === "needs_batch_approval" && !batch);
   const measuredTouchpoints = touchpoints.filter((touchpoint) => touchpoint.active_ms !== null);
   return <div className="space-y-6">
-    <PageHeader title={run.project.name} eyebrow={<Link href="/sourcing" className="underline">Sourcing runs</Link>} description={`${run.project.jobReference} · ${run.packageName} · scope revision ${run.revisionNo}`} />
+    <PageHeader title={run.project.name} eyebrow={<Link href="/sourcing" className="underline">Sourcing runs</Link>} description={`${run.project.jobReference} · ${run.packageName} · scope revision ${run.revisionNo}`}
+      actions={batch?.status === "approved" && batch.mailbox_snapshot.provider === "synthetic" ? <ApprovalReceipt count={batch.items.length} initiallyOpen={approval === batch.id} /> : undefined} />
     <section aria-label="Run status"><Callout title={title} tone={run.status === "blocked" || blocked ? "warning" : "info"}>
       {blocked ? <>
         <ul className="list-disc space-y-1 pl-5">{scopeBlockers.map((e, i) => { const line = run.lines.find((l) => l.id === e.lineId); return <li key={i}>{line ? `Takeoff row ${line.sourceRowNumber}: ${line.description} — ${line.quantity} ${line.unit}. ` : ""}{e.message}</li>; })}</ul>
