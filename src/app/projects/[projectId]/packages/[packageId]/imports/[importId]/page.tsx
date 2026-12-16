@@ -11,6 +11,7 @@ import {
   emptyMapping,
   findLookAlikes,
   normalizeRow,
+  rowShapeOf,
   suggestMapping,
   validateMapping,
   type ColumnMapping,
@@ -61,8 +62,9 @@ export default async function ImportPage({
   const lineCount = preview.totals.rows - preview.totals.blank;
   const replay = search.replay === "1";
   const draftLockVersion = applied ? null : imp.draftLockVersion;
+  const shape = rowShapeOf(imp.header, preview.rows);
   const lookAlikes = findLookAlikes(usable ? preview.rows.filter((row) => !row.blank).map((row) => ({
-    ...normalizeRow(row.cells, mapping),
+    ...normalizeRow(row.cells, mapping, shape),
     id: String(row.rowNumber),
     position: row.rowNumber,
   })) : []);
