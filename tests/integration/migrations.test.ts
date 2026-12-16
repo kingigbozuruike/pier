@@ -55,7 +55,7 @@ describe("migrations", () => {
       await seedSynthetic(url, "local");
       const upgrade = await migrate(url);
       expect(upgrade.alreadyApplied).toEqual(files.sort());
-      expect(upgrade.applied.map((file) => file.slice(0, 4))).toEqual(["0007", "0008", "0009", "0010"]);
+      expect(upgrade.applied.map((file) => file.slice(0, 4))).toEqual(["0007", "0008", "0009", "0010", "0011", "0012"]);
       expect((await migrate(url)).applied).toEqual([]);
     } finally {
       await rm(mainMigrations, { recursive: true, force: true });

@@ -11,6 +11,7 @@ import { MAX_INBOUND_ATTACHMENT_BYTES, omitOversizedAttachments, type MailAdapte
 import { currentEmailText, parseInboundQuote, QUOTE_PARSER_VERSION, readQuotePdf } from "../quotes/inbound-format";
 import { materializeInboundQuote } from "../quotes/service";
 import type { ObjectStore } from "../storage/object-store";
+import { enqueueJob } from "../workflow/jobs";
 import { lockSourcingMailbox, mayUseMailbox } from "./approval";
 import { canonicalHash, sha256Hex } from "./canonical";
 
@@ -257,6 +258,10 @@ export async function ingestInboundMessage(
       );
       superseded = revision?.status === "superseded";
     }
+    const runStatus = candidate && (await tx.query<{ status: string }>(
+      "select status from sourcing_runs where org_id = $1 and id = $2 for no key update",
+      [orgId, candidate.run_id],
+    )).rows[0]?.status;
     const actor = await recordingActor(tx, orgId, recordedByUserId ?? candidate?.approved_by ?? createdBy);
     const projectId = candidate?.project_id ?? null;
     const body = !valid || raw.oversizedAttachmentBytes !== undefined || !raw.attachments?.length
@@ -355,8 +360,8 @@ export async function ingestInboundMessage(
                latest_reply_id = coalesce($6::uuid, t.latest_reply_id),
                reply_count = reply_count + case when $6::uuid is null then 0 else 1 end, updated_at = now()
           where t.org_id = $1 and t.run_id = $2 and t.rfq_id = $3
-            and (t.latest_inbound_id is null or $7 >= (
-              select received_at from inbound_messages where org_id = t.org_id and id = t.latest_inbound_id))`,
+            and (t.latest_reply_id is null or $7 >= (
+              select stated_replied_at from rfq_replies where org_id = t.org_id and id = t.latest_reply_id))`,
         [orgId, candidate.run_id, candidate.rfq_id, status, inboundId, replyId, raw.receivedAt],
       );
       if (tracking.rowCount) {
@@ -383,6 +388,9 @@ export async function ingestInboundMessage(
            from sourcing_batch_items where org_id = $1 and id = $3`,
         [orgId, candidate.run_id, candidate.batch_item_id, { outboundId: candidate.id, rfqId: candidate.rfq_id, inboundId }],
       );
+    }
+    if (candidate && !superseded && mailbox.provider === "synthetic" && (runStatus === "awaiting_quotes" || runStatus === "recommendation_ready")) {
+      await enqueueJob(tx, { orgId, runId: candidate.run_id, kind: "evaluate_sourcing_run", idempotencyKey: "evaluate:inbound:" + inboundId });
     }
     if (!candidate) {
       await tx.query(
@@ -493,13 +501,26 @@ export async function pollSourcingMailbox(store: ObjectStore, adapter: MailAdapt
 export async function evaluateRunDeadline(orgId: string, runId: string, now = new Date()) {
   if (!isUuid(runId) || !isUuid(orgId)) throw notFound("Sourcing run");
   if (!Number.isFinite(now.getTime())) throw invalid("Invalid deadline evaluation time");
-  const { rows } = await withTx((tx) => tx.query<{ rfq_id: string }>(
+  return withTx((tx) => markOverdueRfqs(tx, orgId, runId, now));
+}
+
+export async function markOverdueRfqs(tx: pg.PoolClient, orgId: string, runId: string, now: Date) {
+  const { rows } = await tx.query<{ rfq_id: string }>(
     `with overdue as (
        update sourcing_rfq_tracking t set status = 'overdue', updated_at = now()
          from sourcing_runs r
         where t.org_id = $1 and t.run_id = $2 and t.status = 'awaiting_reply'
-          and r.org_id = t.org_id and r.id = t.run_id and r.status = 'awaiting_quotes'
+          and r.org_id = t.org_id and r.id = t.run_id and r.status in ('awaiting_quotes', 'recommendation_ready')
           and r.response_due < ($3::timestamptz at time zone 'UTC')::date
+          and not exists (
+            select 1 from rfq_replies p
+            join outbound_messages o on o.org_id = p.org_id and o.rfq_revision_id = p.rfq_revision_id
+            where p.org_id = t.org_id and p.rfq_id = t.rfq_id and o.run_id = t.run_id
+          )
+          and not exists (
+            select 1 from inbound_delivery_failures f
+            where f.org_id = t.org_id and f.correlated_run_id = t.run_id and f.correlated_rfq_id = t.rfq_id
+          )
        returning t.org_id,t.run_id,t.rfq_id
      ), logged as (
        insert into sourcing_run_exceptions (org_id,run_id,lot_id,kind,severity,message,detail)
@@ -509,6 +530,6 @@ export async function evaluateRunDeadline(orgId: string, runId: string, now = ne
          join sourcing_batch_items i on i.org_id = o.org_id and i.id = o.batch_item_id
      ) select rfq_id from overdue order by rfq_id`,
     [orgId, runId, now],
-  ));
+  );
   return { overdueRfqIds: rows.map((row) => row.rfq_id) };
 }

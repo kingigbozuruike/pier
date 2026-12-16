@@ -90,6 +90,7 @@ export interface OfferInput {
   /** Ids of the requested items this supplier was asked to price. */
   askedIds: string[];
   replyStatus: "awaiting" | "declined" | "no_bid" | "received";
+  replyIngestionPending?: boolean;
   /** The active reviewed quote, if any. */
   quote: QuoteInput | null;
 }

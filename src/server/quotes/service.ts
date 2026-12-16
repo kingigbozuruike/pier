@@ -12,6 +12,7 @@ import { CURRENCIES } from "../packages/options";
 import { trimDecimal } from "../packages/service";
 import { requireRfq } from "../rfqs/service";
 import type { ObjectStore } from "../storage/object-store";
+import { enqueueJob } from "../workflow/jobs";
 import { isQuoteDate, QUOTE_PARSER_VERSION } from "./inbound-format";
 import { ADJUSTMENTS, LEAD_TIME_TRIGGERS, MAX_EXTRA_QUOTE_LINES, TAX_BASES, type AdjustmentKey } from "./options";
 
@@ -327,7 +328,7 @@ async function insertReply(tx: pg.PoolClient, actor: Actor, rfq: RfqRef, input: 
     packageId: rfq.pkg.id,
     metadata: { rfqId: rfq.id, rfqRevisionNo: sent.revision_no, status: d.status },
   });
-  return { id: rows[0].id as string, rfqRevisionId: sent.id, status: d.status };
+  return { id: rows[0].id as string, rfqRevisionId: sent.id, status: d.status, repliedAt: d.repliedAt };
 }
 
 /**
@@ -431,8 +432,39 @@ export async function recordReply(
 ): Promise<{ replyId: string; quoteId: string | null }> {
   return withTx(async (tx) => {
     const rfq = await requireRfq(tx, actor, rfqId);
+    // Ingestion and quote review also take the run lock before the RFQ lock.
+    const { rows: [run] } = await tx.query<{ id: string; status: string; rfq_revision_id: string }>(
+      `select r.id, r.status, o.rfq_revision_id
+         from outbound_messages o
+         join rfq_revisions v on v.org_id = o.org_id and v.id = o.rfq_revision_id and v.status = 'marked_sent'
+         join sourcing_runs r on r.org_id = o.org_id and r.id = o.run_id
+        where o.org_id = $1 and o.rfq_id = $2 and o.provider = 'synthetic' and o.accepted_at is not null
+          and r.status in ('dispatching', 'awaiting_quotes', 'recommendation_ready')
+        for no key update of r`, [actor.orgId, rfq.id],
+    );
     const reply = await insertReply(tx, actor, rfq, input);
-    if (reply.status !== "received") return { replyId: reply.id, quoteId: null };
+    if (run?.rfq_revision_id === reply.rfqRevisionId) {
+      const { rowCount } = await tx.query(
+        `update sourcing_rfq_tracking t set status = $4, latest_inbound_id = null, latest_reply_id = $5,
+                reply_count = reply_count + 1, updated_at = now()
+           where t.org_id = $1 and t.run_id = $2 and t.rfq_id = $3
+             and (t.latest_reply_id is null or $6 >= (
+               select stated_replied_at from rfq_replies where org_id = t.org_id and id = t.latest_reply_id))`,
+        [actor.orgId, run.id, rfq.id, reply.status === "received" ? "needs_review" : "no_bid", reply.id, reply.repliedAt],
+      );
+      if (!rowCount) {
+        await tx.query(
+          `update sourcing_rfq_tracking set reply_count = reply_count + 1, updated_at = now()
+            where org_id = $1 and run_id = $2 and rfq_id = $3`, [actor.orgId, run.id, rfq.id],
+        );
+      }
+    }
+    if (reply.status !== "received") {
+      if (run?.rfq_revision_id === reply.rfqRevisionId && (run.status === "awaiting_quotes" || run.status === "recommendation_ready")) {
+        await enqueueJob(tx, { orgId: actor.orgId, runId: run.id, kind: "evaluate_sourcing_run", idempotencyKey: "evaluate:reply:" + reply.id });
+      }
+      return { replyId: reply.id, quoteId: null };
+    }
 
     const open = await openQuoteForCapture(tx, actor, rfq.id);
     if (open) {
@@ -541,6 +573,12 @@ async function requireQuote(db: Db, actor: Actor, quoteId: string) {
 /** Locks an open quote revision and checks the caller saw its current version. */
 async function lockQuote(tx: pg.PoolClient, actor: Actor, quoteId: string, expectedVersion: number, allowed: QuoteStatus) {
   const quote = await requireQuote(tx, actor, quoteId);
+  return lockAuthorizedQuote(tx, actor, quote, expectedVersion, allowed);
+}
+
+async function lockAuthorizedQuote(
+  tx: pg.PoolClient, actor: Actor, quote: Awaited<ReturnType<typeof requireQuote>>, expectedVersion: number, allowed: QuoteStatus,
+) {
   // Serialise with review and activation on the parent RFQ.
   await tx.query(`select 1 from rfqs where org_id = $1 and id = $2 for update`, [actor.orgId, quote.rfq.id]);
   const { rows } = await tx.query(
@@ -1036,7 +1074,19 @@ export async function reviewQuote(
   input: { confirmed: boolean; discrepanciesAcknowledged: boolean },
 ): Promise<void> {
   await withTx(async (tx) => {
-    const quote = await lockQuote(tx, actor, quoteId, expectedVersion, "needs_review");
+    const authorized = await requireQuote(tx, actor, quoteId);
+    // Ingestion takes the run lock before the RFQ lock.
+    const { rows: [run] } = await tx.query<{ id: string; status: string }>(
+      `select r.id, r.status
+         from quote_revisions q
+         join outbound_messages o on o.org_id = q.org_id and o.rfq_revision_id = q.rfq_revision_id
+           and o.rfq_id = q.rfq_id
+         join sourcing_runs r on r.org_id = o.org_id and r.id = o.run_id
+        where q.org_id = $1 and q.id = $2 and o.provider = 'synthetic' and o.accepted_at is not null
+          and r.status in ('dispatching', 'awaiting_quotes', 'recommendation_ready')
+        for no key update of r`, [actor.orgId, authorized.id],
+    );
+    const quote = await lockAuthorizedQuote(tx, actor, authorized, expectedVersion, "needs_review");
     const view = await loadQuote(tx, actor, quote.id);
     if (view.blockers.length > 0) throw invalid(`This quote is not ready for review. ${view.blockers[0]}`);
     const errors: FieldErrors = {};
@@ -1046,6 +1096,9 @@ export async function reviewQuote(
     }
     if (Object.keys(errors).length > 0) throw invalid("Confirm the review", errors);
     await activateQuote(tx, actor, quote, view.discrepancies.length);
+    if (run && (run.status === "awaiting_quotes" || run.status === "recommendation_ready")) {
+      await enqueueJob(tx, { orgId: actor.orgId, runId: run.id, kind: "evaluate_sourcing_run", idempotencyKey: "evaluate:quote:" + quote.id });
+    }
   });
 }
 

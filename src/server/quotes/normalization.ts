@@ -80,6 +80,8 @@ const CELL_REASONS: Record<Exclude<CellState, "covered">, [string, string]> = {
   split: ["is spread over several quote lines", "are spread over several quote lines"],
 };
 
+const pendingReply = "A reply was received but could not yet be read. Pier will retry processing it, and the recommendation may change.";
+
 export function evaluateOffer(input: ComparatorInput, offer: OfferInput): OfferResult {
   const q = offer.quote;
   const noLead = { days: null, trigger: "unknown" as const, source: null, evidence: "insufficient" as const };
@@ -96,7 +98,9 @@ export function evaluateOffer(input: ComparatorInput, offer: OfferInput): OfferR
     return {
       rfqId: offer.rfqId,
       state: "no_quote",
-      reasons: [why],
+      reasons: offer.replyIngestionPending
+        ? (offer.replyStatus === "awaiting" ? [pendingReply] : [why, pendingReply])
+        : [why],
       cautions: [],
       cells: input.requested.map((r) => emptyCell(r.id, offer.askedIds.includes(r.id) ? "missing" : "not_asked")),
       otherLines: [],
@@ -109,7 +113,7 @@ export function evaluateOffer(input: ComparatorInput, offer: OfferInput): OfferR
   }
 
   const reasons: string[] = [];
-  const cautions: string[] = [];
+  const cautions: string[] = offer.replyIngestionPending ? [pendingReply] : [];
   const asked = new Set(offer.askedIds);
   const cells = input.requested.map((r) => normalizeLine(r, asked.has(r.id), q));
 

@@ -1,7 +1,7 @@
 import type pg from "pg";
 import type { MailAdapter, SendOutcome } from "../mail/adapter";
 import { SyntheticMailAdapter } from "../mail/synthetic";
-import type { JobContext, JobDefinition, WithJobLease } from "../workflow/jobs";
+import { enqueueJob, type JobContext, type JobDefinition, type WithJobLease } from "../workflow/jobs";
 import { lockSourcingMailbox, mailboxIdentity, mayUseMailbox } from "./approval";
 import { canonicalHash } from "./canonical";
 
@@ -80,6 +80,17 @@ async function finishDispatch(tx: pg.PoolClient, job: JobContext) {
        values ($1,$2,'dispatching',$3,'system',$4,$5)`,
       [job.orgId, job.runId, status, job.jobId, result.accepted ? "dispatch_complete" : "no_provider_acceptance"],
     );
+    if (status === "awaiting_quotes") {
+      const { rowCount } = await tx.query(
+        `select 1 from sourcing_rfq_tracking t
+           join outbound_messages o on o.org_id = t.org_id and o.run_id = t.run_id and o.rfq_id = t.rfq_id
+          where t.org_id = $1 and t.run_id = $2 and t.reply_count > 0 and o.provider = 'synthetic' limit 1`,
+        [job.orgId, job.runId],
+      );
+      if (rowCount) {
+        await enqueueJob(tx, { orgId: job.orgId, runId: job.runId, kind: "evaluate_sourcing_run", idempotencyKey: "evaluate:dispatch:" + job.runId });
+      }
+    }
   }
 }
 
