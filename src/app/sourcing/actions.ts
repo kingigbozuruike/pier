@@ -39,19 +39,30 @@ export async function startRunAction(_previous: ActionState, data: FormData): Pr
   redirect(`/sourcing/${runId}`);
 }
 
-export async function approveRunAction(runId: string, _previous: ActionState, data: FormData): Promise<ActionState> {
+export async function approveRunAction(runId: string, _previous: ActionState, data: FormData, fromQueue = false): Promise<ActionState> {
   const actor = await requireActor();
+  let approvalId: string;
   try {
     // The browser never selects a live adapter, even if an admin configured one elsewhere.
     const { batch } = await getRunWorkspace(actor, runId);
-    if (!batch || batch.mailbox_snapshot.provider !== "synthetic") return { ok: false, message: "An authorized synthetic batch is not ready" };
+    if (!batch || batch.mailbox_snapshot.provider !== "synthetic") return { ok: false, conflict: true, message: "An authorized synthetic batch is not ready" };
     if (data.get("confirmed") !== "on") return { ok: false, message: "Review the exact batch and confirm before approving" };
-    await approveBatch(actor, runId, { approvalId: text(data, "approvalId"), expectedBatchSha256: text(data, "batchSha256"), mailboxId: batch.mailbox_id,
+    const approval = await approveBatch(actor, runId, { approvalId: text(data, "approvalId"), expectedBatchSha256: text(data, "batchSha256"), mailboxId: batch.mailbox_id,
       acknowledgedWarningIds: data.getAll("acknowledgedWarningId").map(String) });
-    await recordTouchpoint(actor, runId, "batch_approval", text(data, "requestId"), text(data, "activeMs"));
+    approvalId = approval.approvalId;
   } catch (error) { return failed(error, data); }
+
+  try {
+    await recordTouchpoint(actor, runId, "batch_approval", text(data, "requestId"), text(data, "activeMs"));
+  } catch {
+    console.warn("Batch approval committed; recording the timing touchpoint failed", { runId, approvalId });
+  }
   revalidatePath(`/sourcing/${runId}`);
-  redirect(`/sourcing/${runId}`);
+  redirect(`/sourcing/${runId}${fromQueue ? `?approval=${approvalId}` : ""}`);
+}
+
+export async function approveQueueAction(runId: string, previous: ActionState, data: FormData): Promise<ActionState> {
+  return approveRunAction(runId, previous, data, true);
 }
 
 export async function reviewRunAction(runId: string, _previous: ActionState, data: FormData): Promise<ActionState> {

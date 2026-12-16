@@ -83,6 +83,18 @@ export async function getRunWorkspace(actor: Actor, runId: string) {
   return { run, activeExceptions, resolvedExceptions, batch: batches.rows[0] ?? null, messages: messages.rows, inputs: recommendations.rows, touchpoints: touchpoints.rows, reviews: reviews.rows };
 }
 
+export async function findPackageSourcingRun(actor: Actor, packageId: string, revisionId: string) {
+  const { rows: [run] } = await getPool().query<{ id: string }>(
+    `select r.id from sourcing_runs r
+      where r.org_id = $1 and r.package_id = $2 and r.package_revision_id = $3 and r.status <> 'superseded'
+        and ($4 = 'admin' or exists (select 1 from project_members m
+          where m.org_id = r.org_id and m.project_id = r.project_id and m.user_id = $5))
+      order by r.created_at desc, r.id limit 1`,
+    [actor.orgId, packageId, revisionId, actor.role, actor.userId],
+  );
+  return run?.id ?? null;
+}
+
 export async function listSourcingRuns(actor: Actor, before?: string) {
   const { rows } = await getPool().query<{ id: string; name: string; status: string }>(
     `select r.id, p.name, r.status from sourcing_runs r join projects p on p.org_id = r.org_id and p.id = r.project_id
