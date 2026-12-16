@@ -401,7 +401,7 @@ export async function ingestInboundMessage(
         }],
       );
     }
-    await recordAudit(tx, actor, {
+    await recordAudit(tx, recordedByUserId ? actor : { orgId, userId: null }, {
       eventType: candidate ? "sourcing.reply_ingested" : "sourcing.inbound_quarantined",
       entityType: "inbound_message", entityId: inboundId, projectId, packageId: candidate?.package_id,
       metadata: { mailboxId, rawHash, replyId, replyKind, quarantineReason },
