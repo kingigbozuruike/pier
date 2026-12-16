@@ -18,8 +18,8 @@ const count = (search: Search, key: string) => {
   return Number.isInteger(value) && value >= 0 ? value : null;
 };
 
-function ReplyBadge({ reply }: { reply?: RfqReplySummary }) {
-  if (!reply || reply.status === "awaiting") return <Badge>Awaiting reply</Badge>;
+function ReplyBadge({ reply, revisionNo }: { reply?: RfqReplySummary; revisionNo: number }) {
+  if (!reply || reply.status === "awaiting") return <Badge>Awaiting reply to rev {revisionNo}</Badge>;
   if (reply.status === "declined") return <Badge tone="warning">Declined</Badge>;
   if (reply.status === "no_bid") return <Badge tone="warning">No bid</Badge>;
   if (reply.openQuoteId) return <Badge tone="info">Quote to review</Badge>;
@@ -291,12 +291,15 @@ export default async function PackagePage({
                         <span className="block text-sm text-muted">
                           <span className="font-mono">{q.reference}</span> · rev {q.revisionNo} · {q.lineCount}{" "}
                           {q.lineCount === 1 ? "line" : "lines"}
-                          {q.sent ? ` · rev ${q.sent.revisionNo} sent to ${q.sent.recipientName} on ${formatDateTime(q.sent.statedSentAt)}` : ""}
+                          {q.sent ? ` · rev ${q.sent.revisionNo} ${q.sent.source === "provider" ? "accepted by provider for" : "sent to"} ${q.sent.recipientName} on ${formatDateTime(q.sent.statedSentAt)}` : ""}
                         </span>
                       </span>
                       <span className="flex flex-wrap items-center gap-2">
-                        {q.sent ? <ReplyBadge reply={replyStatuses.get(q.id)} /> : null}
-                        {q.status === "marked_sent" ? (
+                        {q.sent ? <ReplyBadge reply={replyStatuses.get(q.id)} revisionNo={q.sent.revisionNo} /> : null}
+                        {replyStatuses.get(q.id)?.hasEarlierReply ? <Badge>Earlier replies · history</Badge> : null}
+                        {q.outboundStatus ? (
+                          <Badge>{q.outboundStatus === "provider_accepted" ? "Provider accepted" : q.outboundStatus.replace(/^./, (c) => c.toUpperCase())}</Badge>
+                        ) : q.status === "marked_sent" ? (
                           <Badge tone="success">Marked sent</Badge>
                         ) : q.finalised ? (
                           <Badge tone="info">Ready to send</Badge>

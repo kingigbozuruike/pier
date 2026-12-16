@@ -66,6 +66,8 @@ function initialHeader(view: QuoteView): Record<string, string> {
     leadTimeDays: h.leadTimeDays === null ? "" : String(h.leadTimeDays),
     leadTimeTrigger: h.leadTimeTrigger,
     leadTimeSource: h.leadTimeSource ?? "",
+    deliveryLatestDate: h.deliveryLatestDate ?? "",
+    deliveryCommitmentSource: h.deliveryCommitmentSource ?? "",
     remarks: h.remarks ?? "",
   };
   for (const key of ADJUSTMENTS) {
@@ -396,6 +398,8 @@ export function QuoteEditor({ route, view }: { route: QuoteRoute; view: QuoteVie
         </div>
         <div className="grid gap-4 sm:grid-cols-2">
           {input("quotedTotal", "Total stated on the quote", { hint: "If shown. Kept alongside the computed total." })}
+          {input("deliveryLatestDate", "Latest committed delivery date", { type: "date" })}
+          {input("deliveryCommitmentSource", "Where the delivery date is stated", { placeholder: "Page 1, delivery commitment" })}
         </div>
         <div>
           <label htmlFor="q-remarks" className="label">

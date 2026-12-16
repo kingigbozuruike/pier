@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { Fragment } from "react";
+import { SourcingPlanPanel } from "@/components/comparison/sourcing-plan";
 import { Badge, Callout, type Tone } from "@/components/ui";
 import type { CellState, ComparatorInput, ComparisonResult, OfferResult } from "@/server/comparison/comparator";
 import { COMPARISON_LABELS } from "@/server/comparison/service";
@@ -29,11 +30,20 @@ export function ComparisonTables({ packageHref, input, result }: { packageHref: 
   const offers = result.offers.map((o) => ({ o, i: input.offers.find((x) => x.rfqId === o.rfqId)! }));
   const quoted = offers.filter(({ o }) => o.state !== "no_quote");
   const s = result.summary;
+  const plan = result.sourcingPlan;
   const th = "px-4 py-2 text-left align-top font-medium text-muted";
   const td = "px-4 py-2 align-top";
   return (
     <div className="space-y-5">
-      <div className="px-5 pt-4">
+      {plan ? (
+        <>
+          <SourcingPlanPanel plan={plan} input={input} packageHref={packageHref} />
+          <div className="border-t border-slate-200 px-5 pt-4 text-sm">
+            <h3 className="font-semibold text-ink">Per-supplier quote details</h3>
+            <p className="text-slate-600">Each column shows one quote, not a package-plan ranking.</p>
+          </div>
+        </>
+      ) : <div className="px-5 pt-4">
         <Callout tone={s.kind === "lowest_cost" || s.kind === "tie" || s.kind === "tradeoff" ? "info" : "warning"} title={SUMMARY_TITLES[s.kind]}>
           <ul className="space-y-1">
             {s.statements.map((line) => (
@@ -42,7 +52,7 @@ export function ComparisonTables({ packageHref, input, result }: { packageHref: 
             <li>{s.schedule}</li>
           </ul>
         </Callout>
-      </div>
+      </div>}
 
       {offers.length === 0 ? (
         <p className="px-5 pb-4 text-sm text-muted">No RFQ has been marked sent for this package yet.</p>
@@ -73,8 +83,8 @@ export function ComparisonTables({ packageHref, input, result }: { packageHref: 
                   <td key={o.rfqId} className={td}>
                     <span className="flex flex-wrap gap-1">
                       <Badge tone={STATE_TONES[o.state]}>{STATES[o.state]}</Badge>
-                      {s.lowestCostRfqIds.includes(o.rfqId) ? <Badge tone="info">Lowest landed total</Badge> : null}
-                      {s.fastestRfqIds.includes(o.rfqId) && s.fastestRfqIds.length < s.comparableRfqIds.length ? <Badge tone="info">Shortest lead time</Badge> : null}
+                      {!plan && s.lowestCostRfqIds.includes(o.rfqId) ? <Badge tone="info">Lowest landed total</Badge> : null}
+                      {!plan && s.fastestRfqIds.includes(o.rfqId) && s.fastestRfqIds.length < s.comparableRfqIds.length ? <Badge tone="info">Shortest lead time</Badge> : null}
                     </span>
                     {o.reasons.length > 0 ? (
                       <ul className="mt-2 list-disc space-y-1 pl-4 text-fg">

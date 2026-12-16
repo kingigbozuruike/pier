@@ -50,6 +50,14 @@ function ReadOnlyQuote({ view }: { view: QuoteView }) {
             </>
           )}
         </Term>
+        <Term label="Latest committed delivery date">
+          {h.deliveryLatestDate ? (
+            <>
+              {h.deliveryLatestDate}
+              <span className="block text-xs text-slate-500">{h.deliveryCommitmentSource}</span>
+            </>
+          ) : null}
+        </Term>
       </dl>
       <section id="quote-lines" className="scroll-mt-16">
         <h3 id="saved-quote-lines" className="mb-2 text-base font-semibold text-fg">Quoted lines</h3>
@@ -232,7 +240,9 @@ export default async function QuotePage({ params }: { params: Promise<{ projectI
   const packageHref = `/projects/${projectId}/packages/${packageId}`;
   const rfqHref = `${packageHref}/rfqs/${rfqId}`;
   const status = STATUS[view.status];
-  const active = view.revisions.find((r) => r.isActive && r.id !== view.id);
+  const active = view.revisions.find((r) => r.isActive && r.id !== view.id && r.rfqRevisionNo === view.rfq.revisionNo);
+  const editable = view.status === "captured" && !view.answersSupersededRevision;
+  const reviewable = view.status === "needs_review" && !view.answersSupersededRevision;
   const others = view.revisions.filter((r) => r.id !== view.id);
 
   return (
@@ -254,7 +264,7 @@ export default async function QuotePage({ params }: { params: Promise<{ projectI
           <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <span className="font-medium text-fg">Quote revision {view.revisionNo}</span>
             <Badge tone={status.tone}>{status.label}</Badge>
-            {view.isActive ? <Badge tone="success">Used for comparison</Badge> : null}
+            {view.answersSupersededRevision ? <Badge>Earlier revision · history</Badge> : view.isActive ? <Badge tone="success">Used for comparison</Badge> : null}
             <span>
               Answers <span className="font-mono text-xs">{view.rfq.reference}</span> · RFQ revision {view.rfq.revisionNo}
             </span>
@@ -262,7 +272,11 @@ export default async function QuotePage({ params }: { params: Promise<{ projectI
         }
       />
       <div className="space-y-5">
-        {view.status === "reviewed" ? (
+        {view.answersSupersededRevision ? (
+          <Callout tone="info" title="Earlier RFQ revision">
+            This quote is kept as history and is not used for comparison.
+          </Callout>
+        ) : view.status === "reviewed" ? (
           <Callout tone="success" title="Reviewed and locked">
             {view.reviewedByName} reviewed this on {formatDateTime(view.reviewedAt!)}. It is the quote used for comparison. If the supplier
             revises it, record a new reply on the RFQ; this revision is kept.
@@ -327,7 +341,7 @@ export default async function QuotePage({ params }: { params: Promise<{ projectI
                   {view.source.sourceRef ? <Term label="Source note">{view.source.sourceRef}</Term> : null}
                   {view.reply.note ? <Term label="Reply note">{view.reply.note}</Term> : null}
                 </dl>
-                {view.status === "captured" ? (
+                {editable ? (
                   <details className="border-t border-divider pt-3">
                     <summary className="cursor-pointer font-medium text-link">Wrong evidence? Replace it</summary>
                     <div className="mt-3">
@@ -340,7 +354,7 @@ export default async function QuotePage({ params }: { params: Promise<{ projectI
           </aside>
 
           <div className="min-w-0 xl:col-start-1 xl:row-start-1">
-            {view.status === "captured" ? (
+            {editable ? (
               <Card className="overflow-hidden">
                 <CardHeader
                   title="Enter the quote"
@@ -376,17 +390,17 @@ export default async function QuotePage({ params }: { params: Promise<{ projectI
               />
               <div className="space-y-4 p-4 wrap-anywhere sm:p-5">
                 <Findings view={view} />
-                {view.status === "captured" ? (
+                {editable ? (
                   <div className="space-y-3 border-t border-divider pt-4">
                     <SubmitForReviewButton route={route} quoteId={view.id} version={view.lockVersion} disabled={view.blockers.length > 0} />
                     <p className="text-sm text-muted">Save any changes first. Sending for review closes the form until it is reopened.</p>
                   </div>
                 ) : null}
-                {view.status === "needs_review" ? <ReopenQuoteButton route={route} quoteId={view.id} version={view.lockVersion} /> : null}
+                {reviewable ? <ReopenQuoteButton route={route} quoteId={view.id} version={view.lockVersion} /> : null}
               </div>
             </Card>
 
-            {view.status === "needs_review" ? (
+            {reviewable ? (
               <Card>
                 <CardHeader title="Review" description="Check the quote against the supplier evidence before locking this revision." />
                 <ReviewQuoteForm

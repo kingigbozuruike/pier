@@ -13,7 +13,7 @@ export interface Choice {
   detail: string;
 }
 
-export function RecommendationForm({ route, inputVersion, choices }: { route: ComparisonRoute; inputVersion: string; choices: Choice[] }) {
+export function RecommendationForm({ route, inputVersion, choices, hasPackagePlan }: { route: ComparisonRoute; inputVersion: string; choices: Choice[]; hasPackagePlan: boolean }) {
   const [state, action, pending] = useActionState(reviewRecommendationAction.bind(null, route), INITIAL_ACTION_STATE);
   const [choice, setChoice] = useState("");
   const [rationale, setRationale] = useState("");
@@ -32,7 +32,7 @@ export function RecommendationForm({ route, inputVersion, choices }: { route: Co
             <label key={c.rfqId} className="flex items-start gap-2 text-sm text-fg">
               <input type="radio" name="choice" value={c.rfqId} checked={choice === c.rfqId} onChange={() => setChoice(c.rfqId)} className="mt-0.5 size-4 accent-primary" />
               <span>
-                <span className="font-medium">Recommend {c.supplierName}</span>
+                <span className="font-medium">{hasPackagePlan ? "Choose" : "Recommend"} {c.supplierName}</span>
                 <span className="block text-xs text-muted">
                   {c.detail}
                   {c.kind === "override" ? " Recorded as an override." : ""}

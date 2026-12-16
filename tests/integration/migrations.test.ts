@@ -1,6 +1,9 @@
 import pg from "pg";
+import { copyFile, mkdtemp, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { migrate, recreateDatabase } from "../../src/server/db/migrate";
+import { migrate, MIGRATIONS_DIR, recreateDatabase } from "../../src/server/db/migrate";
 import { seedSynthetic } from "../../src/server/db/seed";
 
 const scratchUrl = () => {
@@ -24,6 +27,7 @@ describe("migrations", () => {
     await recreateDatabase(url);
     const first = await migrate(url);
     expect(first.applied.length).toBeGreaterThanOrEqual(5);
+    expect(new Set(first.applied.map((file) => file.slice(0, 4))).size).toBe(first.applied.length);
     const second = await migrate(url);
     expect(second.applied).toEqual([]);
     expect(second.alreadyApplied).toEqual(first.applied);
@@ -37,6 +41,25 @@ describe("migrations", () => {
     // Migrations also apply cleanly on top of a seeded database.
     await client.end();
     expect((await migrate(url)).applied).toEqual([]);
+  });
+
+  it("upgrades a seeded main database without changing applied migration checksums", async () => {
+    const url = scratchUrl();
+    const mainMigrations = await mkdtemp(join(tmpdir(), "pier-main-migrations-"));
+    try {
+      const files = (await readdir(MIGRATIONS_DIR)).filter((file) => /^000[1-6]_/.test(file));
+      expect(files).toHaveLength(6);
+      await Promise.all(files.map((file) => copyFile(join(MIGRATIONS_DIR, file), join(mainMigrations, file))));
+      await recreateDatabase(url);
+      await migrate(url, mainMigrations);
+      await seedSynthetic(url, "local");
+      const upgrade = await migrate(url);
+      expect(upgrade.alreadyApplied).toEqual(files.sort());
+      expect(upgrade.applied.map((file) => file.slice(0, 4))).toEqual(["0007", "0008", "0009", "0010"]);
+      expect((await migrate(url)).applied).toEqual([]);
+    } finally {
+      await rm(mainMigrations, { recursive: true, force: true });
+    }
   });
 
   it("refuses to load synthetic seeds outside local mode", async () => {

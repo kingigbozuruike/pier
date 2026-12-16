@@ -25,8 +25,8 @@ export interface RfqSummary {
   /** A draft whose exact wording is fixed and can be copied or downloaded. */
   finalised: boolean;
   lineCount: number;
-  /** The revision the buyer says is with the supplier now, if any. */
-  sent: { revisionNo: number; statedSentAt: Date; recipientName: string } | null;
+  sent: { revisionNo: number; statedSentAt: Date; recipientName: string; source: "manual" | "provider" } | null;
+  outboundStatus: "queued" | "sending" | "provider_accepted" | "uncertain" | "bounced" | "failed" | "replied" | null;
 }
 
 export interface RfqLineOption {
@@ -108,17 +108,23 @@ export async function listRfqs(actor: Actor, packageId: string): Promise<RfqSumm
     `select r.id, r.reference, r.supplier_id, s.name as supplier_name,
             v.revision_no, v.status, v.output_text is not null as finalised,
             (select count(*)::int from rfq_lines l where l.org_id = v.org_id and l.rfq_revision_id = v.id) as line_count,
-            sent.revision_no as sent_revision_no, sent.stated_sent_at, sent.recipient_name
+            sent.revision_no as sent_revision_no, sent.stated_sent_at, sent.recipient_name, sent.source,
+            delivery.status as outbound_status
        from rfqs r
        join suppliers s on s.org_id = r.org_id and s.id = r.supplier_id
        join lateral (
          select * from rfq_revisions v where v.org_id = r.org_id and v.rfq_id = r.id
           order by v.revision_no desc limit 1) v on true
        left join lateral (
-         select x.revision_no, a.stated_sent_at, a.recipient_name
+         select x.revision_no, coalesce(a.stated_sent_at, o.accepted_at) as stated_sent_at,
+                coalesce(a.recipient_name, o.recipient_name) as recipient_name,
+                case when a.id is not null then 'manual' else 'provider' end as source
            from rfq_revisions x
-           join rfq_sent_attestations a on a.org_id = x.org_id and a.rfq_revision_id = x.id
-          where x.org_id = r.org_id and x.rfq_id = r.id and x.status = 'marked_sent') sent on true
+           left join rfq_sent_attestations a on a.org_id = x.org_id and a.rfq_revision_id = x.id
+           left join outbound_messages o on o.org_id = x.org_id and o.rfq_revision_id = x.id
+          where x.org_id = r.org_id and x.rfq_id = r.id and x.status = 'marked_sent'
+            and coalesce(a.stated_sent_at, o.accepted_at) is not null) sent on true
+       left join outbound_messages delivery on delivery.org_id = v.org_id and delivery.rfq_revision_id = v.id
       where r.org_id = $1 and r.package_id = $2
       order by lower(s.name), r.id`,
     [actor.orgId, pkg.id],
@@ -133,13 +139,14 @@ export async function listRfqs(actor: Actor, packageId: string): Promise<RfqSumm
     finalised: r.finalised,
     lineCount: r.line_count,
     sent: r.sent_revision_no
-      ? { revisionNo: r.sent_revision_no, statedSentAt: r.stated_sent_at, recipientName: r.recipient_name }
+      ? { revisionNo: r.sent_revision_no, statedSentAt: r.stated_sent_at, recipientName: r.recipient_name, source: r.source }
       : null,
+    outboundStatus: r.outbound_status,
   }));
 }
 
 const REFERENCE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"; // no 0/O, 1/I/L
-function newReference(): string {
+export function newReference(): string {
   let out = "";
   for (let i = 0; i < 8; i++) out += REFERENCE_ALPHABET[randomInt(REFERENCE_ALPHABET.length)];
   return `RFQ-${out.slice(0, 4)}-${out.slice(4)}`;

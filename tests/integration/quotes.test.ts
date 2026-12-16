@@ -384,7 +384,7 @@ describe("quote review", () => {
     const two = (await recordReply(store, avery, rfq, received({ sourceKind: "human_entry", sourceRef: "Call 2" }, { copyPrevious: true }))).quoteId!;
     const view = await getQuoteView(avery, two);
     expect(view.rfq.revisionNo).toBe(2);
-    expect((await getQuoteView(avery, one)).rfq.revisionNo).toBe(1);
+    expect(await getQuoteView(avery, one)).toMatchObject({ rfq: { revisionNo: 1 }, answersSupersededRevision: true });
     // Lines carry over, but matches to the old RFQ revision's lines do not.
     expect(view.lines).toHaveLength(4);
     expect(view.lines.every((l) => l.match === null)).toBe(true);

@@ -70,7 +70,7 @@ export default async function SnapshotPage({
           </Callout>
         ) : null}
         <Card>
-          <CardHeader title="Decision" />
+          <CardHeader title={COMPARISON_LABELS.MANUAL_DECISION} />
           <dl className="grid gap-x-8 gap-y-3 px-5 py-4 text-sm sm:grid-cols-2">
             <div>
               <dt className="text-muted">Outcome</dt>

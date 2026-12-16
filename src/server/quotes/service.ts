@@ -5,7 +5,6 @@ import { requirePackage, type PackageRef } from "../access";
 import type { Actor } from "../actor";
 import { ARTIFACT_LIMITS, storeArtifact } from "../artifacts/service";
 import { recordAudit } from "../audit";
-import { isCalendarDate } from "../dates";
 import { getPool, isUuid, withTx, type Db } from "../db/pool";
 import { conflict, invalid, notFound, stale, type FieldErrors } from "../errors";
 import { decimalsEqual, extend, isPlainDecimal, multiply, negate, roundMoney, sumMoney } from "../money";
@@ -13,6 +12,7 @@ import { CURRENCIES } from "../packages/options";
 import { trimDecimal } from "../packages/service";
 import { requireRfq } from "../rfqs/service";
 import type { ObjectStore } from "../storage/object-store";
+import { isQuoteDate, QUOTE_PARSER_VERSION } from "./inbound-format";
 import { ADJUSTMENTS, LEAD_TIME_TRIGGERS, MAX_EXTRA_QUOTE_LINES, TAX_BASES, type AdjustmentKey } from "./options";
 
 export type ReplyStatus = "awaiting" | "declined" | "no_bid" | "received";
@@ -28,6 +28,8 @@ export interface ReplyView {
   note: string | null;
   recordedByName: string;
   rfqRevisionNo: number;
+  answersSupersededRevision: boolean;
+  retainedEvidence: { id: string; filename: string }[];
 }
 
 export interface QuoteSummary {
@@ -44,6 +46,7 @@ export interface RfqReplyState {
   status: ReplyStatus;
   /** The RFQ revision the buyer says is with the supplier. Replies are recorded against it. */
   sentRevisionNo: number | null;
+  hasOpenQuote: boolean;
   replies: ReplyView[];
   quotes: QuoteSummary[];
 }
@@ -90,6 +93,7 @@ export interface QuoteView {
   revisionNo: number;
   status: QuoteStatus;
   isActive: boolean;
+  answersSupersededRevision: boolean;
   lockVersion: number;
   header: {
     supplierQuoteRef: string | null;
@@ -104,6 +108,8 @@ export interface QuoteView {
     leadTimeDays: number | null;
     leadTimeTrigger: keyof typeof LEAD_TIME_TRIGGERS;
     leadTimeSource: string | null;
+    deliveryLatestDate: string | null;
+    deliveryCommitmentSource: string | null;
     remarks: string | null;
   };
   source: {
@@ -138,9 +144,12 @@ type RfqRef = Awaited<ReturnType<typeof requireRfq>>;
 
 async function sentRevision(db: Db, actor: Actor, rfqId: string): Promise<{ id: string; revision_no: number; stated_sent_at: Date } | null> {
   const { rows } = await db.query(
-    `select v.id, v.revision_no, a.stated_sent_at
-       from rfq_revisions v join rfq_sent_attestations a on a.org_id = v.org_id and a.rfq_revision_id = v.id
-      where v.org_id = $1 and v.rfq_id = $2 and v.status = 'marked_sent'`,
+    `select v.id, v.revision_no, coalesce(a.stated_sent_at, o.accepted_at) as stated_sent_at
+       from rfq_revisions v
+       left join rfq_sent_attestations a on a.org_id = v.org_id and a.rfq_revision_id = v.id
+       left join outbound_messages o on o.org_id = v.org_id and o.rfq_revision_id = v.id
+      where v.org_id = $1 and v.rfq_id = $2 and v.status = 'marked_sent'
+        and coalesce(a.stated_sent_at, o.accepted_at) is not null`,
     [actor.orgId, rfqId],
   );
   return rows[0] ?? null;
@@ -164,13 +173,50 @@ async function quoteSummaries(db: Db, actor: Actor, rfqId: string): Promise<Quot
   }));
 }
 
-/** Replies and quotes recorded for one RFQ. With no reply it is awaiting; otherwise the latest reply decides. */
+const supersededRfqRevision = "v.status = 'superseded'";
+
+const actionableQuoteDrafts = `from quote_revisions q
+       join rfq_replies p on p.org_id = q.org_id and p.id = q.reply_id
+      where q.status in ('captured', 'needs_review')
+        and not exists (
+          select 1 from inbound_messages i
+          where i.org_id = p.org_id and i.rfq_reply_id = p.id and i.correlation_status = 'correlated'
+            and (exists (
+              select 1 from rfq_revisions v where v.org_id = q.org_id and v.id = q.rfq_revision_id and ${supersededRfqRevision}
+            ) or exists (
+              select 1 from quote_revisions a
+              join rfq_replies ar on ar.org_id = a.org_id and ar.id = a.reply_id
+              where a.org_id = q.org_id and a.rfq_id = q.rfq_id and a.is_active
+                and a.rfq_revision_id = q.rfq_revision_id
+                and (ar.stated_replied_at, ar.created_at) > (p.stated_replied_at, p.created_at)
+            ))
+        )`;
+
+async function openQuoteForCapture(db: Db, actor: Actor, rfqId: string) {
+  const { rows } = await db.query(
+    `select q.revision_no ${actionableQuoteDrafts}
+        and q.org_id = $1 and q.rfq_id = $2
+      order by q.revision_no desc limit 1`,
+    [actor.orgId, rfqId],
+  );
+  return rows[0] ?? null;
+}
+
+/** Current sent-revision status and the full reply and quote history. */
 export async function getReplyState(actor: Actor, rfqId: string): Promise<RfqReplyState> {
   const db = getPool();
   const rfq = await requireRfq(db, actor, rfqId);
   const sent = await sentRevision(db, actor, rfq.id);
   const { rows } = await db.query(
-    `select p.id, p.status, p.stated_replied_at, p.note, u.display_name, v.revision_no
+    `select p.id, p.status, p.stated_replied_at, p.note, u.display_name, v.revision_no,
+            (${supersededRfqRevision}) as answers_superseded_revision,
+            (select jsonb_agg(jsonb_build_object('id', a.id, 'filename', a.original_filename) order by a.original_filename, a.id)
+               from inbound_messages i
+               join artifacts a on a.org_id = i.org_id and (a.id = i.body_artifact_id or exists (
+                 select 1 from inbound_attachments t where t.org_id = i.org_id and t.inbound_message_id = i.id and t.artifact_id = a.id))
+              where i.org_id = p.org_id and i.rfq_reply_id = p.id and i.correlation_status = 'correlated'
+                and not exists (select 1 from quote_revisions q where q.org_id = p.org_id and q.reply_id = p.id)
+            ) as retained_evidence
        from rfq_replies p
        join users u on u.id = p.recorded_by
        join rfq_revisions v on v.org_id = p.org_id and v.id = p.rfq_revision_id
@@ -179,8 +225,9 @@ export async function getReplyState(actor: Actor, rfqId: string): Promise<RfqRep
     [actor.orgId, rfq.id],
   );
   return {
-    status: rows[0]?.status ?? "awaiting",
+    status: rows.find((r) => r.revision_no === sent?.revision_no)?.status ?? "awaiting",
     sentRevisionNo: sent?.revision_no ?? null,
+    hasOpenQuote: Boolean(await openQuoteForCapture(db, actor, rfq.id)),
     replies: rows.map((r) => ({
       id: r.id,
       status: r.status,
@@ -188,6 +235,8 @@ export async function getReplyState(actor: Actor, rfqId: string): Promise<RfqRep
       note: r.note,
       recordedByName: r.display_name,
       rfqRevisionNo: r.revision_no,
+      answersSupersededRevision: r.answers_superseded_revision,
+      retainedEvidence: r.retained_evidence ?? [],
     })),
     quotes: await quoteSummaries(db, actor, rfq.id),
   };
@@ -197,6 +246,7 @@ export interface RfqReplySummary {
   status: ReplyStatus;
   activeQuoteId: string | null;
   openQuoteId: string | null;
+  hasEarlierReply: boolean;
 }
 
 /** Reply status and quotes per RFQ of a package, for the package overview. */
@@ -205,15 +255,21 @@ export async function listReplyStatuses(actor: Actor, packageId: string): Promis
   const pkg = await requirePackage(db, actor, packageId);
   const { rows } = await db.query(
     `select r.id,
-            (select p.status from rfq_replies p where p.org_id = r.org_id and p.rfq_id = r.id
+            (select p.status from rfq_replies p where p.org_id = r.org_id and p.rfq_revision_id = sent.id
               order by p.stated_replied_at desc, p.created_at desc, p.id limit 1) as status,
-            (select q.id from quote_revisions q where q.org_id = r.org_id and q.rfq_id = r.id and q.is_active) as active_id,
-            (select q.id from quote_revisions q where q.org_id = r.org_id and q.rfq_id = r.id
-               and q.status in ('captured', 'needs_review') order by q.revision_no desc limit 1) as open_id
-       from rfqs r where r.org_id = $1 and r.package_id = $2`,
+            (select q.id from quote_revisions q where q.org_id = r.org_id and q.rfq_revision_id = sent.id and q.is_active) as active_id,
+            (select q.id ${actionableQuoteDrafts} and q.org_id = r.org_id and q.rfq_revision_id = sent.id
+               order by q.revision_no desc limit 1) as open_id,
+            exists (select 1 from rfq_replies p where p.org_id = r.org_id and p.rfq_id = r.id
+               and p.rfq_revision_id <> sent.id) as has_earlier_reply
+       from rfqs r
+       left join rfq_revisions sent on sent.org_id = r.org_id and sent.rfq_id = r.id and sent.status = 'marked_sent'
+      where r.org_id = $1 and r.package_id = $2`,
     [actor.orgId, pkg.id],
   );
-  return new Map(rows.map((r) => [r.id, { status: r.status ?? "awaiting", activeQuoteId: r.active_id, openQuoteId: r.open_id }]));
+  return new Map(rows.map((r) => [r.id, {
+    status: r.status ?? "awaiting", activeQuoteId: r.active_id, openQuoteId: r.open_id, hasEarlierReply: r.has_earlier_reply,
+  }]));
 }
 
 const clean = (v: unknown): string => (typeof v === "string" ? v.replace(/\u0000/g, "").trim() : "");
@@ -378,14 +434,19 @@ export async function recordReply(
     const reply = await insertReply(tx, actor, rfq, input);
     if (reply.status !== "received") return { replyId: reply.id, quoteId: null };
 
-    const { rows: open } = await tx.query(
-      `select revision_no from quote_revisions where org_id = $1 and rfq_id = $2 and status in ('captured', 'needs_review')`,
-      [actor.orgId, rfq.id],
-    );
-    if (open[0]) {
-      throw conflict(`Quote revision ${open[0].revision_no} is still open. Finish its review, or replace its evidence, before recording another.`);
+    const open = await openQuoteForCapture(tx, actor, rfq.id);
+    if (open) {
+      throw conflict(`Quote revision ${open.revision_no} is still open. Finish its review, or replace its evidence, before recording another.`);
     }
     const evidence = await captureEvidence(tx, store, actor, rfq, input.evidence ?? {}, null);
+    return { replyId: reply.id, quoteId: await insertQuote(tx, actor, rfq, reply, evidence, input.copyPrevious) };
+  });
+}
+
+async function insertQuote(
+  tx: pg.PoolClient, actor: Actor, rfq: RfqRef, reply: { id: string; rfqRevisionId: string },
+  evidence: Awaited<ReturnType<typeof captureEvidence>>, copyPrevious = false, automatic = false,
+) {
     const { rows: last } = await tx.query(
       `select id, revision_no, rfq_revision_id from quote_revisions where org_id = $1 and rfq_id = $2 order by revision_no desc limit 1`,
       [actor.orgId, rfq.id],
@@ -398,9 +459,9 @@ export async function recordReply(
       [actor.orgId, rfq.id, reply.rfqRevisionId, reply.id, revisionNo, evidence.kind, evidence.artifactId, evidence.pastedExcerpt, evidence.sourceRef, actor.userId],
     );
     const quoteId: string = rows[0].id;
-    const copied = Boolean(input.copyPrevious && last[0]);
+    const copied = Boolean(copyPrevious && last[0]);
     if (copied) await copyQuoteContent(tx, actor, last[0].id, quoteId, last[0].rfq_revision_id === reply.rfqRevisionId);
-    await recordAudit(tx, actor, {
+    await recordAudit(tx, automatic ? { orgId: actor.orgId, userId: null } : actor, {
       eventType: "quote.captured",
       entityType: "quote_revision",
       entityId: quoteId,
@@ -408,8 +469,62 @@ export async function recordReply(
       packageId: rfq.pkg.id,
       metadata: { rfqId: rfq.id, revisionNo, sourceKind: evidence.kind, artifactId: evidence.artifactId, copiedFromRevisionNo: copied ? last[0].revision_no : null },
     });
-    return { replyId: reply.id, quoteId };
+    return quoteId;
+}
+
+export async function captureCorrelatedReply(actor: Actor, rfqId: string, replyId: string, artifactId: string) {
+  if (!isUuid(replyId) || !isUuid(artifactId)) throw notFound("Retained reply evidence");
+  return withTx(async (tx) => {
+    const rfq = await requireRfq(tx, actor, rfqId);
+    await tx.query(`select 1 from rfqs where org_id = $1 and id = $2 for update`, [actor.orgId, rfq.id]);
+    const { rows: [reply] } = await tx.query(
+      `select p.rfq_revision_id, a.kind, (${supersededRfqRevision}) as answers_superseded_revision
+         from rfq_replies p
+         join rfq_revisions v on v.org_id = p.org_id and v.id = p.rfq_revision_id
+         join inbound_messages i on i.org_id = p.org_id and i.rfq_reply_id = p.id and i.correlation_status = 'correlated'
+         join artifacts a on a.org_id = i.org_id and a.id = $4 and (a.id = i.body_artifact_id or exists (
+           select 1 from inbound_attachments t where t.org_id = i.org_id and t.inbound_message_id = i.id and t.artifact_id = a.id))
+        where p.org_id = $1 and p.rfq_id = $2 and p.id = $3 and p.status = 'received'`,
+      [actor.orgId, rfq.id, replyId, artifactId],
+    );
+    if (!reply) throw notFound("Retained reply evidence");
+    if (reply.answers_superseded_revision) throw conflict("This reply answers a superseded RFQ revision and cannot become a quote.");
+    const { rows: [existing] } = await tx.query(
+      `select id from quote_revisions where org_id = $1 and rfq_id = $2 and reply_id = $3 order by revision_no desc limit 1`,
+      [actor.orgId, rfq.id, replyId],
+    );
+    if (existing) return { replyId, quoteId: existing.id as string };
+    const open = await openQuoteForCapture(tx, actor, rfq.id);
+    if (open) throw conflict(`Quote revision ${open.revision_no} is still open. Finish its review before capturing another.`);
+    const quoteId = await insertQuote(tx, actor, rfq, { id: replyId, rfqRevisionId: reply.rfq_revision_id }, {
+      kind: "artifact", artifactId, pastedExcerpt: null,
+      sourceRef: reply.kind === "inbound_email" ? "Retained email body" : "Retained supplier attachment",
+    });
+    return { replyId, quoteId };
   });
+}
+
+export async function materializeInboundQuote(
+  tx: pg.PoolClient, actor: Actor, rfqId: string, reply: { id: string; rfqRevisionId: string },
+  evidence: { artifactId: string; sourceRef: string }, input: unknown,
+): Promise<string | null> {
+  const rfq = await requireRfq(tx, actor, rfqId);
+  await tx.query(`select 1 from rfqs where org_id = $1 and id = $2 for update`, [actor.orgId, rfq.id]);
+  if (reply.rfqRevisionId !== (await sentRevision(tx, actor, rfq.id))?.id) return "stale_rfq_revision";
+  const { rows: [newer] } = await tx.query(
+    `select 1 from rfq_replies other join rfq_replies current on current.org_id = other.org_id and current.id = $3
+      where other.org_id = $1 and other.rfq_id = $2
+        and (other.stated_replied_at, other.created_at) > (current.stated_replied_at, current.created_at) limit 1`,
+    [actor.orgId, rfq.id, reply.id],
+  );
+  if (newer) return "older_supplier_reply";
+  const quoteId = await insertQuote(tx, actor, rfq, reply, { kind: "artifact", pastedExcerpt: null, ...evidence }, false, true);
+  const quote = await lockQuote(tx, actor, quoteId, 1, "captured");
+  await saveQuoteContent(tx, actor, quote, input, true);
+  const view = await loadQuote(tx, actor, quoteId);
+  if (view.blockers.length || view.discrepancies.length) return "quote_validation_failed";
+  await activateQuote(tx, actor, quote, 0, QUOTE_PARSER_VERSION);
+  return null;
 }
 
 async function requireQuote(db: Db, actor: Actor, quoteId: string) {
@@ -450,6 +565,7 @@ export async function replaceEvidence(store: ObjectStore, actor: Actor, quoteId:
     const evidence = await captureEvidence(tx, store, actor, quote.rfq, input, quote.id);
     await tx.query(
       `update quote_revisions set source_kind = $3, artifact_id = $4, pasted_excerpt = $5, source_ref = $6,
+              delivery_latest_date = null, delivery_commitment_source = null,
               lock_version = lock_version + 1, updated_at = now()
         where org_id = $1 and id = $2`,
       [actor.orgId, quote.id, evidence.kind, evidence.artifactId, evidence.pastedExcerpt, evidence.sourceRef],
@@ -479,7 +595,7 @@ function parseQuoteInput(input: unknown, requestedIds: Set<string>, savedLineCou
   };
   const date = (key: string): string | null => {
     const v = clean(raw[key]);
-    if (v !== "" && !isCalendarDate(v)) errors[key] = "Enter a valid date";
+    if (v !== "" && !isQuoteDate(v)) errors[key] = "Enter a valid date";
     return v === "" ? null : v;
   };
   const amount = (value: unknown, errorKey: string, what = "the amount"): string | null => {
@@ -495,9 +611,9 @@ function parseQuoteInput(input: unknown, requestedIds: Set<string>, savedLineCou
   const currency = clean(raw.currency) || null;
   if (currency !== null && !(CURRENCIES as readonly string[]).includes(currency)) errors.currency = "Choose a currency from the list";
   const taxBasis = clean(raw.taxBasis) || "unknown";
-  if (!(taxBasis in TAX_BASES)) errors.taxBasis = "Choose a tax basis from the list";
+  if (!Object.hasOwn(TAX_BASES, taxBasis)) errors.taxBasis = "Choose a tax basis from the list";
   const leadTimeTrigger = clean(raw.leadTimeTrigger) || "unknown";
-  if (!(leadTimeTrigger in LEAD_TIME_TRIGGERS)) errors.leadTimeTrigger = "Choose a starting point from the list";
+  if (!Object.hasOwn(LEAD_TIME_TRIGGERS, leadTimeTrigger)) errors.leadTimeTrigger = "Choose a starting point from the list";
   const leadRaw = clean(raw.leadTimeDays);
   let leadTimeDays: number | null = null;
   if (leadRaw !== "") {
@@ -506,6 +622,10 @@ function parseQuoteInput(input: unknown, requestedIds: Set<string>, savedLineCou
   }
   const quoteDate = date("quoteDate");
   const validUntil = date("validUntil");
+  const deliveryLatestDate = date("deliveryLatestDate");
+  const deliveryCommitmentSource = text(raw, "deliveryCommitmentSource", 500);
+  if (deliveryLatestDate && !deliveryCommitmentSource) errors.deliveryCommitmentSource = "Say where the supplier commits to this date";
+  if (!deliveryLatestDate && deliveryCommitmentSource) errors.deliveryLatestDate = "Enter the date the supplier commits to";
   if (quoteDate && validUntil && !errors.quoteDate && !errors.validUntil && validUntil < quoteDate) {
     errors.validUntil = "The validity date is before the quote date";
   }
@@ -604,6 +724,8 @@ function parseQuoteInput(input: unknown, requestedIds: Set<string>, savedLineCou
     leadTimeDays,
     leadTimeTrigger,
     leadTimeSource: text(raw, "leadTimeSource", 500),
+    deliveryLatestDate,
+    deliveryCommitmentSource,
     remarks: text(raw, "remarks", 2000),
   };
   if (Object.keys(errors).length > 0) throw invalid("Check the highlighted fields", errors);
@@ -614,6 +736,11 @@ function parseQuoteInput(input: unknown, requestedIds: Set<string>, savedLineCou
 export async function saveQuoteRevision(actor: Actor, quoteId: string, expectedVersion: number, input: unknown): Promise<void> {
   await withTx(async (tx) => {
     const quote = await lockQuote(tx, actor, quoteId, expectedVersion, "captured");
+    await saveQuoteContent(tx, actor, quote, input);
+  });
+}
+
+async function saveQuoteContent(tx: pg.PoolClient, actor: Actor, quote: Awaited<ReturnType<typeof lockQuote>>, input: unknown, automatic = false) {
     const { rows: requested } = await tx.query(`select id from rfq_lines where org_id = $1 and rfq_revision_id = $2`, [
       actor.orgId,
       quote.row.rfq_revision_id,
@@ -627,12 +754,13 @@ export async function saveQuoteRevision(actor: Actor, quoteId: string, expectedV
     await tx.query(
       `update quote_revisions set (${HEADER_COLUMNS}) =
               ($3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22),
+              delivery_latest_date = $23, delivery_commitment_source = $24,
               lock_version = lock_version + 1, updated_at = now()
         where org_id = $1 and id = $2`,
       [
         actor.orgId, quote.id, h.supplierQuoteRef, h.quoteDate, h.validUntil, h.currency, h.taxBasis, h.paymentTerms, h.deliveryTerms,
         a.freight.status, a.freight.amount, a.tax.status, a.tax.amount, a.fees.status, a.fees.amount, a.discount.status, a.discount.amount,
-        h.quotedTotal, h.leadTimeDays, h.leadTimeTrigger, h.leadTimeSource, h.remarks,
+        h.quotedTotal, h.leadTimeDays, h.leadTimeTrigger, h.leadTimeSource, h.remarks, h.deliveryLatestDate, h.deliveryCommitmentSource,
       ],
     );
     await tx.query(
@@ -656,7 +784,7 @@ export async function saveQuoteRevision(actor: Actor, quoteId: string, expectedV
         [actor.orgId, rows[0].id, l.rfqLineId, l.matchStatus, l.conversionFactor, l.conversionEvidence, l.substitution, l.substitutionDecidedBy, l.substitutionNote, actor.userId],
       );
     }
-    await recordAudit(tx, actor, {
+    await recordAudit(tx, automatic ? { orgId: actor.orgId, userId: null } : actor, {
       eventType: "quote.saved",
       entityType: "quote_revision",
       entityId: quote.id,
@@ -664,7 +792,6 @@ export async function saveQuoteRevision(actor: Actor, quoteId: string, expectedV
       packageId: quote.rfq.pkg.id,
       metadata: { rfqId: quote.rfq.id, revisionNo: quote.row.revision_no, lineCount: lines.length },
     });
-  });
 }
 
 const sameUnit = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
@@ -675,7 +802,8 @@ async function loadQuote(db: Db, actor: Actor, quoteId: string): Promise<QuoteVi
   const quote = await requireQuote(db, actor, quoteId);
   const { rows } = await db.query(
     `select q.*, q.quote_date::text as quote_date_text, q.valid_until::text as valid_until_text,
-            v.revision_no as rfq_revision_no, pr.currency as package_currency,
+            q.delivery_latest_date::text as delivery_latest_date_text,
+            v.revision_no as rfq_revision_no, (${supersededRfqRevision}) as answers_superseded_revision, pr.currency as package_currency,
             p.stated_replied_at, p.note as reply_note,
             eu.display_name as entered_by_name, ru.display_name as reviewed_by_name,
             a.original_filename, a.sha256 as artifact_sha256, a.byte_size
@@ -819,6 +947,7 @@ async function loadQuote(db: Db, actor: Actor, quoteId: string): Promise<QuoteVi
     revisionNo: q.revision_no,
     status: q.status,
     isActive: q.is_active,
+    answersSupersededRevision: q.answers_superseded_revision,
     lockVersion: q.lock_version,
     header: {
       supplierQuoteRef: q.supplier_quote_ref,
@@ -833,6 +962,8 @@ async function loadQuote(db: Db, actor: Actor, quoteId: string): Promise<QuoteVi
       leadTimeDays: q.lead_time_days,
       leadTimeTrigger: q.lead_time_trigger,
       leadTimeSource: q.lead_time_source,
+      deliveryLatestDate: q.delivery_latest_date_text,
+      deliveryCommitmentSource: q.delivery_commitment_source,
       remarks: q.remarks,
     },
     source: {
@@ -851,7 +982,7 @@ async function loadQuote(db: Db, actor: Actor, quoteId: string): Promise<QuoteVi
     discrepancies,
     warnings,
     enteredByName: q.entered_by_name,
-    reviewedByName: q.reviewed_by_name,
+    reviewedByName: q.automatic_parser ? "Pier (validated extraction)" : q.reviewed_by_name,
     reviewedAt: q.reviewed_at,
     revisions: await quoteSummaries(db, actor, quote.rfq.id),
   };
@@ -914,19 +1045,59 @@ export async function reviewQuote(
       errors.discrepanciesAcknowledged = "Confirm that you have seen the differences between quoted and computed amounts";
     }
     if (Object.keys(errors).length > 0) throw invalid("Confirm the review", errors);
-    const { rows: superseded } = await tx.query(
-      `update quote_revisions set status = 'superseded', is_active = false, updated_at = now()
-        where org_id = $1 and rfq_id = $2 and is_active returning revision_no`,
-      [actor.orgId, quote.rfq.id],
+    await activateQuote(tx, actor, quote, view.discrepancies.length);
+  });
+}
+
+async function activateQuote(
+  tx: pg.PoolClient, actor: Actor, quote: Awaited<ReturnType<typeof lockQuote>>, discrepanciesAcknowledged: number,
+  automaticParser: string | null = null,
+) {
+    const { rows: [supersededRfq] } = await tx.query(
+      `select 1 from quote_revisions q
+        join rfq_revisions v on v.org_id = q.org_id and v.id = q.rfq_revision_id
+        join inbound_messages i on i.org_id = q.org_id and i.rfq_reply_id = q.reply_id and i.correlation_status = 'correlated'
+       where q.org_id = $1 and q.id = $2 and ${supersededRfqRevision}`,
+      [actor.orgId, quote.id],
     );
+    if (supersededRfq) throw conflict("This quote answers a superseded RFQ revision and cannot be used for comparison.");
+    const { rows: [previous] } = await tx.query(
+      `with active as (
+         select q.id, exists (
+           select 1 from quote_revisions draft
+            join rfq_replies incoming_reply on incoming_reply.org_id = draft.org_id and incoming_reply.id = draft.reply_id
+            join inbound_messages i on i.org_id = incoming_reply.org_id and i.rfq_reply_id = incoming_reply.id
+              and i.correlation_status = 'correlated'
+            join rfq_replies active_reply on active_reply.org_id = q.org_id and active_reply.id = q.reply_id
+           where draft.org_id = q.org_id and draft.id = $3
+             and draft.rfq_revision_id = q.rfq_revision_id
+             and (active_reply.stated_replied_at, active_reply.created_at) >
+                 (incoming_reply.stated_replied_at, incoming_reply.created_at)
+         ) as is_newer
+          from quote_revisions q where q.org_id = $1 and q.rfq_id = $2 and q.is_active
+       ), superseded as (
+         update quote_revisions q set status = 'superseded', is_active = false, updated_at = now()
+          from active a where q.id = a.id and not a.is_newer returning q.id, q.revision_no
+       )
+       select a.is_newer, s.revision_no from active a left join superseded s on s.id = a.id`,
+      [actor.orgId, quote.rfq.id, quote.id],
+    );
+    if (previous?.is_newer) throw conflict("This quote is stale: a newer supplier quote is already active. The newer quote remains active for comparison.");
     await tx.query(
       `update quote_revisions set status = 'reviewed', is_active = true, reviewed_by = $3, reviewed_at = now(),
-              lock_version = lock_version + 1, updated_at = now()
+              automatic_parser = $4, lock_version = lock_version + 1, updated_at = now()
         where org_id = $1 and id = $2`,
-      [actor.orgId, quote.id, actor.userId],
+      [actor.orgId, quote.id, automaticParser ? null : actor.userId, automaticParser],
     );
-    await recordAudit(tx, actor, {
-      eventType: "quote.reviewed",
+    await tx.query(
+      `update sourcing_rfq_tracking t set status = 'quote_received', updated_at = now()
+         from quote_revisions q
+        where t.org_id = $1 and q.org_id = t.org_id and q.id = $2 and t.rfq_id = q.rfq_id
+          and t.latest_reply_id = q.reply_id and t.status = 'needs_review'`,
+      [actor.orgId, quote.id],
+    );
+    await recordAudit(tx, automaticParser ? { orgId: actor.orgId, userId: null } : actor, {
+      eventType: automaticParser ? "quote.extraction_validated" : "quote.reviewed",
       entityType: "quote_revision",
       entityId: quote.id,
       projectId: quote.rfq.pkg.project.id,
@@ -934,9 +1105,9 @@ export async function reviewQuote(
       metadata: {
         rfqId: quote.rfq.id,
         revisionNo: quote.row.revision_no,
-        supersededRevisionNo: superseded[0]?.revision_no ?? null,
-        discrepanciesAcknowledged: view.discrepancies.length,
+        supersededRevisionNo: previous?.revision_no ?? null,
+        discrepanciesAcknowledged,
+        ...(automaticParser && { actorKind: "system", parserVersion: automaticParser }),
       },
     });
-  });
 }
