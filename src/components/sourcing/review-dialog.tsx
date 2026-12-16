@@ -3,10 +3,11 @@
 import { X } from "lucide-react";
 import { useEffect, useId, useRef, type ReactNode } from "react";
 
-export function ReviewDialog({ title, open = true, locked = false, onClose, children }: {
+export function ReviewDialog({ title, open = true, locked = false, wide = false, onClose, children }: {
   title: string;
   open?: boolean;
   locked?: boolean;
+  wide?: boolean;
   onClose: () => void;
   children: ReactNode;
 }) {
@@ -29,7 +30,7 @@ export function ReviewDialog({ title, open = true, locked = false, onClose, chil
       event.preventDefault();
       if (!locked) onClose();
     }}
-    className="sourcing-review-dialog fixed inset-0 m-auto max-h-[90dvh] w-[calc(100%-1.75rem)] max-w-xl overflow-y-auto overscroll-contain rounded-xl border border-divider bg-panel text-fg shadow-2xl backdrop:bg-black/50"
+    className={`sourcing-review-dialog fixed inset-0 m-auto max-h-[90dvh] w-[calc(100%-1.75rem)] overflow-y-auto overscroll-contain rounded-xl border border-divider bg-panel text-fg shadow-2xl backdrop:bg-black/50 ${wide ? "max-w-[800px]" : "max-w-xl"}`}
   >
     <div className="flex items-start justify-between gap-3 border-b border-divider bg-rail py-3 pr-3 pl-5">
       <h2 ref={heading} id={id} tabIndex={-1} className="py-1 text-lg font-semibold">{title}</h2>
