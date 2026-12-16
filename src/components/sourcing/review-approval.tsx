@@ -1,7 +1,8 @@
 "use client";
 
 import { ArrowRight, CheckCircle2, FlaskConical } from "lucide-react";
-import { useActionState, useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { useActionState, useEffect, useRef, useState, useTransition, type RefObject } from "react";
 import type { QueueBatch, SourcingReview } from "@/server/sourcing/review-queue";
 import { INITIAL_ACTION_STATE, type ActionState } from "@/server/action-state";
 import { ReviewDialog } from "./review-dialog";
@@ -10,7 +11,7 @@ import { Callout } from "../ui";
 
 type Gate = { id: string; lotNo: number | null; label: string };
 
-export function ReviewApproval({ action, requestId, batch, job, context, coverageWarnings, accepted, blockers, open, onDecision, onReload, onClose }: {
+function ReviewApproval({ action, requestId, batch, job, context, coverageWarnings, accepted, blockers, open, onDecision, onReload, onClose }: {
   action: (state: ActionState, data: FormData) => Promise<ActionState>;
   requestId: string;
   batch: QueueBatch;
@@ -103,6 +104,37 @@ export function ReviewApproval({ action, requestId, batch, job, context, coverag
       {pending && <p className="sr-only" role="status">Approving the exact synthetic batch.</p>}
     </form>
   </ReviewDialog>;
+}
+
+export function BatchReviewControl({ batch: draft, heading, ...review }: Omit<Parameters<typeof ReviewApproval>[0], "batch" | "open" | "onClose" | "onReload"> & {
+  batch: QueueBatch | null;
+  heading: RefObject<HTMLHeadingElement | null>;
+}) {
+  const router = useRouter();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const [batch, setBatch] = useState<QueueBatch | null>(null);
+  const [open, setOpen] = useState(false);
+  const [reloading, reload] = useTransition();
+  const close = () => {
+    setOpen(false);
+    requestAnimationFrame(() => {
+      if (trigger.current?.isConnected) trigger.current.focus();
+      else heading.current?.focus();
+    });
+  };
+  return <>
+    {draft && <button type="button" ref={trigger} className="btn btn-primary" aria-haspopup="dialog" aria-disabled={reloading} onClick={() => {
+      if (!reloading) { setBatch(draft); setOpen(true); }
+    }}>
+      Review {draft.items.length} {draft.items.length === 1 ? "RFQ" : "RFQs"} <ArrowRight className="size-4" aria-hidden="true" />
+    </button>}
+    {reloading && <p role="status" className="sr-only">Reloading the current batch…</p>}
+    {batch && <ReviewApproval key={`${batch.id}:${batch.sha256}`} {...review} batch={batch} open={open}
+      onDecision={(id, lotNo) => { setOpen(false); review.onDecision(id, lotNo); }}
+      onClose={close}
+      onReload={() => { close(); setBatch(null); reload(() => router.refresh()); }}
+    />}
+  </>;
 }
 
 export function ApprovalReceipt({ count, initiallyOpen }: { count: number; initiallyOpen: boolean }) {

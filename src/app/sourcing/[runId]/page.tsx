@@ -55,7 +55,7 @@ export default async function RunPage({ params, searchParams }: { params: Promis
       run={{ id, project, packageName, revisionNo, status, job }}
       packageHref={packageHref}
       lots={queue.lots} scopeExceptions={queue.scopeExceptions} coverageWarnings={queue.coverageWarnings}
-      initialLotNo={queue.initialLotNo} batch={queue.batch}
+      initialLotNo={queue.initialLotNo} batch={queue.batch} directory={queue.directory}
       linesInScope={queue.run.plan?.summary.linesInScope ?? queue.run.lines.filter((line) => line.selected).length}
       requestId={randomUUID()} action={approveQueueAction.bind(null, runId)} />;
   }

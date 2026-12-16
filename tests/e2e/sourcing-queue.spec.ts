@@ -52,9 +52,9 @@ test("queue explains routing, accepts and undoes coverage, and guards a frozen b
     await expect(page).toHaveURL(new RegExp(`${path}$`));
     await expect(page.getByRole("heading", { name: "Review suppliers" })).toBeVisible();
     await page.setViewportSize({ width: 390, height: 844 });
-    const directory = page.getByRole("link", { name: "Open supplier directory", exact: true });
+    const directory = page.getByRole("link", { name: "Search all suppliers", exact: true });
     await expect(directory).toBeVisible();
-    await expect(directory.getByText("Suppliers", { exact: true })).toBeHidden();
+    await expect(directory.getByText("Search all", { exact: true })).toBeHidden();
     await page.setViewportSize({ width: 1280, height: 800 });
     const lightingLot = page.getByRole("button", { name: /Lighting Review gap/ });
     await expect(lightingLot).toHaveAttribute("aria-pressed", "true");
@@ -62,7 +62,7 @@ test("queue explains routing, accepts and undoes coverage, and guards a frozen b
     await page.getByRole("button", { name: /Wire & cable 2 proposed/ }).click();
     await expect(page.getByRole("region", { name: "Wire & cable supplier review" })).toContainText("24 FT");
     await lightingLot.click();
-    const excluded = page.getByRole("button", { name: `Alto Lighting (${tag})` });
+    const excluded = page.getByRole("button", { name: `Alto Lighting (${tag})`, exact: true });
     await excluded.click();
     const evidence = page.getByRole("dialog", { name: `Alto Lighting (${tag})` });
     await expect(evidence.getByRole("heading", { name: `Alto Lighting (${tag})` })).toBeFocused();

@@ -2,18 +2,19 @@
 
 import { ArrowRight, Cable, CalendarDays, CheckCircle2, ChevronRight, ClipboardList, FlaskConical, Lightbulb, MapPin, Package, Plug, Search, ShieldCheck, TriangleAlert, X } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useRef, useState, useTransition } from "react";
+import { useMemo, useRef, useState } from "react";
 import type { ActionState } from "@/server/action-state";
-import type { QueueBatch, QueueCandidate, QueueException, SourcingReview } from "@/server/sourcing/review-queue";
-import { REASON_TEXT } from "@/server/sourcing/trace";
+import type { QueueException, SourcingReview } from "@/server/sourcing/review-queue";
 import { Callout, EmptyState } from "../ui";
 import { RunRefresh } from "./forms";
-import { ReviewApproval } from "./review-approval";
+import { BatchReviewControl } from "./review-approval";
 import { ReviewDialog } from "./review-dialog";
+import { useReviewHeading, useReviewWorkspace } from "./review-workspace";
+import { PinSupplier, useCompareTools } from "./supplier-compare";
+import { exclusionLabel, supplierRows, SupplierEvidence, SUPPLIER_GROUPS, type SupplierRow } from "./supplier-evidence";
 
 type QueueRun = Pick<SourcingReview["run"], "id" | "project" | "packageName" | "revisionNo" | "status" | "job">;
-type QueueProps = Pick<SourcingReview, "lots" | "scopeExceptions" | "coverageWarnings" | "initialLotNo" | "batch"> & {
+type QueueProps = Pick<SourcingReview, "lots" | "scopeExceptions" | "coverageWarnings" | "initialLotNo" | "batch" | "directory"> & {
   run: QueueRun;
   linesInScope: number;
   packageHref: string;
@@ -21,63 +22,24 @@ type QueueProps = Pick<SourcingReview, "lots" | "scopeExceptions" | "coverageWar
   action: (state: ActionState, data: FormData) => Promise<ActionState>;
 };
 
-const GROUPS = [
-  { key: "invited", label: "Proposed" },
-  { key: "eligible_not_invited", label: "Eligible, not invited" },
-  { key: "excluded", label: "Excluded" },
-] as const;
-const SHORT_REASON: Partial<Record<keyof typeof REASON_TEXT, string>> = {
-  contractor_do_not_use: "Do not use",
-  cannot_supply_lines: "Cannot supply all lines",
-  outside_service_area: "Outside service area",
-  service_area_unknown: "Service area unknown",
-  no_active_contact: "No active contact",
-  rfq_contact_not_designated: "RFQ contact not designated",
-  no_delivery_postal_code: "No delivery ZIP",
-};
 const LOT_ICONS: Record<string, typeof Package> = {
   lighting: Lightbulb,
   wire: Cable,
   devices: Plug,
 };
-const evidenceLabel = (candidate: QueueCandidate) => candidate.reasons[0]
-  ? SHORT_REASON[candidate.reasons[0]] ?? REASON_TEXT[candidate.reasons[0]]
-  : "Not eligible";
 const focusId = (id: string) => requestAnimationFrame(() => document.getElementById(id)?.focus());
+const workbenchHref = (runId: string, lotNo: number | null) => `/sourcing/${runId}/suppliers${lotNo === null ? "" : `?lot=${lotNo}`}`;
 
-function CandidateEvidence({ candidate, onClose }: { candidate: QueueCandidate; onClose: () => void }) {
-  const contact = candidate.plannedContact;
-  return <ReviewDialog title={candidate.supplierName} onClose={onClose}>
-    <div className="space-y-4 p-5 text-sm">
-      <p className="font-medium">{GROUPS.find((group) => group.key === candidate.decision)?.label}</p>
-      <dl className="space-y-3 rounded-lg border border-divider bg-rail p-3">
-        <div><dt className="font-semibold">Service ZIP prefixes as planned</dt>
-          <dd className="text-muted">{candidate.servicePostalPrefixes.join(", ") || "None recorded"}</dd></div>
-        <div><dt className="font-semibold">{candidate.decision === "excluded" ? "Directory contact as planned (not an RFQ recipient)" : "RFQ contact as planned"}</dt>
-          <dd className="break-all text-muted">{contact ? `${contact.name} <${contact.email}>` : "None designated"}</dd></div>
-      </dl>
-      <section aria-label="Routing evidence">
-        <h3 className="font-semibold">Why Pier routed it this way</h3>
-        <ul className="mt-2 list-disc space-y-1 pl-5">{candidate.reasons.map((reason) => <li key={reason}>{REASON_TEXT[reason]}</li>)}</ul>
-        {candidate.detail.doNotUseReason && <p className="mt-2"><strong>Do not use:</strong> {candidate.detail.doNotUseReason}</p>}
-        {candidate.preference?.preference === "preferred" && <p className="mt-2"><strong>Preferred:</strong> {candidate.preference.reason}</p>}
-      </section>
-      <button type="button" className="btn btn-secondary" onClick={onClose}>Close</button>
-    </div>
-  </ReviewDialog>;
-}
-
-export function ReviewQueue({ run, linesInScope, packageHref, lots, scopeExceptions, coverageWarnings, initialLotNo, batch, requestId, action }: QueueProps) {
-  const router = useRouter();
-  const [selected, setSelected] = useState(initialLotNo);
-  const [accepted, setAccepted] = useState<Set<string>>(() => new Set());
-  const [evidence, setEvidence] = useState<QueueCandidate | null>(null);
-  const [reviewBatch, setReviewBatch] = useState<QueueBatch | null>(null);
-  const [reviewOpen, setReviewOpen] = useState(false);
+export function ReviewQueue({ run, linesInScope, packageHref, lots, scopeExceptions, coverageWarnings, initialLotNo, batch, directory, requestId, action }: QueueProps) {
+  const heading = useReviewHeading();
+  const { selectedLot, selectLot, accepted, toggleAcceptance } = useReviewWorkspace();
+  const [evidence, setEvidence] = useState<{ row: SupplierRow; lotNo: number } | null>(null);
   const [rules, setRules] = useState(false);
-  const [reloading, reload] = useTransition();
   const trigger = useRef<HTMLElement | null>(null);
-  const lot = lots.find((item) => item.lotNo === selected) ?? lots.find((item) => item.lotNo === initialLotNo);
+  const lot = lots.find((item) => item.lotNo === selectedLot) ?? lots.find((item) => item.lotNo === initialLotNo);
+  const rows = useMemo(() => supplierRows(directory.suppliers, lots), [directory.suppliers, lots]);
+  const rowById = useMemo(() => new Map(rows.map((row) => [row.supplierId, row])), [rows]);
+  const compare = useCompareTools(rows, heading);
   const draft = run.status === "needs_batch_approval" && batch?.status === "draft" && batch.mailbox.provider === "synthetic" ? batch : null;
   const gaps = [...scopeExceptions, ...lots.flatMap((item) => item.exceptions)].filter((item) =>
     item.severity === "blocking" && ["no_eligible_supplier", "unclassified_line", "ambiguous_category", "incomplete_line"].includes(item.kind));
@@ -86,14 +48,7 @@ export function ReviewQueue({ run, linesInScope, packageHref, lots, scopeExcepti
   const restoreFocus = () => requestAnimationFrame(() => {
     const target = trigger.current;
     if (target?.isConnected) target.focus();
-    else document.getElementById("review-suppliers-heading")?.focus();
-  });
-  const closeBatch = () => { setReviewOpen(false); restoreFocus(); };
-  const toggleAcceptance = (warningId: string) => setAccepted((previous) => {
-    const next = new Set(previous);
-    if (next.has(warningId)) next.delete(warningId);
-    else next.add(warningId);
-    return next;
+    else heading.current?.focus();
   });
 
   function decision(exception: QueueException) {
@@ -108,7 +63,9 @@ export function ReviewQueue({ run, linesInScope, packageHref, lots, scopeExcepti
       <div className="min-w-0 flex-1 basis-60">
         <h3 className="flex gap-2 font-semibold"><Icon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />{heading}</h3>
         <p className="mt-1 text-sm">{exception.displayMessage ?? exception.message}</p>
-        {isThin && !isAccepted && <Link href="/suppliers" className="mt-2 inline-flex min-h-6 items-center gap-1.5 text-sm font-medium underline">Check the supplier directory <ArrowRight className="size-4" aria-hidden="true" /></Link>}
+        {isThin && !isAccepted && <Link href={workbenchHref(run.id, exception.lotNo)} className="mt-2 inline-flex min-h-6 items-center gap-1.5 text-sm font-medium underline">
+          Find another {lot?.categoryName.toLowerCase()} supplier <ArrowRight className="size-4" aria-hidden="true" />
+        </Link>}
         {!isThin && exception.severity === "blocking" && <p className="mt-2 flex flex-wrap gap-x-4 text-sm">
           <Link href="/suppliers" className="underline">Open Suppliers</Link>
           <Link href="/sourcing" className="underline">Upload a corrected takeoff</Link>
@@ -136,7 +93,7 @@ export function ReviewQueue({ run, linesInScope, packageHref, lots, scopeExcepti
           <Link href={packageHref} className="max-w-full break-words underline">{run.project.name} · {run.packageName}</Link>
           <span className="rounded bg-rail px-1.5 py-0.5 tabular-nums">Rev {run.revisionNo}</span>
         </nav>
-        <h1 id="review-suppliers-heading" tabIndex={-1} className="text-2xl font-semibold tracking-tight sm:text-3xl">Review suppliers</h1>
+        <h1 ref={heading} tabIndex={-1} className="text-2xl font-semibold tracking-tight sm:text-3xl">Review suppliers</h1>
         <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted">
           {run.job.deliveryLocation && <span className="inline-flex gap-1.5"><MapPin className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
             {run.job.deliveryLocation}{run.job.deliveryPostalCode ? ` ${run.job.deliveryPostalCode}` : ""}</span>}
@@ -145,16 +102,16 @@ export function ReviewQueue({ run, linesInScope, packageHref, lots, scopeExcepti
         </div>
       </div>
       {run.status !== "planning" && <div className="flex flex-wrap items-center gap-2">
-        <Link href="/suppliers" className="btn btn-secondary" aria-label="Open supplier directory"><Search className="size-4" aria-hidden="true" /><span className="hidden min-[480px]:inline">Suppliers</span></Link>
-        {draft && <button type="button" className="btn btn-primary" aria-haspopup="dialog" aria-disabled={reloading} onClick={(event) => {
-          if (!reloading) { beginDialog(event.currentTarget); setReviewBatch(draft); setReviewOpen(true); }
-        }}>
-          Review {draft.items.length} {draft.items.length === 1 ? "RFQ" : "RFQs"} <ArrowRight className="size-4" aria-hidden="true" />
-        </button>}
+        <Link href={workbenchHref(run.id, lot?.lotNo ?? null)} className="btn btn-secondary" aria-label="Search all suppliers">
+          <Search className="size-4" aria-hidden="true" /><span className="hidden min-[480px]:inline">Search all</span></Link>
+        {compare.button}
+        <BatchReviewControl batch={draft} heading={heading} action={action} requestId={requestId} job={run.job}
+          context={`${run.project.name} · ${run.packageName} · Rev ${run.revisionNo}`} coverageWarnings={coverageWarnings} accepted={accepted}
+          blockers={gaps.map((e) => ({ id: e.id, lotNo: e.lotNo, label: e.displayMessage ?? e.message }))}
+          onDecision={(id, lotNo) => { if (lotNo !== null) selectLot(lotNo); focusId(`decision-${id}`); }} />
       </div>}
     </div>
 
-    {reloading && <p role="status" className="text-sm text-muted">Reloading the current batch…</p>}
 
     {run.status === "planning" ? <>
       <p role="status" className="font-medium">Planning suppliers for {linesInScope} {linesInScope === 1 ? "line" : "lines"}…</p>
@@ -183,7 +140,7 @@ export function ReviewQueue({ run, linesInScope, packageHref, lots, scopeExcepti
             const openIssue = item.exceptions.some((e) => !accepted.has(e.id));
             const status = item.state === "blocked" ? "Blocked" : openIssue ? "Review gap" : `${item.invitedCount} proposed`;
             const StatusIcon = openIssue ? TriangleAlert : CheckCircle2;
-            return <button key={item.lotNo} type="button" aria-pressed={item.lotNo === lot.lotNo} onClick={() => setSelected(item.lotNo)}
+            return <button key={item.lotNo} type="button" aria-pressed={item.lotNo === lot.lotNo} onClick={() => selectLot(item.lotNo)}
               className={`flex min-h-11 min-w-0 items-center gap-2 rounded-lg border px-1.5 py-2 text-center text-xs hover:bg-hover min-[701px]:px-3 min-[701px]:text-left min-[701px]:text-sm ${item.lotNo === lot.lotNo ? "border-divider bg-[var(--pier-current)]" : "border-divider bg-panel min-[901px]:border-transparent min-[901px]:bg-transparent"}`}>
               <span className="hidden rounded-md border border-divider bg-panel p-2 text-info min-[701px]:block"><Icon className="size-4" aria-hidden="true" /></span>
               <span className="min-w-0 flex-1">
@@ -216,7 +173,7 @@ export function ReviewQueue({ run, linesInScope, packageHref, lots, scopeExcepti
             </div>
           </div>
           {lot.exceptions.length > 0 ? lot.exceptions.map(decision) : <Callout title="No action needed" tone="success">These suppliers meet the routing rules for this lot.</Callout>}
-          {GROUPS.map((group) => {
+          {SUPPLIER_GROUPS.map((group) => {
             const candidates = lot.candidates.filter((candidate) => candidate.decision === group.key);
             if (!candidates.length && group.key !== "invited") return null;
             return <section key={group.key} className="space-y-1" aria-label={group.label}>
@@ -224,25 +181,31 @@ export function ReviewQueue({ run, linesInScope, packageHref, lots, scopeExcepti
               {!candidates.length && <p className="text-sm text-muted">None</p>}
               <ul className="divide-y divide-divider">{candidates.map((candidate) => {
                 const excluded = candidate.decision === "excluded";
+                const row = rowById.get(candidate.supplierId);
                 const initials = candidate.supplierName.split(/\s+/).slice(0, 2).map((word) => word[0]).join("").toUpperCase();
-                return <li key={candidate.supplierId} className="grid min-w-0 items-center gap-x-3 gap-y-1 py-2 min-[701px]:grid-cols-[minmax(0,1fr)_auto]">
-                  <div className="flex min-w-0 items-center gap-3">
+                return <li key={candidate.supplierId} className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 py-2 min-[701px]:grid-cols-[minmax(0,1fr)_auto_auto]">
+                  <div className="col-start-1 row-start-1 flex min-w-0 items-center gap-3">
                     <span aria-hidden="true" className={`hidden size-9 shrink-0 items-center justify-center rounded-lg text-xs font-semibold min-[701px]:inline-flex ${excluded ? "bg-rail text-muted" : "bg-info-fill text-info"}`}>{initials}</span>
                     <div className="min-w-0">
-                      <button type="button" aria-haspopup="dialog" className="block min-h-6 max-w-full truncate text-left text-sm font-semibold hover:underline"
-                        onClick={(event) => { beginDialog(event.currentTarget); setEvidence(candidate); }}>{candidate.supplierName}</button>
+                      {row ? <button type="button" aria-haspopup="dialog" className="block min-h-6 max-w-full truncate text-left text-sm font-semibold hover:underline"
+                        onClick={(event) => { beginDialog(event.currentTarget); setEvidence({ row, lotNo: lot.lotNo }); }}>{candidate.supplierName}</button> : <p className="font-semibold">{candidate.supplierName}</p>}
                       <p className="truncate text-xs text-muted">{candidate.plannedContact?.name ?? "No RFQ recipient"}{candidate.preference?.preference === "preferred" && <> · <strong className="text-info">Preferred</strong></>}</p>
                     </div>
                   </div>
-                  <span className={`flex max-w-fit items-start gap-1.5 rounded-md px-2 py-1 text-xs ${excluded ? "bg-rail text-muted" : "bg-success-fill text-success"}`}>
-                    {excluded ? <><X className="size-3.5 shrink-0" aria-hidden="true" />{evidenceLabel(candidate)}</>
+                  <span className={`col-start-1 row-start-2 flex max-w-fit items-start gap-1.5 rounded-md px-2 py-1 text-xs min-[701px]:col-start-2 min-[701px]:row-start-1 ${excluded ? "bg-rail text-muted" : "bg-success-fill text-success"}`}>
+                    {excluded ? <><X className="size-3.5 shrink-0" aria-hidden="true" />{exclusionLabel(candidate)}</>
                       : <><CheckCircle2 className="size-3.5 shrink-0" aria-hidden="true" />All lines{run.job.deliveryBasis === "supplier_pickup" ? " · Pickup" : run.job.deliveryPostalCode ? ` · Serves ${run.job.deliveryPostalCode}` : ""}</>}
                   </span>
+                  {row && <div className="col-start-2 row-start-1 min-[701px]:col-start-3">
+                    <PinSupplier row={row} lotNo={lot.lotNo} pinned={compare.isPinned(row.supplierId)} onPin={compare.onPin} />
+                  </div>}
                 </li>;
               })}</ul>
             </section>;
           })}
-          <p className="border-t border-divider pt-3 text-sm text-muted">Supplier not here? <Link className="font-medium text-link underline" href="/suppliers">Open the supplier directory</Link>.</p>
+          <p className="border-t border-divider pt-3 text-sm text-muted">Supplier not here?{" "}
+            <Link className="font-medium text-link underline" href={workbenchHref(run.id, lot.lotNo)}>Search all suppliers for {lot.categoryName.toLowerCase()}</Link>.
+          </p>
         </section>
       </div>}
       {scopeExceptions.length > 0 && <section className="space-y-3" aria-label="Unassigned scope issues">
@@ -257,15 +220,8 @@ export function ReviewQueue({ run, linesInScope, packageHref, lots, scopeExcepti
         <p>Excluded suppliers never receive a request for that lot. Directory changes require replanning before they affect outreach.</p>
       </div>
     </ReviewDialog>}
-    {evidence && <CandidateEvidence candidate={evidence} onClose={() => { setEvidence(null); restoreFocus(); }} />}
-    {reviewBatch && <ReviewApproval key={`${reviewBatch.id}:${reviewBatch.sha256}`} open={reviewOpen}
-      action={action} requestId={requestId} batch={reviewBatch} job={run.job}
-      context={`${run.project.name} · ${run.packageName} · Rev ${run.revisionNo}`} coverageWarnings={coverageWarnings} accepted={accepted}
-      blockers={gaps.map((e) => ({ id: e.id, lotNo: e.lotNo, label: e.displayMessage ?? e.message }))}
-      onDecision={(id, lotNo) => { setReviewOpen(false); if (lotNo !== null) setSelected(lotNo); focusId(`decision-${id}`); }}
-      onClose={closeBatch}
-      onReload={() => { closeBatch(); setReviewBatch(null); reload(() => router.refresh()); }}
-    />}
+    {evidence && <SupplierEvidence row={evidence.row} lotNo={evidence.lotNo} onClose={() => { setEvidence(null); restoreFocus(); }} />}
+    {compare.dialog}
     </div>
   </>;
 }
