@@ -152,7 +152,7 @@ export function SupplierWorkbench({ run, lots, scopeExceptions, coverageWarnings
         <h1 ref={heading} tabIndex={-1} className="text-2xl font-semibold tracking-tight sm:text-3xl">Find suppliers</h1>
         <p className="text-sm text-muted">
           <strong>Directory as planned</strong>{directory.plannedAt ? ` · ${formatDateTime(directory.plannedAt)}` : ""}.{" "}
-          <Link href="/suppliers" className="inline-flex min-h-6 items-center font-medium text-link underline pointer-coarse:min-h-11">Open Suppliers</Link> to check the current directory.
+          <Link href="/suppliers" className="font-medium text-link underline">Open Suppliers</Link> to check the current directory.
         </p>
       </div>
       <div className="flex flex-wrap items-center gap-2">
