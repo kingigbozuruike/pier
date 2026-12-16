@@ -138,7 +138,7 @@ export async function startSourcingFromTakeoff(
 
   if (file.bytes.length === 0) throw invalid("The takeoff file is empty", { file: "The file is empty" });
   if (file.bytes.length > ARTIFACT_LIMITS.takeoff_csv.maxBytes) {
-    const mb = Math.round(ARTIFACT_LIMITS.takeoff_csv.maxBytes / (1024 * 1024));
+    const mb = ARTIFACT_LIMITS.takeoff_csv.maxBytes / (1024 * 1024);
     throw invalid(`The takeoff file is larger than the ${mb} MB limit`, { file: `The file is larger than the ${mb} MB limit` });
   }
   if (file.bytes.includes(0)) throw invalid("Upload the takeoff as a UTF-8 CSV file", { file: "This file is not a UTF-8 CSV" });

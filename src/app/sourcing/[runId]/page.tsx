@@ -101,7 +101,9 @@ export default async function RunPage({ params, searchParams }: { params: Promis
       <p className="px-5 py-3 text-sm font-medium">Internal only — not an award or purchase order.</p>
       <nav aria-label="Recommendation versions" className="flex gap-3 px-5 pb-4 text-sm">{run.recommendations.map((r) => <Link className="text-link underline" key={r.id} href={`/sourcing/${runId}?version=${r.versionNo}`}>Version {r.versionNo}</Link>)}</nav>
       <ComparisonTables packageHref={packageHref} input={input} result={recommendation.result} />
-      <RunBoundaryForm key={formKey} action={reviewRunAction.bind(null, runId)} requestId={randomUUID()} />
+      {currentVersion
+        ? <RunBoundaryForm key={formKey} action={reviewRunAction.bind(null, runId)} requestId={randomUUID()} recommendationId={recommendation.id} />
+        : <p className="px-5 py-4 text-sm">This is recommendation history. <Link className="font-medium text-link underline" href={`/sourcing/${runId}`}>Open the current version</Link> to finish your review.</p>}
     </Card>}
 
     {recommendation && canChange && <>

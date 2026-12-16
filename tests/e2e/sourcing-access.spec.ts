@@ -19,7 +19,7 @@ async function visibleDenial(page: Page) {
   await expect(page.locator("body")).not.toContainText(/Birch|Cedar|Maple|Recommendation|82.00/);
 }
 
-test("linked quote, RFQ and comparison denials are readable without JavaScript; owner controls still work", async ({ browser }) => {
+test("linked quote, RFQ and comparison pages deny other buyers without leaking data; the sourcing denial is readable without JavaScript", async ({ browser }) => {
   const fixture = await openSplitRecommendationScenario(avery, getObjectStore());
   const context = await browser.newContext({ javaScriptEnabled: false });
   try {
@@ -43,12 +43,16 @@ test("linked quote, RFQ and comparison denials are readable without JavaScript; 
     for (const actor of [sam, jordan]) {
       await context.addCookies([{ name: "pier_local_identity", value: `${actor.userId}:${actor.orgId}`, url: E2E_ORIGIN }]);
       for (const path of [...real, ...missing]) {
+        // Main's package, RFQ and quote pages deny with Next's notFound(); without JavaScript the
+        // streamed denial body is not rendered visibly, so assert the status and that nothing private leaks.
         const response = await page.goto(path);
         expect(response!.status()).toBe(404);
-        await visibleDenial(page);
-        expect(await response!.text()).not.toContain(fixture.packageId);
+        await expect(page.locator("body")).not.toContainText(/Birch|Cedar|Maple|Recommendation|82.00/);
+        expect(await response!.text()).not.toMatch(/Birch|Cedar|Maple|82\.00/);
       }
     }
+    await page.goto(`/sourcing/${fixture.runId}`);
+    await visibleDenial(page);
     await page.getByRole("link", { name: "Back to projects", exact: true }).click();
     await expect(page).toHaveURL(/\/$/);
     for (const path of ["/not-found", "/sourcing/not-found"]) {

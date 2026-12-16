@@ -1,22 +1,35 @@
 import type { Actor } from "../actor";
 import type { ComparatorInput } from "../comparison/comparator";
 import { getPool, isUuid } from "../db/pool";
-import { invalid } from "../errors";
+import { conflict, invalid } from "../errors";
 import { getSourcingRun, type RunView } from "./service";
 import type { RunReview } from "./reviews";
 
 type OverdueException = RunView["exceptions"][number] & { id: string; recordedAt: Date; resolution: string | null };
 
-export async function recordTouchpoint(actor: Actor, runId: string, kind: "upload" | "batch_approval" | "recommendation_review", requestId: string, activeMs: string) {
+export async function recordTouchpoint(
+  actor: Actor, runId: string, kind: "upload" | "batch_approval" | "recommendation_review", requestId: string, activeMs: string,
+  recommendationId?: string,
+) {
   const run = await getSourcingRun(actor, runId);
   if (!isUuid(requestId)) throw invalid("Reload this form and try again");
-  if (kind === "recommendation_review" && !run.recommendations.length) throw invalid("There is no recommendation to review yet");
+  let reviewed: string | null = null;
+  if (kind === "recommendation_review") {
+    const latest = run.recommendations.at(-1);
+    if (!latest) throw invalid("There is no recommendation to review yet");
+    const shown = run.recommendations.find((r) => r.id === recommendationId);
+    if (!shown) throw invalid("Reload this recommendation and try again");
+    if (shown.id !== latest.id) {
+      throw conflict(`Version ${shown.versionNo} is no longer current. Review version ${latest.versionNo} before finishing.`);
+    }
+    reviewed = shown.id;
+  }
   // Client telemetry, not an authority signal. Missing JS is unknown, never zero.
   const ms = /^\d+$/.test(activeMs) && Number(activeMs) <= 86_400_000 ? Number(activeMs) : null;
   await getPool().query(
-    `insert into sourcing_human_touchpoints (org_id, run_id, actor_user_id, kind, request_id, active_ms)
-     values ($1,$2,$3,$4,$5,$6) on conflict do nothing`,
-    [actor.orgId, runId, actor.userId, kind, requestId, ms],
+    `insert into sourcing_human_touchpoints (org_id, run_id, actor_user_id, kind, request_id, active_ms, recommendation_id)
+     values ($1,$2,$3,$4,$5,$6,$7) on conflict do nothing`,
+    [actor.orgId, runId, actor.userId, kind, requestId, ms, reviewed],
   );
 }
 
@@ -65,7 +78,7 @@ export async function getRunWorkspace(actor: Actor, runId: string) {
         r.input, r.plan, r.occurred_at, u.display_name from sourcing_run_reviews r join users u on u.id = r.actor_user_id
        where r.org_id = $1 and r.run_id = $2 order by r.review_no`, [actor.orgId, runId]),
   ]);
-  const activeExceptions = [...run.exceptions.filter((e) => e.kind !== "rfq_overdue"), ...overdue.rows.filter((e) => !e.resolution)];
+  const activeExceptions = [...run.exceptions.filter((e) => e.kind !== "rfq_overdue" && !e.resolution), ...overdue.rows.filter((e) => !e.resolution)];
   const resolvedExceptions = overdue.rows.filter((e) => e.resolution);
   return { run, activeExceptions, resolvedExceptions, batch: batches.rows[0] ?? null, messages: messages.rows, inputs: recommendations.rows, touchpoints: touchpoints.rows, reviews: reviews.rows };
 }

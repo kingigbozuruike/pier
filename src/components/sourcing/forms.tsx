@@ -45,7 +45,7 @@ function Timing({ requestId }: { requestId: string }) {
   return <><input type="hidden" name="requestId" value={requestId} /><input ref={ref} type="hidden" name="activeMs" defaultValue="" /></>;
 }
 
-export function UploadRunForm({ action: serverAction, requestId }: { action: Action; requestId: string }) {
+export function UploadRunForm({ action: serverAction, requestId, maxFileMb }: { action: Action; requestId: string; maxFileMb: number }) {
   const [state, action, pending] = useActionState(serverAction, INITIAL_ACTION_STATE);
   const field = (name: string, label: string, type = "text", required = true) => <Field key={name} name={name} label={label} error={state.fieldErrors?.[name]}>
     <input id={name} name={name} type={type} required={required} className="input" defaultValue={state.values?.[name]} aria-invalid={!!state.fieldErrors?.[name]} />
@@ -57,16 +57,17 @@ export function UploadRunForm({ action: serverAction, requestId }: { action: Act
     <Field name="currency" label="Currency" error={state.fieldErrors?.currency}><select id="currency" name="currency" className="input" defaultValue={state.values?.currency ?? "USD"}>{CURRENCIES.map((c) => <option key={c}>{c}</option>)}</select></Field>
     <Field name="deliveryBasis" label="Delivery basis" error={state.fieldErrors?.deliveryBasis}><select id="deliveryBasis" name="deliveryBasis" className="input" defaultValue={state.values?.deliveryBasis ?? "delivered_to_site"}>{Object.entries(DELIVERY_BASES).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Field>
     {field("deliveryLocation", "Delivery location", "text", false)}{field("deliveryPostalCode", "Delivery postal code", "text", false)}{field("deliveryNotes", "Delivery notes", "text", false)}
-    <Field name="file" label="Takeoff file" error={state.fieldErrors?.file} hint="UTF-8 CSV, up to 10 MB. Columns: Item, Description, Spec, Qty, UOM, Notes."><input id="file" name="file" type="file" accept=".csv,text/csv" className="input" required /></Field>
+    <Field name="file" label="Takeoff file" error={state.fieldErrors?.file} hint={`UTF-8 CSV, up to ${maxFileMb} MB. Columns: Item, Description, Spec, Qty, UOM, Notes.`}><input id="file" name="file" type="file" accept=".csv,text/csv" className="input" required /></Field>
     <p className="text-sm text-muted">Pier creates the job, groups the scope and prepares requests. Nothing goes to suppliers before your one batch approval.</p>
     <button className="btn btn-primary" disabled={pending}>{pending ? "Uploading…" : "Start sourcing"}</button>
   </form>;
 }
 
-export function RunBoundaryForm({ action: serverAction, requestId, batch }: { action: Action; requestId: string; batch?: { id: string; hash: string } }) {
+export function RunBoundaryForm({ action: serverAction, requestId, batch, recommendationId }: { action: Action; requestId: string; batch?: { id: string; hash: string }; recommendationId?: string }) {
   const [state, action, pending] = useActionState(serverAction, INITIAL_ACTION_STATE);
   return <form action={action} className="space-y-4 px-5 py-4">
     <Timing requestId={requestId} /><FormMessage state={state} />
+    {recommendationId && <input type="hidden" name="recommendationId" value={recommendationId} />}
     {batch && <><input type="hidden" name="approvalId" value={batch.id} /><input type="hidden" name="batchSha256" value={batch.hash} /><label className="flex gap-2 text-sm"><input type="checkbox" name="confirmed" required />I reviewed every recipient, scope and exact message in this synthetic batch.</label></>}
     <button className="btn btn-primary" disabled={pending || state.ok}>{batch ? "Approve synthetic RFQ batch" : "Finish review"}</button>
   </form>;

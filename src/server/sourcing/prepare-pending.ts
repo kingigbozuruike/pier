@@ -3,7 +3,7 @@ import { getPool } from "../db/pool";
 import { prepareApprovalBatch } from "./approval";
 
 /** Background preparation, never a render-time mutation or another buyer step. */
-export async function preparePendingBatches() {
+export async function preparePendingBatches(defaultMailbox?: { orgId: string; mailboxId: string }) {
   const { rows } = await getPool().query<Actor & { runId: string; mailboxId: string | null }>(
     `select r.id as "runId", r.org_id as "orgId", u.id as "userId", u.display_name as "displayName", m.role, o.name as "orgName", b.mailbox_id as "mailboxId"
      from sourcing_runs r join users u on u.id = r.created_by
@@ -17,11 +17,14 @@ export async function preparePendingBatches() {
            where i.org_id = b.org_id and i.approval_id = b.id
              and (c.email is distinct from i.contact_email or c.name is distinct from i.contact_name)))
        and ((b.id is not null and exists (select 1 from sourcing_mailboxes mb where mb.org_id = b.org_id and mb.id = b.mailbox_id and mb.enabled and mb.provider = 'synthetic'))
-         or (b.id is null and (select count(*) from sourcing_mailboxes mb where mb.org_id = r.org_id and mb.enabled and mb.provider = 'synthetic') = 1))
-     order by r.created_at limit 25`,
+         or (b.id is null and (select count(*) from sourcing_mailboxes mb where mb.org_id = r.org_id and mb.enabled and mb.provider = 'synthetic') = 1)
+         or (b.id is null and r.org_id = $1))
+     order by r.created_at desc, r.id limit 25`,
+    [defaultMailbox?.orgId ?? null],
   );
   for (const actor of rows) {
-    try { await prepareApprovalBatch(actor, actor.runId, actor.mailboxId ? { mailboxId: actor.mailboxId } : {}); }
+    const mailboxId = actor.mailboxId ?? (actor.orgId === defaultMailbox?.orgId ? defaultMailbox.mailboxId : null);
+    try { await prepareApprovalBatch(actor, actor.runId, mailboxId ? { mailboxId } : {}); }
     catch (error) { console.error("Batch preparation failed", actor.runId, error instanceof Error ? error.message : "unknown failure"); }
   }
 }

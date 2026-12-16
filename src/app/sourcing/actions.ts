@@ -55,7 +55,7 @@ export async function approveRunAction(runId: string, _previous: ActionState, da
 
 export async function reviewRunAction(runId: string, _previous: ActionState, data: FormData): Promise<ActionState> {
   try {
-    await recordTouchpoint(await requireActor(), runId, "recommendation_review", text(data, "requestId"), text(data, "activeMs"));
+    await recordTouchpoint(await requireActor(), runId, "recommendation_review", text(data, "requestId"), text(data, "activeMs"), text(data, "recommendationId"));
   } catch (error) { return failed(error, data); }
   revalidatePath(`/sourcing/${runId}`);
   return { ok: true, message: "Review recorded. No commitment has been made." };

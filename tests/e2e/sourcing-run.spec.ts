@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { readFile } from "node:fs/promises";
 import { E2E_ORIGIN } from "./origin";
 import { expect, test, type Page } from "@playwright/test";
 import { sam } from "../integration/helpers";
@@ -26,8 +27,10 @@ async function upload(page: Page, unknown = false) {
   await page.getByLabel("Quotes due").fill("2099-03-01");
   await page.getByLabel("Delivery location", { exact: true }).fill("100 Test Street (synthetic)");
   await page.getByLabel("Delivery postal code").fill("78701");
+  const sampleCsv = await readFile((await sample.path())!, "utf8");
+  expect(sampleCsv.trim().split("\n")).toHaveLength(4);
   await page.getByLabel("Takeoff file").setInputFiles({ name: "synthetic.csv", mimeType: "text/csv", buffer: Buffer.from(
-    "Item,Description,Spec,Qty,UOM,Notes\nW-01,THHN copper building wire,UL 83,10,FT,\n" + (unknown ? "X-01,Unclassified widget,Unknown,2,EA,\n" : ""),
+    sampleCsv + (unknown ? "X-01,Unclassified widget,Unknown,2,EA,\n" : ""),
   ) });
   await page.getByRole("button", { name: "Start sourcing" }).click();
   await page.waitForURL(/\/sourcing\/[0-9a-f-]{36}$/);
@@ -47,10 +50,22 @@ for (const javaScriptEnabled of [true, false]) {
     };
     await waitForBackground("One batch approval");
     const batch = page.locator("section").filter({ has: page.getByRole("heading", { name: "One batch approval", exact: true }) });
-    await expect(batch.getByText(/rfq@cedar-demo.example/)).toBeVisible();
-    await expect(batch.getByText(/rfq@maple-demo.example/)).toBeVisible();
-    await expect(batch.locator("pre").first()).toContainText("THHN copper building wire");
-    await expect(batch.locator("pre").first()).toContainText("UL 83");
+    // Three lots (wire, lighting, devices), two invited suppliers each; every request carries only its own lot.
+    const lots = [
+      { line: "Demo copper conductor 12 AWG", spec: "UL 83", vendors: ["cedar", "maple"] },
+      { line: "Demo panel luminaire 2x4", spec: "4000K", vendors: ["aspen", "willow"] },
+      { line: "Demo outlet device 20A", spec: "NEMA 5-20R", vendors: ["hazel", "rowan"] },
+    ];
+    await expect(batch.locator("pre")).toHaveCount(6);
+    for (const lot of lots) {
+      for (const vendor of lot.vendors) {
+        const request = batch.locator("details").filter({ hasText: `rfq@${vendor}-demo.example` });
+        await expect(request).toHaveCount(1);
+        await expect(request.locator("pre")).toContainText(lot.line);
+        await expect(request.locator("pre")).toContainText(lot.spec);
+        for (const other of lots.filter((l) => l !== lot)) await expect(request.locator("pre")).not.toContainText(other.line);
+      }
+    }
     await page.getByRole("checkbox", { name: /I reviewed every recipient/ }).check();
     await page.getByRole("button", { name: "Approve synthetic RFQ batch" }).click();
     await waitForBackground("Approved batch");
@@ -65,7 +80,12 @@ for (const javaScriptEnabled of [true, false]) {
     await expect(progress).not.toContainText(/batch_approved|dispatch_complete|sourcing\.recommendation_issued/);
     await expect(page.getByText("No exceptions currently need you.")).toBeVisible();
     await expect(page.getByText("Definitive recommendation", { exact: true })).toBeVisible();
-    await expect(page.getByText("Landed cost: 101.00 USD", { exact: true })).toBeVisible();
+    await expect(page.getByText(/^Landed cost: \$?223\.00( USD)? · 3 suppliers/)).toBeVisible();
+    const approved = page.getByRole("list").filter({ hasText: "rfq@rowan-demo.example" }).first();
+    for (const vendor of ["cedar", "maple", "aspen", "willow", "hazel", "rowan"]) await expect(approved).toContainText(`rfq@${vendor}-demo.example`);
+    for (const selected of ["Cedar Electrical (synthetic)", "Aspen Electrical (synthetic)", "Hazel Electrical (synthetic)"]) {
+      await expect(page.getByRole("heading", { name: selected }).first()).toBeVisible();
+    }
     const source = page.getByRole("link", { name: "Quote revision 1" }).first();
     await expect(source).toBeVisible();
     const evidence = await context.newPage();
@@ -112,7 +132,7 @@ test("scopes unknown material exceptions and preserves failed upload details", a
   await expect(page.getByRole("alert").filter({ hasText: "Choose a CSV file" })).toBeVisible();
   await expect(page.getByLabel("Job reference")).toHaveValue("KEEP-MY-JOB");
   await upload(page, true);
-  await expect(page.getByText(/Takeoff row 3: Unclassified widget/)).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText(/Takeoff row 5: Unclassified widget/)).toBeVisible({ timeout: 30_000 });
   await expect(page.getByRole("heading", { name: "One batch approval", exact: true })).toBeVisible();
   const exactMessages = await page.locator("pre").allTextContents();
   expect(exactMessages.every((body) => !body.includes("Unclassified widget"))).toBe(true);

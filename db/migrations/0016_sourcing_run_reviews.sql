@@ -25,3 +25,9 @@ create table sourcing_run_reviews (
 );
 create trigger sourcing_run_reviews_immutable before update or delete on sourcing_run_reviews
   for each row execute function pier_forbid_change();
+
+-- Finishing a review is pinned to the recommendation version the buyer was shown.
+alter table sourcing_human_touchpoints add column recommendation_id uuid;
+alter table sourcing_human_touchpoints add foreign key (org_id, run_id, recommendation_id)
+  references sourcing_run_recommendations (org_id, run_id, id);
+alter table sourcing_human_touchpoints add check ((kind = 'recommendation_review') = (recommendation_id is not null));
