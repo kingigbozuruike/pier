@@ -38,7 +38,7 @@ export async function openReplyRetryScenario(actor: Actor, store: ObjectStore, f
     { filename: "synthetic-retry.csv", bytes: Buffer.from("Item,Description,Spec,Qty,UOM,Notes\nR-01,Synthetic retry test wire,UL 83,10,FT,Synthetic only\n") });
   await cycle();
   const batch = await prepareApprovalBatch(actor, runId, { mailboxId: mailbox.id });
-  await approveBatch(actor, runId, { approvalId: batch.approvalId, expectedBatchSha256: batch.batchSha256, mailboxId: mailbox.id });
+  await approveBatch(actor, runId, { approvalId: batch.approvalId, expectedBatchSha256: batch.batchSha256, mailboxId: mailbox.id, acknowledgedWarningIds: batch.coverageWarningIds });
   await cycle();
   const { rows: sent } = await getPool().query<{
     id: string; rfq_reference: string; provider_thread_id: string; provider_message_id: string; recipient_email: string; subject: string; supplier_name: string;

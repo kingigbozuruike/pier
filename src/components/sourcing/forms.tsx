@@ -63,11 +63,12 @@ export function UploadRunForm({ action: serverAction, requestId, maxFileMb }: { 
   </form>;
 }
 
-export function RunBoundaryForm({ action: serverAction, requestId, batch, recommendationId }: { action: Action; requestId: string; batch?: { id: string; hash: string }; recommendationId?: string }) {
+export function RunBoundaryForm({ action: serverAction, requestId, batch, recommendationId, warnings = [] }: { action: Action; requestId: string; batch?: { id: string; hash: string }; recommendationId?: string; warnings?: { id: string; label: string }[] }) {
   const [state, action, pending] = useActionState(serverAction, INITIAL_ACTION_STATE);
   return <form action={action} className="space-y-4 px-5 py-4">
     <Timing requestId={requestId} /><FormMessage state={state} />
     {recommendationId && <input type="hidden" name="recommendationId" value={recommendationId} />}
+    {batch && warnings.map((w) => <label key={w.id} className="flex gap-2 text-sm"><input type="checkbox" name="acknowledgedWarningId" value={w.id} required />{w.label}</label>)}
     {batch && <><input type="hidden" name="approvalId" value={batch.id} /><input type="hidden" name="batchSha256" value={batch.hash} /><label className="flex gap-2 text-sm"><input type="checkbox" name="confirmed" required />I reviewed every recipient, scope and exact message in this synthetic batch.</label></>}
     <button className="btn btn-primary" disabled={pending || state.ok}>{batch ? "Approve synthetic RFQ batch" : "Finish review"}</button>
   </form>;

@@ -30,7 +30,7 @@ export async function openSyntheticRecommendationRun(input: {
   );
   await cycle();
   const batch = await prepareApprovalBatch(actor, runId, { mailboxId: mailbox.id });
-  await approveBatch(actor, runId, { approvalId: batch.approvalId, expectedBatchSha256: batch.batchSha256, mailboxId: mailbox.id });
+  await approveBatch(actor, runId, { approvalId: batch.approvalId, expectedBatchSha256: batch.batchSha256, mailboxId: mailbox.id, acknowledgedWarningIds: batch.coverageWarningIds });
   await cycle();
   const { rows: sent } = await getPool().query<{
     id: string; rfq_reference: string; provider_thread_id: string; provider_message_id: string;

@@ -865,7 +865,7 @@ export interface RunView {
   plan: PlanningOutput | null;
   lines: { id: string; position: number; sourceRowNumber: number | null; itemRef: string | null; description: string | null; quantity: string | null; unit: string | null; selected: boolean }[];
   exceptions: {
-    kind: string; severity: "blocking" | "warning"; lineId: string | null; lotId: string | null; message: string;
+    id: string; kind: string; severity: "blocking" | "warning"; lineId: string | null; lotId: string | null; message: string;
     quoteReview?: { inboundId: string; replyId: string; rfqId: string; reason: string };
     resolution?: string;
   }[];
@@ -901,7 +901,7 @@ export async function getSourcingRun(actor: Actor, runId: string): Promise<RunVi
       [actor.orgId, r.package_revision_id],
     ),
     db.query(
-      `select e.kind, e.severity, e.takeoff_line_id, e.lot_id,
+      `select e.id::text as id, e.kind, e.severity, e.takeoff_line_id, e.lot_id,
               case when s.id is not null then 'The response deadline passed for ' || f.reference || ' (' || s.name || ').'
                    else e.message end as message,
               e.inbound_message_id, e.detail,
@@ -977,7 +977,7 @@ export async function getSourcingRun(actor: Actor, runId: string): Promise<RunVi
       selected: l.selected,
     })),
     exceptions: exceptions.rows.map((e) => ({
-      kind: e.kind, severity: e.severity, lineId: e.takeoff_line_id, lotId: e.lot_id, message: e.message,
+      id: e.id, kind: e.kind, severity: e.severity, lineId: e.takeoff_line_id, lotId: e.lot_id, message: e.message,
       ...(e.resolution && { resolution: e.resolution }),
       ...(e.kind === "quote_extraction_needs_review" && {
         quoteReview: { inboundId: e.inbound_message_id, replyId: e.detail.replyId, rfqId: e.detail.rfqId, reason: e.detail.reason },

@@ -39,7 +39,7 @@ export async function openSplitRecommendationScenario(actor: Actor, store: Objec
     { filename: "synthetic-split.csv", bytes: Buffer.from("Item,Description,Spec,Qty,UOM,Notes\nW-01,Synthetic split copper,UL 83,10,FT,Synthetic only\nL-01,Synthetic split luminaire,4000K,10,EA,Synthetic only\n") });
   await cycle();
   const batch = await prepareApprovalBatch(actor, runId, { mailboxId: mailbox.id });
-  await approveBatch(actor, runId, { approvalId: batch.approvalId, expectedBatchSha256: batch.batchSha256, mailboxId: mailbox.id });
+  await approveBatch(actor, runId, { approvalId: batch.approvalId, expectedBatchSha256: batch.batchSha256, mailboxId: mailbox.id, acknowledgedWarningIds: batch.coverageWarningIds });
   await cycle();
   const { rows: sent } = await getPool().query<{
     id: string; rfq_reference: string; recipient_email: string; provider_thread_id: string; provider_message_id: string; subject: string; unit: string;

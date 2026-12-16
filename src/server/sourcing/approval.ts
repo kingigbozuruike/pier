@@ -288,8 +288,9 @@ export async function prepareApprovalBatch(actor: Actor, runId: string, options:
       });
     }
     const hash = batchDigest(runId, mailbox, items);
+    const coverageWarningIds = (await coverageWarnings(tx, actor.orgId, runId)).map((w) => w.id);
     if (previous?.batch_sha256 === hash) return {
-      approvalId: previous.id, batchVersion: previous.batch_version, batchSha256: hash, mailbox, items,
+      approvalId: previous.id, batchVersion: previous.batch_version, batchSha256: hash, mailbox, items, coverageWarningIds,
     };
     if (previous) {
       await tx.query(
@@ -317,7 +318,7 @@ export async function prepareApprovalBatch(actor: Actor, runId: string, options:
       projectId: project.id, packageId: run.package_id,
       metadata: { runId, batchVersion: approval.batch_version, sha256: hash, replacedApprovalId: previous?.id },
     });
-    return { approvalId: approval.id, batchVersion: approval.batch_version, batchSha256: hash, mailbox, items };
+    return { approvalId: approval.id, batchVersion: approval.batch_version, batchSha256: hash, mailbox, items, coverageWarningIds };
   });
 }
 
@@ -360,9 +361,35 @@ export async function invalidateBatchesForArchivedContact(tx: pg.PoolClient, act
   return rows;
 }
 
+/**
+ * Thin coverage is a warning, not a blocker: the lot is still in the batch. The approver must
+ * acknowledge exactly the current warnings, so an acceptance is recorded only with the approval it qualifies.
+ */
+async function coverageWarnings(tx: pg.PoolClient, orgId: string, runId: string) {
+  const { rows } = await tx.query<{ id: string; lotNo: number; categoryName: string }>(
+    `select e.id::text as id, l.lot_no as "lotNo", l.category_name as "categoryName"
+       from sourcing_run_exceptions e join sourcing_lots l on l.org_id = e.org_id and l.id = e.lot_id
+      where e.org_id = $1 and e.run_id = $2 and e.kind = 'thin_coverage' order by l.lot_no`,
+    [orgId, runId],
+  );
+  return rows;
+}
+
+async function checkCoverageAcknowledgements(tx: pg.PoolClient, orgId: string, runId: string, acknowledged: string[]) {
+  const rows = await coverageWarnings(tx, orgId, runId);
+  const current = rows.map((r) => r.id).sort();
+  const given = [...new Set(acknowledged)].sort();
+  if (given.length !== acknowledged.length || canonicalHash(given) !== canonicalHash(current)) {
+    throw conflict(given.length < current.length
+      ? "Accept each single-source lot before approving"
+      : "The coverage warnings have changed; review them before approving");
+  }
+  return rows;
+}
+
 export async function approveBatch(
   actor: Actor, runId: string,
-  input: { approvalId: string; expectedBatchSha256: string; mailboxId: string },
+  input: { approvalId: string; expectedBatchSha256: string; mailboxId: string; acknowledgedWarningIds?: string[] },
 ) {
   return withTx(async (tx) => {
     const { run, project } = await lockRun(tx, actor, runId);
@@ -384,6 +411,7 @@ export async function approveBatch(
     if (!items.length || batchDigest(runId, mailbox, items) !== approval.batch_sha256) {
       throw conflict("The batch has changed; review the current batch before approving");
     }
+    const acknowledged = await checkCoverageAcknowledgements(tx, actor.orgId, runId, input.acknowledgedWarningIds ?? []);
     for (const i of items) {
       await tx.query("select id from rfqs where org_id = $1 and id = $2 for update", [actor.orgId, i.rfq_id]);
       const { rows: [draft] } = await tx.query(
@@ -437,6 +465,13 @@ export async function approveBatch(
     const job = await enqueueJob(tx, {
       orgId: actor.orgId, runId, kind: "dispatch_outbox", idempotencyKey: "dispatch-outbox:" + approval.id,
     });
+    for (const warning of acknowledged) {
+      await tx.query(
+        `insert into sourcing_run_events (org_id, run_id, from_status, to_status, actor_kind, actor_user_id, job_id, reason)
+         values ($1,$2,'needs_batch_approval','needs_batch_approval','user',$3,$4,$5)`,
+        [actor.orgId, runId, actor.userId, job.id, `Accepted thin coverage with this approval: lot ${warning.lotNo} (${warning.categoryName}), warning ${warning.id}`],
+      );
+    }
     await tx.query(
       `insert into sourcing_run_events (org_id, run_id, from_status, to_status, actor_kind, actor_user_id, job_id, reason)
        values ($1,$2,'needs_batch_approval','dispatching','user',$3,$4,'batch_approved')`,
@@ -445,7 +480,8 @@ export async function approveBatch(
     await recordAudit(tx, actor, {
       eventType: "sourcing.batch_approved", entityType: "sourcing_batch_approval", entityId: approval.id,
       projectId: project.id, packageId: run.package_id,
-      metadata: { runId, batchVersion: approval.batch_version, sha256: approval.batch_sha256, jobId: job.id },
+      metadata: { runId, batchVersion: approval.batch_version, sha256: approval.batch_sha256, jobId: job.id,
+        acknowledgedWarnings: acknowledged.map((w) => ({ exceptionId: w.id, kind: "thin_coverage", lotNo: w.lotNo })) },
     });
     return { approvalId: approval.id, jobId: job.id, queuedCount: items.length };
   });

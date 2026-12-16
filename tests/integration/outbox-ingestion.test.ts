@@ -27,7 +27,7 @@ const definitions = (adapter: SyntheticMailAdapter) => ({
   ...JOB_DEFINITIONS, dispatch_outbox: createDispatchOutboxJob(adapter),
 });
 const approve = (runId: string, batch: Awaited<ReturnType<typeof prepareApprovalBatch>>) =>
-  approveBatch(avery, runId, { approvalId: batch.approvalId, expectedBatchSha256: batch.batchSha256, mailboxId: batch.mailbox.id });
+  approveBatch(avery, runId, { approvalId: batch.approvalId, expectedBatchSha256: batch.batchSha256, mailboxId: batch.mailbox.id, acknowledgedWarningIds: batch.coverageWarningIds });
 
 async function plan(jobReference: string) {
   const { runId } = await startSourcingFromTakeoff(
