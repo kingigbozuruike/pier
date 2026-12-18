@@ -13,6 +13,7 @@ export function anthropicMessages(apiKey: string, send: typeof globalThis.fetch 
         headers: { "x-api-key": apiKey, "anthropic-version": "2023-06-01", "content-type": "application/json" },
         body: JSON.stringify({
           model: request.model, max_tokens: request.max_tokens, system: request.system, messages: request.messages,
+          service_tier: request.service_tier, inference_geo: request.inference_geo,
         }),
         redirect: "error", cache: "no-store", signal: AbortSignal.timeout(60_000),
       });

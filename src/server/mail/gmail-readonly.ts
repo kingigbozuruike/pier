@@ -86,7 +86,7 @@ const metadata = listing.extend({
     name: z.string().max(64), value: z.string().max(4096),
   })).max(32).optional() }).optional(),
 });
-const base64url = /^[A-Za-z0-9_-]*$/;
+const base64url = /^[A-Za-z0-9_-]*={0,2}$/;
 const textPart = z.strictObject({
   mimeType: z.string().max(100),
   filename: z.literal("").optional(),
@@ -287,7 +287,7 @@ export class GmailReadOnlyConnector {
     }
     const { data, size } = plainPart(body.payload);
     const bytes = Buffer.from(data ?? "", "base64url");
-    if (!data || size < 1 || size > 4096 || bytes.length !== size || bytes.toString("base64url") !== data) {
+    if (!data || size < 1 || size > 4096 || bytes.length !== size || bytes.toString("base64url") !== data.replace(/=+$/, "")) {
       throw new Error("Invalid Gmail test text");
     }
     const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes).replaceAll("\r\n", "\n");
@@ -298,11 +298,17 @@ export class GmailReadOnlyConnector {
     return text;
   }
 
-  async sendTestMime(operator: GmailOperator, raw: string, ready: () => Promise<void>) {
-    if (!this.config.testSendGrant || !/^[A-Za-z0-9_-]{1,8192}$/.test(raw)) throw new Error("Gmail test send disabled");
-    await ready();
-    const { auth } = await this.access(operator);
-    await ready();
+  async sendTestMime(operator: GmailOperator, raw: string, ready: () => Promise<void>, dispatchable: () => Promise<void>) {
+    if (!this.config.testSendGrant || !/^[A-Za-z0-9_-]{1,8192}$/.test(raw)) throw new Error("Gmail send not submitted");
+    let auth: RequestInit;
+    try {
+      await ready();
+      ({ auth } = await this.access(operator));
+      await ready();
+      await dispatchable();
+    } catch {
+      throw new Error("Gmail send not submitted");
+    }
     return this.decode(await this.call(`${api}/messages/send`, {
       method: "POST", headers: { ...auth.headers, "content-type": "application/json" }, body: JSON.stringify({ raw }),
     }), listing);

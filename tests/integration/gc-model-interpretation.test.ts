@@ -102,7 +102,7 @@ it("gates fictional source evidence and keeps one durable aggregate budget acros
   messages.mockResolvedValueOnce(output([
     { field: "scope", citations: [{ line: 2, quote: "Scope: Made up" }, { line: 3, quote: "Scope: Steel and deck" }] },
   ])).mockResolvedValueOnce({
-    stop_reason: "end_turn", content: [{ type: "text",
+    ...served, stop_reason: "end_turn", content: [{ type: "text",
       text: String.raw`{"facts":[{"field":"send_mail","\u0066ield":"project_name","citations":[{"line":1,"quote":"Project name: Fictional Riverside"}]}]}`,
     }],
   });

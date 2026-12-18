@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { Actor } from "../actor";
 import { readArtifactOriginal } from "../artifacts/service";
 import type { ObjectStore } from "../storage/object-store";
-import { recordInterpretationUsage, reserveInterpretationBudget } from "./interpretation-budget";
+import { haltInterpretationBudget, recordInterpretationUsage, reserveInterpretationBudget } from "./interpretation-budget";
 import type { SourcePointer } from "./proposal";
 import { parseProposalJson } from "./proposal-json";
 import { getIntakeReview } from "./service";
@@ -13,6 +13,8 @@ const model = "claude-sonnet-4-6";
 const schemaVersion = "gc-mail-literal-v1";
 const maxOutputTokens = 1024;
 const worstCaseMicros = 200_000 * 3 + maxOutputTokens * 15;
+export const anthropicPricing =
+  "claude-sonnet-4-6 input=3 output=15 cache_write_5m=3.75 cache_write_1h=6 cache_read=0.30 USD/MTok inference_geo=global service_tier=standard_only";
 const maxBodyBytes = 4_096;
 const rules = {
   project_name: { kind: "project", label: "Project name" },
@@ -52,8 +54,11 @@ const replyEnvelope = z.object({
   content: z.tuple([z.object({ type: z.literal("text"), text: z.string().max(16_384) })]),
 });
 
-function actualMicros(raw: unknown) {
+function actualMicros(raw: unknown, inputBound: number) {
   const { id, model: served, usage } = usageEnvelope.parse(raw);
+  if (usage.input_tokens > inputBound || usage.cache_creation_input_tokens || usage.cache_read_input_tokens) {
+    throw new Error("Interpretation usage mismatch");
+  }
   const micros = Math.ceil(usage.input_tokens * 3 + (usage.cache_creation_input_tokens ?? 0) * 3.75 +
     (usage.cache_read_input_tokens ?? 0) * 0.3 + usage.output_tokens * 15);
   return { responseId: id, model: served, inputTokens: usage.input_tokens, outputTokens: usage.output_tokens,
@@ -67,6 +72,8 @@ export interface AnthropicMessagesRequest {
   readonly max_tokens: typeof maxOutputTokens;
   readonly system: string;
   readonly messages: readonly [{ readonly role: "user"; readonly content: string }];
+  readonly service_tier: "standard_only";
+  readonly inference_geo: "global";
 }
 
 export interface AnthropicMessages {
@@ -121,9 +128,10 @@ function valueFromLine(field: Field, line: string): string | number | undefined 
 function literalValue(field: Field, quote: string, value: string | number) {
   const lower = quote.toLowerCase();
   if (field === "lead_weeks") {
-    return typeof value === "number" && /\bweeks?\b|\bwks?\b/.test(lower) && new RegExp(`(^|[^0-9])${value}([^0-9]|$)`).test(lower);
+    return typeof value === "number" && new RegExp(`(?:^|[^0-9.,\\-\u2013/])${value}\\s*(?:weeks?|wks?)\\b`).test(lower);
   }
   if (typeof value !== "string") return false;
+  if (/\b(?:not|no|never|without|cannot)\b|n't\b/.test(lower)) return false;
   if (field === "certainty") return (value === "estimate" || value === "commitment") && lower.includes(value === "estimate" ? "estimat" : "commit");
   return lower.includes(value.toLowerCase());
 }
@@ -156,7 +164,9 @@ function validateProposals(raw: unknown, lines: string[], allowed: Field[], sour
       }
       return { value: nominated, quote, basis: "selected_quote" as const, source: { ...source, location: `Body line ${line}` } };
     });
-    return { field, state: new Set(evidence.map(({ value }) => value)).size > 1 ? "conflicting" : "provisional", evidence } as const;
+    const state = new Set(evidence.map(({ value }) => value)).size > 1 ? "conflicting" as const
+      : evidence.some(({ basis }) => basis === "selected_quote") ? "unresolved" as const : "provisional" as const;
+    return { field, state, evidence };
   });
 }
 
@@ -178,17 +188,28 @@ async function propose(
     body: lines.map((text, index) => ({ line: index + 1, text })),
   });
   if (Buffer.byteLength(content) > 16_384) throw new Error("Interpretation input cannot be bounded");
+  const inputBound = Buffer.byteLength(system) + Buffer.byteLength(content) + 256;
   await reserveInterpretationBudget(actor, worstCaseMicros);
   try {
     await recheck?.();
-    const raw = await provider.messages({ model, max_tokens: maxOutputTokens, system, messages: [{ role: "user", content }] });
-    const usage = actualMicros(raw);
-    await recordInterpretationUsage(actor, { ...usage, reservedMicros: worstCaseMicros });
-    if (usage.actualMicros > worstCaseMicros) throw new Error("Interpretation usage exceeded its reservation");
+    const raw = await provider.messages({
+      model, max_tokens: maxOutputTokens, system, messages: [{ role: "user", content }],
+      service_tier: "standard_only", inference_geo: "global",
+    });
+    let usage: ReturnType<typeof actualMicros>;
+    try {
+      usage = actualMicros(raw, inputBound);
+      await recordInterpretationUsage(actor, { ...usage, reservedMicros: worstCaseMicros });
+      if (usage.actualMicros > worstCaseMicros) throw new Error("Interpretation usage mismatch");
+    } catch {
+      await haltInterpretationBudget(actor);
+      throw new Error("Interpretation budget halted: usage mismatch");
+    }
     const proposal = { model, schemaVersion, originalSha256, facts: validateProposals(raw, lines, allowed, source) };
     await recheck?.();
     return proposal;
-  } catch {
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith("Interpretation budget halted")) throw error;
     throw new Error("Offline interpretation returned no verified proposal");
   }
 }

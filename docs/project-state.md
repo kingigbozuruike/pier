@@ -33,7 +33,7 @@ Start in [sourcing](../src/server/sourcing/), [the worker entry point](../script
 
 ## In flight
 
-The Scope 2 live integration PR (branch `gc-live-scope2`, migration 0025) wires the [live Gmail test run](gc-gmail-live-test.md): real Gmail candidate text, Anthropic interpretation under the $3 ledger with projected usage, exact digest approval, one Gmail send with read-back RFC Message-ID, exact-reference reply correlation and a register entry in deletable pilot storage. Every step is behind explicit local gates; nothing has run against real providers. pier#51 (offline composition) is on hold and superseded by this path.
+The Scope 2 live integration PR (branch `gc-live-scope2`, migration 0025) wires the [live Gmail test run](gc-gmail-live-test.md): real Gmail candidate text attested by the operator before Anthropic, interpretation under the $3 ledger (pinned tier and geo, usage mismatch halts the ledger), exact digest approval, one Gmail send revalidated at dispatch with read-back RFC Message-ID, a reply accepted only with an operator-attested counterpart Sent copy, and an unresolved register that a human reviews before promotion, all in deletable pilot storage. Every step is behind explicit local gates; nothing has run against real providers. pier#51 (offline composition) is on hold and superseded by this path.
 
 The recovered operator stack (#31–#33) and sourcing redesign (#36–#39) are merged.
 

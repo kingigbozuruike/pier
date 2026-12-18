@@ -5,8 +5,10 @@ import pg from "pg";
 import { z } from "zod";
 import { closePool, isUuid } from "../src/server/db/pool";
 import {
-  approveLiveInquiry, proposeLiveInquiry, recordLiveReply, sendLiveInquiry, showLiveInquiry, type LiveContext,
+  approveLiveInquiry, inspectLiveMessage, proposeLiveInquiry, recordLiveReply, reviewLiveRegister, sendLiveInquiry,
+  showLiveInquiry, type LiveContext,
 } from "../src/server/gc-intake/gmail-live-test";
+import { anthropicPricing } from "../src/server/gc-intake/model-interpretation";
 import { anthropicMessages } from "../src/server/model/anthropic";
 import { GmailReadOnlyPilot } from "../src/server/gc-intake/gmail-readonly-pilot";
 import {
@@ -55,9 +57,11 @@ async function loadReviewPolicy(db: pg.Pool, orgId: string) {
   }
 }
 
-const arity: Record<string, number> = { connect: 0, disconnect: 0, poll: 0, propose: 2, approve: 2, send: 1, reply: 2, show: 1 };
-const live = new Set(["propose", "approve", "send", "reply", "show"]);
-const reads = new Set(["poll", "propose", "reply"]);
+const arity: Record<string, number> = {
+  connect: 0, disconnect: 0, poll: 0, inspect: 1, propose: 3, approve: 2, send: 1, reply: 4, review: 2, show: 1,
+};
+const live = new Set(["inspect", "propose", "approve", "send", "reply", "review", "show"]);
+const reads = new Set(["poll", "inspect", "propose", "send", "reply"]);
 const models = new Set(["propose", "reply"]);
 
 async function knownThreads(db: pg.Pool, orgId: string, bindingId: string) {
@@ -74,7 +78,8 @@ async function main() {
   const liveTest = process.env.PIER_GMAIL_LIVE_TEST === "1";
   if (process.platform !== "darwin" || process.env.PIER_GMAIL_LOCAL_ENABLE !== "1" || arity[action] !== args.length ||
       (live.has(action) && !liveTest) || (reads.has(action) && process.env.PIER_GMAIL_READ_ENABLE !== "1") ||
-      (models.has(action) && process.env.PIER_GMAIL_MODEL_ENABLE !== "1") ||
+      (models.has(action) && (process.env.PIER_GMAIL_MODEL_ENABLE !== "1" ||
+        process.env.PIER_ANTHROPIC_PRICING_CONFIRMED !== anthropicPricing)) ||
       (action === "send" && process.env.PIER_GMAIL_SEND_ENABLE !== "1")) {
     throw new Error("Local Gmail action not enabled");
   }
@@ -145,8 +150,10 @@ async function main() {
       const result = await pilot.pollRetained(operator);
       console.log(`Gmail supervised metadata poll: ${result}.`);
       if (result !== "advanced") process.exitCode = 1;
+    } else if (action === "inspect") {
+      print(await inspectLiveMessage(ctx, args[0]!));
     } else if (action === "propose") {
-      print(await proposeLiveInquiry(ctx, { messageId: args[0]!, projectId: args[1]!,
+      print(await proposeLiveInquiry(ctx, { messageId: args[0]!, projectId: args[1]!, bodySha256: args[2]!,
         recipient: required("PIER_GMAIL_TEST_RECIPIENT") }, model()));
     } else if (action === "approve") {
       await approveLiveInquiry(ctx, args[0]!, args[1]!);
@@ -154,7 +161,10 @@ async function main() {
     } else if (action === "send") {
       print(await sendLiveInquiry(ctx, args[0]!, required("PIER_GMAIL_TEST_RECIPIENT")));
     } else if (action === "reply") {
-      print(await recordLiveReply(ctx, args[0]!, args[1]!, model()));
+      print(await recordLiveReply(ctx, args[0]!, args[1]!,
+        { counterpartSentMessageId: args[2]!, bodySha256: args[3]! }, model()));
+    } else if (action === "review") {
+      print(await reviewLiveRegister(ctx, args[0]!, args[1]!));
     } else {
       print(await showLiveInquiry(ctx, args[0]!));
     }
@@ -167,7 +177,7 @@ async function main() {
 }
 
 main().catch((error: unknown) => {
-  const message = error instanceof Error && /^(Reply quarantined|Gmail send outcome is uncertain|Interpretation budget|Inquiry|A test inquiry|Proposal|Gmail message is not retained|Register)/.test(error.message)
+  const message = error instanceof Error && /^(Reply quarantined|Gmail send outcome is uncertain|Interpretation budget|Inquiry|A test inquiry|Proposal|Gmail message is not retained|Register|Attestation|Gmail send not submitted)/.test(error.message)
     ? ` ${error.message}` : "";
   console.error(`Local Gmail action did not complete.${message} Check protected configuration and account consent; no provider details were logged.`);
   process.exitCode = 1;

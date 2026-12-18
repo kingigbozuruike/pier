@@ -1,8 +1,9 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { afterEach, expect, it, vi } from "vitest";
 import { getPool } from "../../src/server/db/pool";
 import {
-  approveLiveInquiry, proposeLiveInquiry, recordLiveReply, sendLiveInquiry, type LiveContext,
+  approveLiveInquiry, inspectLiveMessage, proposeLiveInquiry, recordLiveReply, reviewLiveRegister, sendLiveInquiry,
+  type LiveContext,
 } from "../../src/server/gc-intake/gmail-live-test";
 import { GmailReadOnlyPilot } from "../../src/server/gc-intake/gmail-readonly-pilot";
 import { googleGmailLiveTestTransport } from "../../src/server/mail/gmail-google-transport";
@@ -12,24 +13,27 @@ import { anthropicMessages } from "../../src/server/model/anthropic";
 import { avery, ORG_A } from "./helpers";
 
 const reservations = vi.hoisted(() => [] as number[]);
+const halts = vi.hoisted(() => [] as unknown[]);
 vi.mock("../../src/server/gc-intake/interpretation-budget", async (original) => ({
   ...await original<typeof import("../../src/server/gc-intake/interpretation-budget")>(),
   reserveInterpretationBudget: async (_actor: unknown, micros: number) => { reservations.push(micros); },
+  haltInterpretationBudget: async (actor: unknown) => { halts.push(actor); },
 }));
 
 const operator = { userId: avery.userId, sessionId: "live-wiring" };
 const scope = "openid email https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.send";
 const grant = { access_token: "a", refresh_token: "r", token_type: "Bearer", scope };
-const b64 = (text: string) => Buffer.from(text).toString("base64url");
+const b64 = (text: string) => Buffer.from(text).toString("base64").replaceAll("+", "-").replaceAll("/", "_");
+const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 const multipart = (id: string, threadId: string, text: string) => Response.json({
   id, threadId, labelIds: ["INBOX"], payload: { mimeType: "multipart/alternative", filename: "", body: { size: 0 }, parts: [
     { mimeType: "text/plain", filename: "", body: { size: Buffer.byteLength(text), data: b64(text) } },
     { mimeType: "text/html", filename: "", body: { size: 9, data: b64("<p>x</p>") } },
   ] },
 });
-const anthropic = (facts: unknown) => Response.json({
+const anthropic = (facts: unknown, cached = 0) => Response.json({
   id: "msg_1", type: "message", role: "assistant", model: "claude-sonnet-4-6", stop_sequence: null,
-  usage: { input_tokens: 400, output_tokens: 80 }, stop_reason: "end_turn",
+  usage: { input_tokens: 400, output_tokens: 80, cache_read_input_tokens: cached }, stop_reason: "end_turn",
   content: [{ type: "text", text: JSON.stringify({ facts }) }],
 });
 
@@ -98,6 +102,7 @@ it("runs Gmail candidate text, model proposal, exact approval, Gmail send and an
       { field: "job_reference", citations: [{ line: 2, quote: "Job reference: HPC-2417" }] },
       { field: "scope", citations: [{ line: 3, quote: "Scope: Structural steel framing" }] },
     ]))
+    .mockResolvedValueOnce(anthropic([], 5))
     .mockResolvedValueOnce(anthropic([
       { field: "lead_weeks", citations: [{ line: 1, quote: "about 14 weeks after approved shop drawings", value: 14 }] },
       { field: "certainty", citations: [{ line: 1, quote: "an estimate only", value: "estimate" }] },
@@ -106,7 +111,12 @@ it("runs Gmail candidate text, model proposal, exact approval, Gmail send and an
   const options = { enabled: true as const, provider: anthropicMessages("sk-ant-fixture-key-000000", model) };
 
   await expect(pilot.pollRetained(operator)).resolves.toBe("advanced");
-  const draft = await proposeLiveInquiry(ctx, { messageId: "intake1", projectId, recipient: counterpart }, options);
+  const inspected = await inspectLiveMessage(ctx, "intake1");
+  expect(inspected).toMatchObject({ bindingId, messageId: "intake1", threadId: "t-intake", bodySha256: sha(intake), text: intake });
+  await expect(proposeLiveInquiry(ctx, { messageId: "intake1", projectId, recipient: counterpart, bodySha256: sha("other") }, options))
+    .rejects.toThrow("Attestation does not match");
+  expect(model).not.toHaveBeenCalled();
+  const draft = await proposeLiveInquiry(ctx, { messageId: "intake1", projectId, recipient: counterpart, bodySha256: inspected.bodySha256 }, options);
   expect(draft.envelope).toMatchObject({ to: counterpart, from: email, subject: "Pier test inquiry HPC-2417: lead times" });
   expect(draft.envelope.bodyText).toContain("Scope requested: Structural steel framing");
   expect(JSON.parse(String(model.mock.calls[0]![1]!.body)).messages[0].content).not.toContain("planner@example.invalid");
@@ -114,6 +124,10 @@ it("runs Gmail candidate text, model proposal, exact approval, Gmail send and an
   await expect(approveLiveInquiry(ctx, draft.id, "0".repeat(64))).rejects.toThrow("not approvable");
   await approveLiveInquiry(ctx, draft.id, draft.sha256);
   await expect(sendLiveInquiry(ctx, draft.id, "other@example.invalid")).rejects.toThrow("not an approved exact send");
+  await db.query("delete from gc_gmail_retention_health");
+  await expect(sendLiveInquiry(ctx, draft.id, counterpart)).rejects.toThrow("not submitted; nothing was sent");
+  expect(raw).toBe("");
+  await db.query("insert into gc_gmail_retention_health(singleton,worker_id,healthy_at) values (true,$1,clock_timestamp())", [randomUUID()]);
   const sent = await sendLiveInquiry(ctx, draft.id, counterpart);
   expect(sent).toEqual({ providerMessageId: "sent1", threadId: "t-inquiry", rfcMessageId: draft.envelope.rfcMessageId });
   expect(raw).toContain(`To: ${counterpart}`);
@@ -123,22 +137,36 @@ it("runs Gmail candidate text, model proposal, exact approval, Gmail send and an
   const replyHeaders = (from: string) => [{ name: "From", value: from }, { name: "To", value: email },
     { name: "Subject", value: "Re: Pier test inquiry HPC-2417: lead times" }, { name: "In-Reply-To", value: rfc }, { name: "References", value: rfc }];
   metadata.spoof = { threadId: "t-inquiry", headers: replyHeaders("lookalike@example.invalid") };
-  metadata.reply1 = { threadId: "t-inquiry", headers: replyHeaders(counterpart) };
+  metadata.reply1 = { threadId: "t-inquiry", headers: [...replyHeaders(counterpart), { name: "Message-ID", value: "<reply-1@counterpart.example>" }] };
   texts.reply1 = reply;
   history.push(["spoof", "reply1"]);
   const threads = [{ projectId, threadId: "t-inquiry", sender: counterpart, referenceIds: [rfc] }];
   await expect(live(threads).pollRetained(operator)).resolves.toBe("advanced");
-  await expect(recordLiveReply({ ...ctx, pilot: live(threads) }, draft.id, "spoof", options)).rejects.toThrow("Reply quarantined: sender_mismatch");
-  const register = await recordLiveReply({ ...ctx, pilot: live(threads) }, draft.id, "reply1", options);
+  const attested = { counterpartSentMessageId: "<reply-1@counterpart.example>", bodySha256: sha(reply) };
+  const replyCtx = { ...ctx, pilot: live(threads) };
+  await expect(recordLiveReply(replyCtx, draft.id, "spoof", attested, options)).rejects.toThrow("Reply quarantined: sender_mismatch");
+  await expect(recordLiveReply(replyCtx, draft.id, "reply1", { ...attested, counterpartSentMessageId: "<forged@counterpart.example>" }, options))
+    .rejects.toThrow("Reply quarantined: counterpart_unattested");
+  await expect(recordLiveReply(replyCtx, draft.id, "reply1", { ...attested, bodySha256: sha("edited") }, options))
+    .rejects.toThrow("Reply quarantined: counterpart_unattested");
+  expect(model).toHaveBeenCalledTimes(1);
+  await expect(recordLiveReply(replyCtx, draft.id, "reply1", attested, options)).rejects.toThrow("Interpretation budget halted");
+  expect(halts).toHaveLength(1);
+  const { register, sha256 } = await recordLiveReply(replyCtx, draft.id, "reply1", attested, options);
   expect(register.proposal.facts).toMatchObject([
-    { field: "lead_weeks", state: "provisional", evidence: [{ value: 14, basis: "selected_quote", source: { providerSourceId: "reply1", location: "Body line 1" } }] },
+    { field: "lead_weeks", state: "unresolved", evidence: [{ value: 14, basis: "selected_quote", source: { providerSourceId: "reply1", location: "Body line 1" } }] },
     { field: "certainty", evidence: [{ value: "estimate" }] },
     { field: "exclusions", evidence: [{ value: "Galvanizing" }] },
   ]);
-  expect(model).toHaveBeenCalledTimes(2);
+  expect(model).toHaveBeenCalledTimes(3);
+  await expect(reviewLiveRegister(ctx, draft.id, "0".repeat(64))).rejects.toThrow("not reviewable");
+  const reviewed = await reviewLiveRegister(ctx, draft.id, sha256);
+  expect(reviewed.proposal.facts.map((fact) => fact.state)).toEqual(["provisional", "provisional", "provisional"]);
+  await expect(reviewLiveRegister(ctx, draft.id, sha256)).rejects.toThrow("not reviewable");
   expect((await db.query("select status, register is not null as registered from gc_gmail_test_inquiries where id=$1", [draft.id])).rows)
     .toEqual([{ status: "provider_accepted", registered: true }]);
   const usage = await db.query("select metadata from audit_events where event_type = 'gc_interpretation.usage' and metadata->>'responseId' = 'msg_1'");
-  expect(reservations).toEqual([615_360, 615_360]);
+  expect(reservations).toEqual([615_360, 615_360, 615_360]);
+  expect(JSON.parse(String(model.mock.calls[0]![1]!.body))).toMatchObject({ service_tier: "standard_only", inference_geo: "global" });
   expect(usage.rows.at(-1)!.metadata).toMatchObject({ inputTokens: 400, outputTokens: 80, actualMicros: 2400, reservedMicros: 615360 });
 });
