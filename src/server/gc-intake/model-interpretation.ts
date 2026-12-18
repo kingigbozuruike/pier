@@ -1,7 +1,11 @@
 import { z } from "zod";
 import type { Actor } from "../actor";
 import { readArtifactOriginal } from "../artifacts/service";
+import { getPool } from "../db/pool";
+import type { GmailBinding } from "../mail/gmail-readonly";
 import type { ObjectStore } from "../storage/object-store";
+import type { AdmissionPolicy } from "./gmail-admission";
+import { openGmailCandidateTextReview, type GmailCandidateTextMock } from "./gmail-candidate-text";
 import { reserveInterpretationBudget } from "./interpretation-budget";
 import type { SourcePointer } from "./proposal";
 import { parseProposalJson } from "./proposal-json";
@@ -27,6 +31,9 @@ const fields = z.enum(fieldKeys);
 
 const inputSchema = z.strictObject({
   kind: z.enum(["project", "reply"]), id: z.uuid(), originalSha256: z.string().regex(/^[0-9a-f]{64}$/),
+});
+const candidateSchema = inputSchema.omit({ kind: true }).extend({
+  projectId: z.uuid(), messageId: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
 });
 const nominations = z.strictObject({
   facts: z.array(z.strictObject({
@@ -56,8 +63,10 @@ interface OfflineAnthropicMock {
 
 type Input = z.infer<typeof inputSchema>;
 type Field = z.infer<typeof fields>;
+type MailSource = Omit<SourcePointer, "location"> & { sha256: string; byteSize: number };
+type MockOptions = { enabled?: boolean; provider?: OfflineAnthropicMock };
 
-function bodyLines(bytes: Buffer) {
+function fixtureBody(bytes: Buffer) {
   if (!bytes.length || bytes.length > maxBodyBytes || bytes.includes(0)) throw new Error("Unsupported fictional mail text");
   const plain = new TextDecoder("utf-8", { fatal: true }).decode(bytes).replaceAll("\r\n", "\n");
   const split = plain.indexOf("\n\n");
@@ -70,14 +79,19 @@ function bodyLines(bytes: Buffer) {
     const code = char.charCodeAt(0);
     return code < 32 && char !== "\n" && char !== "\t" || code === 127;
   })) throw new Error("Unsupported fictional mail text");
-  return body.split("\n");
+  return body;
+}
+
+async function admittedProject(actor: Actor, id: string) {
+  const review = await getIntakeReview(actor, id);
+  if (review.source !== "synthetic_fixture_v1" || !["confirmed", "linked"].includes(review.status) ||
+      review.revision.issue || review.revision.supersededByIntakeId) throw new Error("Fictional email not admitted");
+  return review;
 }
 
 async function admittedEmail(actor: Actor, input: Input) {
   if (input.kind === "project") {
-    const review = await getIntakeReview(actor, input.id);
-    if (review.source !== "synthetic_fixture_v1" || !["confirmed", "linked"].includes(review.status) ||
-        review.revision.issue || review.revision.supersededByIntakeId) throw new Error("Fictional email not admitted");
+    const review = await admittedProject(actor, input.id);
     return review.sources.find((source) => source.role === "email");
   }
   const { reply, sources } = await getTradeReply(actor, input.id);
@@ -122,38 +136,81 @@ function validateProposals(raw: unknown, lines: string[], allowed: Field[], sour
   });
 }
 
-export async function interpretFictionalMail(
-  store: ObjectStore, actor: Actor, target: Input,
-  options?: { enabled?: boolean; provider?: OfflineAnthropicMock },
-) {
+function requireMock(options?: MockOptions) {
   const provider = options?.provider;
   if (options?.enabled !== true || provider?.kind !== "offline-anthropic-mock" || typeof provider.messages !== "function") {
     throw new Error("Offline interpretation disabled");
   }
-  const input = inputSchema.parse(target);
-  const source = await admittedEmail(actor, input);
-  if (!source || source.sha256 !== input.originalSha256 || source.byteSize > maxBodyBytes) {
+  return provider;
+}
+
+async function readFixtureBody(store: ObjectStore, actor: Actor, expectedSha256: string, source?: MailSource) {
+  if (!source || source.sha256 !== expectedSha256 || source.byteSize > maxBodyBytes) {
     throw new Error("Fictional email not admitted or source changed");
   }
   const original = await readArtifactOriginal(store, actor, source.artifactId);
-  if (original.meta.kind !== "inbound_email" || original.meta.sha256 !== input.originalSha256) {
+  if (original.meta.kind !== "inbound_email" || original.meta.sha256 !== expectedSha256) {
     throw new Error("Fictional email source changed");
   }
-  const lines = bodyLines(original.bytes);
-  const allowed = fieldKeys.filter((field) => rules[field].kind === "both" || rules[field].kind === input.kind);
+  return { source, body: fixtureBody(original.bytes) };
+}
+
+async function propose(
+  actor: Actor, kind: Input["kind"], source: MailSource, body: string, provider: OfflineAnthropicMock,
+  recheck?: () => Promise<void>,
+) {
+  const lines = body.split("\n");
+  const allowed = fieldKeys.filter((field) => rules[field].kind === "both" || rules[field].kind === kind);
   const content = JSON.stringify({
     allowed: allowed.map((field) => ({ field, label: rules[field].label })),
     body: lines.map((text, index) => ({ line: index + 1, text })),
   });
   if (Buffer.byteLength(content) > 16_384) throw new Error("Interpretation input cannot be bounded");
   await reserveInterpretationBudget(actor, mockCostCeiling);
+  await recheck?.();
   try {
     const raw = await provider.messages({ model, max_tokens: maxOutputTokens, system, messages: [{ role: "user", content }] });
-    return {
-      model, schemaVersion, originalSha256: input.originalSha256,
+    const proposal = {
+      model, schemaVersion, originalSha256: source.sha256,
       facts: validateProposals(raw, lines, allowed, { artifactId: source.artifactId, providerSourceId: source.providerSourceId }),
     };
+    await recheck?.();
+    return proposal;
   } catch {
     throw new Error("Offline interpretation returned no verified proposal");
   }
+}
+
+export async function interpretFictionalMail(store: ObjectStore, actor: Actor, target: Input, options?: MockOptions) {
+  const provider = requireMock(options);
+  const input = inputSchema.parse(target);
+  const { source, body } = await readFixtureBody(store, actor, input.originalSha256, await admittedEmail(actor, input));
+  return propose(actor, input.kind, source, body, provider);
+}
+
+export async function interpretFictionalGmailCandidate(
+  store: ObjectStore, actor: Actor, binding: GmailBinding, target: z.infer<typeof candidateSchema>, policy: AdmissionPolicy,
+  options?: MockOptions & { source?: GmailCandidateTextMock },
+) {
+  const provider = requireMock(options);
+  const input = candidateSchema.parse(target);
+  const pinnedBinding = { ...binding };
+  if (pinnedBinding.orgId.toLowerCase() !== actor.orgId.toLowerCase()) throw new Error("Fictional candidate tenant mismatch");
+  const admitted = async () => {
+    const review = await admittedProject(actor, input.id);
+    if (review.mailboxId !== pinnedBinding.bindingId.toLowerCase() || review.providerEnvelopeId !== input.messageId ||
+        review.decision?.projectId !== input.projectId) throw new Error("Fictional candidate source mismatch");
+    return review;
+  };
+  const review = await admitted();
+  const original = await readFixtureBody(store, actor, input.originalSha256, review.sources.find((item) => item.role === "email"));
+  const candidate = await openGmailCandidateTextReview(getPool(), pinnedBinding, actor.userId, {
+    projectId: input.projectId, messageId: input.messageId, threadId: review.providerThreadId,
+  }, policy, options);
+  const body = candidate.text.replaceAll("\r\n", "\n");
+  if (body !== original.body) throw new Error("Fictional candidate text does not match admitted evidence");
+  return propose(actor, "project", original.source, body, provider, async () => {
+    await admitted();
+    await candidate.recheck();
+  });
 }

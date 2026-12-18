@@ -7,7 +7,7 @@ import { admissionHeaders, classifyGmailMetadata, type AdmissionPolicy } from ".
 const textBytes = 4096;
 const encodedBytes = Math.ceil(textBytes * 4 / 3);
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
-const targetSchema = z.strictObject({ projectId: z.uuid(), messageId: id });
+const targetSchema = z.strictObject({ projectId: z.uuid(), messageId: id, threadId: id.optional() });
 const labels = z.array(id).max(100);
 const metadataSchema = z.strictObject({
   messageId: id,
@@ -39,7 +39,7 @@ interface CandidateRequest {
   readonly messageId: string;
 }
 
-interface GmailCandidateTextMock {
+export interface GmailCandidateTextMock {
   readonly kind: "gmail-candidate-text-mock";
   metadata(request: CandidateRequest): Promise<unknown>;
   plainText(request: CandidateRequest & { readonly threadId: string; readonly maxDecodedBytes: number }): Promise<unknown>;
@@ -86,7 +86,7 @@ async function readRetainedCandidate(
   return rows[0]!;
 }
 
-export async function reviewGmailCandidateText(
+export async function openGmailCandidateTextReview(
   db: pg.Pool, binding: GmailBinding, userId: string, target: z.infer<typeof targetSchema>, policy: AdmissionPolicy,
   options?: { enabled?: boolean; source?: GmailCandidateTextMock },
 ) {
@@ -95,7 +95,7 @@ export async function reviewGmailCandidateText(
     throw new Error("Mock Gmail candidate review disabled");
   }
   try {
-    const { projectId, messageId } = targetSchema.parse(target);
+    const { projectId, messageId, threadId } = targetSchema.parse(target);
     const mailbox = z.email().parse(binding.email.trim().toLowerCase());
     const subject = binding.subject;
     const request = Object.freeze({
@@ -117,7 +117,9 @@ export async function reviewGmailCandidateText(
     };
 
     const metadata = metadataSchema.parse(await source.metadata(request));
-    if (metadata.messageId !== messageId) throw new Error("Candidate metadata mismatch");
+    if (metadata.messageId !== messageId || (threadId && metadata.threadId !== threadId)) {
+      throw new Error("Candidate metadata mismatch");
+    }
     const headers = admissionHeaders(metadata);
     if (metadata.headers.some(({ name }) => /^(in-reply-to|references)$/i.test(name)) ||
         /^(?:re|fw|fwd)\s*:/i.test(headers.subject.trim())) {
@@ -144,8 +146,13 @@ export async function reviewGmailCandidateText(
       return code < 32 && char !== "\n" && char !== "\r" && char !== "\t" || code === 127;
     })) throw new Error("Invalid candidate text");
     await recheck();
-    return { text };
+    return { text, recheck };
   } catch {
     throw new Error("Mock Gmail candidate text unavailable");
   }
+}
+
+export async function reviewGmailCandidateText(...args: Parameters<typeof openGmailCandidateTextReview>) {
+  const { text } = await openGmailCandidateTextReview(...args);
+  return { text };
 }

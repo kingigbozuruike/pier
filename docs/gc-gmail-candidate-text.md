@@ -2,6 +2,8 @@
 
 The [server seam](../src/server/gc-intake/gmail-candidate-text.ts) is off by default and can only use an injected mock. There is no app, CLI or worker entry point, working HTTP route, OAuth change, Gmail request, interpretation, send, stored text or schema change. The existing live transport still rejects requests for content.
 
+The separate [offline composition](gc-interpretation.md#composing-the-gmail-and-interpretation-mocks) uses this gate only to match explicitly admitted fictional evidence for a model mock. It does not connect the Gmail poll or any actual mailbox to interpretation.
+
 ## What one review verifies
 
 The authority for trying a candidate is an unexpired `candidate` disposition in the deletable store for that exact message, tenant, account binding, mailbox and admin. The requested project must exist in that tenant and be present in the supplied policy. Excluded, ambiguous, matched-reply and missing rows cannot invoke even the mock metadata call.
