@@ -1,0 +1,35 @@
+import type { Actor } from "../actor";
+import { recordAudit } from "../audit";
+import { withTx } from "../db/pool";
+
+const ledger = "611eb7c4-aeec-40fd-84d0-5e6a898dbcea";
+const event = "gc_interpretation.reserved";
+const capMicros = 3_000_000;
+
+export async function reserveInterpretationBudget(actor: Actor, worstCaseMicros: number) {
+  if (!Number.isSafeInteger(worstCaseMicros) || worstCaseMicros < 1 || worstCaseMicros > capMicros) {
+    throw new Error("Interpretation cost cannot be bounded");
+  }
+  return withTx(async (db) => {
+    await db.query("set transaction isolation level read committed");
+    await db.query("set local synchronous_commit = on");
+    await db.query("select pg_advisory_xact_lock(hashtext($1), hashtext($2))", [event, ledger]);
+    const { rows } = await db.query<{ metadata: { worstCaseMicros?: unknown } }>(
+      `select metadata from audit_events where entity_id = $1 and entity_type = 'gc_interpretation_budget' and event_type = $2`,
+      [ledger, event],
+    );
+    let reserved = 0;
+    for (const { metadata } of rows) {
+      const amount = metadata?.worstCaseMicros;
+      if (typeof amount !== "number" || !Number.isSafeInteger(amount) || amount < 1 || amount > capMicros) {
+        throw new Error("Interpretation budget ledger is invalid");
+      }
+      reserved += amount;
+      if (reserved > capMicros) throw new Error("Interpretation budget ledger is invalid");
+    }
+    if (reserved + worstCaseMicros > capMicros) throw new Error("Interpretation budget exhausted");
+    await recordAudit(db, actor, {
+      eventType: event, entityType: "gc_interpretation_budget", entityId: ledger, metadata: { worstCaseMicros },
+    });
+  });
+}

@@ -1,0 +1,19 @@
+# Offline interpretation of fictional GC mail
+
+The [server-only interpretation seam](../src/server/gc-intake/model-interpretation.ts) is default-off. Only tests inject an Anthropic Messages-shaped mock. There is no provider SDK, credential handling, outbound HTTP, tool registration, application route, worker or browser enablement. The deterministic fixtures continue to drive the existing intake and provisional register.
+
+## Admission and verification
+
+The caller must explicitly supply the source record and expected original SHA-256. The existing local synthetic-admin read paths enforce tenant access. Project email must have a human create/link decision, no revision issue and no successor; reply email must have a verified simulator match and no quarantine. The interpreter reads the existing immutable email artifact and checks its hash. It accepts only bounded UTF-8 fictional plaintext under the known fixture header format, excludes headers and attachments from the model envelope, and does not perform MIME, PDF or spreadsheet extraction. Never use this seam to discover, correlate or label messages.
+
+The model nominates typed fields and exact full-line citations, not values or actions. The verifier checks allowed field context, line number, literal quote, field label and value/range, then derives the value itself. Conflicting literal values for a nominated field require all citations and are returned as alternatives. Omitted fields remain unresolved; there is no inferred date, missing-equals-zero convention, or inference from free-form prose. One malformed output, invalid citation, incomplete evidence set or non-text response rejects the entire proposal. Instruction-bearing text is only data; neither the email nor the output can approve, link, send, execute, call tools or modify the register. Proposals are returned with schema/model provenance, the artifact hash and precise source pointers for a future reviewer; this slice does not persist proposal content or change any existing evidence.
+
+## $3 total ceiling (simulated only)
+
+Before invoking the mock, Pier checks bounded request shape and reserves a worst-case **615,360 integer microdollars**: the full simulated 200,000-token input envelope at $3 per million plus a capped 1,024-token output at $15 per million. These are fixed **fixture assumptions**, not verified Anthropic billing or authorization to call Anthropic. The calculation doesn't trust client usage reports, token estimates, cache discounts, or a successful response. No tools, retries or streaming are part of the contract.
+
+One fixed, append-only budget ledger in the existing audit table covers all tenants **in that database**, serialized under one PostgreSQL advisory transaction lock. Synchronous commit precedes mock invocation. Errors, rejected evidence, crashes and uncertain outcomes never refund a reservation; processes and connection pools can restart without resetting the cap. Only cost is stored in the ledger, not mail, prompt or output. No schema, pilot store or runtime configuration changes. Having a simulated gate does not make multiple/reset/restored databases a shared budget. Any future paid adapter must explicitly verify the pricing and maximum billable input/output for the exact account, model and request shape, ensure a single durable authoritative ledger for the whole approved account, and reject calls if those bounds cannot be established. Do not use a disposable fixture ledger to authorize spend.
+
+## Verification
+
+On a disposable Postgres database, run `npm test -- tests/integration/gc-model-interpretation.test.ts`. The fixture exercises admission, original-hash pinning, body-only transfer, exact citations, contradictions, malformed or action-bearing output, cap contention across tenants and persistence after both a pool restart and a fresh Node process, without changing the register or approval.
