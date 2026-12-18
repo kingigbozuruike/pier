@@ -1,5 +1,7 @@
+import { request as httpRequest } from "node:http";
+import { Server } from "node:net";
 import { describe, expect, it, vi } from "vitest";
-import { gmailCallbackOutcome, gmailLocalCallbackRequest } from "../../src/server/mail/gmail-local-control";
+import { connectLocalGmail, gmailCallbackOutcome, gmailLocalCallbackRequest } from "../../src/server/mail/gmail-local-control";
 import { googleGmailAccountTransport } from "../../src/server/mail/gmail-google-transport";
 
 describe("local Gmail account setup boundary", () => {
@@ -19,6 +21,46 @@ describe("local Gmail account setup boundary", () => {
     rejected.cancel();
     rejected.complete(false);
     await expect(rejected.result).resolves.toBe(false);
+  });
+
+  it("keeps the listener for a stray callback then releases it after a terminal denial", async () => {
+    const original = Server.prototype.listen;
+    const observed: { server?: Server; requestedPort?: unknown; requestedHost?: unknown } = {};
+    const bind = vi.spyOn(Server.prototype, "listen").mockImplementation(function (this: Server, ...args: unknown[]) {
+      observed.server = this;
+      observed.requestedPort = args[0];
+      observed.requestedHost = args[1];
+      return Reflect.apply(original, this, [0, "127.0.0.1", args[2]]);
+    } as typeof original);
+    const abort = new AbortController();
+    const deadline = AbortSignal.timeout(4000);
+    const get = (query: string) => new Promise<number | undefined>((resolve, reject) => {
+      const local = observed.server?.address();
+      if (!local || typeof local === "string") return reject(new Error("Fixture listener unavailable"));
+      httpRequest({ host: "127.0.0.1", port: local.port, path: `/oauth/gmail/callback?${query}`, headers: { Host: "localhost:3210" } },
+        (response) => { response.resume(); response.on("end", () => resolve(response.statusCode)); }).on("error", reject).end();
+    });
+    try {
+      await expect(connectLocalGmail(
+        () => new URL("https://fixture.invalid/consent"),
+        async (request) => new Response("Rejected.", {
+          status: new URL(request.url).searchParams.get("state") === "current" ? 410 : 400,
+        }),
+        async () => {
+          expect(await get("state=stray&error=access_denied")).toBe(400);
+          expect(observed.server?.listening).toBe(true);
+          expect(await get("state=current&error=access_denied")).toBe(400);
+        },
+        AbortSignal.any([abort.signal, deadline]),
+      )).rejects.toThrow("did not complete");
+      expect(deadline.aborted).toBe(false);
+      expect(observed.requestedPort).toBe(3210);
+      expect(observed.requestedHost).toBe("127.0.0.1");
+      expect(observed.server?.listening).toBe(false);
+    } finally {
+      abort.abort();
+      bind.mockRestore();
+    }
   });
 
   it("accepts only the exact loopback host and path, without trusting forwarding headers", () => {

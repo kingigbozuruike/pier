@@ -160,14 +160,25 @@ export class GmailReadOnlyConnector {
     return result;
   }
 
-  async complete(operator: GmailOperator, state: string, code: string, signal?: AbortSignal) {
+  private consume(operator: GmailOperator, state: string, signal?: AbortSignal) {
     this.checkOperator(operator);
     const attempt = this.pending;
     if (signal?.aborted || !attempt || attempt.expires <= Date.now() || !/^[A-Za-z0-9_-]{43}$/.test(state) ||
-        !timingSafeEqual(Buffer.from(state), Buffer.from(attempt.state)) || !code || code.length > 4096) {
+        !timingSafeEqual(Buffer.from(state), Buffer.from(attempt.state))) {
       throw new Error("Invalid or expired Gmail authorization");
     }
     this.pending = undefined;
+    return attempt;
+  }
+
+  deny(operator: GmailOperator, state: string, signal?: AbortSignal) {
+    this.consume(operator, state, signal);
+  }
+
+  async complete(operator: GmailOperator, state: string, code: string, signal?: AbortSignal, onConsumed?: () => void) {
+    if (!code || code.length > 4096) throw new Error("Invalid or expired Gmail authorization");
+    const attempt = this.consume(operator, state, signal);
+    onConsumed?.();
     const binding = this.config.binding;
     if (await this.vault.get(binding)) throw new Error("Gmail mailbox already connected");
     const grant = await this.exchange({

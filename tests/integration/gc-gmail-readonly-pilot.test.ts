@@ -72,12 +72,35 @@ describe("Gmail read-only pilot with mock provider and durable vault", () => {
     request.mockResolvedValueOnce(Response.json(fixtureGrant))
       .mockResolvedValueOnce(Response.json({ sub: subject, email: "wrong@example.invalid", email_verified: true }));
     const failed = await pilot.callback(operator, prepared);
-    expect(failed.status).toBe(400);
+    expect(failed.status).toBe(410);
     expect(failed.headers.get("Cache-Control")).toBe("no-store");
     expect(failed.headers.get("Referrer-Policy")).toBe("no-referrer");
     expect(await failed.text()).not.toMatch(/fixture-|wrong@/);
     expect((await pilot.callback(operator, prepared)).status).toBe(400);
     expect(request).toHaveBeenCalledTimes(2);
+    expect(await new PostgresGmailVault(db, avery.userId).get(config.binding)).toBeNull();
+  });
+
+  it("makes only a state-matched denial or a consumed-state provider failure terminal", async () => {
+    const { pilot, callback, request, db, config } = fixture();
+    const first = new URL(callback().url);
+    const denial = new URL(first);
+    denial.searchParams.delete("code");
+    denial.searchParams.set("error", "access_denied");
+    const stray = new URL(denial);
+    stray.searchParams.set("state", "unrelated");
+    expect((await pilot.callback(operator, new Request(stray))).status).toBe(400);
+    expect((await pilot.callback(operator, new Request(`${denial}&error=access_denied`))).status).toBe(400);
+    expect((await pilot.callback(operator, new Request(denial))).status).toBe(410);
+    expect((await pilot.callback(operator, new Request(first))).status).toBe(400);
+    expect(request).not.toHaveBeenCalled();
+
+    const next = callback();
+    request.mockResolvedValueOnce(new Response("private error body", { status: 503 }));
+    const failed = await pilot.callback(operator, next);
+    expect(failed.status).toBe(410);
+    expect(await failed.text()).not.toContain("private error body");
+    expect((await pilot.callback(operator, next)).status).toBe(400);
     expect(await new PostgresGmailVault(db, avery.userId).get(config.binding)).toBeNull();
   });
 
