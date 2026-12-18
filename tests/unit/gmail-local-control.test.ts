@@ -2,7 +2,7 @@ import { request as httpRequest } from "node:http";
 import { Server } from "node:net";
 import { describe, expect, it, vi } from "vitest";
 import { connectLocalGmail, gmailCallbackOutcome, gmailLocalCallbackRequest } from "../../src/server/mail/gmail-local-control";
-import { googleGmailAccountTransport } from "../../src/server/mail/gmail-google-transport";
+import { googleGmailAccountTransport, googleGmailMetadataTransport } from "../../src/server/mail/gmail-google-transport";
 
 describe("local Gmail account setup boundary", () => {
   it("waits for an active callback to reconcile cancellation before reporting the connection", async () => {
@@ -116,5 +116,32 @@ describe("local Gmail account setup boundary", () => {
     const denied = await send(url, { method: "POST" });
     expect(denied.status).toBe(401);
     expect(await denied.text()).toBe("");
+  });
+
+  it("blocks content and writes on the metadata transport and gates every allowed request on retention", async () => {
+    const http = vi.fn<typeof globalThis.fetch>().mockImplementation(async () => Response.json({ fixture: true }));
+    const ready = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
+    const poll = googleGmailMetadataTransport(http, ready);
+    const denied = [
+      ["https://gmail.googleapis.com/gmail/v1/users/me/messages", "GET"],
+      ["https://gmail.googleapis.com/gmail/v1/users/me/messages/fixture?format=full", "GET"],
+      ["https://gmail.googleapis.com/gmail/v1/users/me/messages/fixture?format=raw", "GET"],
+      ["https://gmail.googleapis.com/gmail/v1/users/me/messages/fixture/attachments/id", "GET"],
+      ["https://gmail.googleapis.com/gmail/v1/users/me/messages/fixture/modify", "POST"],
+      ["https://gmail.googleapis.com/gmail/v1/users/me/messages/send", "POST"],
+    ];
+    for (const [url, method] of denied) await expect(poll(new URL(url!), { method })).rejects.toThrow("metadata boundary");
+    expect(ready).not.toHaveBeenCalled();
+    const selected = new URL("https://gmail.googleapis.com/gmail/v1/users/me/messages/fixture");
+    selected.searchParams.set("format", "metadata");
+    selected.searchParams.set("fields", "id,threadId,labelIds,payload(headers)");
+    for (const name of ["From", "To", "Subject", "Message-ID", "In-Reply-To", "References"]) {
+      selected.searchParams.append("metadataHeaders", name);
+    }
+    ready.mockRejectedValueOnce(new Error("retention down"));
+    await expect(poll(selected, {})).rejects.toThrow("retention down");
+    expect(http).not.toHaveBeenCalled();
+    await expect((await poll(selected, {})).json()).resolves.toEqual({ fixture: true });
+    expect(http).toHaveBeenCalledOnce();
   });
 });

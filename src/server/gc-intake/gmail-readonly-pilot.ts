@@ -1,10 +1,12 @@
 import type pg from "pg";
-import { admitGmailBatch, type AdmissionPolicy, type GmailMetadata } from "./gmail-admission";
+import { admitGmailBatch, classifyGmailMetadata, type AdmissionPolicy, type GmailMetadata } from "./gmail-admission";
 import {
   GmailReadOnlyConnector, gmailRedirectUri,
   type GmailConnectorConfig, type GmailHeaderPage, type GmailOperator, type GmailProviderRequest,
 } from "../mail/gmail-readonly";
 import { PostgresGmailVault } from "../mail/gmail-vault";
+import { requireGmailRetentionHealthy } from "../mail/gmail-pilot-retention";
+import { GmailPilotStore, type GmailPilotItem } from "../mail/gmail-pilot-store";
 
 const address = /^[^\s<>,;@]+@[^\s<>,;@]+$/;
 const parseAddress = (value: string) => {
@@ -117,6 +119,25 @@ export class GmailReadOnlyPilot {
         },
       }, page, this.policy, { retentionMinutes: 1440, dedupRetentionMinutes: 60 });
     }));
+  }
+
+  async pollRetained(operator: GmailOperator) {
+    return this.exclusive(async () => {
+      await requireGmailRetentionHealthy(this.db);
+      const store = new GmailPilotStore(this.db, this.config.binding, operator.userId, this.config.encryptionKey);
+      return this.connector.pollAndCommit(operator, async (page, previous, next) => {
+        const items: GmailPilotItem[] = page.map((item) => {
+          const decision = classifyGmailMetadata(item, admissionHeaders(item), this.policy);
+          return { messageId: item.messageId, disposition: decision.tier === "exclude" ? "excluded"
+            : decision.tier === "candidate" ? "candidate" : "ambiguous" };
+        });
+        if (items.length === 0 && JSON.stringify(previous) === JSON.stringify(next)) {
+          await requireGmailRetentionHealthy(this.db);
+          return "advanced";
+        }
+        return store.commitPage(previous, next, items, requireGmailRetentionHealthy);
+      });
+    });
   }
 
   async disconnect(operator: GmailOperator) {

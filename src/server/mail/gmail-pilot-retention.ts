@@ -1,7 +1,19 @@
 import { setTimeout as pause } from "node:timers/promises";
+import { randomUUID } from "node:crypto";
 import type pg from "pg";
+import type { Db } from "../db/pool";
 
 const batchSize = 100;
+const noOverdue = `not exists (select 1 from gc_gmail_pilot_items where expires_at <= now())
+  and not exists (select 1 from gc_gmail_admission_markers where expires_at <= now())`;
+
+export async function requireGmailRetentionHealthy(db: Db) {
+  const { rows } = await db.query<{ healthy: boolean }>(
+    `select exists (select 1 from gc_gmail_retention_health where healthy_at > now() - interval '90 seconds')
+      and ${noOverdue} as healthy`,
+  );
+  if (rows[0]?.healthy !== true) throw new Error("Gmail metadata reads paused: retention is not healthy");
+}
 
 export async function purgeExpiredGmailPilotData(db: pg.Pool, now = new Date(), signal?: AbortSignal) {
   if (signal?.aborted) return false;
@@ -50,14 +62,36 @@ export async function purgeExpiredGmailPilotData(db: pg.Pool, now = new Date(), 
 
 export async function runGmailPilotRetention(
   db: pg.Pool, signal: AbortSignal,
-  sleep = (milliseconds: number, abort: AbortSignal) => pause(milliseconds, undefined, { signal: abort }),
+  sleep: (milliseconds: number, abort: AbortSignal) => Promise<void> =
+    (milliseconds, abort) => pause(milliseconds, undefined, { signal: abort }),
 ) {
-  while (!signal.aborted) {
-    try {
-      const more = await purgeExpiredGmailPilotData(db, new Date(), signal);
-      if (!signal.aborted) await sleep(more ? 25 : 60_000, signal);
-    } catch {
-      if (!signal.aborted) throw new Error("Gmail pilot retention worker failed");
+  const workerId = randomUUID();
+  let published = false;
+  const clear = async () => {
+    if (published) {
+      await db.query("delete from gc_gmail_retention_health where worker_id = $1", [workerId]);
+      published = false;
     }
+  };
+  try {
+    while (!signal.aborted) {
+      const more = await purgeExpiredGmailPilotData(db, new Date(), signal);
+      if (signal.aborted) break;
+      if (!more) {
+        const { rowCount } = await db.query(
+          `insert into gc_gmail_retention_health(singleton,worker_id,healthy_at)
+           select true,$1,now() where ${noOverdue}
+           on conflict (singleton) do update set worker_id = excluded.worker_id, healthy_at = excluded.healthy_at`,
+          [workerId],
+        );
+        if (rowCount) published = true;
+        else await clear();
+      } else await clear();
+      await sleep(more ? 25 : 60_000, signal);
+    }
+  } catch {
+    if (!signal.aborted) throw new Error("Gmail pilot retention worker failed");
+  } finally {
+    await clear().catch(() => { throw new Error("Gmail pilot retention health could not be cleared"); });
   }
 }

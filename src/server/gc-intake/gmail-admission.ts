@@ -118,6 +118,14 @@ function route(item: GmailListing, headers: GmailMetadata, policy: AdmissionPoli
   return { tier: "ambiguous", reason: "insufficient_signals" };
 }
 
+function excludedLabel(item: GmailListing, policy: AdmissionPolicy) {
+  return item.labelIds?.some((label) => policy.excludedLabels?.includes(label)) === true;
+}
+
+export function classifyGmailMetadata(item: GmailListing, headers: GmailMetadata, policy: AdmissionPolicy): Decision {
+  return excludedLabel(item, policy) ? { tier: "exclude", reason: "excluded_label" } : route(item, headers, policy);
+}
+
 export async function purgeExpiredGmailAdmissionMarkers(db: Db, binding: Binding) {
   await db.query(
     "delete from gc_gmail_admission_markers where org_id = $1 and binding_id = $2 and expires_at <= now()",
@@ -148,7 +156,7 @@ export async function admitGmailBatch(
     );
     if (existing.rowCount) continue;
     let decision: Decision;
-    if (item.labelIds?.some((label) => policy.excludedLabels?.includes(label))) {
+    if (excludedLabel(item, policy)) {
       decision = { tier: "exclude", reason: "excluded_label" };
     } else {
       try {

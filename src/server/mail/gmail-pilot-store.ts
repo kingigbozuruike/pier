@@ -1,5 +1,6 @@
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from "node:crypto";
 import type pg from "pg";
+import type { Db } from "../db/pool";
 import type { GmailBinding, GmailCursor } from "./gmail-readonly";
 import { PostgresGmailVault } from "./gmail-vault";
 
@@ -56,7 +57,7 @@ export class GmailPilotStore {
     return Buffer.concat([iv, cipher.getAuthTag(), encrypted]);
   }
 
-  async commitPage(previous: GmailCursor, next: GmailCursor, items: readonly GmailPilotItem[]) {
+  async commitPage(previous: GmailCursor, next: GmailCursor, items: readonly GmailPilotItem[], ready?: (db: Db) => Promise<void>) {
     if (![previous.historyId, next.historyId].every((id) => /^\d{1,32}$/.test(id)) ||
         BigInt(next.historyId) < BigInt(previous.historyId) ||
         (next.historyId === previous.historyId && !next.pageToken && !next.resume) ||
@@ -104,6 +105,7 @@ export class GmailPilotStore {
           }
         }
       }
+      await ready?.(client);
       await client.query("commit");
       return "advanced";
     } catch {
