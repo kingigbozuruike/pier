@@ -9,10 +9,9 @@ const estimator = "estimator@example.invalid";
 const mailbox = "pier@example.invalid";
 const policy = {
   mailboxAddress: mailbox,
-  allowedSenders: [trade, estimator],
   knownThreads: [{ projectId: PROJECT_A, threadId: "known", sender: trade, referenceIds: ["<approved@example.invalid>"] }],
   projects: [
-    { projectId: PROJECT_A, jobIds: ["GC-123"], expectedSenders: [trade], subjectPhrases: ["Harbor steel"] },
+    { projectId: PROJECT_A, jobIds: ["GC-123"], expectedSenders: [trade], subjectPhrases: ["Harbor steel", "GC-123"] },
     { projectId: PROJECT_B, jobIds: ["GC-456"], expectedSenders: [estimator] },
   ],
   excludedLabels: ["SPAM"],
@@ -70,6 +69,7 @@ describe("offline Gmail admission", () => {
       unrelated: header("Private lunch from the same sender"),
       domain: header("GC-123 estimates", { from: "other@example.invalid", authenticatedSender: "other@example.invalid" }),
       insufficient: header("GC-456 estimates"),
+      unknownCandidate: header("GC-123 Harbor steel", { from: "unknown@example.invalid", authenticatedSender: undefined }),
     };
     const fixtures = fixture(headers);
     const db = getPool();
@@ -81,8 +81,8 @@ describe("offline Gmail admission", () => {
     const result = await admitGmailBatch(db, binding, fixtures, listings, policy, opts);
     expect(result.map(({ decision }) => decision.reason)).toEqual([
       "project_candidate", "project_candidate", "project_candidate", "project_candidate", "multiple_projects",
-      "insufficient_signals", "insufficient_signals", "unrelated", "unrelated", "participant_mismatch",
-      "insufficient_signals", "excluded_label",
+      "insufficient_signals", "insufficient_signals", "unrelated", "unrelated", "insufficient_signals",
+      "insufficient_signals", "project_candidate", "excluded_label",
     ]);
     expect(result[0]?.decision).toEqual({ tier: "candidate", reason: "project_candidate", suggestedProjectId: PROJECT_A });
     expect(fixtures.getCandidateExcerpt.mock.calls).toEqual([["first", 4096], ["phrase", 4096], ["third", 4096]]);

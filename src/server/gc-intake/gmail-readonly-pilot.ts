@@ -1,0 +1,116 @@
+import type pg from "pg";
+import { admitGmailBatch, type AdmissionPolicy, type GmailMetadata } from "./gmail-admission";
+import {
+  GmailReadOnlyConnector, gmailRedirectUri,
+  type GmailConnectorConfig, type GmailHeaderPage, type GmailOperator, type GmailProviderRequest,
+} from "../mail/gmail-readonly";
+import { PostgresGmailVault } from "../mail/gmail-vault";
+
+const address = /^[^\s<>,;@]+@[^\s<>,;@]+$/;
+const parseAddress = (value: string) => {
+  const trimmed = value.trim();
+  const candidate = /^(?:"(?:[^"\\]|\\.)*"\s*|[^"<>,;]*)<([^<>]+)>$/.exec(trimmed)?.[1] ?? trimmed;
+  return address.test(candidate) ? candidate : "";
+};
+
+function admissionHeaders(message: GmailHeaderPage[number]): GmailMetadata {
+  let invalid = false;
+  const one = (name: string) => {
+    const hits = message.headers.filter((item) => item.name.toLowerCase() === name);
+    if (hits.length > 1 || hits.some(({ value }) => /[\r\n\0]/.test(value))) invalid = true;
+    return hits[0]?.value ?? "";
+  };
+  const from = parseAddress(one("from"));
+  const to = parseAddress(one("to"));
+  const subject = one("subject");
+  const messageId = one("message-id");
+  const inReplyTo = one("in-reply-to").trim();
+  const refs = one("references").trim();
+  const references = refs ? refs.split(/[ \t]+/) : [];
+  const reference = /^<[^<>\s]+>$/;
+  return {
+    from, to: to ? [to] : [], subject, inReplyTo: inReplyTo || undefined, references,
+    invalid: invalid || !from || !to || (!!messageId && !reference.test(messageId.trim())) ||
+      (!!inReplyTo && !reference.test(inReplyTo)) || references.some((id) => !reference.test(id)),
+  };
+}
+
+export class GmailReadOnlyPilot {
+  private readonly connector: GmailReadOnlyConnector;
+
+  constructor(
+    private readonly db: pg.Pool, private readonly config: GmailConnectorConfig,
+    private readonly policy: AdmissionPolicy, request: GmailProviderRequest,
+  ) {
+    if (policy.mailboxAddress.trim().toLowerCase() !== config.binding.email.trim().toLowerCase()) {
+      throw new Error("Gmail admission mailbox binding mismatch");
+    }
+    this.connector = new GmailReadOnlyConnector(config, new PostgresGmailVault(db, config.operator.userId), request);
+  }
+
+  begin(operator: GmailOperator) {
+    return this.connector.begin(operator);
+  }
+
+  private async exclusive<T>(run: () => Promise<T>) {
+    const lock = JSON.stringify(["gmail-readonly", this.config.binding.orgId, this.config.binding.bindingId]);
+    const client = await this.db.connect();
+    let held = false;
+    let discard = false;
+    try {
+      const { rows } = await client.query<{ held: boolean }>("select pg_try_advisory_lock(hashtextextended($1, 0)) as held", [lock]);
+      held = rows[0]?.held === true;
+      if (!held) throw new Error("Gmail mailbox operation in progress");
+      return await run();
+    } finally {
+      if (held) {
+        try {
+          await client.query("select pg_advisory_unlock(hashtextextended($1, 0))", [lock]);
+        } catch {
+          discard = true;
+        }
+      }
+      client.release(discard);
+    }
+  }
+
+  async callback(operator: GmailOperator, request: Request) {
+    const url = new URL(request.url);
+    const expected = new URL(gmailRedirectUri);
+    const state = url.searchParams.getAll("state");
+    const code = url.searchParams.getAll("code");
+    const guard = {
+      "Cache-Control": "no-store",
+      "Referrer-Policy": "no-referrer",
+      "Content-Type": "text/plain; charset=utf-8",
+    };
+    if (request.method !== "GET" || url.origin !== expected.origin || url.pathname !== expected.pathname ||
+        url.searchParams.has("error") || state.length !== 1 || code.length !== 1 || !state[0] || !code[0]) {
+      return new Response("Gmail authorization rejected.", { status: 400, headers: guard });
+    }
+    try {
+      const [nonce, authCode] = [state[0], code[0]];
+      await this.exclusive(() => this.connector.complete(operator, nonce, authCode));
+      return new Response("Gmail test mailbox connected.", { headers: guard });
+    } catch {
+      return new Response("Gmail authorization could not be completed.", { status: 400, headers: guard });
+    }
+  }
+
+  async poll(operator: GmailOperator) {
+    return this.exclusive(() => this.connector.poll(operator, async (page) => {
+      const selected = new Map(page.map((item) => [item.messageId, admissionHeaders(item)]));
+      await admitGmailBatch(this.db, this.config.binding, {
+        async getHeaders(id) {
+          const item = selected.get(id);
+          if (!item) throw new Error("Gmail admission metadata unavailable");
+          return item;
+        },
+      }, page, this.policy, { retentionMinutes: 1440, dedupRetentionMinutes: 60 });
+    }));
+  }
+
+  async disconnect(operator: GmailOperator) {
+    return this.exclusive(() => this.connector.disconnect(operator));
+  }
+}
