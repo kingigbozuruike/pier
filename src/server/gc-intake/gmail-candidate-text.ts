@@ -1,6 +1,5 @@
 import type pg from "pg";
 import { z } from "zod";
-import { requireGmailRetentionHealthy } from "../mail/gmail-pilot-retention";
 import { gmailPilotMessageKey } from "../mail/gmail-pilot-store";
 import type { GmailBinding } from "../mail/gmail-readonly";
 import { admissionHeaders, classifyGmailMetadata, type AdmissionPolicy } from "./gmail-admission";
@@ -55,21 +54,35 @@ interface CandidateRow {
 async function readRetainedCandidate(
   db: pg.Pool, request: CandidateRequest, mailbox: string, subject: string | undefined, projectId: string,
 ) {
-  await requireGmailRetentionHealthy(db);
   const { rows } = await db.query<CandidateRow>(
-    `select a.provider_subject, i.recorded_at::text, i.expires_at::text
-       from gc_gmail_pilot_items i
-       join gc_gmail_readonly_accounts a using (org_id,binding_id)
-       join memberships m on (m.org_id,m.user_id) = (a.org_id,a.user_id)
-       join projects p on p.org_id = i.org_id and p.id = $8
-       where (i.org_id,i.binding_id,a.user_id,a.mailbox_address,i.message_key,i.review_message_id) = ($1,$2,$3,$4,$5,$6)
-         and ($7::text is null or a.provider_subject = $7) and m.role = 'admin'
-         and i.disposition = 'candidate' and i.expires_at > clock_timestamp()`,
+    `with candidate as materialized (
+       select a.provider_subject, i.recorded_at, i.expires_at
+         from gc_gmail_pilot_items i
+         join gc_gmail_readonly_accounts a using (org_id,binding_id)
+         join memberships m on (m.org_id,m.user_id) = (a.org_id,a.user_id)
+         join projects p on p.org_id = i.org_id and p.id = $8
+         where (i.org_id,i.binding_id,a.user_id,a.mailbox_address,i.message_key,i.review_message_id) = ($1,$2,$3,$4,$5,$6)
+           and ($7::text is null or a.provider_subject = $7) and m.role = 'admin' and i.disposition = 'candidate'
+         for share of a, i, m, p nowait
+     ), lease as materialized (
+       select h.healthy_at from gc_gmail_retention_health h where exists (select 1 from candidate)
+       for share of h nowait
+     ), locked_state as materialized (
+       select c.*, l.healthy_at, least(
+         (select min(expires_at) from gc_gmail_pilot_items),
+         (select min(expires_at) from gc_gmail_admission_markers)
+       ) as earliest_expiry
+       from candidate c cross join lease l
+     ), checked_state as materialized (
+       select *, clock_timestamp() as checked_at from locked_state
+     )
+     select provider_subject, recorded_at::text, expires_at::text from checked_state
+       where expires_at > checked_at and healthy_at > checked_at - interval '90 seconds'
+         and earliest_expiry > checked_at`,
     [request.orgId, request.bindingId, request.userId, mailbox, gmailPilotMessageKey(request.messageId), request.messageId,
       subject ?? null, projectId],
   );
   if (rows.length !== 1) throw new Error("Candidate is not eligible");
-  await requireGmailRetentionHealthy(db);
   return rows[0]!;
 }
 

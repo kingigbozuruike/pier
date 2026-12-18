@@ -172,7 +172,7 @@ it.each([
   const wrapped = vi.spyOn(f.db, "query").mockImplementation((async (sql: string, values?: unknown[]) => {
     if (sql.includes("select a.provider_subject") && ++lookups === gate) {
       await query("update gc_gmail_retention_health set healthy_at = clock_timestamp() - interval '89.9 seconds'");
-      await query("select pg_sleep(0.15)");
+      sql = sql.replace("select a.provider_subject,", "select pg_sleep(0.15) as test_delay, a.provider_subject,");
     }
     return query(sql, values);
   }) as typeof f.db.query);
@@ -183,6 +183,39 @@ it.each([
     expect(f.source.plainText).toHaveBeenCalledTimes(textCalls);
   } finally {
     wrapped.mockRestore();
+  }
+});
+
+it("fails closed when a candidate deletion races the final eligibility gate", async () => {
+  const f = await fixture();
+  const deleting = await f.db.connect();
+  const query = f.db.query.bind(f.db);
+  let final = false;
+  let started = false;
+  let committed = false;
+  f.source.plainText.mockImplementationOnce(async () => {
+    final = true;
+    return f.text();
+  });
+  const wrapped = vi.spyOn(f.db, "query").mockImplementation((async (sql: string, values?: unknown[]) => {
+    if (final && sql.includes("select a.provider_subject") && !started) {
+      await deleting.query("begin");
+      await deleting.query("delete from gc_gmail_pilot_items where binding_id=$1 and disposition='candidate'", [f.bindingId]);
+      started = true;
+    } else if (started && !committed && sql.includes("gc_gmail_retention_health")) {
+      await deleting.query("commit");
+      committed = true;
+    }
+    return query(sql, values);
+  }) as typeof f.db.query);
+  try {
+    await expect(f.review()).rejects.toThrow(unavailable);
+    expect(started).toBe(true);
+    expect(f.source.plainText).toHaveBeenCalledTimes(1);
+  } finally {
+    wrapped.mockRestore();
+    if (started && !committed) await deleting.query("commit");
+    deleting.release();
   }
 });
 
