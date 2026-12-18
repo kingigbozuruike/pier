@@ -142,6 +142,40 @@ describe("Gmail pilot retention, with no provider access", () => {
     }
   });
 
+  it("discards a disconnected checked-out client and sanitizes the failure before a fresh sweep", async () => {
+    const { Pool } = await import("pg");
+    const pool = new Pool({ connectionString: process.env.TEST_DATABASE_URL, max: 1 });
+    const client = await pool.connect();
+    const originalQuery = client.query.bind(client);
+    const pid = (await originalQuery<{ pid: number }>("select pg_backend_pid() as pid")).rows[0]!.pid;
+    let startedQuery: () => void = () => undefined;
+    const started = new Promise<void>((resolve) => { startedQuery = resolve; });
+    const checkout = vi.spyOn(pool, "connect").mockImplementationOnce((async () => client) as typeof pool.connect);
+    const release = vi.spyOn(client, "release");
+    const keepQueryOpen = vi.spyOn(client, "query").mockImplementation(((sql: string, values?: unknown[]) => {
+      if (!sql.startsWith("with pilot")) return originalQuery(sql, values);
+      const active = originalQuery("select pg_sleep(30)");
+      startedQuery();
+      return active;
+    }) as typeof client.query);
+    try {
+      const failed = expect(purgeExpiredGmailPilotData(pool)).rejects.toThrow(/^Gmail pilot retention sweep failed$/);
+      await started;
+      expect((await getPool().query<{ terminated: boolean }>(
+        "select pg_terminate_backend($1) as terminated", [pid],
+      )).rows[0]?.terminated).toBe(true);
+      await failed;
+      expect(release).toHaveBeenCalledWith(true);
+      expect(client.listenerCount("error")).toBeLessThanOrEqual(1);
+      await expect(purgeExpiredGmailPilotData(pool)).resolves.toBe(false);
+    } finally {
+      keepQueryOpen.mockRestore();
+      release.mockRestore();
+      checkout.mockRestore();
+      await pool.end();
+    }
+  });
+
   it("skips locked expired rows in both tables and deletes them on the next sweep after release", async () => {
     const { db, binding, rows } = await fixture();
     const values = [binding.orgId, binding.bindingId];

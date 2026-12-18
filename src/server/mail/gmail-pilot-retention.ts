@@ -7,6 +7,8 @@ export async function purgeExpiredGmailPilotData(db: pg.Pool, now = new Date(), 
   if (signal?.aborted) return false;
   const client = await db.connect().catch(() => { throw new Error("Gmail pilot retention sweep failed"); });
   let discard = false;
+  const onClientError = () => { discard = true; };
+  client.on("error", onClientError);
   try {
     if (signal?.aborted) return false;
     await client.query("begin");
@@ -38,10 +40,11 @@ export async function purgeExpiredGmailPilotData(db: pg.Pool, now = new Date(), 
     await client.query("commit");
     return rows[0]?.pilot_count === batchSize || rows[0]?.marker_count === batchSize;
   } catch {
-    await client.query("rollback").catch(() => { discard = true; });
+    if (!discard) await client.query("rollback").catch(() => { discard = true; });
     throw new Error("Gmail pilot retention sweep failed");
   } finally {
     client.release(discard);
+    client.off("error", onClientError);
   }
 }
 

@@ -67,7 +67,10 @@ export class GmailPilotStore {
     }
     const keys = items.map((item) => messageKey(item.messageId));
     if (new Set(keys).size !== keys.length) throw new Error("Duplicate Gmail pilot item");
-    const client = await this.db.connect();
+    const client = await this.db.connect().catch(() => { throw new Error("Gmail pilot page not committed"); });
+    let discard = false;
+    const onClientError = () => { discard = true; };
+    client.on("error", onClientError);
     try {
       await client.query("begin");
       const advanced = await new PostgresGmailVault(client, this.userId).advance(this.binding, previous, next);
@@ -104,10 +107,11 @@ export class GmailPilotStore {
       await client.query("commit");
       return "advanced";
     } catch {
-      await client.query("rollback").catch(() => undefined);
+      if (!discard) await client.query("rollback").catch(() => { discard = true; });
       throw new Error("Gmail pilot page not committed");
     } finally {
-      client.release();
+      client.release(discard);
+      client.off("error", onClientError);
     }
   }
 
