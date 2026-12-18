@@ -20,7 +20,7 @@ node -e 'const fs=require("node:fs"); fs.writeFileSync(process.argv[1],require("
 export PIER_GMAIL_TOKEN_ENCRYPTION_KEY="$(<"$HOME/.config/pier/gmail-vault.key")"
 ```
 
-After approval for sign-in, with the protected variables loaded, run `PIER_GMAIL_LOCAL_ENABLE=1 npm run gc-gmail:local -- connect`. King chooses the approved inbox himself in the browser opened by the command. The temporary callback closes after success, cancellation or timeout; the CLI prints only a generic outcome. No message reads run after successful consent. To disconnect, use the same protected configuration and `PIER_GMAIL_LOCAL_ENABLE=1 npm run gc-gmail:local -- disconnect`. If it reports `revocation_pending`, revoke Pier in Google Account manually; local data is already cleared. Do not use disconnect as a Gmail message deletion operation or as silent rebaseline.
+After approval for sign-in, with the protected variables loaded, run `PIER_GMAIL_LOCAL_ENABLE=1 npm run gc-gmail:local -- connect`. King chooses the approved inbox himself in the browser opened by the command. The temporary callback closes after success, cancellation or timeout; the CLI prints only a generic outcome. If cancellation arrives while the grant write is in flight, the command waits for the write result and reports success if it already committed; disconnect explicitly to remove it. No message reads run after successful consent. To disconnect, use the same protected configuration and `PIER_GMAIL_LOCAL_ENABLE=1 npm run gc-gmail:local -- disconnect`. If it reports `revocation_pending`, revoke Pier in Google Account manually; local data is already cleared. Do not use disconnect as a Gmail message deletion operation or as silent rebaseline.
 
 ## Core behavior and pending boundaries
 

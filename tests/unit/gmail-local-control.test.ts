@@ -1,8 +1,26 @@
 import { describe, expect, it, vi } from "vitest";
-import { gmailLocalCallbackRequest } from "../../src/server/mail/gmail-local-control";
+import { gmailCallbackOutcome, gmailLocalCallbackRequest } from "../../src/server/mail/gmail-local-control";
 import { googleGmailAccountTransport } from "../../src/server/mail/gmail-google-transport";
 
 describe("local Gmail account setup boundary", () => {
+  it("waits for an active callback to reconcile cancellation before reporting the connection", async () => {
+    const callback = gmailCallbackOutcome();
+    const finished = vi.fn();
+    void callback.result.then(finished);
+    expect(callback.enter()).toBe(true);
+    callback.cancel();
+    await Promise.resolve();
+    expect(finished).not.toHaveBeenCalled();
+    expect(callback.enter()).toBe(false);
+    callback.complete(true);
+    await expect(callback.result).resolves.toBe(true);
+    const rejected = gmailCallbackOutcome();
+    expect(rejected.enter()).toBe(true);
+    rejected.cancel();
+    rejected.complete(false);
+    await expect(rejected.result).resolves.toBe(false);
+  });
+
   it("accepts only the exact loopback host and path, without trusting forwarding headers", () => {
     const path = "/oauth/gmail/callback?state=example&code=example";
     expect(gmailLocalCallbackRequest("GET", "localhost:3210", path)?.url).toBe(`http://localhost:3210${path}`);

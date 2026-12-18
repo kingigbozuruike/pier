@@ -19,27 +19,53 @@ function reply(res: ServerResponse, status: number, text: string) {
   res.end(text);
 }
 
+export function gmailCallbackOutcome() {
+  let active = false;
+  let cancelled = false;
+  let settled = false;
+  let finish: (connected: boolean) => void = () => undefined;
+  const result = new Promise<boolean>((resolve) => { finish = resolve; });
+  const settle = (connected: boolean) => {
+    settled = true;
+    finish(connected);
+  };
+  return {
+    result,
+    enter() {
+      if (active || cancelled || settled) return false;
+      active = true;
+      return true;
+    },
+    complete(connected: boolean) {
+      active = false;
+      if (connected || cancelled) settle(connected);
+    },
+    cancel() {
+      cancelled = true;
+      if (!active) settle(false);
+    },
+  };
+}
+
 export async function connectLocalGmail(
   begin: () => URL, authorize: (request: Request) => Promise<Response>,
   openBrowser: (url: URL) => Promise<void>, signal: AbortSignal,
 ) {
-  let finish: (ok: boolean) => void = () => undefined;
-  const outcome = new Promise<boolean>((resolve) => { finish = resolve; });
-  const cancel = () => finish(false);
-  let handling = false;
+  const outcome = gmailCallbackOutcome();
+  const cancel = () => outcome.cancel();
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
     const request = gmailLocalCallbackRequest(req.method, req.headers.host, req.url);
     if (!request || signal.aborted) return reply(res, 400, "Gmail callback rejected.");
-    if (handling) return reply(res, 409, "Gmail callback already in progress.");
-    handling = true;
+    if (!outcome.enter()) return reply(res, 409, "Gmail callback not available.");
+    let connected = false;
     try {
       const response = await authorize(request);
+      connected = response.ok;
       reply(res, response.ok ? 200 : 400, await response.text());
-      if (response.ok) finish(true);
     } catch {
       reply(res, 400, "Gmail authorization could not be completed.");
     } finally {
-      handling = false;
+      outcome.complete(connected);
     }
   };
   const server = createServer({ requestTimeout: 10_000, headersTimeout: 5000, maxHeaderSize: 16384 },
@@ -54,7 +80,7 @@ export async function connectLocalGmail(
     }).catch(() => { throw new Error("Local Gmail callback port unavailable"); });
     if (signal.aborted) throw new Error("Gmail authorization cancelled");
     await openBrowser(begin());
-    if (!await outcome) throw new Error("Gmail authorization cancelled or expired");
+    if (!await outcome.result) throw new Error("Gmail authorization cancelled or expired");
   } finally {
     signal.removeEventListener("abort", cancel);
     if (server.listening) await new Promise<void>((resolve) => {

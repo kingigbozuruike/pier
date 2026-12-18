@@ -114,6 +114,31 @@ describe("Gmail read-only connector boundary", () => {
     expect((await vault.get(binding))?.cursor).toEqual({ historyId: "100" });
   });
 
+  it("reports the grant as connected if cancellation arrives after insertion begins and that insertion commits", async () => {
+    const { connector, request, vault, begin } = setup();
+    const cancellation = new AbortController();
+    let resolveStarted: () => void = () => undefined;
+    let resolveDeferred: () => void = () => undefined;
+    const started = new Promise<void>((resolve) => { resolveStarted = resolve; });
+    const deferred = new Promise<void>((resolve) => { resolveDeferred = resolve; });
+    const insert = vault.insert.getMockImplementation()!;
+    vault.insert.mockImplementationOnce(async (owner, account) => {
+      resolveStarted();
+      await deferred;
+      return insert(owner, account);
+    });
+    request.mockResolvedValueOnce(Response.json(grant))
+      .mockResolvedValueOnce(Response.json({ sub: binding.subject, email: binding.email, email_verified: true }))
+      .mockResolvedValueOnce(Response.json({ emailAddress: binding.email, historyId: "100" }));
+    const complete = connector.complete(operator, begin().searchParams.get("state")!, "fixture-code", cancellation.signal);
+    await started;
+    cancellation.abort();
+    expect(await vault.get(binding)).toBeNull();
+    resolveDeferred();
+    await expect(complete).resolves.toBeUndefined();
+    expect((await vault.get(binding))?.cursor).toEqual({ historyId: "100" });
+  });
+
   it("resumes from its baseline, retrieves selected metadata only, and advances after durable acceptance", async () => {
     const { connector, request, vault, provision } = setup();
     await provision();
