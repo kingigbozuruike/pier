@@ -53,6 +53,7 @@ interface AcceptedReceipt {
 
 interface ReplyRow {
   id: string;
+  source: "synthetic_trade_reply_v1";
   mailbox_id: string;
   provider_message_id: string;
   provider_thread_id: string | null;
