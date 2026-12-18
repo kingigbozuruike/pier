@@ -17,10 +17,11 @@ export function anthropicMessages(apiKey: string, send: typeof globalThis.fetch 
         }),
         redirect: "error", cache: "no-store", signal: AbortSignal.timeout(60_000),
       });
-      if (!response.ok || !response.body) {
+      if (!response.ok) {
         await response.body?.cancel().catch(() => undefined);
         throw new Error("Anthropic request rejected");
       }
+      if (!response.body) throw new Error("Anthropic response unreadable");
       if (Number(response.headers.get("content-length")) > responseLimit) throw new Error("Anthropic response too large");
       const reader = response.body.getReader();
       const chunks: Uint8Array[] = [];

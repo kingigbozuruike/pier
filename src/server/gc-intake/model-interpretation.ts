@@ -192,10 +192,17 @@ async function propose(
   await reserveInterpretationBudget(actor, worstCaseMicros);
   try {
     await recheck?.();
-    const raw = await provider.messages({
-      model, max_tokens: maxOutputTokens, system, messages: [{ role: "user", content }],
-      service_tier: "standard_only", inference_geo: "global",
-    });
+    let raw: unknown;
+    try {
+      raw = await provider.messages({
+        model, max_tokens: maxOutputTokens, system, messages: [{ role: "user", content }],
+        service_tier: "standard_only", inference_geo: "global",
+      });
+    } catch (error) {
+      if (error instanceof Error && error.message === "Anthropic request rejected") throw error;
+      await haltInterpretationBudget(actor);
+      throw new Error("Interpretation budget halted: usage unknown");
+    }
     let usage: ReturnType<typeof actualMicros>;
     try {
       usage = actualMicros(raw, inputBound);

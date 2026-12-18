@@ -334,14 +334,29 @@ export async function recordLiveReply(
       proposal,
     } satisfies Register;
   });
-  await requireGmailRetentionHealthy(ctx.db);
   const sha256 = canonicalHash(register);
   const { rowCount } = await ctx.db.query(
-    `update gc_gmail_test_inquiries set register = $4, register_sha256 = $5, reply_message_key = $6
-      where id = $1 and (org_id,binding_id) = ($2,$3) and status = 'provider_accepted' and register is null
-        and expires_at > clock_timestamp()`,
-    [row.id, ...scope(ctx), register, sha256, gmailPilotMessageKey(messageId)],
-  );
+    `with item as materialized (
+       select i.expires_at from gc_gmail_pilot_items i
+        where (i.org_id,i.binding_id,i.message_key,i.review_message_id) = ($2,$3,$6,$7)
+          and i.disposition in ('candidate','ambiguous')
+        for share of i nowait
+     ), lease as materialized (
+       select h.healthy_at from gc_gmail_retention_health h where exists (select 1 from item) for share of h nowait
+     ), checked as materialized (
+       select item.expires_at, lease.healthy_at, clock_timestamp() as at, least(
+         (select min(expires_at) from gc_gmail_pilot_items),
+         (select min(expires_at) from gc_gmail_admission_markers),
+         (select min(expires_at) from gc_gmail_test_inquiries)) as earliest
+       from item cross join lease
+     )
+     update gc_gmail_test_inquiries q set register = $4, register_sha256 = $5, reply_message_key = $6
+       from checked
+      where q.id = $1 and (q.org_id,q.binding_id) = ($2,$3) and q.status = 'provider_accepted' and q.register is null
+        and q.expires_at > checked.at and checked.expires_at > checked.at
+        and checked.healthy_at > checked.at - interval '90 seconds' and checked.earliest > checked.at`,
+    [row.id, ...scope(ctx), register, sha256, gmailPilotMessageKey(messageId), messageId],
+  ).catch(() => ({ rowCount: 0 }));
   if (rowCount !== 1) throw new Error("Register was not updated");
   return { register, sha256, reviewed: false };
 }

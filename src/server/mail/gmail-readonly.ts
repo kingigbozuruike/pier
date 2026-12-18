@@ -274,6 +274,9 @@ export class GmailReadOnlyConnector {
 
   async readTestText(operator: GmailOperator, selected: GmailHeaderPage[number], ready: () => Promise<void>) {
     if (!this.config.testSendGrant) throw new Error("Gmail test session disabled");
+    if (selected.labelIds.some((label) => ["SENT", "SPAM", "TRASH", "DRAFT"].includes(label))) {
+      throw new Error("Gmail test message is excluded");
+    }
     const message = new URL(`${api}/messages/${providerId.parse(selected.messageId)}`);
     message.searchParams.set("format", "full");
     message.searchParams.set("fields", gmailTextFields);

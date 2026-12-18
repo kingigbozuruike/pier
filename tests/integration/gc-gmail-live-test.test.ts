@@ -102,7 +102,9 @@ it("runs Gmail candidate text, model proposal, exact approval, Gmail send and an
       { field: "job_reference", citations: [{ line: 2, quote: "Job reference: HPC-2417" }] },
       { field: "scope", citations: [{ line: 3, quote: "Scope: Structural steel framing" }] },
     ]))
+    .mockRejectedValueOnce(new TypeError("fetch failed"))
     .mockResolvedValueOnce(anthropic([], 5))
+    .mockResolvedValueOnce(anthropic([{ field: "exclusions", citations: [{ line: 2, quote: "Galvanizing excluded", value: "Galvanizing" }] }]))
     .mockResolvedValueOnce(anthropic([
       { field: "lead_weeks", citations: [{ line: 1, quote: "about 14 weeks after approved shop drawings", value: 14 }] },
       { field: "certainty", citations: [{ line: 1, quote: "an estimate only", value: "estimate" }] },
@@ -111,6 +113,10 @@ it("runs Gmail candidate text, model proposal, exact approval, Gmail send and an
   const options = { enabled: true as const, provider: anthropicMessages("sk-ant-fixture-key-000000", model) };
 
   await expect(pilot.pollRetained(operator)).resolves.toBe("advanced");
+  metadata.intake1!.labelIds = ["SPAM"];
+  await expect(inspectLiveMessage(ctx, "intake1")).rejects.toThrow("excluded");
+  expect(gmail.mock.calls.some(([url]) => String(url).includes("format=full"))).toBe(false);
+  delete metadata.intake1!.labelIds;
   const inspected = await inspectLiveMessage(ctx, "intake1");
   expect(inspected).toMatchObject({ bindingId, messageId: "intake1", threadId: "t-intake", bodySha256: sha(intake), text: intake });
   await expect(proposeLiveInquiry(ctx, { messageId: "intake1", projectId, recipient: counterpart, bodySha256: sha("other") }, options))
@@ -150,15 +156,26 @@ it("runs Gmail candidate text, model proposal, exact approval, Gmail send and an
   await expect(recordLiveReply(replyCtx, draft.id, "reply1", { ...attested, bodySha256: sha("edited") }, options))
     .rejects.toThrow("Reply quarantined: counterpart_unattested");
   expect(model).toHaveBeenCalledTimes(1);
-  await expect(recordLiveReply(replyCtx, draft.id, "reply1", attested, options)).rejects.toThrow("Interpretation budget halted");
-  expect(halts).toHaveLength(1);
+  await expect(recordLiveReply(replyCtx, draft.id, "reply1", attested, options)).rejects.toThrow("Interpretation budget halted: usage unknown");
+  await expect(recordLiveReply(replyCtx, draft.id, "reply1", attested, options)).rejects.toThrow("Interpretation budget halted: usage mismatch");
+  expect(halts).toHaveLength(2);
+  let dropLease = true;
+  const racing = { ...replyCtx, db: { connect: () => db.connect(), query: async (...args: Parameters<typeof db.query>) => {
+    if (dropLease && String(args[0]).includes("q set register")) {
+      dropLease = false;
+      await db.query("delete from gc_gmail_retention_health");
+    }
+    return db.query(...args);
+  } } as unknown as typeof db };
+  await expect(recordLiveReply(racing, draft.id, "reply1", attested, options)).rejects.toThrow("Register was not updated");
+  await db.query("insert into gc_gmail_retention_health(singleton,worker_id,healthy_at) values (true,$1,clock_timestamp())", [randomUUID()]);
   const { register, sha256 } = await recordLiveReply(replyCtx, draft.id, "reply1", attested, options);
   expect(register.proposal.facts).toMatchObject([
     { field: "lead_weeks", state: "unresolved", evidence: [{ value: 14, basis: "selected_quote", source: { providerSourceId: "reply1", location: "Body line 1" } }] },
     { field: "certainty", evidence: [{ value: "estimate" }] },
     { field: "exclusions", evidence: [{ value: "Galvanizing" }] },
   ]);
-  expect(model).toHaveBeenCalledTimes(3);
+  expect(model).toHaveBeenCalledTimes(5);
   await expect(reviewLiveRegister(ctx, draft.id, "0".repeat(64))).rejects.toThrow("not reviewable");
   const reviewed = await reviewLiveRegister(ctx, draft.id, sha256);
   expect(reviewed.proposal.facts.map((fact) => fact.state)).toEqual(["provisional", "provisional", "provisional"]);
@@ -166,7 +183,7 @@ it("runs Gmail candidate text, model proposal, exact approval, Gmail send and an
   expect((await db.query("select status, register is not null as registered from gc_gmail_test_inquiries where id=$1", [draft.id])).rows)
     .toEqual([{ status: "provider_accepted", registered: true }]);
   const usage = await db.query("select metadata from audit_events where event_type = 'gc_interpretation.usage' and metadata->>'responseId' = 'msg_1'");
-  expect(reservations).toEqual([615_360, 615_360, 615_360]);
+  expect(reservations).toEqual(Array(5).fill(615_360));
   expect(JSON.parse(String(model.mock.calls[0]![1]!.body))).toMatchObject({ service_tier: "standard_only", inference_geo: "global" });
   expect(usage.rows.at(-1)!.metadata).toMatchObject({ inputTokens: 400, outputTokens: 80, actualMicros: 2400, reservedMicros: 615360 });
 });
