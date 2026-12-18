@@ -21,7 +21,7 @@ interface Props {
   name: string;
   jobReference: string;
   revision: boolean;
-  notFoundCount: number;
+  unresolvedSummary: string;
 }
 
 export function IntakeActions(props: Props) {
@@ -53,7 +53,7 @@ export function IntakeActions(props: Props) {
   );
 }
 
-function DecisionDialog({ kind, close, digest, action, reloadHref, projects, defaultProjectId, name, jobReference, revision, notFoundCount }: Props & {
+function DecisionDialog({ kind, close, digest, action, reloadHref, projects, defaultProjectId, name, jobReference, revision, unresolvedSummary }: Props & {
   kind: DecisionKind; close: () => void;
 }) {
   const [state, submit, pending] = useActionState(action, INITIAL_ACTION_STATE);
@@ -102,7 +102,7 @@ function DecisionDialog({ kind, close, digest, action, reloadHref, projects, def
         <p className="text-sm text-muted">
           {kind === "reject" ? "The original evidence stays stored. No project is created or linked."
             : revision ? "Linking records this revision’s project association. It does not accept package facts or authorize an inquiry."
-              : `This records only the project decision. ${notFoundCount} fields are not Found; none are resolved here.`}
+              : `This records only the project decision. ${unresolvedSummary} None are resolved here.`}
         </p>
         {kind === "create" ? (
           <>

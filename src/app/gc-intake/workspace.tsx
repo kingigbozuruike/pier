@@ -133,7 +133,10 @@ function IntakeDetail({ detail, status, projects, focus, recorded }: {
   ];
   const counts = { found: 0, missing: 0, unreadable: 0, conflicting: 0 };
   for (const field of fields) counts[field.state]++;
-  const unresolved = fields.length - counts.found;
+  const open = (["missing", "unreadable", "conflicting"] as const).filter((key) => counts[key]).map((key) => `${counts[key]} ${key}`);
+  const unresolved = open.length
+    ? `${open.length > 1 ? `${open.slice(0, -1).join(", ")} and ${open.at(-1)}` : open[0]} field${fields.length - counts.found === 1 ? "" : "s"} stay unresolved.`
+    : "Every field was found in the source.";
   const note = revision.issue === "sender_mismatch" ? "The fixture sender does not match the predecessor. This message cannot be linked."
     : revision.issue === "revision_conflict" ? "This revision conflicts with the received source lineage. It cannot be linked."
     : revision.issue === "unmatched_revision" ? "No predecessor link. This message cannot be linked."
@@ -156,7 +159,7 @@ function IntakeDetail({ detail, status, projects, focus, recorded }: {
           </p>
           <p className="mt-1 break-words">Reason: {decision.reason}</p>
           <p className="mt-1">{decision.kind === "reject" ? "No project was created or linked. Original evidence is retained."
-            : `${unresolved} fields are not Found. No unresolved facts were confirmed and no inquiry was authorized.`}</p>
+            : `${unresolved} No facts were confirmed and no inquiry was authorized.`}</p>
           <p className="mt-1">Proposal digest: <code className="text-xs">{review.proposalSha256.slice(0, 8)}…{review.proposalSha256.slice(-8)}</code>
             {" "}<a href="#intake-audit" className="inline-flex min-h-8 items-center underline underline-offset-2 pointer-coarse:min-h-11">Full digest in audit trail</a>
           </p>
@@ -183,7 +186,7 @@ function IntakeDetail({ detail, status, projects, focus, recorded }: {
                 || (status === "Revision pending" && linkProjects.length) ? "link" : null}
               defaultProjectId={defaultProjectId} name={identity.name.state === "found" ? identity.name.value : ""}
               jobReference={identity.jobReference.state === "found" ? identity.jobReference.value : ""} revision={isRevision}
-              notFoundCount={unresolved} />
+              unresolvedSummary={unresolved} />
           </div>
         </Card>
       ) : null}

@@ -266,6 +266,16 @@ test("shows decision confirmations, optional Create reason and the real pending-
     await expect(receipt).toContainText(short);
     await expect(receipt).not.toContainText(decided.proposalSha256);
     await expect(page.getByRole("link", { name: "Full digest in audit trail" })).toHaveAttribute("href", "#intake-audit");
+    await expect(receipt).toContainText("2 missing and 3 unreadable fields stay unresolved. No facts were confirmed and no inquiry was authorized.");
+    await expect(receipt).not.toContainText("not Found");
+    if (width === 1280) {
+      const selected = page.getByRole("region", { name: "Inbox" }).locator('a[aria-current="page"]');
+      await expect(selected).toHaveCount(1);
+      await expect(selected).toHaveAttribute("href", path(demo.pending));
+      await expect(selected).toContainText("Linked");
+      await expect(selected).not.toContainText("Revision pending");
+    }
+    await page.mouse.move(0, 0);
     await capture("outcome");
 
     await page.goto(path(demo.original));
