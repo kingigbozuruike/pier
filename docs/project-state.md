@@ -4,7 +4,7 @@ The new product direction is commercial GC preconstruction: project email → pr
 
 ## On main
 
-Baseline verified against `origin/main` at [`0f4c1cf`](https://github.com/kingigbozuruike/pier/commit/0f4c1cfd12e2946bcd0db306005d6c3647364bb8). “On main” means integrated into the repository, not deployed to a live environment.
+Baseline verified against `origin/main` at [`b37fe32`](https://github.com/kingigbozuruike/pier/commit/b37fe3267719211c5b237017d349f67ca35a08be). “On main” means integrated into the repository, not deployed to a live environment.
 
 | Scope | Integrated behavior |
 | --- | --- |
@@ -19,12 +19,13 @@ Baseline verified against `origin/main` at [`0f4c1cf`](https://github.com/kingig
 | Sourcing accessibility ([#39](https://github.com/kingigbozuruike/pier/pull/39)) | Narrow-screen and accessibility hardening for the queue, workbench and dialogs: 44px-tall coarse-pointer controls, visible keyboard focus clear of the sticky header, matching accessible names, a workspace notice landmark, and browser axe coverage. |
 | GC intake foundation ([pier#40](https://github.com/kingigbozuruike/pier/pull/40), migration 0018) | A server-only synthetic intake receipt, private originals, typed source-bearing proposals, and audited project create/link/reject. Revision correlation requires mailbox, thread, predecessor, project identity and the trusted fixture sender to match. Receipt of a revision does not accept a new project link. |
 | GC browser intake ([pier#41](https://github.com/kingigbozuruike/pier/pull/41)) | The [local synthetic review](gc-intake.md#local-browser-review) lets a tenant admin review private originals and read-only facts, distinguish received revisions from audited project links, and explicitly create, link or reject. There is no browser ingestion or re-parse action. |
+| GC inquiry approval and simulator outbox ([pier#42](https://github.com/kingigbozuruike/pier/pull/42), migration 0019) | An exact source-pinned approval atomically queues one fictional-recipient attempt. The local simulator worker revalidates authorization, persists a receipt when accepted, and does not blindly retry an uncertain attempt. No email is delivered. |
 
 Start in [sourcing](../src/server/sourcing/), [the worker entry point](../scripts/worker.ts), [the package solver](../src/server/comparison/sourcing-plan.ts), or [SQL migrations](../db/migrations/). The [operator golden test](../tests/integration/sourcing-golden.test.ts) exercises three lots, zero sends before approval, the exact unfiltered set of six approved requests with no duplicate sends across a restart, email and text-PDF replies, and an automatic USD 95 internal plan without buyer entry after approval. The [buyer browser replay](../tests/e2e/sourcing-run.spec.ts) uses a different fixture and reaches a USD 223 plan after one approval and six invented replies.
 
 ## In flight
 
-The [GC inquiry approval and simulator outbox](gc-inquiry.md) is a candidate on top of pier#40–41. It pins one exact synthetic inquiry to a confirmed project association and intake proposal, then persists a worker-owned attempt. Reply correlation, quarantine and register fact updates are a separate next cut. Simulation is not acceptance for the real mailbox demo.
+The [simulated trade reply and provisional register](gc-inquiry.md#candidate-simulated-replies-and-provisional-register) is a candidate on top of pier#42. It keeps exact private originals and matches only an eligible receipt with the pinned mailbox, sender, thread, and message/inquiry reference. Mismatches stay unlinked. A read-only register displays source-bearing fixture lead-time facts and earlier immutable reply evidence. Simulation is not acceptance for the real mailbox demo.
 
 The recovered operator stack (#31–#33) and sourcing redesign (#36–#39) are merged. The live-mail work below is not part of the shipped recovery.
 
@@ -41,6 +42,7 @@ The [CI workflow](../.github/workflows/ci.yml) uses Node 24, `npm ci`, typecheck
 | #39 reviewed head `851fce0`; main `7da2ef7` | [PR CI](https://github.com/kingigbozuruike/pier/actions/runs/49892730155) passed all five jobs. [Main CI](https://github.com/kingigbozuruike/pier/actions/runs/49896443501) passed build, lint, and typecheck; the two database-backed jobs stopped at the PostgreSQL image pull, before running tests. |
 | pier#40 head [`8f1e32f`](https://github.com/kingigbozuruike/pier/commit/8f1e32f926f0e4a8e2e03916c4ef4b40289a723f); main `e599ad6` | All five [PR CI](https://github.com/kingigbozuruike/pier/actions/runs/50226683104) and [post-merge CI](https://github.com/kingigbozuruike/pier/actions/runs/50228594140) jobs passed. The merged tree matches the tested head; that head also passed all 286 unit/integration and 66 Chromium tests locally. |
 | pier#41 head [`0927738`](https://github.com/kingigbozuruike/pier/commit/09277386f832de1ac5cb1f8cf9843770f71f4dbd); main `0f4c1cf` | All five [PR CI jobs](https://github.com/kingigbozuruike/pier/actions/runs/50234428951) passed; the merged tree matches the tested head. The local run on `0927738` passed all 72 Chromium tests. |
+| pier#42 head [`088d89b`](https://github.com/kingigbozuruike/pier/commit/088d89be1eae39e3bda3b5c8bdc352c75b1a45e1); main `b37fe32` | All five [PR CI jobs](https://github.com/kingigbozuruike/pier/actions/runs/50243831776) passed; the merged tree matches the tested head. Local verification included 292 unit/integration and 76 Chromium tests. |
 
 For a focused engine replay after [local setup](../README.md#running-locally), use `npm test -- tests/integration/sourcing-golden.test.ts tests/integration/sourcing-progression.test.ts tests/integration/sourcing-approval-recovery.test.ts tests/integration/migrations.test.ts`. For a focused buyer replay, use `npm run test:e2e -- tests/e2e/sourcing-run.spec.ts tests/e2e/sourcing-review-pin.spec.ts tests/e2e/sourcing-send-outcomes.spec.ts`. Use disposable databases and see [test setup](../tests/README.md) for prerequisites.
 

@@ -8,6 +8,7 @@
   "scripts": {
     "gc-intake:demo": "tsx scripts/gc-intake-demo.ts",
     "gc-inquiry:dispatch": "tsx scripts/gc-inquiry-dispatch.ts",
+    "gc-reply:demo": "tsx scripts/gc-trade-reply-demo.ts",
     "sourcing:ui-demo": "tsx scripts/sourcing-ui-demo.ts",
     "predev": "npm run build:comparison-worker -- --outfile=node_modules/.cache/pier/comparison-worker.cjs",
     "dev": "next dev",
