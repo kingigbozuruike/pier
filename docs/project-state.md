@@ -30,6 +30,8 @@ Start in [sourcing](../src/server/sourcing/), [the worker entry point](../script
 
 The [local Gmail OAuth runtime candidate](gc-gmail-readonly.md) adds a Mac-only connect/disconnect CLI, temporary loopback callback and bounded Google transport for account setup. It hard blocks history/message reads; operational polling and the independent retention scheduler remain gated. Fixture authorization does not constitute real account acceptance.
 
+The stacked [Gmail retention prerequisite](gc-gmail-retention.md) adds a deletable, binding-scoped pilot store, atomic disposition/cursor writes, and a separate cutoff worker. It does not install the worker, allow real message/body reads, or change immutable evidence.
+
 The recovered operator stack (#31–#33) and sourcing redesign (#36–#39) are merged. The live-mail work below is not part of the shipped recovery.
 
 ## Validation

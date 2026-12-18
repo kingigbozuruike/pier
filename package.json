@@ -10,6 +10,7 @@
     "gc-inquiry:dispatch": "tsx scripts/gc-inquiry-dispatch.ts",
     "gc-reply:demo": "tsx scripts/gc-trade-reply-demo.ts",
     "gc-gmail:local": "tsx scripts/gc-gmail-local.ts",
+    "gc-gmail:retention": "tsx scripts/gc-gmail-retention.ts",
     "sourcing:ui-demo": "tsx scripts/sourcing-ui-demo.ts",
     "predev": "npm run build:comparison-worker -- --outfile=node_modules/.cache/pier/comparison-worker.cjs",
     "dev": "next dev",

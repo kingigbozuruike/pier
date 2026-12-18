@@ -1,0 +1,144 @@
+import { randomBytes, randomUUID } from "node:crypto";
+import { describe, expect, it, vi } from "vitest";
+import { getPool } from "../../src/server/db/pool";
+import { GmailPilotStore } from "../../src/server/mail/gmail-pilot-store";
+import { purgeExpiredGmailPilotData, runGmailPilotRetention } from "../../src/server/mail/gmail-pilot-retention";
+import { PostgresGmailVault } from "../../src/server/mail/gmail-vault";
+import { avery, jordan, ORG_A, ORG_B, sam } from "./helpers";
+
+const hour = 60 * 60 * 1000;
+
+async function fixture() {
+  const db = getPool();
+  const id = randomUUID();
+  const binding = { orgId: ORG_A, bindingId: id, email: `fixture-${id}@example.invalid` };
+  const vault = new PostgresGmailVault(db, avery.userId);
+  expect(await vault.insert(binding, {
+    subject: `fixture-${id}`, sealedRefreshToken: randomBytes(48).toString("base64"), cursor: { historyId: "100" },
+  })).toBe(true);
+  const key = randomBytes(32);
+  const start = new Date("2025-01-01T00:00:00Z").getTime();
+  let clock = start;
+  const now = () => new Date(clock);
+  const store = () => new GmailPilotStore(db, binding, avery.userId, key, now);
+  const setHours = (hours: number) => { clock = start + hours * hour; };
+  const rows = () => db.query(`select disposition, review_message_id, sealed_evidence, expires_at
+    from gc_gmail_pilot_items where org_id = $1 and binding_id = $2 order by disposition`, [ORG_A, id]);
+  return { db, binding, vault, store, key, now, rows, setHours };
+}
+
+describe("Gmail pilot retention, with no provider access", () => {
+  it("expires pointers, evidence and excluded markers across process exit, then purges them on restart", async () => {
+    const { db, store, now, setHours, rows, binding } = await fixture();
+    const privateBytes = Buffer.from("synthetic matched evidence; not a log line");
+    expect(await store().commitPage({ historyId: "100" }, { historyId: "101" }, [
+      { disposition: "ambiguous", messageId: "untrusted_first" },
+      { disposition: "candidate", messageId: "candidate_first" },
+      { disposition: "excluded", messageId: "private_irrelevant" },
+      { disposition: "matched_evidence", messageId: "matched_first", bytes: privateBytes },
+    ])).toBe("advanced");
+    const data = (await rows()).rows;
+    expect(data.map(({ disposition }) => disposition)).toEqual(["ambiguous", "candidate", "excluded", "matched_evidence"]);
+    expect(data.find(({ disposition }) => disposition === "excluded")).toMatchObject({
+      review_message_id: null, sealed_evidence: null,
+    });
+    const evidence = data.find(({ disposition }) => disposition === "matched_evidence");
+    expect(evidence?.sealed_evidence?.includes(privateBytes)).toBe(false);
+    expect(await store().get("matched_first")).toEqual({ disposition: "matched_evidence", bytes: privateBytes });
+    expect(await store().get("untrusted_first")).toEqual({ disposition: "ambiguous", reviewMessageId: "untrusted_first" });
+    expect(await store().get("private_irrelevant")).toBeNull();
+
+    await db.query(`insert into gc_gmail_admission_markers
+      (org_id,binding_id,message_key,review_message_id,reason,expires_at)
+      values ($1,$2,$3,'old_pointer','insufficient_signals',$4)`,
+    [ORG_A, binding.bindingId, "e".repeat(64), new Date(now().getTime() + 24 * hour)]);
+    setHours(24);
+    expect(await store().get("untrusted_first")).toBeNull();
+    expect(await store().get("candidate_first")).toBeNull();
+    expect(await store().get("matched_first")).toEqual({ disposition: "matched_evidence", bytes: privateBytes });
+    expect((await rows()).rowCount).toBe(4);
+    await purgeExpiredGmailPilotData(db, now());
+    expect((await rows()).rows.map(({ disposition }) => disposition)).toEqual(["matched_evidence"]);
+    expect((await db.query("select 1 from gc_gmail_admission_markers where binding_id = $1", [binding.bindingId])).rowCount).toBe(0);
+
+    setHours(168);
+    expect(await store().get("matched_first")).toBeNull();
+    const stop = new AbortController();
+    await runGmailPilotRetention(db, stop.signal, async () => { stop.abort(); });
+    expect((await rows()).rowCount).toBe(0);
+  });
+
+  it("keeps writes and cursor atomic on replay conflicts and never refreshes TTL for identical replay", async () => {
+    const { vault, binding, store, setHours, rows } = await fixture();
+    const initial = { historyId: "100" };
+    const committed = { historyId: "130", pageToken: "opaque", resume: { count: 50, prefix: "a".repeat(64) } };
+    const next = { historyId: "150" };
+    const bytes = Buffer.from("original synthetic evidence");
+    expect(await store().commitPage(initial, committed, [
+      { disposition: "matched_evidence", messageId: "stable", bytes },
+    ])).toBe("advanced");
+    const initialRows = (await rows()).rows;
+    expect(await store().commitPage(initial, committed, [{ disposition: "ambiguous", messageId: "crash_replay" }]))
+      .toBe("cursor_conflict");
+    setHours(2);
+    await expect(store().commitPage(committed, next, [
+      { disposition: "candidate", messageId: "new_first" },
+      { disposition: "matched_evidence", messageId: "stable", bytes: Buffer.from("private contradictory data") },
+    ])).rejects.toThrow(/^Gmail pilot page not committed$/);
+    expect((await vault.get(binding))?.cursor).toEqual(committed);
+    expect((await rows()).rows).toEqual(initialRows);
+    expect(await store().commitPage(committed, next, [
+      { disposition: "candidate", messageId: "new_first" },
+      { disposition: "matched_evidence", messageId: "stable", bytes },
+    ])).toBe("advanced");
+    expect((await vault.get(binding))?.cursor).toEqual(next);
+    expect((await rows()).rows.find((row) => row.disposition === "matched_evidence")).toEqual(initialRows[0]);
+    await expect(store().commitPage(next, initial, [])).rejects.toThrow("outside limits");
+  });
+
+  it("restricts read, removal and cursor changes to the binding owner and cascades on disconnect", async () => {
+    const { db, vault, binding, key, store, now, rows } = await fixture();
+    expect(await store().commitPage({ historyId: "100" }, { historyId: "101" }, [
+      { disposition: "candidate", messageId: "can_remove" },
+      { disposition: "matched_evidence", messageId: "cascade", bytes: Buffer.from("synthetic bytes") },
+    ])).toBe("advanced");
+    for (const foreign of [
+      new GmailPilotStore(db, binding, jordan.userId, key, now),
+      new GmailPilotStore(db, { ...binding, orgId: ORG_B }, sam.userId, key, now),
+      new GmailPilotStore(db, { ...binding, email: "wrong@example.invalid" }, avery.userId, key, now),
+    ]) {
+      expect(await foreign.get("cascade")).toBeNull();
+      expect(await foreign.remove("can_remove")).toBe(false);
+      expect(await foreign.commitPage({ historyId: "101" }, { historyId: "102" }, [])).toBe("cursor_conflict");
+    }
+    expect(await store().remove("can_remove")).toBe(true);
+    expect(await store().get("can_remove")).toBeNull();
+    expect(await vault.disconnect(binding)).not.toBeNull();
+    expect((await rows()).rowCount).toBe(0);
+    expect(await store().get("cascade")).toBeNull();
+  });
+
+  it("never logs private payloads or upstream cleanup diagnostics", async () => {
+    const { db, binding, store, now } = await fixture();
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await store().commitPage({ historyId: "100" }, { historyId: "101" }, [
+        { disposition: "matched_evidence", messageId: "test_evidence", bytes: Buffer.from("private fixture message") },
+      ]);
+      const wrongKey = new GmailPilotStore(db, binding, avery.userId, randomBytes(32), now);
+      await expect(wrongKey.get("test_evidence")).rejects.toThrow(/^Gmail pilot item unavailable$/);
+      const { Pool } = await import("pg");
+      const unavailable = new Pool();
+      const query = vi.spyOn(unavailable, "query").mockRejectedValue(new Error("private store diagnostic"));
+      try {
+        await expect(purgeExpiredGmailPilotData(unavailable, now())).rejects.toThrow(/^Gmail pilot retention sweep failed$/);
+      } finally {
+        query.mockRestore();
+        await unavailable.end();
+      }
+      expect(log).not.toHaveBeenCalled();
+    } finally {
+      log.mockRestore();
+    }
+  });
+});
