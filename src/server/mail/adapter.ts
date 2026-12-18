@@ -10,13 +10,16 @@ export interface Mailbox {
   liveSendEnabled: boolean;
 }
 
-export interface SendRequest {
+export interface MailEnvelope {
   mailbox: Mailbox;
   idempotencyKey: string;
   recipientName: string;
   recipientEmail: string;
   subject: string;
   bodyText: string;
+}
+
+export interface SendRequest extends MailEnvelope {
   rfqReference: string;
 }
 

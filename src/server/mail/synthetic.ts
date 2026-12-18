@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { omitOversizedAttachments, type MailAdapter, type Mailbox, type RawInboundMessage, type SendOutcome, type SendRequest } from "./adapter";
+import { omitOversizedAttachments, type MailEnvelope, type Mailbox, type RawInboundMessage, type SendOutcome, type SendRequest } from "./adapter";
 
 type Status = SendOutcome["status"];
 
@@ -17,21 +17,21 @@ function copyMessage(message: RawInboundMessage): RawInboundMessage {
   };
 }
 
-export class SyntheticMailAdapter implements MailAdapter {
+export class SyntheticMailAdapter<T extends MailEnvelope = SendRequest> {
   private readonly outcomes = new Map<string, SendOutcome>();
   private readonly inbound = new Map<string, RawInboundMessage[]>();
-  private readonly sent: SendRequest[] = [];
+  private readonly sent: T[] = [];
 
   constructor(private readonly options: {
     byRecipient?: Readonly<Record<string, Status>>;
     byMessage?: Readonly<Record<string, Status>>;
   } = {}) {}
 
-  get sends(): readonly SendRequest[] {
+  get sends(): readonly T[] {
     return structuredClone(this.sent);
   }
 
-  async send(request: SendRequest): Promise<SendOutcome> {
+  async send(request: T): Promise<SendOutcome> {
     const { mailbox, idempotencyKey, recipientEmail } = request;
     if (!mailbox.enabled || mailbox.provider !== "synthetic") return { status: "failed", reason: "Not a synthetic mailbox" };
     const key = idempotencyKey + ":" + mailbox.orgId + ":" + mailbox.id;

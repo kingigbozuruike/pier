@@ -105,7 +105,7 @@ export async function requireFixtureOperator(db: Db, actor: Actor) {
   if (!result.rowCount) throw notFound("Intake");
 }
 
-const lockIntakeWrites = (db: Db, actor: Actor) =>
+export const lockIntakeWrites = (db: Db, actor: Actor) =>
   db.query(`select pg_advisory_xact_lock(hashtext('gc_intake'), hashtext($1))`, [actor.orgId]);
 
 async function matchProject(db: Db, actor: Actor, identity: ProjectIdentity): Promise<ProjectMatch> {
@@ -181,8 +181,7 @@ async function readReview(db: Db, actor: Actor, id: string): Promise<IntakeRevie
   };
 }
 
-export async function getIntakeReview(actor: Actor, id: string): Promise<IntakeReview> {
-  const db = getPool();
+export async function getIntakeReview(actor: Actor, id: string, db: Db = getPool()): Promise<IntakeReview> {
   await requireFixtureOperator(db, actor);
   return readReview(db, actor, id);
 }

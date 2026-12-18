@@ -42,12 +42,16 @@ function fixture(id: string, subject: string, name: string, reference: string, o
   };
 }
 
-export async function seedIntakeDemo(prefix = "review") {
+export function requireLocalIntakeDemo() {
   const config = getConfig();
   const database = new URL(config.databaseUrl);
   if (config.mode !== "local" || !["localhost", "127.0.0.1"].includes(database.hostname) || database.search) {
     throw new Error("GC intake demo requires PIER_MODE=local and a disposable loopback database URL without options");
   }
+}
+
+export async function seedIntakeDemo(prefix = "review") {
+  requireLocalIntakeDemo();
   if (!/^[a-z0-9-]{1,30}$/.test(prefix)) throw new Error("Invalid fixture prefix");
   const actor = intakeDemoActor;
   await withTx(async (tx) => {
