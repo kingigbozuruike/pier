@@ -17,3 +17,11 @@ One fixed, append-only budget ledger in the existing audit table covers all tena
 ## Verification
 
 On a disposable Postgres database, run `npm test -- tests/integration/gc-model-interpretation.test.ts`. The fixture exercises admission, original-hash pinning, body-only transfer, exact citations, contradictions, malformed or action-bearing output, cap contention across tenants and persistence after both a pool restart and a fresh Node process, without changing the register or approval.
+
+## Composing the Gmail and interpretation mocks
+
+The composed server seam requires both injected mocks and explicit enablement. It only accepts an already-admitted fictional **project** receipt, not a message from the Gmail pilot or a trade reply. In the offline fixture, the synthetic mailbox UUID is also the mock Gmail binding UUID; the tenant, requested project, provider message/thread IDs and original hash must all match the authorized receipt. The guarded Gmail mock independently checks its current candidate policy and retained disposition. It delivers bounded in-memory text which must match the body of the hash-pinned private original exactly after CRLF normalization. That original anchors every proposal citation.
+
+No candidate text is written or admitted by this bridge. Excluded, ambiguous, reply-like, expired, ineligible, malformed or mismatched text never reaches the model mock. The same persistent simulated budget covers both direct and composed calls. The composition revalidates the fictional receipt and retained candidate after reserving the budget and again before returning a verified proposal; a discarded result does not refund the reservation. Review and authorization of an existing link are read only. No auto-link, register update, send, real provider call, or new retention is implied.
+
+If a future live candidate lacks already authorized source evidence, do not drop the comparison or write it into the immutable synthetic store. A separately approved design must define a short-lived, binding-owned evidence/provenance contract and its deletion, or keep content and interpretation disabled.

@@ -4,7 +4,7 @@ The new product direction is commercial GC preconstruction: project email → pr
 
 ## On main
 
-Baseline verified against `origin/main` at [`ffe062d`](https://github.com/kingigbozuruike/pier/commit/ffe062d24f6d6658994537c24f7e04ef387d22a8). “On main” means integrated into the repository, not deployed to a live environment.
+Baseline verified against `origin/main` at [`0354b35`](https://github.com/kingigbozuruike/pier/commit/0354b353815d44b8fd889b503f5ca67c9abe2e77). “On main” means integrated into the repository, not deployed to a live environment.
 
 | Scope | Integrated behavior |
 | --- | --- |
@@ -26,16 +26,14 @@ Baseline verified against `origin/main` at [`ffe062d`](https://github.com/kingig
 | Local Gmail account setup ([pier#46](https://github.com/kingigbozuruike/pier/pull/46)) | Opt-in Mac connect/disconnect with loopback callback and a transport for OAuth, identity and profile checkpoint only. A founder-operated isolated account setup completed without message metadata reads. |
 | Deletable Gmail pilot retention ([pier#47](https://github.com/kingigbozuruike/pier/pull/47), migration 0023) | Separate binding-owned store, atomic disposition/cursor writes and an independent bounded cleanup command. No host worker installed and no message calls enabled. |
 | Supervised Gmail metadata ([pier#48](https://github.com/kingigbozuruike/pier/pull/48), migration 0024) | One explicitly enabled metadata-only poll from the Gmail connect checkpoint; independent cleanup lease and wall-clock overdue guard before provider requests and the atomic disposition/cursor commit. No body, attachment, send, model or automated polling path. No live metadata acceptance verified. |
+| Offline interpretation ([pier#49](https://github.com/kingigbozuruike/pier/pull/49)) | Literal source-linked proposals from already-admitted fictional mail with an injected Anthropic-shaped mock and an append-only simulated budget shared across tenants in one DB. No app route, live provider, project mutation, or register effect. |
+| Mock Gmail candidate text ([pier#50](https://github.com/kingigbozuruike/pier/pull/50)) | One bounded, in-memory plain-text response via an injected mock after exact binding/project reclassification and a locked cleanup/eligibility gate. No text persistence or live route. |
 
 Start in [sourcing](../src/server/sourcing/), [the worker entry point](../scripts/worker.ts), [the package solver](../src/server/comparison/sourcing-plan.ts), or [SQL migrations](../db/migrations/). The [operator golden test](../tests/integration/sourcing-golden.test.ts) exercises three lots, zero sends before approval, the exact unfiltered set of six approved requests with no duplicate sends across a restart, email and text-PDF replies, and an automatic USD 95 internal plan without buyer entry after approval. The [buyer browser replay](../tests/e2e/sourcing-run.spec.ts) uses a different fixture and reaches a USD 223 plan after one approval and six invented replies.
 
 ## In flight
 
-The [offline interpretation candidate](gc-interpretation.md) proposes literal, source-linked values from explicitly admitted fictional email bodies. It is default-off and only accepts an injected Anthropic-shaped mock; no app, Gmail or live model route is wired. Append-only budget reservations are aggregate across tenants in one database. Deterministic intake, inquiry approvals and the register are unchanged. Real Gmail metadata acceptance remains gated on explicit live enablement and verified cleanup operation.
-
-The recovered operator stack (#31–#33) and sourcing redesign (#36–#39) are merged. The live-mail work below is not part of the shipped recovery.
-
-The [mock candidate-text seam](gc-gmail-candidate-text.md) can yield one bounded plain-text body only after checking an unexpired retained candidate and verifying its exact requested synthetic project against fresh mocked metadata. It has no live transport, app or CLI path and stores no text. The independent offline interpretation PR is not wired to this seam.
+The [offline composition candidate](gc-interpretation.md#composing-the-gmail-and-interpretation-mocks) proves a guarded candidate body can reach the existing proposal verifier only when it matches an already-admitted fictional receipt and its original hash, mailbox, message, thread and project. It shares the simulated budget with direct interpretation and adds no content persistence. No Microsoft/Google or model transport, UI, background automation, or live authorization was added. Real Gmail metadata acceptance remains gated on explicit live enablement and verified cleanup operation.
 
 ## Validation
 
@@ -57,6 +55,8 @@ The [CI workflow](../.github/workflows/ci.yml) uses Node 24, `npm ci`, typecheck
 | pier#46 head [`1ecaa49`](https://github.com/kingigbozuruike/pier/commit/1ecaa497123b41c14941638c0d9e859a2bd5b72a); main `80a2275` | The merged tree matches the tested head. All five [PR app jobs](https://github.com/kingigbozuruike/pier/actions/runs/50340333773) and [post-merge CI](https://github.com/kingigbozuruike/pier/actions/runs/50345196870) passed. |
 | pier#47 head [`bb44d4c`](https://github.com/kingigbozuruike/pier/commit/bb44d4c77cd916c3cbee4d0c0e8d2c830961e34a); main `cd80ebf` | The merged tree matches PIER-4-cleared content. All five [rebased PR app jobs](https://github.com/kingigbozuruike/pier/actions/runs/50345350292) passed. |
 | pier#48 head [`ba23586`](https://github.com/kingigbozuruike/pier/commit/ba23586d42ffae91614f49cefa377b10312ba946); main `ffe062d` | The merged tree matches the tested head; all five [PR jobs](https://github.com/kingigbozuruike/pier/actions/runs/50351111057) and [main jobs](https://github.com/kingigbozuruike/pier/actions/runs/50390563506) passed. |
+| pier#49 head [`f4162a2`](https://github.com/kingigbozuruike/pier/commit/f4162a284515ac716fc6b3e31a7bc774dbbe10f9); main `30abde6` | The merged tree matches the exact [green PR head](https://github.com/kingigbozuruike/pier/actions/runs/50397700481). The standalone [post-merge run](https://github.com/kingigbozuruike/pier/actions/runs/50400416301) was cancelled after main advanced. |
+| pier#50 head [`fdfaa2c`](https://github.com/kingigbozuruike/pier/commit/fdfaa2cd8b076ba088fd0215573d12d4c794f9bc); main `0354b35` | All five [PR jobs](https://github.com/kingigbozuruike/pier/actions/runs/50399395951) passed; the merged tree matches the simulated combined tree that passed 20 focused tests. [Post-merge CI](https://github.com/kingigbozuruike/pier/actions/runs/50401488232) is tracked separately. |
 
 For a focused engine replay after [local setup](../README.md#running-locally), use `npm test -- tests/integration/sourcing-golden.test.ts tests/integration/sourcing-progression.test.ts tests/integration/sourcing-approval-recovery.test.ts tests/integration/migrations.test.ts`. For a focused buyer replay, use `npm run test:e2e -- tests/e2e/sourcing-run.spec.ts tests/e2e/sourcing-review-pin.spec.ts tests/e2e/sourcing-send-outcomes.spec.ts`. Use disposable databases and see [test setup](../tests/README.md) for prerequisites.
 
