@@ -43,7 +43,7 @@ describe("migrations", () => {
     expect((await migrate(url)).applied).toEqual([]);
   });
 
-  it.each([6, 10, 14, 16, 17, 18, 19])("upgrades a seeded database at migration %i without changing applied migration checksums", async (through) => {
+  it.each([6, 10, 14, 16, 17, 18, 19, 20])("upgrades a seeded database at migration %i without changing applied migration checksums", async (through) => {
     const url = scratchUrl();
     const mainMigrations = await mkdtemp(join(tmpdir(), "pier-main-migrations-"));
     try {
@@ -56,7 +56,7 @@ describe("migrations", () => {
       const upgrade = await migrate(url);
       expect(upgrade.alreadyApplied).toEqual(files.sort());
       expect(upgrade.applied.map((file) => file.slice(0, 4)))
-        .toEqual(["0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0017", "0018", "0019", "0020"].slice(through - 6));
+        .toEqual(["0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0017", "0018", "0019", "0020", "0021"].slice(through - 6));
       expect((await migrate(url)).applied).toEqual([]);
     } finally {
       await rm(mainMigrations, { recursive: true, force: true });
