@@ -4,6 +4,7 @@ import { readArtifactOriginal } from "../artifacts/service";
 import type { ObjectStore } from "../storage/object-store";
 import { reserveInterpretationBudget } from "./interpretation-budget";
 import type { SourcePointer } from "./proposal";
+import { parseProposalJson } from "./proposal-json";
 import { getIntakeReview } from "./service";
 import { getTradeReply } from "./trade-replies";
 
@@ -101,7 +102,7 @@ function validateProposals(raw: unknown, lines: string[], allowed: Field[], sour
   const envelope = replyEnvelope.parse(raw);
   const json = envelope.content[0].text;
   if (Buffer.byteLength(json) > 16_384) throw new Error("Unsupported model output");
-  const { facts } = nominations.parse(JSON.parse(json));
+  const { facts } = nominations.parse(parseProposalJson(json));
   if (new Set(facts.map(({ field }) => field)).size !== facts.length) throw new Error("Duplicate proposed field");
   return facts.map(({ field, citations }) => {
     if (!allowed.includes(field)) throw new Error("Unsupported proposed field");

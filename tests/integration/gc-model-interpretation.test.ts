@@ -99,7 +99,9 @@ it("gates fictional source evidence and keeps one durable aggregate budget acros
   messages.mockResolvedValueOnce(output([
     { field: "scope", citations: [{ line: 2, quote: "Scope: Made up" }, { line: 3, quote: "Scope: Steel and deck" }] },
   ])).mockResolvedValueOnce({
-    stop_reason: "tool_use", content: [{ type: "tool_use", name: "send_mail", input: { to: "someone@example.invalid" } }],
+    stop_reason: "end_turn", content: [{ type: "text",
+      text: String.raw`{"facts":[{"field":"send_mail","\u0066ield":"project_name","citations":[{"line":1,"quote":"Project name: Fictional Riverside"}]}]}`,
+    }],
   });
   const attempts = await Promise.allSettled(Array.from({ length: 8 }, (_, index) =>
     index % 2 ? interpretFictionalMail(b.store, sam, b.target, options) : interpretFictionalMail(a.store, avery, a.target, options)));
