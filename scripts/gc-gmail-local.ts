@@ -3,9 +3,17 @@ import { randomUUID } from "node:crypto";
 import { open } from "node:fs/promises";
 import pg from "pg";
 import { z } from "zod";
-import { isUuid } from "../src/server/db/pool";
+import { closePool, isUuid } from "../src/server/db/pool";
+import {
+  approveLiveInquiry, inspectLiveMessage, proposeLiveInquiry, recordLiveReply, reviewLiveRegister, sendLiveInquiry,
+  showLiveInquiry, type LiveContext,
+} from "../src/server/gc-intake/gmail-live-test";
+import { anthropicPricing } from "../src/server/gc-intake/model-interpretation";
+import { anthropicMessages } from "../src/server/model/anthropic";
 import { GmailReadOnlyPilot } from "../src/server/gc-intake/gmail-readonly-pilot";
-import { googleGmailAccountTransport, googleGmailMetadataTransport } from "../src/server/mail/gmail-google-transport";
+import {
+  googleGmailAccountTransport, googleGmailLiveTestTransport, googleGmailMetadataTransport,
+} from "../src/server/mail/gmail-google-transport";
 import { connectLocalGmail } from "../src/server/mail/gmail-local-control";
 import { requireGmailRetentionHealthy } from "../src/server/mail/gmail-pilot-retention";
 
@@ -49,11 +57,30 @@ async function loadReviewPolicy(db: pg.Pool, orgId: string) {
   }
 }
 
+const arity: Record<string, number> = {
+  connect: 0, disconnect: 0, poll: 0, inspect: 1, propose: 3, approve: 2, send: 1, reply: 4, review: 2, show: 1,
+};
+const live = new Set(["inspect", "propose", "approve", "send", "reply", "review", "show"]);
+const reads = new Set(["poll", "inspect", "propose", "send", "reply"]);
+const models = new Set(["propose", "reply"]);
+
+async function knownThreads(db: pg.Pool, orgId: string, bindingId: string) {
+  const { rows } = await db.query<{ project_id: string; provider_thread_id: string; recipient: string; rfc_message_id: string }>(
+    `select project_id, provider_thread_id, envelope->>'to' as recipient, rfc_message_id from gc_gmail_test_inquiries
+      where (org_id,binding_id) = ($1,$2) and status = 'provider_accepted' and rfc_message_id is not null
+        and expires_at > clock_timestamp()`, [orgId, bindingId]);
+  return rows.map((row) => ({ projectId: row.project_id, threadId: row.provider_thread_id, sender: row.recipient,
+    referenceIds: [row.rfc_message_id] }));
+}
+
 async function main() {
-  const action = process.argv[2];
-  if (process.platform !== "darwin" || process.argv.length !== 3 || process.env.PIER_GMAIL_LOCAL_ENABLE !== "1" ||
-      (action !== "connect" && action !== "disconnect" && action !== "poll") ||
-      (action === "poll" && process.env.PIER_GMAIL_READ_ENABLE !== "1")) {
+  const [action = "", ...args] = process.argv.slice(2);
+  const liveTest = process.env.PIER_GMAIL_LIVE_TEST === "1";
+  if (process.platform !== "darwin" || process.env.PIER_GMAIL_LOCAL_ENABLE !== "1" || arity[action] !== args.length ||
+      (live.has(action) && !liveTest) || (reads.has(action) && process.env.PIER_GMAIL_READ_ENABLE !== "1") ||
+      (models.has(action) && (process.env.PIER_GMAIL_MODEL_ENABLE !== "1" ||
+        process.env.PIER_ANTHROPIC_PRICING_CONFIRMED !== anthropicPricing)) ||
+      (action === "send" && process.env.PIER_GMAIL_SEND_ENABLE !== "1")) {
     throw new Error("Local Gmail action not enabled");
   }
   const databaseUrl = new URL(required("PIER_GMAIL_DATABASE_URL"));
@@ -61,6 +88,8 @@ async function main() {
       databaseUrl.pathname !== "/pier_gmail_local" || databaseUrl.search || databaseUrl.hash) {
     throw new Error("Gmail pilot requires its dedicated loopback database");
   }
+  process.env.DATABASE_URL = databaseUrl.toString();
+  process.env.PIER_MODE = "local";
   const orgId = required("PIER_GMAIL_ORG_ID");
   const userId = required("PIER_GMAIL_OPERATOR_ID");
   const bindingId = required("PIER_GMAIL_BINDING_ID");
@@ -82,23 +111,34 @@ async function main() {
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
   try {
-    const { rowCount } = await db.query(
-      "select 1 from memberships where org_id = $1 and user_id = $2 and role = 'admin'", [orgId, userId],
+    const { rows: [member] } = await db.query<{ name: string; org_name: string }>(
+      `select u.display_name as name, o.name as org_name from memberships m join users u on u.id = m.user_id
+         join orgs o on o.id = m.org_id where m.org_id = $1 and m.user_id = $2 and m.role = 'admin'`, [orgId, userId],
     );
-    if (rowCount !== 1) throw new Error("Local Gmail operator is not authorized");
-    const projects = action === "poll" ? await loadReviewPolicy(db, orgId) : [];
-    const transport = action === "poll"
-      ? googleGmailMetadataTransport(globalThis.fetch, async () => {
-        if (stopped.signal.aborted) throw new Error("Gmail metadata polling stopped");
-        await requireGmailRetentionHealthy(db);
-      })
-      : googleGmailAccountTransport(globalThis.fetch);
+    if (!member) throw new Error("Local Gmail operator is not authorized");
+    const projects = reads.has(action) ? await loadReviewPolicy(db, orgId) : [];
+    const ready = async () => {
+      if (stopped.signal.aborted) throw new Error("Gmail operation stopped");
+      await requireGmailRetentionHealthy(db);
+    };
+    const transport = action === "connect" || action === "disconnect" ? googleGmailAccountTransport(globalThis.fetch)
+      : liveTest ? googleGmailLiveTestTransport(globalThis.fetch, ready)
+        : googleGmailMetadataTransport(globalThis.fetch, ready);
     const operator = { userId, sessionId: randomUUID() };
+    const binding = { orgId, bindingId, email: mailboxAddress };
+    const policy = {
+      mailboxAddress, projects, excludedLabels: ["SPAM", "TRASH", "DRAFT", "SENT"],
+      knownThreads: liveTest && action === "poll" ? await knownThreads(db, orgId, bindingId) : [],
+    };
     const pilot = new GmailReadOnlyPilot(db, {
-      operator, binding: { orgId, bindingId, email: mailboxAddress }, clientId, clientSecret, encryptionKey,
-    }, {
-      mailboxAddress, knownThreads: [], projects, excludedLabels: ["SPAM", "TRASH", "DRAFT", "SENT"],
-    }, transport);
+      operator, binding, clientId, clientSecret, encryptionKey, ...(liveTest ? { testSendGrant: true as const } : {}),
+    }, policy, transport);
+    const ctx: LiveContext = {
+      db, pilot, operator, binding, policy, ready,
+      actor: { orgId, userId, role: "admin", displayName: member.name, orgName: member.org_name },
+    };
+    const model = () => ({ enabled: true as const, provider: anthropicMessages(required("ANTHROPIC_API_KEY")) });
+    const print = (value: unknown) => console.log(JSON.stringify(value, null, 2));
     if (action === "connect") {
       const signal = AbortSignal.any([stopped.signal, AbortSignal.timeout(5 * 60_000)]);
       await connectLocalGmail(() => pilot.begin(operator),
@@ -106,19 +146,39 @@ async function main() {
       console.log("Gmail test mailbox connected. No message metadata was read.");
     } else if (action === "disconnect") {
       console.log(`Gmail local disconnect: ${await pilot.disconnect(operator)}.`);
-    } else {
+    } else if (action === "poll") {
       const result = await pilot.pollRetained(operator);
       console.log(`Gmail supervised metadata poll: ${result}.`);
       if (result !== "advanced") process.exitCode = 1;
+    } else if (action === "inspect") {
+      print(await inspectLiveMessage(ctx, args[0]!));
+    } else if (action === "propose") {
+      print(await proposeLiveInquiry(ctx, { messageId: args[0]!, projectId: args[1]!, bodySha256: args[2]!,
+        recipient: required("PIER_GMAIL_TEST_RECIPIENT") }, model()));
+    } else if (action === "approve") {
+      await approveLiveInquiry(ctx, args[0]!, args[1]!);
+      console.log("Exact inquiry approved. Nothing was sent.");
+    } else if (action === "send") {
+      print(await sendLiveInquiry(ctx, args[0]!, required("PIER_GMAIL_TEST_RECIPIENT")));
+    } else if (action === "reply") {
+      print(await recordLiveReply(ctx, args[0]!, args[1]!,
+        { counterpartSentMessageId: args[2]!, bodySha256: args[3]! }, model()));
+    } else if (action === "review") {
+      print(await reviewLiveRegister(ctx, args[0]!, args[1]!));
+    } else {
+      print(await showLiveInquiry(ctx, args[0]!));
     }
   } finally {
     process.removeListener("SIGINT", stop);
     process.removeListener("SIGTERM", stop);
     await db.end();
+    await closePool();
   }
 }
 
-main().catch(() => {
-  console.error("Local Gmail action did not complete. Check protected configuration and account consent; no provider details were logged.");
+main().catch((error: unknown) => {
+  const message = error instanceof Error && /^(Reply quarantined|Gmail send outcome is uncertain|Interpretation budget|Inquiry|A test inquiry|Proposal|Gmail message is not retained|Register|Attestation|Gmail send not submitted)/.test(error.message)
+    ? ` ${error.message}` : "";
+  console.error(`Local Gmail action did not complete.${message} Check protected configuration and account consent; no provider details were logged.`);
   process.exitCode = 1;
 });

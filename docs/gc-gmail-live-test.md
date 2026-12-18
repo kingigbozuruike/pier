@@ -1,0 +1,50 @@
+# Live Gmail test run (Scope 2)
+
+One opt-in local path runs the whole Scope 2 loop against real Gmail and Anthropic with fictional data: retained candidate → bounded plain text → Anthropic proposal → exact human-approved inquiry → Gmail send → exact-reference reply → source-backed register entry. Everything is off unless the operator sets each gate below. Production has no route to it.
+
+Code: [live flow](../src/server/gc-intake/gmail-live-test.ts), [Anthropic adapter](../src/server/model/anthropic.ts), [interpretation](../src/server/gc-intake/model-interpretation.ts), [Gmail connector](../src/server/mail/gmail-readonly.ts), [CLI](../scripts/gc-gmail-local.ts), [migration 0025](../db/migrations/0025_gc_gmail_test_inquiries.sql). Wiring test: [gc-gmail-live-test](../tests/integration/gc-gmail-live-test.test.ts) (fixture transports only).
+
+## Gates
+
+| Variable | Unlocks |
+| --- | --- |
+| `PIER_GMAIL_LOCAL_ENABLE=1` | Any local Gmail command (macOS only, loopback `pier_gmail_local` DB only). |
+| `PIER_GMAIL_LIVE_TEST=1` | `inspect`, `propose`, `approve`, `send`, `reply`, `review`, `show`; requests `gmail.send` at consent and requires it on every grant; uses the live-test transport allowlist. |
+| `PIER_GMAIL_READ_ENABLE=1` | `poll`, `inspect`, `propose`, `send` (Sent read-back), `reply`. |
+| `PIER_GMAIL_MODEL_ENABLE=1`, `ANTHROPIC_API_KEY`, `PIER_ANTHROPIC_PRICING_CONFIRMED` | `propose`, `reply`. The confirmation must equal `anthropicPricing` in [interpretation](../src/server/gc-intake/model-interpretation.ts) exactly, after the operator rechecks the official pricing page. |
+| `PIER_GMAIL_SEND_ENABLE=1` + `PIER_GMAIL_TEST_RECIPIENT` | `send`, only to that exact recipient, which must equal the approved envelope's `to`. |
+
+The live-test transport allows only: the existing metadata calls, `messages/{id}?format=full` with the fixed text field mask, and `POST messages/send` with a `{"raw"}` body. No attachment, modify, label or settings calls.
+
+## Operator sequence
+
+1. Start and verify the retention watcher (fresh lease, zero overdue rows) and keep it running until the last inquiry expires (≤168h).
+2. `connect` with `PIER_GMAIL_LIVE_TEST=1` (fresh consent including `gmail.send`).
+3. Send the fictional intake email to the mailbox, then `poll`.
+4. `inspect <messageId>` prints binding, message, thread, From/Subject, Message-ID, the body text and its normalized SHA-256. No model call. Confirm that it is the exact fictional intake.
+5. `propose <messageId> <projectId> <bodySha256>`: the body digest must match before Anthropic is called. It prints the draft id, proposal, exact envelope and SHA-256. Drafting requires one resolved labelled `Job reference:` line matching the policy and one resolved `Scope:` line; conflicting or free-form values block the draft.
+6. Review the envelope, then `approve <draftId> <sha256>`. Nothing is sent.
+7. `send <draftId>`. A failure before submission (lease, token refresh, or the dispatch check) returns the draft to `approved` and sends nothing. A provider error after submission, or a missing acceptance write, means `uncertain`: never resend, and check Sent mail. If the Sent-copy read-back failed, running `send` again only retries the read-back.
+8. Reply from the counterpart account in the same thread, then `poll` and `inspect <replyId>`. In the **counterpart's own Sent copy**, open "Show original", then compare its Message-ID and body with the inspect output.
+9. `reply <draftId> <replyId> <counterpartSentMessageId> <bodySha256>`. Free-form facts come back `unresolved`.
+10. Check each quote against its source line, then `review <draftId> <registerSha256>` promotes the exact reviewed register. `show <draftId>` prints its state.
+
+## Correlation and identifiers
+
+Pier generates the RFC `Message-ID` in the MIME it sends and stores three distinct values: the Gmail message id, the Gmail thread id, and the RFC Message-ID **read back** from the sent copy (it must carry the `SENT` label, be on the same thread, and have exactly one Message-ID). A reply reaches the model only when all of these hold: it is retained, on that exact thread, from the approved counterpart, to the mailbox, with matching `In-Reply-To`/`References` and no excluded label, **and** the operator attests the counterpart's Sent-copy Message-ID and the body digest. From/To, thread and references alone are never treated as sender proof. Anything else is `Reply quarantined: <reason>` and nothing is stored. The register write itself rechecks, in the same statement, that the reply is still retained and unexpired and that the cleanup lease is fresh; otherwise nothing is written. Every full-content read first rejects a message whose fresh metadata carries `SPAM`, `TRASH`, `SENT` or `DRAFT`.
+
+## Facts
+
+Labelled lines (`Lead weeks: 14`) yield `provisional` values. Free-form quotes yield `unresolved` values: lead weeks must be a whole number directly followed by a weeks unit (no decimals or ranges), and negated text cannot support certainty or exclusions. Unresolved values become `provisional` only through `review` on the exact register digest.
+
+## Model call and $3 cap
+
+Model `claude-sonnet-4-6`, `max_tokens` 1024, `service_tier: standard_only`, `inference_geo: global`, no tools, thinking, caching or streaming, a 60 s timeout and a 64 KiB response cap. Official Sonnet 4.6 pricing, rechecked 2026-12-18 on platform.claude.com: $3 input, $15 output, $3.75/$6 cache write, $0.30 cache read per MTok. US-only `inference_geo` would add 1.1×, which is why the request pins `global`. Each call first reserves 615,360 µ$ (200k input + 1,024 output at list prices; the request body is ≤ ~17 KiB) in the one append-only $3 ledger. That pre-call reservation is the hard cap, and it is never refunded. The response is projected to `id`, `model`, `stop_reason`, `content` and `usage`. If the model differs, usage is missing, input tokens exceed the request byte bound, any cache tokens appear, or cost exceeds the reservation, Pier records a reservation for the whole remaining cap. A call that fails after the reservation without a readable response (timeout, network error, oversized or undecodable body) also halts the ledger because its usage is unknowable; only an HTTP rejection from Anthropic does not. The $3 cap fits **four** full 615,360 µ$ reservations (2,461,440 µ$); a fifth is refused. Also set an Anthropic Console spend limit for the key's workspace; Pier cannot verify account-side limits.
+
+## Storage and residual limits
+
+Inquiries, envelopes, proposals and the register live only in `gc_gmail_test_inquiries` (cascade on binding delete, ≤168h, swept by the retention watcher). No `.pier-data` artifacts, attachments or raw headers are stored; candidate text is held in memory only. Run the pilot only against the dedicated pilot database. Residual limits: deleted rows and WAL are not physically erased; host APFS snapshots and any backup outside the excluded pilot volumes are out of Pier's control.
+
+## Not verified
+
+No real Gmail read, send or Anthropic call has run on this code. Whether Gmail preserves the client-supplied Message-ID is handled by read-back, not assumed. Acceptance is one operator-run end-to-end pass with fictional data.

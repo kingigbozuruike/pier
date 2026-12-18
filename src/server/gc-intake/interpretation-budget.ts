@@ -10,6 +10,14 @@ export async function reserveInterpretationBudget(actor: Actor, worstCaseMicros:
   if (!Number.isSafeInteger(worstCaseMicros) || worstCaseMicros < 1 || worstCaseMicros > capMicros) {
     throw new Error("Interpretation cost cannot be bounded");
   }
+  return reserve(actor, () => worstCaseMicros);
+}
+
+export async function haltInterpretationBudget(actor: Actor) {
+  return reserve(actor, (reserved) => capMicros - reserved);
+}
+
+async function reserve(actor: Actor, amount: (reserved: number) => number) {
   return withTx(async (db) => {
     await db.query("set transaction isolation level read committed");
     await db.query("set local synchronous_commit = on");
@@ -27,9 +35,28 @@ export async function reserveInterpretationBudget(actor: Actor, worstCaseMicros:
       reserved += amount;
       if (reserved > capMicros) throw new Error("Interpretation budget ledger is invalid");
     }
-    if (reserved + worstCaseMicros > capMicros) throw new Error("Interpretation budget exhausted");
+    const worstCaseMicros = amount(reserved);
+    if (worstCaseMicros === 0 && reserved === capMicros) return;
+    if (worstCaseMicros < 1 || reserved + worstCaseMicros > capMicros) throw new Error("Interpretation budget exhausted");
     await recordAudit(db, actor, {
       eventType: event, entityType: "gc_interpretation_budget", entityId: ledger, metadata: { worstCaseMicros },
     });
   });
+}
+
+export interface InterpretationUsage {
+  responseId: string;
+  model: string;
+  inputTokens: number;
+  outputTokens: number;
+  cacheCreationInputTokens: number;
+  cacheReadInputTokens: number;
+  actualMicros: number;
+  reservedMicros: number;
+}
+
+export async function recordInterpretationUsage(actor: Actor, usage: InterpretationUsage) {
+  await withTx((db) => recordAudit(db, actor, {
+    eventType: "gc_interpretation.usage", entityType: "gc_interpretation_budget", entityId: ledger, metadata: { ...usage },
+  }));
 }

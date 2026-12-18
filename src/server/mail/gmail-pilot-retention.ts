@@ -5,7 +5,8 @@ import type { Db } from "../db/pool";
 
 const batchSize = 100;
 const noOverdue = `not exists (select 1 from gc_gmail_pilot_items where expires_at <= clock_timestamp())
-  and not exists (select 1 from gc_gmail_admission_markers where expires_at <= clock_timestamp())`;
+  and not exists (select 1 from gc_gmail_admission_markers where expires_at <= clock_timestamp())
+  and not exists (select 1 from gc_gmail_test_inquiries where expires_at <= clock_timestamp())`;
 
 export async function requireGmailRetentionHealthy(db: Db) {
   const { rows } = await db.query<{ healthy: boolean }>(
@@ -30,13 +31,18 @@ export async function purgeExpiredGmailPilotData(db: pg.Pool, now = new Date(), 
       await client.query("rollback");
       return false;
     }
-    const { rows } = await client.query<{ pilot_count: number; marker_count: number }>(
+    const { rows } = await client.query<{ pilot_count: number; marker_count: number; inquiry_count: number }>(
       `with pilot as (
          select org_id,binding_id,message_key from gc_gmail_pilot_items
          where expires_at <= $1 order by expires_at limit $2 for update skip locked
        ), markers as (
          select org_id,binding_id,message_key from gc_gmail_admission_markers
          where expires_at <= $1 order by expires_at limit $2 for update skip locked
+       ), inquiries as (
+         select id from gc_gmail_test_inquiries
+         where expires_at <= $1 order by expires_at limit $2 for update skip locked
+       ), removed_inquiries as (
+         delete from gc_gmail_test_inquiries i using inquiries p where i.id = p.id returning 1
        ), removed_pilot as (
          delete from gc_gmail_pilot_items i using pilot p
          where (i.org_id,i.binding_id,i.message_key) = (p.org_id,p.binding_id,p.message_key)
@@ -46,11 +52,12 @@ export async function purgeExpiredGmailPilotData(db: pg.Pool, now = new Date(), 
          where (i.org_id,i.binding_id,i.message_key) = (p.org_id,p.binding_id,p.message_key)
          returning 1
        ) select (select count(*)::int from removed_pilot) as pilot_count,
-                (select count(*)::int from removed_markers) as marker_count`,
+                (select count(*)::int from removed_markers) as marker_count,
+                (select count(*)::int from removed_inquiries) as inquiry_count`,
       [now, batchSize],
     );
     await client.query("commit");
-    return rows[0]?.pilot_count === batchSize || rows[0]?.marker_count === batchSize;
+    return rows[0]?.pilot_count === batchSize || rows[0]?.marker_count === batchSize || rows[0]?.inquiry_count === batchSize;
   } catch {
     if (!discard) await client.query("rollback").catch(() => { discard = true; });
     throw new Error("Gmail pilot retention sweep failed");

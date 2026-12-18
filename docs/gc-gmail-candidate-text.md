@@ -1,6 +1,6 @@
-# Mock-only Gmail candidate text review
+# Gmail candidate text review
 
-The [server seam](../src/server/gc-intake/gmail-candidate-text.ts) is off by default and can only use an injected mock. There is no app, CLI or worker entry point, working HTTP route, OAuth change, Gmail request, interpretation, send, stored text or schema change. The existing live transport still rejects requests for content.
+The [server seam](../src/server/gc-intake/gmail-candidate-text.ts) is off by default. Its only live caller is the opt-in [Gmail live test](gc-gmail-live-test.md), which supplies text through the live-test transport; the metadata transport still rejects content requests. It stores no text.
 
 ## What one review verifies
 

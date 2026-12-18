@@ -1,0 +1,393 @@
+import { createHash, randomUUID } from "node:crypto";
+import type pg from "pg";
+import { z } from "zod";
+import type { Actor } from "../actor";
+import { requireGmailRetentionHealthy } from "../mail/gmail-pilot-retention";
+import { gmailPilotMessageKey } from "../mail/gmail-pilot-store";
+import type { GmailBinding, GmailHeaderPage, GmailOperator } from "../mail/gmail-readonly";
+import { canonicalHash } from "../sourcing/canonical";
+import { admissionHeaders, type AdmissionPolicy } from "./gmail-admission";
+import { openGmailCandidateTextReview, type GmailCandidateTextSource } from "./gmail-candidate-text";
+import type { GmailReadOnlyPilot } from "./gmail-readonly-pilot";
+import { interpretGmailText, type AnthropicMessages } from "./model-interpretation";
+
+export type LiveContext = {
+  db: pg.Pool;
+  pilot: GmailReadOnlyPilot;
+  operator: GmailOperator;
+  binding: GmailBinding;
+  actor: Actor;
+  policy: AdmissionPolicy;
+  ready: () => Promise<void>;
+};
+type ModelOptions = { enabled: true; provider: AnthropicMessages };
+type Proposal = Awaited<ReturnType<typeof interpretGmailText>>;
+type Register = {
+  messageId: string; threadId: string; correlatedTo: string;
+  attestation: { counterpartSentMessageId: string; bodySha256: string; attestedBy: string };
+  proposal: Proposal;
+};
+
+export interface LiveInquiryEnvelope {
+  purpose: "pier_gmail_test_inquiry";
+  from: string;
+  to: string;
+  subject: string;
+  bodyText: string;
+  rfcMessageId: string;
+  projectId: string;
+  source: { messageId: string; proposalSha256: string };
+}
+
+interface InquiryRow {
+  id: string;
+  project_id: string;
+  envelope: LiveInquiryEnvelope;
+  envelope_sha256: string;
+  status: "draft" | "approved" | "sending" | "provider_accepted" | "uncertain";
+  attempt_id: string | null;
+  provider_message_id: string | null;
+  provider_thread_id: string | null;
+  rfc_message_id: string | null;
+  register: Register | null;
+  register_sha256: string | null;
+  register_reviewed_by: string | null;
+  expires_at: Date;
+}
+
+const blockedLabels = ["SENT", "SPAM", "TRASH", "DRAFT"];
+const ascii = /^[\x20-\x7e]+$/;
+const recipientSchema = z.string().trim().toLowerCase().max(254).pipe(z.email()).refine((value) => ascii.test(value));
+const digest = /^[0-9a-f]{64}$/;
+const scope = (ctx: LiveContext) => [ctx.binding.orgId, ctx.binding.bindingId] as const;
+const bodySha256 = (text: string) => createHash("sha256").update(Buffer.from(text, "utf8")).digest("hex");
+const header = (selected: GmailHeaderPage[number], name: string) =>
+  selected.headers.filter((item) => item.name.toLowerCase() === name.toLowerCase()).map(({ value }) => value.trim());
+
+async function retainedPointer(ctx: LiveContext, messageId: string) {
+  const { rowCount } = await ctx.db.query(
+    `with item as materialized (
+       select i.expires_at from gc_gmail_pilot_items i
+        where (i.org_id,i.binding_id,i.message_key,i.review_message_id) = ($1,$2,$3,$4)
+          and i.disposition in ('candidate','ambiguous')
+        for share of i nowait
+     ), lease as materialized (
+       select h.healthy_at from gc_gmail_retention_health h where exists (select 1 from item) for share of h nowait
+     ), locked_state as materialized (
+       select item.expires_at, lease.healthy_at, least(
+         (select min(expires_at) from gc_gmail_pilot_items),
+         (select min(expires_at) from gc_gmail_admission_markers),
+         (select min(expires_at) from gc_gmail_test_inquiries)) as earliest
+       from item cross join lease
+     ), checked as materialized (select *, clock_timestamp() as at from locked_state)
+     select 1 from checked where expires_at > at and healthy_at > at - interval '90 seconds' and earliest > at`,
+    [...scope(ctx), gmailPilotMessageKey(messageId), messageId],
+  );
+  if (rowCount !== 1) throw new Error("Gmail message is not retained for review");
+}
+
+async function loadInquiry(ctx: LiveContext, id: string, db: pg.Pool | pg.PoolClient = ctx.db, lock = false) {
+  const { rows } = await db.query<InquiryRow>(
+    `select id, project_id, envelope, envelope_sha256, status, attempt_id, provider_message_id, provider_thread_id,
+            rfc_message_id, register, register_sha256, register_reviewed_by, expires_at
+       from gc_gmail_test_inquiries
+      where id = $1 and (org_id,binding_id) = ($2,$3) and expires_at > clock_timestamp()${lock ? " for update" : ""}`,
+    [z.uuid().parse(id), ...scope(ctx)],
+  );
+  const row = rows[0];
+  if (!row) throw new Error("Gmail test inquiry unavailable");
+  return row;
+}
+
+function draftEnvelope(ctx: LiveContext, proposal: Proposal, projectId: string, messageId: string, recipient: string) {
+  const project = ctx.policy.projects.find((item) => item.projectId === projectId);
+  const resolved = (field: string) => {
+    const fact = proposal.facts.find((item) => item.field === field);
+    return fact?.state === "provisional" ? String(fact.evidence[0]!.value) : "";
+  };
+  const jobId = resolved("job_reference");
+  if (!project || !project.jobIds.some((id) => id.toLowerCase() === jobId.toLowerCase()) || !ascii.test(jobId)) {
+    throw new Error("Proposal does not confirm the project job reference");
+  }
+  const scopeText = resolved("scope");
+  if (!scopeText) throw new Error("Proposal has no single resolved scope line");
+  const to = recipientSchema.parse(recipient);
+  if (to === ctx.binding.email.trim().toLowerCase()) throw new Error("Inquiry recipient must differ from the mailbox");
+  return {
+    purpose: "pier_gmail_test_inquiry",
+    from: ctx.binding.email.trim().toLowerCase(),
+    to,
+    subject: `Pier test inquiry ${jobId}: lead times`,
+    bodyText: [
+      "Pier test inquiry with fictional project data only. This is not an RFQ, order or authorization to proceed.",
+      "",
+      `Job reference: ${jobId}`,
+      `Scope requested: ${scopeText}`,
+      "",
+      "Please reply in this thread with one line for each item:",
+      "Lead weeks: <number>",
+      "Lead basis: <what starts the lead time>",
+      "Certainty: estimate or commitment",
+      "Exclusions: <text>",
+    ].join("\r\n"),
+    rfcMessageId: `<pier-test-${randomUUID()}@pier.local>`,
+    projectId,
+    source: { messageId, proposalSha256: canonicalHash(proposal) },
+  } satisfies LiveInquiryEnvelope;
+}
+
+export async function inspectLiveMessage(ctx: LiveContext, messageId: string) {
+  return ctx.pilot.liveTest(async (connector) => {
+    await retainedPointer(ctx, messageId);
+    const selected = await connector.inspectTestMessage(ctx.operator, messageId, ctx.ready);
+    const text = await connector.readTestText(ctx.operator, selected, ctx.ready);
+    await retainedPointer(ctx, messageId);
+    return {
+      bindingId: ctx.binding.bindingId, messageId, threadId: selected.threadId,
+      from: header(selected, "From"), subject: header(selected, "Subject"), rfcMessageId: header(selected, "Message-ID"),
+      bodySha256: bodySha256(text), text,
+    };
+  });
+}
+
+export async function proposeLiveInquiry(
+  ctx: LiveContext, target: { messageId: string; projectId: string; recipient: string; bodySha256: string },
+  model: ModelOptions,
+) {
+  const attested = z.string().regex(digest).parse(target.bodySha256);
+  const key = gmailPilotMessageKey(target.messageId);
+  const existing = await ctx.db.query("select 1 from gc_gmail_test_inquiries where (org_id,binding_id,source_message_key) = ($1,$2,$3)",
+    [...scope(ctx), key]);
+  if (existing.rowCount) throw new Error("A test inquiry already exists for this message");
+  const proposal = await ctx.pilot.liveTest(async (connector) => {
+    let selected: GmailHeaderPage[number] | undefined;
+    const source: GmailCandidateTextSource = {
+      kind: "gmail-candidate-text",
+      async metadata(request) {
+        selected = await connector.inspectTestMessage(ctx.operator, request.messageId, ctx.ready);
+        return selected;
+      },
+      async plainText() {
+        if (!selected) throw new Error("Gmail metadata missing");
+        const bytes = Buffer.from(await connector.readTestText(ctx.operator, selected, ctx.ready), "utf8");
+        return { id: selected.messageId, threadId: selected.threadId, labelIds: selected.labelIds,
+          payload: { mimeType: "text/plain", body: { size: bytes.length, data: bytes.toString("base64url") } } };
+      },
+    };
+    const { text, recheck } = await openGmailCandidateTextReview(ctx.db, ctx.binding, ctx.actor.userId,
+      { projectId: target.projectId, messageId: target.messageId }, ctx.policy, { enabled: true, source });
+    if (bodySha256(text) !== attested) throw new Error("Attestation does not match the message body");
+    return interpretGmailText(ctx.actor, "project", { messageId: target.messageId, text }, model, recheck);
+  });
+  const envelope = draftEnvelope(ctx, proposal, target.projectId, target.messageId, target.recipient);
+  const sha256 = canonicalHash(envelope);
+  await requireGmailRetentionHealthy(ctx.db);
+  const { rows } = await ctx.db.query<{ id: string }>(
+    `insert into gc_gmail_test_inquiries
+       (org_id,binding_id,project_id,source_message_key,proposal,envelope,envelope_sha256,expires_at)
+     values ($1,$2,$3,$4,$5,$6,$7,now() + interval '168 hours') returning id`,
+    [...scope(ctx), target.projectId, key, proposal, envelope, sha256],
+  );
+  return { id: rows[0]!.id, proposal, envelope, sha256 };
+}
+
+export async function approveLiveInquiry(ctx: LiveContext, id: string, sha256: string) {
+  await requireGmailRetentionHealthy(ctx.db);
+  const { rowCount } = await ctx.db.query(
+    `update gc_gmail_test_inquiries set status = 'approved', approved_by = $5, approved_at = clock_timestamp()
+      where id = $1 and (org_id,binding_id) = ($2,$3) and envelope_sha256 = $4 and status = 'draft'
+        and expires_at > clock_timestamp() + interval '10 minutes'`,
+    [z.uuid().parse(id), ...scope(ctx), z.string().regex(digest).parse(sha256), ctx.actor.userId],
+  );
+  if (rowCount !== 1) throw new Error("Inquiry draft is not approvable with that exact digest");
+}
+
+function mime(envelope: LiveInquiryEnvelope) {
+  const headers = [`From: ${envelope.from}`, `To: ${envelope.to}`, `Subject: ${envelope.subject}`,
+    `Message-ID: ${envelope.rfcMessageId}`, "MIME-Version: 1.0", "Content-Type: text/plain; charset=UTF-8",
+    "Content-Transfer-Encoding: 8bit"];
+  if (headers.some((line) => !ascii.test(line))) throw new Error("Inquiry headers are not sendable");
+  return Buffer.from(`${headers.join("\r\n")}\r\n\r\n${envelope.bodyText}\r\n`, "utf8").toString("base64url");
+}
+
+async function readBack(ctx: LiveContext, row: Pick<InquiryRow, "id" | "attempt_id" | "provider_message_id" | "provider_thread_id">) {
+  const copy = await ctx.pilot.liveTest((connector) => connector.inspectTestMessage(ctx.operator, row.provider_message_id!, ctx.ready));
+  const values = header(copy, "Message-ID");
+  if (copy.threadId !== row.provider_thread_id || !copy.labelIds.includes("SENT") || values.length !== 1 ||
+      !/^<[^<>\s]{1,500}>$/.test(values[0]!)) {
+    throw new Error("Inquiry Sent copy did not confirm one Message-ID");
+  }
+  const { rowCount } = await ctx.db.query(
+    `update gc_gmail_test_inquiries set rfc_message_id = $3
+      where id = $1 and attempt_id = $2 and status = 'provider_accepted' and rfc_message_id is null`,
+    [row.id, row.attempt_id, values[0]],
+  );
+  if (rowCount !== 1) throw new Error("Inquiry Sent copy was not recorded");
+  return values[0]!;
+}
+
+export async function sendLiveInquiry(ctx: LiveContext, id: string, allowedRecipient: string) {
+  const allowed = recipientSchema.parse(allowedRecipient);
+  const current = await loadInquiry(ctx, id);
+  if (current.status === "provider_accepted" && !current.rfc_message_id) {
+    const rfcMessageId = await readBack(ctx, current);
+    return { providerMessageId: current.provider_message_id, threadId: current.provider_thread_id, rfcMessageId };
+  }
+  const attempt = randomUUID();
+  const client = await ctx.db.connect();
+  let row: InquiryRow;
+  try {
+    await client.query("begin");
+    await client.query("set local synchronous_commit = on");
+    row = await loadInquiry(ctx, id, client, true);
+    if (row.status !== "approved" || row.attempt_id || canonicalHash(row.envelope) !== row.envelope_sha256 ||
+        row.envelope.to !== allowed || row.envelope.from !== ctx.binding.email.trim().toLowerCase() ||
+        row.expires_at.getTime() < Date.now() + 10 * 60_000) {
+      throw new Error("Inquiry is not an approved exact send for the allowed recipient");
+    }
+    await client.query("update gc_gmail_test_inquiries set status = 'sending', attempt_id = $2 where id = $1", [row.id, attempt]);
+    await client.query("commit");
+  } catch (error) {
+    await client.query("rollback").catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
+  const envelope = row.envelope;
+  const dispatchable = async () => {
+    const { rowCount } = await ctx.db.query(
+      `select 1 from gc_gmail_test_inquiries i
+        where i.id = $1 and (i.org_id,i.binding_id) = ($2,$3) and i.status = 'sending' and i.attempt_id = $4
+          and i.envelope_sha256 = $5 and i.envelope->>'to' = $6 and i.approved_at is not null
+          and i.expires_at > clock_timestamp() + interval '5 minutes'
+          and exists (select 1 from gc_gmail_retention_health h where h.healthy_at > clock_timestamp() - interval '90 seconds')`,
+      [row.id, ...scope(ctx), attempt, row.envelope_sha256, allowed],
+    );
+    if (rowCount !== 1) throw new Error("Inquiry attempt is no longer dispatchable");
+  };
+  let sent: { id: string; threadId: string };
+  try {
+    sent = await ctx.pilot.liveTest((connector) => connector.sendTestMime(ctx.operator, mime(envelope), ctx.ready, dispatchable));
+  } catch (error) {
+    if (error instanceof Error && error.message === "Gmail send not submitted") {
+      await ctx.db.query(
+        "update gc_gmail_test_inquiries set status = 'approved', attempt_id = null where id = $1 and attempt_id = $2 and status = 'sending'",
+        [row.id, attempt]);
+      throw new Error("Inquiry send not submitted; nothing was sent. Fix the gate and run send again.");
+    }
+    await ctx.db.query("update gc_gmail_test_inquiries set status = 'uncertain' where id = $1 and attempt_id = $2", [row.id, attempt]);
+    throw new Error("Gmail send outcome is uncertain. Do not resend; check Sent mail.");
+  }
+  const accepted = await ctx.db.query(
+    `update gc_gmail_test_inquiries set status = 'provider_accepted', provider_message_id = $3, provider_thread_id = $4
+      where id = $1 and attempt_id = $2 and status = 'sending'`, [row.id, attempt, sent.id, sent.threadId],
+  ).catch(() => ({ rowCount: 0 }));
+  if (accepted.rowCount !== 1) {
+    throw new Error("Gmail send outcome is uncertain: Gmail accepted it but Pier did not record it. Do not resend; check Sent mail.");
+  }
+  let rfcMessageId: string | null = null;
+  try {
+    rfcMessageId = await readBack(ctx, { id: row.id, attempt_id: attempt, provider_message_id: sent.id, provider_thread_id: sent.threadId });
+  } catch {
+    rfcMessageId = null;
+  }
+  return { providerMessageId: sent.id, threadId: sent.threadId, rfcMessageId };
+}
+
+export async function recordLiveReply(
+  ctx: LiveContext, id: string, messageId: string,
+  attestation: { counterpartSentMessageId: string; bodySha256: string }, model: ModelOptions,
+) {
+  const attestedBody = z.string().regex(digest).parse(attestation.bodySha256);
+  const attestedId = z.string().regex(/^<[^<>\s]{1,500}>$/).parse(attestation.counterpartSentMessageId.trim());
+  let row = await loadInquiry(ctx, id);
+  if (row.status === "provider_accepted" && !row.rfc_message_id && row.provider_message_id) {
+    await readBack(ctx, row);
+    row = await loadInquiry(ctx, id);
+  }
+  if (row.status !== "provider_accepted" || row.register || !row.rfc_message_id || !row.provider_thread_id) {
+    throw new Error("Inquiry is not awaiting a correlated reply");
+  }
+  const rfc = row.rfc_message_id;
+  const register = await ctx.pilot.liveTest(async (connector) => {
+    await retainedPointer(ctx, messageId);
+    const selected = await connector.inspectTestMessage(ctx.operator, messageId, ctx.ready);
+    const headers = admissionHeaders(selected);
+    const replyIds = header(selected, "Message-ID");
+    const reason = headers.invalid ? "invalid_metadata"
+      : selected.threadId !== row.provider_thread_id ? "thread_mismatch"
+        : headers.from.toLowerCase() !== row.envelope.to ? "sender_mismatch"
+          : headers.to.length !== 1 || headers.to[0]!.toLowerCase() !== row.envelope.from ? "recipient_mismatch"
+            : headers.inReplyTo !== rfc || !headers.references?.includes(rfc) ? "reference_mismatch"
+              : selected.labelIds.some((label) => blockedLabels.includes(label)) ? "excluded_label"
+                : replyIds.length !== 1 || replyIds[0] !== attestedId ? "counterpart_unattested" : null;
+    if (reason) throw new Error(`Reply quarantined: ${reason}`);
+    await retainedPointer(ctx, messageId);
+    const text = await connector.readTestText(ctx.operator, selected, ctx.ready);
+    if (bodySha256(text) !== attestedBody) throw new Error("Reply quarantined: counterpart_unattested");
+    const proposal = await interpretGmailText(ctx.actor, "reply", { messageId, text }, model,
+      () => retainedPointer(ctx, messageId));
+    if (!proposal.facts.length) throw new Error("Reply has no source-backed facts");
+    return {
+      messageId, threadId: selected.threadId, correlatedTo: rfc,
+      attestation: { counterpartSentMessageId: attestedId, bodySha256: attestedBody, attestedBy: ctx.actor.userId },
+      proposal,
+    } satisfies Register;
+  });
+  const sha256 = canonicalHash(register);
+  const { rowCount } = await ctx.db.query(
+    `with item as materialized (
+       select i.expires_at from gc_gmail_pilot_items i
+        where (i.org_id,i.binding_id,i.message_key,i.review_message_id) = ($2,$3,$6,$7)
+          and i.disposition in ('candidate','ambiguous')
+        for share of i nowait
+     ), lease as materialized (
+       select h.healthy_at from gc_gmail_retention_health h where exists (select 1 from item) for share of h nowait
+     ), checked as materialized (
+       select item.expires_at, lease.healthy_at, clock_timestamp() as at, least(
+         (select min(expires_at) from gc_gmail_pilot_items),
+         (select min(expires_at) from gc_gmail_admission_markers),
+         (select min(expires_at) from gc_gmail_test_inquiries)) as earliest
+       from item cross join lease
+     )
+     update gc_gmail_test_inquiries q set register = $4, register_sha256 = $5, reply_message_key = $6
+       from checked
+      where q.id = $1 and (q.org_id,q.binding_id) = ($2,$3) and q.status = 'provider_accepted' and q.register is null
+        and q.expires_at > checked.at and checked.expires_at > checked.at
+        and checked.healthy_at > checked.at - interval '90 seconds' and checked.earliest > checked.at`,
+    [row.id, ...scope(ctx), register, sha256, gmailPilotMessageKey(messageId), messageId],
+  ).catch(() => ({ rowCount: 0 }));
+  if (rowCount !== 1) throw new Error("Register was not updated");
+  return { register, sha256, reviewed: false };
+}
+
+export async function reviewLiveRegister(ctx: LiveContext, id: string, sha256: string) {
+  const row = await loadInquiry(ctx, id);
+  if (!row.register || row.register_reviewed_by || row.register_sha256 !== z.string().regex(digest).parse(sha256) ||
+      canonicalHash(row.register) !== sha256) {
+    throw new Error("Register is not reviewable with that exact digest");
+  }
+  const reviewed = {
+    ...row.register,
+    proposal: { ...row.register.proposal, facts: row.register.proposal.facts.map((fact) =>
+      fact.state === "unresolved" ? { ...fact, state: "provisional" as const, reviewedBy: ctx.actor.userId } : fact) },
+  };
+  await requireGmailRetentionHealthy(ctx.db);
+  const { rowCount } = await ctx.db.query(
+    `update gc_gmail_test_inquiries set register = $5, register_sha256 = $6, register_reviewed_by = $7,
+            register_reviewed_at = clock_timestamp()
+      where id = $1 and (org_id,binding_id) = ($2,$3) and register_sha256 = $4 and register_reviewed_by is null
+        and expires_at > clock_timestamp()`,
+    [row.id, ...scope(ctx), sha256, reviewed, canonicalHash(reviewed), ctx.actor.userId],
+  );
+  if (rowCount !== 1) throw new Error("Register review was not recorded");
+  return reviewed;
+}
+
+export async function showLiveInquiry(ctx: LiveContext, id: string) {
+  const row = await loadInquiry(ctx, id);
+  return { id: row.id, status: row.status, envelope: row.envelope, sha256: row.envelope_sha256,
+    sent: row.provider_message_id ? { threadId: row.provider_thread_id, rfcMessageId: row.rfc_message_id } : null,
+    register: row.register, registerSha256: row.register_sha256, registerReviewed: !!row.register_reviewed_by,
+    expiresAt: row.expires_at };
+}

@@ -11,8 +11,11 @@ import { getTradeReply, ingestSyntheticTradeReply } from "../../src/server/gc-in
 import { gcFixture, packageSheet } from "../fixtures/gc-intake/mailbox";
 import { avery, PROJECT_A, sam, tempStore } from "./helpers";
 
+const served = { id: "msg_fixture", type: "message", role: "assistant", model: "claude-sonnet-4-6", stop_sequence: null,
+  usage: { input_tokens: 500, output_tokens: 90, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 } };
+
 function output(facts: unknown) {
-  return { stop_reason: "end_turn", content: [{ type: "text", text: JSON.stringify({ facts }) }] };
+  return { ...served, stop_reason: "end_turn", content: [{ type: "text", text: JSON.stringify({ facts }) }] };
 }
 
 function text(body: string) {
@@ -38,7 +41,7 @@ async function setup(actor: typeof avery) {
 it("gates fictional source evidence and keeps one durable aggregate budget across callers and restart", async () => {
   const a = await setup(avery);
   const messages = vi.fn<NonNullable<NonNullable<Parameters<typeof interpretFictionalMail>[3]>["provider"]>["messages"]>();
-  const options = { enabled: true, provider: { kind: "offline-anthropic-mock" as const, messages } };
+  const options = { enabled: true, provider: { kind: "anthropic-messages" as const, messages } };
   await expect(interpretFictionalMail(a.store, avery, a.target)).rejects.toThrow("disabled");
   await expect(interpretFictionalMail(a.store, avery, a.target, options)).rejects.toThrow("not admitted");
   await expect(reserveInterpretationBudget(avery, Number.NaN)).rejects.toThrow("cannot be bounded");
@@ -99,7 +102,7 @@ it("gates fictional source evidence and keeps one durable aggregate budget acros
   messages.mockResolvedValueOnce(output([
     { field: "scope", citations: [{ line: 2, quote: "Scope: Made up" }, { line: 3, quote: "Scope: Steel and deck" }] },
   ])).mockResolvedValueOnce({
-    stop_reason: "end_turn", content: [{ type: "text",
+    ...served, stop_reason: "end_turn", content: [{ type: "text",
       text: String.raw`{"facts":[{"field":"send_mail","\u0066ield":"project_name","citations":[{"line":1,"quote":"Project name: Fictional Riverside"}]}]}`,
     }],
   });
