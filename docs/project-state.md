@@ -22,7 +22,7 @@ Start in [sourcing](../src/server/sourcing/), [the worker entry point](../script
 
 ## In flight
 
-PIER-45 adds the [GC intake foundation](gc-intake.md) as a synthetic-only candidate, based on `7da2ef7`. No new HTTP route, navigation, job, real mailbox, model or inquiry is wired. The bounded fixture proves the review and evidence boundary, not demo acceptance. See the candidate PR for its exact head, local checks and CI.
+PIER-45 adds the [GC intake foundation](gc-intake.md) as a synthetic-only candidate, based on `7da2ef7`. Revision correlation requires a matching trusted fixture sender as well as mailbox, thread, predecessor and project identity. No new HTTP route, navigation, job, real mailbox, model or inquiry is wired. The bounded fixture proves the review and evidence boundary, not demo acceptance. See [pier#40](https://github.com/kingigbozuruike/pier/pull/40) for its exact head, local checks and CI.
 
 The recovered operator stack (#31–#33) and sourcing redesign (#36–#39) are merged. The live-mail work below is not part of the shipped recovery.
 

@@ -13,6 +13,7 @@ export function gcFixture(id: string, overrides: Partial<SyntheticMailboxFixture
     source: "synthetic_fixture_v1",
     providerEnvelopeId: `fixture-delivery-${id}`,
     providerThreadId: `fixture-thread-${id}`,
+    senderAddress: "planner@example.invalid",
     priorProviderEnvelopeId: null,
     receivedAt: "2027-01-06T15:20:00Z",
     email: {

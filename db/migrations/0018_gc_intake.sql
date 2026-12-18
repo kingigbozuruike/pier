@@ -4,9 +4,13 @@ create table gc_intakes (
   mailbox_id uuid not null,
   provider_envelope_id text not null check (length(provider_envelope_id) between 1 and 160),
   provider_thread_id text not null check (length(provider_thread_id) between 1 and 160),
+  sender_address text not null check (
+    length(sender_address) between 3 and 254 and sender_address = lower(sender_address)
+    and sender_address ~ '^[^[:space:]@]+@[^[:space:]@]+\.invalid$'
+  ),
   prior_provider_envelope_id text check (length(prior_provider_envelope_id) between 1 and 160),
   prior_intake_id uuid,
-  revision_issue text check (revision_issue in ('unmatched_revision', 'revision_conflict')),
+  revision_issue text check (revision_issue in ('unmatched_revision', 'revision_conflict', 'sender_mismatch')),
   received_at timestamptz not null,
   stored_at timestamptz not null default now(),
   source text not null check (source = 'synthetic_fixture_v1'),

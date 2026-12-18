@@ -194,4 +194,31 @@ describe("synthetic GC intake", () => {
     expect((await getIntakeReview(avery, initial.id)).revision.supersededByIntakeId).toBe(accepted.id);
     await expectAppError(decideIntake(avery, accepted.id, link(accepted, PROJECT_A)), "conflict");
   });
+
+  it("binds the fixture sender to replay and rejects a different sender even when all revision evidence matches", async () => {
+    const fixture = gcFixture("sender-root", { senderAddress: " Planner@EXAMPLE.invalid " });
+    const { review: root } = await ingestSyntheticFixture(store, avery, aMailbox, fixture);
+    expect(root.senderAddress).toBe("planner@example.invalid");
+    await decideIntake(avery, root.id, link(root, PROJECT_A));
+    const matchingSource = {
+      ...fixture,
+      providerEnvelopeId: "fixture-delivery-sender-update",
+      priorProviderEnvelopeId: fixture.providerEnvelopeId,
+    };
+    const forgedSender = { ...matchingSource, senderAddress: "other@example.invalid" };
+    const { review: mismatched } = await ingestSyntheticFixture(store, avery, aMailbox, forgedSender);
+    expect(mismatched).toMatchObject({ status: "quarantined", senderAddress: "other@example.invalid",
+      revision: { issue: "sender_mismatch", priorIntakeId: root.id } });
+    expect(mismatched.sources.map((source) => source.sha256)).toEqual(root.sources.map((source) => source.sha256));
+    expect((await getIntakeReview(avery, root.id)).revision.supersededByIntakeId).toBeNull();
+    await expectAppError(decideIntake(avery, mismatched.id, link(mismatched, PROJECT_A)), "conflict");
+    await expectAppError(decideIntake(avery, mismatched.id, create(mismatched)), "conflict");
+    await expectAppError(ingestSyntheticFixture(store, avery, aMailbox, matchingSource), "conflict");
+    const valid = { ...matchingSource, providerEnvelopeId: "fixture-delivery-sender-valid", senderAddress: "planner@example.invalid" };
+    const { review: matched } = await ingestSyntheticFixture(store, avery, aMailbox, valid);
+    expect(matched.revision).toMatchObject({ issue: null, priorIntakeId: root.id });
+    expect((await getIntakeReview(avery, root.id)).revision.supersededByIntakeId).toBe(matched.id);
+    expect((await ingestSyntheticFixture(store, avery, aMailbox, { ...valid, senderAddress: fixture.senderAddress })).created).toBe(false);
+    expect((await decideIntake(avery, matched.id, link(matched, PROJECT_A))).status).toBe("linked");
+  });
 });

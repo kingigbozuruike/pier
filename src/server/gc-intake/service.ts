@@ -25,6 +25,7 @@ const fixtureSchema = z.strictObject({
   source: z.literal("synthetic_fixture_v1"),
   providerEnvelopeId: sourceId,
   providerThreadId: sourceId,
+  senderAddress: z.string().trim().toLowerCase().max(254).pipe(z.email()).refine((address) => address.endsWith(".invalid")),
   priorProviderEnvelopeId: sourceId.nullable(),
   receivedAt: z.iso.datetime(),
   email: original.extend({ bytes: bytes(1024 * 1024, 1) }),
@@ -34,7 +35,7 @@ const fixtureSchema = z.strictObject({
   && new Set([value.email.providerSourceId, value.packageSheet.providerSourceId, value.drawing.providerSourceId]).size === 3);
 
 export type SyntheticMailboxFixture = z.infer<typeof fixtureSchema>;
-type RevisionIssue = "unmatched_revision" | "revision_conflict";
+type RevisionIssue = "unmatched_revision" | "revision_conflict" | "sender_mismatch";
 type SourceRole = "email" | "package_sheet" | "drawing";
 interface IntakeSource {
   role: SourceRole;
@@ -56,6 +57,7 @@ export interface IntakeReview {
   source: "synthetic_fixture_v1";
   providerEnvelopeId: string;
   providerThreadId: string;
+  senderAddress: string;
   receivedAt: Date;
   revision: {
     priorProviderEnvelopeId: string | null;
@@ -76,6 +78,7 @@ interface IntakeRow {
   source: IntakeReview["source"];
   provider_envelope_id: string;
   provider_thread_id: string;
+  sender_address: string;
   received_at: Date;
   prior_provider_envelope_id: string | null;
   prior_intake_id: string | null;
@@ -159,7 +162,8 @@ async function readReview(db: Db, actor: Actor, id: string): Promise<IntakeRevie
       decidedAt: new Date(row.decision.decidedAt) } : null;
   return {
     id, mailboxId: row.mailbox_id, source: row.source, sources,
-    providerEnvelopeId: row.provider_envelope_id, providerThreadId: row.provider_thread_id, receivedAt: row.received_at,
+    providerEnvelopeId: row.provider_envelope_id, providerThreadId: row.provider_thread_id,
+    senderAddress: row.sender_address, receivedAt: row.received_at,
     revision: { priorProviderEnvelopeId: row.prior_provider_envelope_id, priorIntakeId: row.prior_intake_id,
       issue: row.revision_issue, supersededByIntakeId: row.superseded_by_intake_id },
     proposal: row.proposal, proposalSha256: row.proposal_sha256, decision,
@@ -192,8 +196,8 @@ function sameIdentity(left: ProjectIdentity, right: ProjectIdentity) {
 
 async function findRevision(db: Db, actor: Actor, mailboxId: string, fixture: SyntheticMailboxFixture, identity: ProjectIdentity):
   Promise<{ priorIntakeId: string | null; issue: RevisionIssue | null }> {
-  const { rows: [tip] } = await db.query<Pick<IntakeRow, "id" | "proposal" | "provider_envelope_id">>(
-    `select i.id, i.proposal, i.provider_envelope_id from gc_intakes i
+  const { rows: [tip] } = await db.query<Pick<IntakeRow, "id" | "proposal" | "provider_envelope_id" | "sender_address">>(
+    `select i.id, i.proposal, i.provider_envelope_id, i.sender_address from gc_intakes i
       where i.org_id = $1 and i.mailbox_id = $2 and i.provider_thread_id = $3 and i.revision_issue is null
         and not exists (select 1 from gc_intakes n where n.org_id = i.org_id and n.prior_intake_id = i.id
                           and n.revision_issue is null)`,
@@ -202,6 +206,7 @@ async function findRevision(db: Db, actor: Actor, mailboxId: string, fixture: Sy
   const prior = fixture.priorProviderEnvelopeId;
   if (!prior) return { priorIntakeId: null, issue: tip ? "revision_conflict" : null };
   if (prior === tip?.provider_envelope_id) {
+    if (fixture.senderAddress !== tip.sender_address) return { priorIntakeId: tip.id, issue: "sender_mismatch" };
     return { priorIntakeId: tip.id, issue: sameIdentity(tip.proposal.identity, identity) ? null : "revision_conflict" };
   }
   const { rows: [parent] } = await db.query<Pick<IntakeRow, "id">>(
@@ -223,7 +228,7 @@ export async function ingestSyntheticFixture(store: ObjectStore, actor: Actor, m
   const receivedAt = new Date(fixture.receivedAt).toISOString();
   const envelopeSha = canonicalHash({
     source: fixture.source, providerEnvelopeId: fixture.providerEnvelopeId, providerThreadId: fixture.providerThreadId,
-    priorProviderEnvelopeId: fixture.priorProviderEnvelopeId, receivedAt,
+    senderAddress: fixture.senderAddress, priorProviderEnvelopeId: fixture.priorProviderEnvelopeId, receivedAt,
     originals: originals.map(({ bytes, ...source }) => ({ ...source, sha256: hashBytes(bytes) })),
   });
   return withTx(async (tx) => {
@@ -259,10 +264,10 @@ export async function ingestSyntheticFixture(store: ObjectStore, actor: Actor, m
     const digest = canonicalHash({ envelopeSha, proposal, sources, revision });
     const { rows } = await tx.query<{ id: string }>(
       `insert into gc_intakes
-         (org_id, mailbox_id, provider_envelope_id, provider_thread_id, prior_provider_envelope_id, prior_intake_id,
+         (org_id, mailbox_id, provider_envelope_id, provider_thread_id, sender_address, prior_provider_envelope_id, prior_intake_id,
           revision_issue, received_at, source, envelope_sha256, proposal, proposal_sha256)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) returning id`,
-      [actor.orgId, mailbox.id, fixture.providerEnvelopeId, fixture.providerThreadId, fixture.priorProviderEnvelopeId,
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) returning id`,
+      [actor.orgId, mailbox.id, fixture.providerEnvelopeId, fixture.providerThreadId, fixture.senderAddress, fixture.priorProviderEnvelopeId,
         revision.priorIntakeId, revision.issue, receivedAt, fixture.source, envelopeSha, JSON.stringify(proposal), digest],
     );
     const { id } = rows[0]!;
