@@ -56,6 +56,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
           <WorkspaceShell
             workspace={actor?.orgName}
             synthetic={local}
+            intakeReview={local && actor?.role === "admin"}
             railFooter={railFooter}
           >
             {actor ? (

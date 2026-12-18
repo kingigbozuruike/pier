@@ -1,6 +1,6 @@
 "use client";
 
-import { Building2, FolderKanban, PackageSearch, type LucideIcon } from "lucide-react";
+import { Building2, FolderKanban, Inbox, PackageSearch, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
@@ -8,6 +8,7 @@ interface NavItem {
   href: string;
   label: string;
   icon: LucideIcon;
+  intakeReview?: boolean;
   matches: (pathname: string) => boolean;
 }
 
@@ -17,6 +18,13 @@ const NAV_ITEMS: NavItem[] = [
     label: "Projects",
     icon: FolderKanban,
     matches: (p) => p === "/" || p.startsWith("/projects"),
+  },
+  {
+    href: "/gc-intake",
+    label: "Intake review",
+    icon: Inbox,
+    intakeReview: true,
+    matches: (p) => p === "/gc-intake" || p.startsWith("/gc-intake/"),
   },
   {
     href: "/sourcing",
@@ -32,18 +40,18 @@ const NAV_ITEMS: NavItem[] = [
   },
 ];
 
-export function currentSection(pathname: string): string | null {
+export function currentSection(pathname: string, intakeReview = false): string | null {
   if (pathname.startsWith("/design-system")) return "Design system";
-  return NAV_ITEMS.find((item) => item.matches(pathname))?.label ?? null;
+  return NAV_ITEMS.find((item) => (!item.intakeReview || intakeReview) && item.matches(pathname))?.label ?? null;
 }
 
-export function PrimaryNav() {
+export function PrimaryNav({ intakeReview }: { intakeReview?: boolean }) {
   const pathname = usePathname();
 
   return (
     <nav aria-label="Primary" className="px-2">
       <ul className="space-y-0.5">
-        {NAV_ITEMS.map(({ href, label, icon: Icon, matches }) => {
+        {NAV_ITEMS.filter((item) => !item.intakeReview || intakeReview).map(({ href, label, icon: Icon, matches }) => {
           const current = matches(pathname);
           return (
             <li key={href}>
@@ -65,7 +73,7 @@ export function PrimaryNav() {
   );
 }
 
-export function SectionLabel() {
-  const section = currentSection(usePathname());
+export function SectionLabel({ intakeReview }: { intakeReview?: boolean }) {
+  const section = currentSection(usePathname(), intakeReview);
   return section ? <span className="truncate text-sm font-medium text-fg">{section}</span> : null;
 }

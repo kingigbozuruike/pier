@@ -13,11 +13,13 @@ export function WorkspaceShell({
   workspace,
   railFooter,
   synthetic,
+  intakeReview,
   children,
 }: {
   workspace?: string;
   railFooter?: ReactNode;
   synthetic: boolean;
+  intakeReview?: boolean;
   children: ReactNode;
 }) {
   return (
@@ -26,7 +28,7 @@ export function WorkspaceShell({
         aria-label="Workspace"
         className="sticky top-0 hidden h-dvh border-r border-divider bg-rail lg:block"
       >
-        <RailContents workspace={workspace} footer={railFooter} />
+        <RailContents workspace={workspace} footer={railFooter} intakeReview={intakeReview} />
       </aside>
       <div className="flex min-w-0 flex-col">
         {synthetic ? (
@@ -43,12 +45,12 @@ export function WorkspaceShell({
         <header className="sticky top-0 z-30 flex h-13 shrink-0 items-center gap-3 border-b border-divider bg-canvas px-4 sm:px-6 lg:px-8">
           <div className="flex min-w-0 items-center gap-3 lg:hidden">
             <MobileNav>
-              <RailContents workspace={workspace} footer={railFooter} />
+              <RailContents workspace={workspace} footer={railFooter} intakeReview={intakeReview} />
             </MobileNav>
             <Brand />
             <span aria-hidden="true" className="h-4 w-px bg-divider" />
           </div>
-          <SectionLabel />
+          <SectionLabel intakeReview={intakeReview} />
         </header>
         <main id="main" tabIndex={-1} className="flex-1 scroll-mt-13 px-4 py-6 outline-none sm:px-6 lg:px-8 lg:py-8">
           <div className="mx-auto max-w-7xl">{children}</div>

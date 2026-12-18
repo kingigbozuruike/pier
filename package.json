@@ -6,6 +6,7 @@
     "node": ">=22"
   },
   "scripts": {
+    "gc-intake:demo": "tsx scripts/gc-intake-demo.ts",
     "sourcing:ui-demo": "tsx scripts/sourcing-ui-demo.ts",
     "predev": "npm run build:comparison-worker -- --outfile=node_modules/.cache/pier/comparison-worker.cjs",
     "dev": "next dev",
