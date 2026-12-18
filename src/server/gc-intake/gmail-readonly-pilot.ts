@@ -1,41 +1,12 @@
 import type pg from "pg";
-import { admitGmailBatch, classifyGmailMetadata, type AdmissionPolicy, type GmailMetadata } from "./gmail-admission";
+import { admissionHeaders, admitGmailBatch, classifyGmailMetadata, type AdmissionPolicy } from "./gmail-admission";
 import {
   GmailReadOnlyConnector, gmailRedirectUri,
-  type GmailConnectorConfig, type GmailHeaderPage, type GmailOperator, type GmailProviderRequest,
+  type GmailConnectorConfig, type GmailOperator, type GmailProviderRequest,
 } from "../mail/gmail-readonly";
 import { PostgresGmailVault } from "../mail/gmail-vault";
 import { requireGmailRetentionHealthy } from "../mail/gmail-pilot-retention";
 import { GmailPilotStore, type GmailPilotItem } from "../mail/gmail-pilot-store";
-
-const address = /^[^\s<>,;@]+@[^\s<>,;@]+$/;
-const parseAddress = (value: string) => {
-  const trimmed = value.trim();
-  const candidate = /^(?:"(?:[^"\\]|\\.)*"\s*|[^"<>,;]*)<([^<>]+)>$/.exec(trimmed)?.[1] ?? trimmed;
-  return address.test(candidate) ? candidate : "";
-};
-
-function admissionHeaders(message: GmailHeaderPage[number]): GmailMetadata {
-  let invalid = false;
-  const one = (name: string) => {
-    const hits = message.headers.filter((item) => item.name.toLowerCase() === name);
-    if (hits.length > 1 || hits.some(({ value }) => /[\r\n\0]/.test(value))) invalid = true;
-    return hits[0]?.value ?? "";
-  };
-  const from = parseAddress(one("from"));
-  const to = parseAddress(one("to"));
-  const subject = one("subject");
-  const messageId = one("message-id");
-  const inReplyTo = one("in-reply-to").trim();
-  const refs = one("references").trim();
-  const references = refs ? refs.split(/[ \t]+/) : [];
-  const reference = /^<[^<>\s]+>$/;
-  return {
-    from, to: to ? [to] : [], subject, inReplyTo: inReplyTo || undefined, references,
-    invalid: invalid || !from || !to || (!!messageId && !reference.test(messageId.trim())) ||
-      (!!inReplyTo && !reference.test(inReplyTo)) || references.some((id) => !reference.test(id)),
-  };
-}
 
 export class GmailReadOnlyPilot {
   private readonly connector: GmailReadOnlyConnector;

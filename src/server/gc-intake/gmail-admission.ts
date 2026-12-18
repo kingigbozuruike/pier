@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Db } from "../db/pool";
+import type { GmailHeaderPage } from "../mail/gmail-readonly";
 
 const batchLimit = 50;
 const excerptLimit = 4096;
@@ -61,6 +62,34 @@ type Result = { messageId: string; decision: Decision; excerpt?: Uint8Array; exc
 
 const normalize = (address: string) => address.trim().toLowerCase();
 const equalsAddress = (left: string, right: string) => normalize(left) === normalize(right);
+const address = /^[^\s<>,;@]+@[^\s<>,;@]+$/;
+const parseAddress = (value: string) => {
+  const trimmed = value.trim();
+  const candidate = /^(?:"(?:[^"\\]|\\.)*"\s*|[^"<>,;]*)<([^<>]+)>$/.exec(trimmed)?.[1] ?? trimmed;
+  return address.test(candidate) ? candidate : "";
+};
+
+export function admissionHeaders(message: GmailHeaderPage[number]): GmailMetadata {
+  let invalid = false;
+  const one = (name: string) => {
+    const hits = message.headers.filter((item) => item.name.toLowerCase() === name);
+    if (hits.length > 1 || hits.some(({ value }) => /[\r\n\0]/.test(value))) invalid = true;
+    return hits[0]?.value ?? "";
+  };
+  const from = parseAddress(one("from"));
+  const to = parseAddress(one("to"));
+  const subject = one("subject");
+  const messageId = one("message-id");
+  const inReplyTo = one("in-reply-to").trim();
+  const refs = one("references").trim();
+  const references = refs ? refs.split(/[ \t]+/) : [];
+  const reference = /^<[^<>\s]+>$/;
+  return {
+    from, to: to ? [to] : [], subject, inReplyTo: inReplyTo || undefined, references,
+    invalid: invalid || !from || !to || (!!messageId && !reference.test(messageId.trim())) ||
+      (!!inReplyTo && !reference.test(inReplyTo)) || references.some((id) => !reference.test(id)),
+  };
+}
 
 function containsToken(text: string, token: string, edge: string) {
   const literal = token.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

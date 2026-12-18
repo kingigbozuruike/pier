@@ -35,6 +35,8 @@ The [offline interpretation candidate](gc-interpretation.md) proposes literal, s
 
 The recovered operator stack (#31–#33) and sourcing redesign (#36–#39) are merged. The live-mail work below is not part of the shipped recovery.
 
+The [mock candidate-text seam](gc-gmail-candidate-text.md) can yield one bounded plain-text body only after checking an unexpired retained candidate and verifying its exact requested synthetic project against fresh mocked metadata. It has no live transport, app or CLI path and stores no text. The independent offline interpretation PR is not wired to this seam.
+
 ## Validation
 
 The [CI workflow](../.github/workflows/ci.yml) uses Node 24, `npm ci`, typecheck, lint, a production build, `npm test` (unit and Postgres integration), and Chromium Playwright. Match results to the checked revision; do not carry green checks across a push or confuse a review status with an application test.
