@@ -133,10 +133,10 @@ export async function admitGmailBatch(
     throw new Error("Gmail admission batch or retention limit exceeded");
   }
   await purgeExpiredGmailAdmissionMarkers(db, binding);
-  const results: Result[] = [];
-  let excerpts = 0;
+  const decisions = new Map<string, Result>();
   for (const item of listings) {
     const key = createHash("sha256").update(item.messageId).digest("hex");
+    if (decisions.has(key)) continue;
     const scope = [binding.orgId, binding.bindingId, key];
     const existing = await db.query(
       `select 1 from gc_gmail_admission_markers where org_id = $1 and binding_id = $2 and message_key = $3`,
@@ -153,20 +153,33 @@ export async function admitGmailBatch(
         throw new Error("Gmail admission metadata unavailable");
       }
     }
-    const reviewId = decision.tier === "ambiguous" || decision.tier === "candidate" ? item.messageId : null;
-    const claim = await db.query(
-      `insert into gc_gmail_admission_markers (org_id, binding_id, message_key, review_message_id, reason, expires_at)
-       values ($1, $2, $3, $4, $5, now() + $6::int * interval '1 minute')
-       on conflict do nothing`,
-      [...scope, reviewId, decision.reason, options.retentionMinutes],
-    );
-    if (!claim.rowCount) continue;
-    const result: Result = { messageId: item.messageId, decision };
+    decisions.set(key, { messageId: item.messageId, decision });
+  }
+  if (!decisions.size) return [];
+  const markers = [...decisions].map(([message_key, { messageId, decision }]) => ({
+    message_key,
+    review_message_id: decision.tier === "ambiguous" || decision.tier === "candidate" ? messageId : null,
+    reason: decision.reason,
+  }));
+  const claim = await db.query<{ message_key: string }>(
+    `insert into gc_gmail_admission_markers (org_id, binding_id, message_key, review_message_id, reason, expires_at)
+     select $1, $2, message_key, review_message_id, reason, now() + $3::int * interval '1 minute'
+     from jsonb_to_recordset($4::jsonb) as rows(message_key text, review_message_id text, reason text)
+     order by message_key
+     on conflict do nothing returning message_key`,
+    [binding.orgId, binding.bindingId, options.retentionMinutes, JSON.stringify(markers)],
+  );
+  const claimed = new Set(claim.rows.map(({ message_key }) => message_key));
+  const results: Result[] = [];
+  let excerpts = 0;
+  for (const [key, result] of decisions) {
+    if (!claimed.has(key)) continue;
+    const { decision, messageId } = result;
     if (decision.tier === "candidate" && options.allowCandidateExcerpts &&
         source.getCandidateExcerpt && excerpts < excerptCountLimit) {
       excerpts++;
       try {
-        const excerpt = await source.getCandidateExcerpt(item.messageId, excerptLimit);
+        const excerpt = await source.getCandidateExcerpt(messageId, excerptLimit);
         if (excerpt.byteLength <= excerptLimit) result.excerpt = excerpt;
         else result.excerptUnavailable = true;
       } catch {

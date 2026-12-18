@@ -141,12 +141,17 @@ describe("offline Gmail admission", () => {
   it("fails closed on a metadata error without leaking its upstream diagnostic or claiming the message", async () => {
     const db = getPool();
     const binding = { orgId: ORG_A, bindingId: randomUUID() };
-    const fixtures = fixture({ good: header("GC-123 estimate") });
-    fixtures.getHeaders.mockRejectedValueOnce(new Error("Private original subject"));
-    const item = { messageId: "good", threadId: "new" };
-    await expect(admitGmailBatch(db, binding, fixtures, [item], policy, opts))
+    const fixtures = fixture({ first: header("GC-123 estimate"), second: header("GC-123 follow-up") });
+    fixtures.getHeaders.mockImplementationOnce(async () => header("GC-123 estimate"))
+      .mockRejectedValueOnce(new Error("Private original subject"));
+    const items = ["first", "second"].map((messageId) => ({ messageId, threadId: `new_${messageId}` }));
+    await expect(admitGmailBatch(db, binding, fixtures, items, policy, opts))
       .rejects.toThrow(/^Gmail admission metadata unavailable$/);
     expect(fixtures.getCandidateExcerpt).not.toHaveBeenCalled();
-    expect(await admitGmailBatch(db, binding, fixtures, [item], policy, opts)).toHaveLength(1);
+    const { rows } = await db.query("select 1 from gc_gmail_admission_markers where org_id = $1 and binding_id = $2",
+      [binding.orgId, binding.bindingId]);
+    expect(rows).toHaveLength(0);
+    expect((await admitGmailBatch(db, binding, fixtures, items, policy, opts)).map(({ messageId }) => messageId))
+      .toEqual(["first", "second"]);
   });
 });
