@@ -17,6 +17,6 @@ Run `npm run gc-inquiry:dispatch` as the local demo worker, then refresh the inq
 
 ## Verification and rollback
 
-Use `npm test -- tests/integration/gc-inquiry.test.ts tests/integration/migrations.test.ts` for exact approval, restart and isolation tests, and `npm run test:e2e -- tests/e2e/gc-inquiry.spec.ts` for the browser slice. The full app checks use the normal [CI commands](../AGENTS.md). The focused browser test covers full review and queueing at 1280px/390px plus stale review and cross-tenant denial. See the PR for exact-head results.
+Use `npm test -- tests/integration/gc-inquiry.test.ts tests/integration/migrations.test.ts tests/integration/comparison.test.ts` for exact approval, restart, isolation and the no-live-mail guard, and `npm run test:e2e -- tests/e2e/gc-inquiry.spec.ts` for the browser slice. The full app checks use the normal [CI commands](../AGENTS.md). The focused browser test covers full review and queueing at 1280px/390px plus stale review and cross-tenant denial. See the PR for exact-head results.
 
 To stop using the slice, stop invoking the isolated simulator worker and remove the browser inquiry entry point. Leave immutable approval and outcome evidence intact. There is no migration rollback and no impact to the legacy sourcing jobs/outbox.
