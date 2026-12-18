@@ -149,6 +149,40 @@ describe("supervised Gmail metadata poll through mocked REST transport", () => {
     }
   });
 
+  it("rolls back when the lease or a retained row expires during the disposition transaction", async () => {
+    const f = await fixture();
+    const stop = await supervise(f.db);
+    try {
+      for (const expire of [
+        () => f.db.query("update gc_gmail_retention_health set healthy_at = clock_timestamp() - interval '89 seconds'"),
+        () => f.db.query(`insert into gc_gmail_admission_markers (org_id,binding_id,message_key,reason,expires_at)
+          values ($1,$2,$3,'unrelated',clock_timestamp() + interval '1 second')`,
+        [f.binding.orgId, f.binding.bindingId, "e".repeat(64)]),
+      ]) {
+        let released: Promise<void> = Promise.resolve();
+        f.http.mockResolvedValueOnce(Response.json(grant))
+          .mockResolvedValueOnce(f.history([["candidate", "new"]]))
+          .mockImplementationOnce(async () => {
+            await expire();
+            const blocker = await f.db.connect();
+            await blocker.query("begin");
+            await blocker.query("select 1 from gc_gmail_readonly_accounts where binding_id = $1 for update", [f.binding.bindingId]);
+            released = new Promise<void>((resolve) => setTimeout(resolve, 1500))
+              .then(() => blocker.query("rollback")).then(() => blocker.release());
+            return f.response("candidate", "new", "SITE-77 Harbor steel");
+          });
+        await expect(f.worker.pollRetained(operator)).rejects.toThrow(/^Gmail pilot page not committed$/);
+        await released;
+        expect(await f.cursor()).toEqual({ historyId: "100" });
+        expect((await f.rows()).rowCount).toBe(0);
+        await f.db.query("delete from gc_gmail_admission_markers where binding_id = $1", [f.binding.bindingId]);
+        await f.db.query("update gc_gmail_retention_health set healthy_at = clock_timestamp()");
+      }
+    } finally {
+      await stop();
+    }
+  });
+
   it("halts for revoked authorization, expired history, or an overdue or stale retention worker", async () => {
     const f = await fixture();
     const stop = await supervise(f.db);

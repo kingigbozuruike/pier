@@ -4,12 +4,12 @@ import type pg from "pg";
 import type { Db } from "../db/pool";
 
 const batchSize = 100;
-const noOverdue = `not exists (select 1 from gc_gmail_pilot_items where expires_at <= now())
-  and not exists (select 1 from gc_gmail_admission_markers where expires_at <= now())`;
+const noOverdue = `not exists (select 1 from gc_gmail_pilot_items where expires_at <= clock_timestamp())
+  and not exists (select 1 from gc_gmail_admission_markers where expires_at <= clock_timestamp())`;
 
 export async function requireGmailRetentionHealthy(db: Db) {
   const { rows } = await db.query<{ healthy: boolean }>(
-    `select exists (select 1 from gc_gmail_retention_health where healthy_at > now() - interval '90 seconds')
+    `select exists (select 1 from gc_gmail_retention_health where healthy_at > clock_timestamp() - interval '90 seconds')
       and ${noOverdue} as healthy`,
   );
   if (rows[0]?.healthy !== true) throw new Error("Gmail metadata reads paused: retention is not healthy");
