@@ -136,9 +136,17 @@ function literalValue(field: Field, quote: string, value: string | number) {
   return lower.includes(value.toLowerCase());
 }
 
+export function interpretationDiagnostic(error: unknown) {
+  if (error instanceof z.ZodError) return `ZodError ${error.issues[0]?.code ?? "unknown"}`;
+  if (error instanceof SyntaxError) return "SyntaxError";
+  if (error instanceof Error && error.constructor === Error && /^[A-Z][A-Za-z ]{3,60}$/.test(error.message)) return error.message;
+  return error instanceof Error ? error.constructor.name : "unknown";
+}
+
 function validateProposals(raw: unknown, lines: string[], allowed: Field[], source: Omit<SourcePointer, "location">) {
   const envelope = replyEnvelope.parse(raw);
-  const json = envelope.content[0].text;
+  const text = envelope.content[0].text.trim();
+  const json = /^```(?:json)?\n([\s\S]*)\n```$/.exec(text)?.[1] ?? text;
   if (Buffer.byteLength(json) > 16_384) throw new Error("Unsupported model output");
   const { facts } = nominations.parse(parseProposalJson(json));
   if (new Set(facts.map(({ field }) => field)).size !== facts.length) throw new Error("Duplicate proposed field");
@@ -154,7 +162,7 @@ function validateProposals(raw: unknown, lines: string[], allowed: Field[], sour
       const text = lines[line - 1];
       if (literalLines.length) {
         const value = valueFromLine(field, quote);
-        if (text !== quote || !literalLines.includes(line) || value === undefined || nominated !== undefined) {
+        if (text !== quote || !literalLines.includes(line) || value === undefined || (nominated !== undefined && nominated !== value)) {
           throw new Error("Unsupported citation");
         }
         return { value, quote, basis: "labelled_line" as const, source: { ...source, location: `Body line ${line}` } };
@@ -190,8 +198,10 @@ async function propose(
   if (Buffer.byteLength(content) > 16_384) throw new Error("Interpretation input cannot be bounded");
   const inputBound = Buffer.byteLength(system) + Buffer.byteLength(content) + 256;
   await reserveInterpretationBudget(actor, worstCaseMicros);
+  let stage = "recheck_before_model";
   try {
     await recheck?.();
+    stage = "model_call";
     let raw: unknown;
     try {
       raw = await provider.messages({
@@ -212,12 +222,15 @@ async function propose(
       await haltInterpretationBudget(actor);
       throw new Error("Interpretation budget halted: usage mismatch");
     }
+    stage = "output_validation";
     const proposal = { model, schemaVersion, originalSha256, facts: validateProposals(raw, lines, allowed, source) };
+    stage = "recheck_after_model";
     await recheck?.();
     return proposal;
   } catch (error) {
     if (error instanceof Error && error.message.startsWith("Interpretation budget halted")) throw error;
-    throw new Error("Offline interpretation returned no verified proposal");
+    throw Object.assign(new Error("Offline interpretation returned no verified proposal"),
+      { diagnostic: `${stage}: ${interpretationDiagnostic(error)}` });
   }
 }
 

@@ -111,6 +111,8 @@ it("gates fictional source evidence and keeps one durable aggregate budget acros
   const errors = attempts.map((result) => result.status === "rejected" ? (result.reason as Error).message : "unexpected success");
   expect(errors.filter((message) => message === "Interpretation budget exhausted")).toHaveLength(6);
   expect(errors.filter((message) => message === "Offline interpretation returned no verified proposal")).toHaveLength(2);
+  expect(attempts.flatMap((result) => result.status === "rejected" && "diagnostic" in result.reason ? [result.reason.diagnostic] : []).sort())
+    .toEqual(["output_validation: Duplicate proposal JSON member", "output_validation: Unsupported citation"]);
   expect(messages).toHaveBeenCalledTimes(4);
   const records = await getPool().query<{ metadata: { worstCaseMicros: number } }>(
     "select metadata from audit_events where event_type = 'gc_interpretation.reserved'",
