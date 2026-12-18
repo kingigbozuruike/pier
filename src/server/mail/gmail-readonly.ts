@@ -204,6 +204,16 @@ export class GmailReadOnlyConnector {
   async poll(
     operator: GmailOperator, accept: (page: GmailHeaderPage) => Promise<void>,
   ): Promise<"advanced" | "rebaseline_required" | "cursor_conflict"> {
+    return this.pollAndCommit(operator, async (page, previous, next) => {
+      await accept(page);
+      return await this.vault.advance(this.config.binding, previous, next) ? "advanced" : "cursor_conflict";
+    });
+  }
+
+  async pollAndCommit(
+    operator: GmailOperator,
+    commit: (page: GmailHeaderPage, previous: GmailCursor, next: GmailCursor) => Promise<"advanced" | "cursor_conflict">,
+  ): Promise<"advanced" | "rebaseline_required" | "cursor_conflict"> {
     this.checkOperator(operator);
     const binding = this.config.binding;
     const account = await this.vault.get(binding);
@@ -253,13 +263,12 @@ export class GmailReadOnlyConnector {
           headers.some((wanted) => wanted.toLowerCase() === header.name.toLowerCase())),
       });
     }
-    await accept(output);
     const next = end < listed.length
       ? { ...account.cursor, resume: { count: end, prefix: prefix(end) } }
       : page.nextPageToken
         ? { historyId: account.cursor.historyId, pageToken: page.nextPageToken }
         : { historyId: page.historyId };
-    return await this.vault.advance(binding, account.cursor, next) ? "advanced" : "cursor_conflict";
+    return commit(output, account.cursor, next);
   }
 
   async disconnect(operator: GmailOperator): Promise<"revoked" | "revocation_pending" | "not_connected"> {

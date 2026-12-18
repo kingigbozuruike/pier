@@ -12,7 +12,10 @@ async function main() {
       url.pathname !== "/pier_gmail_local" || url.search || url.hash) {
     throw new Error("Gmail retention requires its dedicated loopback database");
   }
-  const db = new pg.Pool({ connectionString: url.toString(), max: 1, connectionTimeoutMillis: 5000 });
+  const db = new pg.Pool({
+    connectionString: url.toString(), max: 1, connectionTimeoutMillis: 5000,
+    lock_timeout: 250, statement_timeout: 2500,
+  });
   const controller = new AbortController();
   const stop = () => controller.abort();
   let databaseFailed = false;

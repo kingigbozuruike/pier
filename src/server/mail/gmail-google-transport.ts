@@ -8,6 +8,30 @@ function allowed(url: URL, method: string) {
     (origin === "https://gmail.googleapis.com" && method === "GET" && pathname === "/gmail/v1/users/me/profile");
 }
 
+const headerFields = ["From", "To", "Subject", "Message-ID", "In-Reply-To", "References"];
+const historyFields = "history(messagesAdded(message(id,threadId)),id),nextPageToken,historyId";
+const messageFields = "id,threadId,labelIds,payload(headers)";
+
+function metadataLimit(url: URL, method: string) {
+  if (method !== "GET" || url.origin !== "https://gmail.googleapis.com" || url.username || url.password || url.hash) return 0;
+  const { pathname, searchParams: params } = url;
+  if (pathname === "/gmail/v1/users/me/history" &&
+      [...params.keys()].every((key) => ["startHistoryId", "historyTypes", "maxResults", "pageToken", "fields"].includes(key) &&
+        params.getAll(key).length === 1) &&
+      /^\d{1,32}$/.test(params.get("startHistoryId") ?? "") && (params.get("pageToken")?.length ?? 0) <= 2048 &&
+      params.get("historyTypes") === "messageAdded" && params.get("maxResults") === "25" && params.get("fields") === historyFields) {
+    return 4 * 1024 * 1024;
+  }
+  if (/^\/gmail\/v1\/users\/me\/messages\/[A-Za-z0-9_-]{1,128}$/.test(pathname) &&
+      [...params.keys()].every((key) => ["format", "fields", "metadataHeaders"].includes(key)) &&
+      params.getAll("format").length === 1 && params.get("format") === "metadata" &&
+      params.getAll("fields").length === 1 && params.get("fields") === messageFields &&
+      JSON.stringify(params.getAll("metadataHeaders")) === JSON.stringify(headerFields)) {
+    return 128 * 1024;
+  }
+  return 0;
+}
+
 async function boundedResponse(response: Response, limit: number) {
   const status = response.status;
   if (!response.ok || response.body === null) {
@@ -39,5 +63,27 @@ export function googleGmailAccountTransport(send: typeof globalThis.fetch): Gmai
     return boundedResponse(await send(url, {
       ...init, redirect: "error", cache: "no-store", signal: init.signal ?? AbortSignal.timeout(5000),
     }), 32 * 1024);
+  };
+}
+
+export function googleGmailMetadataTransport(
+  send: typeof globalThis.fetch, ready: () => Promise<void>,
+): GmailProviderRequest {
+  const account = googleGmailAccountTransport(send);
+  return async (url, init) => {
+    if (url.href === "https://oauth2.googleapis.com/token" && init.method === "POST" &&
+        init.body instanceof URLSearchParams && init.body.get("grant_type") === "refresh_token" &&
+        ["grant_type", "refresh_token", "client_id", "client_secret"].every((key) =>
+          init.body instanceof URLSearchParams && init.body.getAll(key).length === 1 && !!init.body.get(key)) &&
+        [...init.body.keys()].length === 4) {
+      await ready();
+      return account(url, init);
+    }
+    const limit = metadataLimit(url, init.method ?? "GET");
+    if (!limit) throw new Error("Gmail request outside the metadata boundary");
+    await ready();
+    return boundedResponse(await send(url, {
+      ...init, redirect: "error", cache: "no-store", signal: init.signal ?? AbortSignal.timeout(5000),
+    }), limit);
   };
 }
