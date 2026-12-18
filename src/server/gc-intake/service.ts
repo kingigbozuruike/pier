@@ -10,6 +10,7 @@ import { conflict, invalid, notFound, stale } from "../errors";
 import { createProjectInTx } from "../projects/service";
 import { canonicalHash } from "../sourcing/canonical";
 import type { ObjectStore } from "../storage/object-store";
+import { originalArtifactId } from "./original";
 import { interpretFixture, normalizeIdentity, type IntakeProposal, type ProjectCandidate,
   type ProjectIdentity, type ProjectMatch, type ProvisionalFact } from "./proposal";
 
@@ -188,11 +189,6 @@ export async function getIntakeReview(actor: Actor, id: string, db: Db = getPool
 
 const hashBytes = (value: Buffer) => createHash("sha256").update(value).digest("hex");
 
-function sourceArtifactId(orgId: string, mailboxId: string, envelopeId: string, providerSourceId: string) {
-  const hash = canonicalHash(["gc-intake-source-v1", orgId.toLowerCase(), mailboxId, envelopeId, providerSourceId]);
-  return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-8${hash.slice(13, 16)}-8${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
-}
-
 function sameIdentity(left: ProjectIdentity, right: ProjectIdentity) {
   return (["name", "jobReference"] as const).every((key) => {
     const a = left[key];
@@ -257,7 +253,7 @@ export async function ingestSyntheticFixture(store: ObjectStore, actor: Actor, m
 
     const sources: Omit<IntakeSource, "byteSize" | "contentType">[] = [];
     for (const original of originals) {
-      const artifactId = sourceArtifactId(actor.orgId, mailbox.id, fixture.providerEnvelopeId, original.providerSourceId);
+      const artifactId = originalArtifactId("gc-intake-source-v1", actor.orgId, mailbox.id, fixture.providerEnvelopeId, original.providerSourceId);
       const artifact = await storeArtifact(tx, store, actor, {
         projectId: null, kind: original.role === "email" ? "inbound_email" : "inbound_attachment",
         filename: original.filename, bytes: original.bytes,

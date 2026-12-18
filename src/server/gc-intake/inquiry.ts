@@ -115,7 +115,9 @@ export async function getInquiryReview(actor: Actor, intakeId: string) {
       status, reason: outbox?.outcome_reason ?? (status === "queued" && source.revision.supersededByIntakeId
         ? "A newer source was received. The worker will invalidate this approval before dispatch." : result.unavailable),
       approvedBy: outbox?.approved_by_name ?? null, approvedAt: outbox?.approved_at ?? null,
-      finishedAt: outbox?.finished_at ?? null, messageId: outbox?.provider_message_id ?? null };
+      finishedAt: outbox?.finished_at ?? null, messageId: outbox?.provider_message_id ?? null,
+      receipt: outbox?.status === "provider_accepted" && outbox.provider_message_id && outbox.provider_thread_id
+        ? { inquiryId: outbox.id, mailboxId: outbox.mailbox_id, messageId: outbox.provider_message_id, threadId: outbox.provider_thread_id } : null };
   });
 }
 

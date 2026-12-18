@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { IntakeAnnouncement, IntakeHeading } from "@/components/gc-intake/focus";
 import { InquiryApproval } from "@/components/gc-intake/inquiry-approval";
+import { ReplyRegister } from "@/components/gc-intake/reply-register";
 import { Badge, Callout, Card, CardHeader, formatDateTime } from "@/components/ui";
 import { getSessionProvider } from "@/server/auth/session";
 import { getConfig } from "@/server/config";
@@ -8,6 +9,7 @@ import { AppError } from "@/server/errors";
 import { getInquiryReview, type InquiryEnvelope } from "@/server/gc-intake/inquiry";
 import type { ProvisionalFact } from "@/server/gc-intake/proposal";
 import type { IntakeReview } from "@/server/gc-intake/service";
+import { getInquiryRegister } from "@/server/gc-intake/trade-replies";
 import { nativeNotFound } from "@/server/not-found";
 import { approveInquiryAction } from "./actions";
 
@@ -33,6 +35,10 @@ export default async function InquiryPage({ params, searchParams }: {
     throw error;
   });
   const heading = labels[review.status];
+  const register = review.status === "provider_accepted" ? await getInquiryRegister(actor, intakeId).catch((error: unknown) => {
+    if (error instanceof AppError && error.code === "not_found") nativeNotFound();
+    throw error;
+  }) : null;
   const href = `/gc-intake/${intakeId}/inquiry`;
   const approvedNow = approved === "1" && !!review.approvedAt;
   const contents = review.envelope ? <InquiryContents envelope={review.envelope} source={review.source} /> : null;
@@ -44,14 +50,16 @@ export default async function InquiryPage({ params, searchParams }: {
     <Card>
       <div className="space-y-2 p-4">
         <IntakeHeading as="h2" focus={approvedNow} className="text-lg font-semibold">{heading}</IntakeHeading>
-        <IntakeAnnouncement message={approvedNow ? `Approval recorded. ${heading}.` : ""} />
+        <IntakeAnnouncement message={approvedNow ? `Approval recorded. ${heading}.`
+          : register ? "Simulated reply matched. Provisional register updated." : ""} />
         {review.approvedAt ? <p className="wrap-anywhere text-sm text-muted">Approved by {review.approvedBy} · {formatDateTime(review.approvedAt)}</p> : null}
         {review.finishedAt ? <p className="text-sm text-muted">Attempt recorded · {formatDateTime(review.finishedAt)}</p> : null}
         {review.reason ? <p className="text-sm">{review.reason}</p> : null}
         {review.status === "queued" ? <p className="text-sm">The simulator worker owns dispatch. No second approval is needed.</p> : null}
         {review.status === "provider_accepted" ? <>
           <p className="wrap-anywhere text-sm">Simulator receipt: <code className="text-xs">{review.messageId}</code></p>
-          <p className="text-sm">Awaiting simulated reply. Reply ingestion is not part of this version.</p>
+          {register ? <a href="#reply-register" className="inline-flex min-h-8 items-center text-link underline pointer-coarse:min-h-11">Review matched reply</a>
+            : <p className="text-sm">Awaiting simulated reply.</p>}
         </> : null}
         {review.status === "uncertain" ? <p className="text-sm">This is not a confirmed failure. Do not retry.</p> : null}
         {review.status === "draft" && review.sha256 ? <InquiryApproval href={href} sha256={review.sha256}
@@ -63,6 +71,7 @@ export default async function InquiryPage({ params, searchParams }: {
       <CardHeader title={review.approvedAt ? "Approved message and scope" : "Proposed message and scope"} />
       <div className="p-4">{contents}</div>
     </Card> : null}
+    {register ? <div id="reply-register"><ReplyRegister register={register} /></div> : null}
   </article>;
 }
 
