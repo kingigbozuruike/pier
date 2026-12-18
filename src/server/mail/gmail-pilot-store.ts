@@ -21,7 +21,7 @@ type Stored = {
 };
 
 const hash = (value: string | Uint8Array) => createHash("sha256").update(value).digest("hex");
-const messageKey = (id: string) => {
+export const gmailPilotMessageKey = (id: string) => {
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(id)) throw new Error("Invalid Gmail pilot item");
   return hash(id);
 };
@@ -66,7 +66,7 @@ export class GmailPilotStore {
         items.reduce((total, item) => total + (item.disposition === "matched_evidence" ? item.bytes.length : 0), 0) > maxBytes * 4) {
       throw new Error("Gmail pilot page outside limits");
     }
-    const keys = items.map((item) => messageKey(item.messageId));
+    const keys = items.map((item) => gmailPilotMessageKey(item.messageId));
     if (new Set(keys).size !== keys.length) throw new Error("Duplicate Gmail pilot item");
     const client = await this.db.connect().catch(() => { throw new Error("Gmail pilot page not committed"); });
     let discard = false;
@@ -118,7 +118,7 @@ export class GmailPilotStore {
   }
 
   async get(messageId: string) {
-    const id = messageKey(messageId);
+    const id = gmailPilotMessageKey(messageId);
     try {
       const { rows } = await this.db.query<Stored>(
         `select i.disposition, i.review_message_id, i.sealed_evidence, i.expires_at
@@ -142,7 +142,7 @@ export class GmailPilotStore {
   }
 
   async remove(messageId: string) {
-    const id = messageKey(messageId);
+    const id = gmailPilotMessageKey(messageId);
     try {
       const { rowCount } = await this.db.query(
         `delete from gc_gmail_pilot_items i using gc_gmail_readonly_accounts a, memberships m
