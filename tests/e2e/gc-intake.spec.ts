@@ -80,7 +80,7 @@ test("a received successor stays pending until the project link is audited; a st
   await dialog.getByLabel("Reason").fill("Project link confirmed in second tab");
   await dialog.getByRole("button", { name: "Link to a project" }).click();
   await expect(other.getByRole("heading", { name: "Project link recorded" })).toBeFocused();
-  await expect(other.getByText(/No unresolved facts were confirmed and no inquiry was authorized/)).toBeVisible();
+  await expect(other.getByText(/stay unresolved\. No facts were confirmed and no inquiry was authorized/)).toBeVisible();
   await stale.getByRole("button", { name: "Link to a project" }).click();
   await expect(stale.getByRole("alert")).toContainText("Intake already has a final decision");
   await stale.getByRole("link", { name: "Reload status" }).click();
