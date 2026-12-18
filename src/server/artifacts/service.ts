@@ -171,24 +171,16 @@ export async function getArtifactMeta(db: Db, actor: Actor, artifactId: string):
   };
 }
 
-/** Authorized read of an original. Verifies the stored bytes still match the recorded hash. */
-export async function getArtifact(
+export async function readArtifactOriginal(
   store: ObjectStore,
   actor: Actor,
   artifactId: string,
 ): Promise<{ meta: ArtifactMeta; bytes: Buffer }> {
-  const db = getPool();
-  const row = await findArtifact(db, actor, artifactId);
+  const row = await findArtifact(getPool(), actor, artifactId);
   const bytes = await store.get(row.storage_key);
   if (createHash("sha256").update(bytes).digest("hex") !== row.sha256) {
     throw new Error(`Stored bytes for artifact ${row.id} do not match the recorded hash`);
   }
-  await recordAudit(db, actor, {
-    eventType: "artifact.downloaded",
-    entityType: "artifact",
-    entityId: row.id,
-    projectId: row.project_id,
-  });
   return {
     meta: {
       id: row.id,
@@ -202,4 +194,16 @@ export async function getArtifact(
     },
     bytes,
   };
+}
+
+/** Authorized download of an original. Verifies the stored bytes and records the download. */
+export async function getArtifact(store: ObjectStore, actor: Actor, artifactId: string) {
+  const original = await readArtifactOriginal(store, actor, artifactId);
+  await recordAudit(getPool(), actor, {
+    eventType: "artifact.downloaded",
+    entityType: "artifact",
+    entityId: original.meta.id,
+    projectId: original.meta.projectId,
+  });
+  return original;
 }

@@ -43,11 +43,14 @@ interface IntakeSource {
   artifactId: string;
   sha256: string;
   filename: string;
+  byteSize: number;
+  contentType: string;
 }
 
 export type IntakeDecision = {
   reason: string;
   decidedBy: string;
+  decidedByName: string;
   decidedAt: Date;
 } & ({ kind: "reject"; projectId: null } | { kind: "create" | "link"; projectId: string });
 
@@ -64,6 +67,7 @@ export interface IntakeReview {
     priorIntakeId: string | null;
     issue: RevisionIssue | null;
     supersededByIntakeId: string | null;
+    linkedSuccessorId: string | null;
   };
   sources: IntakeSource[];
   proposal: IntakeProposal;
@@ -88,9 +92,10 @@ interface IntakeRow {
   proposal_sha256: string;
   decision: (Omit<IntakeDecision, "decidedAt"> & { decidedAt: string }) | null;
   superseded_by_intake_id: string | null;
+  linked_successor_id: string | null;
 }
 
-async function requireFixtureOperator(db: Db, actor: Actor) {
+export async function requireFixtureOperator(db: Db, actor: Actor) {
   if (getConfig().mode !== "local" || actor.role !== "admin") throw notFound("Intake");
   const result = await db.query(
     `select 1 from memberships m join users u on u.id = m.user_id
@@ -136,11 +141,13 @@ async function readRow(db: Db, actor: Actor, id: string): Promise<IntakeRow> {
   const { rows: [row] } = await db.query<IntakeRow>(
     `select i.*,
             case when d.kind is not null then jsonb_build_object('kind', d.kind, 'projectId', d.project_id,
-                 'reason', d.reason, 'decidedBy', d.decided_by, 'decidedAt', d.decided_at) end as decision,
-            next.id as superseded_by_intake_id
+                 'reason', d.reason, 'decidedBy', d.decided_by, 'decidedByName', u.display_name, 'decidedAt', d.decided_at) end as decision,
+            next.id as superseded_by_intake_id, nd.intake_id as linked_successor_id
        from gc_intakes i
        left join gc_intake_decisions d on d.org_id = i.org_id and d.intake_id = i.id
+       left join users u on u.id = d.decided_by
        left join gc_intakes next on next.org_id = i.org_id and next.prior_intake_id = i.id and next.revision_issue is null
+       left join gc_intake_decisions nd on nd.org_id = next.org_id and nd.intake_id = next.id and nd.kind = 'link'
       where i.org_id = $1 and i.id = $2`,
     [actor.orgId, id],
   );
@@ -151,7 +158,8 @@ async function readRow(db: Db, actor: Actor, id: string): Promise<IntakeRow> {
 async function readReview(db: Db, actor: Actor, id: string): Promise<IntakeReview> {
   const row = await readRow(db, actor, id);
   const { rows: sources } = await db.query<IntakeSource>(
-    `select s.role, s.provider_source_id as "providerSourceId", s.artifact_id as "artifactId", a.sha256, a.original_filename as filename
+    `select s.role, s.provider_source_id as "providerSourceId", s.artifact_id as "artifactId", a.sha256,
+            a.original_filename as filename, a.byte_size::int as "byteSize", a.content_type as "contentType"
        from gc_intake_sources s join artifacts a on a.org_id = s.org_id and a.id = s.artifact_id
       where s.org_id = $1 and s.intake_id = $2 order by s.role`,
     [actor.orgId, id],
@@ -165,7 +173,7 @@ async function readReview(db: Db, actor: Actor, id: string): Promise<IntakeRevie
     providerEnvelopeId: row.provider_envelope_id, providerThreadId: row.provider_thread_id,
     senderAddress: row.sender_address, receivedAt: row.received_at,
     revision: { priorProviderEnvelopeId: row.prior_provider_envelope_id, priorIntakeId: row.prior_intake_id,
-      issue: row.revision_issue, supersededByIntakeId: row.superseded_by_intake_id },
+      issue: row.revision_issue, supersededByIntakeId: row.superseded_by_intake_id, linkedSuccessorId: row.linked_successor_id },
     proposal: row.proposal, proposalSha256: row.proposal_sha256, decision,
     status: decision?.kind === "create" ? "confirmed" : decision?.kind === "link" ? "linked"
       : decision?.kind === "reject" ? "rejected"
@@ -248,7 +256,7 @@ export async function ingestSyntheticFixture(store: ObjectStore, actor: Actor, m
       return { created: false, review: await readReview(tx, actor, existing.id) };
     }
 
-    const sources: IntakeSource[] = [];
+    const sources: Omit<IntakeSource, "byteSize" | "contentType">[] = [];
     for (const original of originals) {
       const artifactId = sourceArtifactId(actor.orgId, mailbox.id, fixture.providerEnvelopeId, original.providerSourceId);
       const artifact = await storeArtifact(tx, store, actor, {

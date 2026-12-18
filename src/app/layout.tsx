@@ -11,6 +11,7 @@ import { WorkspaceShell } from "@/components/workspace/shell";
 import { StatusPage } from "@/components/workspace/status-page";
 import { getSessionProvider, listLocalIdentities } from "@/server/auth/session";
 import { getConfig } from "@/server/config";
+import { hasIntakeReceipts } from "@/server/gc-intake/review-workspace";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -25,6 +26,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
   const local = config.mode === "local";
   const actor = await getSessionProvider().getActor();
   const identities = local ? await listLocalIdentities() : [];
+  const intakeReview = local && actor?.role === "admin" && await hasIntakeReceipts(actor);
 
   const railFooter = (
     <>
@@ -56,6 +58,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
           <WorkspaceShell
             workspace={actor?.orgName}
             synthetic={local}
+            intakeReview={intakeReview}
             railFooter={railFooter}
           >
             {actor ? (
