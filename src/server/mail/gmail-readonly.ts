@@ -24,7 +24,7 @@ export type GmailBinding = {
   email: string;
 };
 export type GmailOperator = { userId: string; sessionId: string };
-export type GmailCursor = { historyId: string; pageToken?: string };
+export type GmailCursor = { historyId: string; pageToken?: string; resume?: { count: number; prefix: string } };
 export type GmailAccount = { subject: string; sealedRefreshToken: string; cursor: GmailCursor };
 
 export interface GmailReadOnlyVault {
@@ -75,7 +75,7 @@ const history = z.object({
   historyId,
   nextPageToken: pageToken.optional(),
   history: z.array(z.object({
-    messagesAdded: z.array(z.object({ message: listing })).max(50).optional(),
+    messagesAdded: z.array(z.object({ message: listing })).max(1000).optional(),
   })).max(25).optional(),
 });
 const metadata = listing.extend({
@@ -217,14 +217,23 @@ export class GmailReadOnlyConnector {
         unique.set(message.id, message.threadId);
       }
     }
-    if (unique.size > 50) throw new Error("Gmail history page exceeds the message budget");
+    const listed = [...unique];
+    const prefix = (count: number) =>
+      createHash("sha256").update(JSON.stringify(listed.slice(0, count))).digest("hex");
+    const start = account.cursor.resume?.count ?? 0;
+    if (account.cursor.resume && (start > listed.length || account.cursor.resume.prefix !== prefix(start))) {
+      return "rebaseline_required";
+    }
+    const end = Math.min(start + 50, listed.length);
     const output: GmailHeaderPage = [];
-    for (const [messageId, threadId] of unique) {
+    for (const [messageId, threadId] of listed.slice(start, end)) {
       const message = new URL(`${api}/messages/${messageId}`);
       message.searchParams.set("format", "metadata");
       message.searchParams.set("fields", "id,threadId,labelIds,payload(headers)");
       for (const header of headers) message.searchParams.append("metadataHeaders", header);
-      const selected = await this.decode(await this.call(message, auth), metadata);
+      const selectedResponse = await this.call(message, auth);
+      if (selectedResponse.status === 404) continue;
+      const selected = await this.decode(selectedResponse, metadata);
       if (selected.id !== messageId || selected.threadId !== threadId) throw new Error("Gmail message identity mismatch");
       output.push({
         messageId, threadId, labelIds: selected.labelIds ?? [],
@@ -233,9 +242,11 @@ export class GmailReadOnlyConnector {
       });
     }
     await accept(output);
-    const next = page.nextPageToken
-      ? { historyId: account.cursor.historyId, pageToken: page.nextPageToken }
-      : { historyId: page.historyId };
+    const next = end < listed.length
+      ? { ...account.cursor, resume: { count: end, prefix: prefix(end) } }
+      : page.nextPageToken
+        ? { historyId: account.cursor.historyId, pageToken: page.nextPageToken }
+        : { historyId: page.historyId };
     return await this.vault.advance(binding, account.cursor, next) ? "advanced" : "cursor_conflict";
   }
 

@@ -138,7 +138,7 @@ describe("Gmail read-only connector boundary", () => {
     await expect(connector.poll(operator, vi.fn())).rejects.toThrow(/^Gmail provider unavailable$/);
   });
 
-  it("rejects a page over budget before requesting message metadata", async () => {
+  it("bounds a busy page to 50 metadata requests and resumes its tail without skipping or re-reading the prefix", async () => {
     const { connector, request, vault, provision } = setup();
     await provision();
     request.mockClear();
@@ -147,11 +147,52 @@ describe("Gmail read-only connector boundary", () => {
         message: { id: `fixture_${offset}_${index}`, threadId: "same_thread" },
       })),
     }));
-    request.mockResolvedValueOnce(Response.json(grant)).mockResolvedValueOnce(Response.json({ historyId: "150", history: records }));
+    const queue = (ids: string[]) => {
+      request.mockResolvedValueOnce(Response.json(grant))
+        .mockResolvedValueOnce(Response.json({ historyId: "150", history: records }));
+      for (const id of ids) request.mockResolvedValueOnce(Response.json({ id, threadId: "same_thread" }));
+    };
+    const ids = records.flatMap((record) => record.messagesAdded.map(({ message }) => message.id));
+    queue(ids.slice(0, 50));
     const accept = vi.fn();
-    await expect(connector.poll(operator, accept)).rejects.toThrow("message budget");
-    expect(request).toHaveBeenCalledTimes(2);
+    await expect(connector.poll(operator, accept)).resolves.toBe("advanced");
+    expect(request).toHaveBeenCalledTimes(52);
+    expect(accept.mock.calls[0]?.[0].map((item: { messageId: string }) => item.messageId)).toEqual(ids.slice(0, 50));
+    expect((await vault.get(binding))?.cursor).toEqual({ historyId: "100", resume: { count: 50, prefix: expect.any(String) } });
+    request.mockClear();
+    queue(ids.slice(50));
+    await expect(connector.poll(operator, accept)).resolves.toBe("advanced");
+    expect(request).toHaveBeenCalledTimes(4);
+    expect(accept.mock.calls[1]?.[0].map((item: { messageId: string }) => item.messageId)).toEqual(ids.slice(50));
+    expect((await vault.get(binding))?.cursor).toEqual({ historyId: "150" });
+  });
+
+  it("skips a deleted message but delivers later surviving messages and checkpoints the page", async () => {
+    const { connector, request, vault, provision } = setup();
+    await provision();
+    request.mockResolvedValueOnce(Response.json(grant)).mockResolvedValueOnce(Response.json({
+      historyId: "150", history: [{ messagesAdded: ["gone", "still_here"].map((id) => ({ message: { id, threadId: "t" } })) }],
+    })).mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(Response.json({ id: "still_here", threadId: "t" }));
+    const accept = vi.fn();
+    await expect(connector.poll(operator, accept)).resolves.toBe("advanced");
+    expect(accept).toHaveBeenCalledWith([{ messageId: "still_here", threadId: "t", labelIds: [], headers: [] }]);
+    expect((await vault.get(binding))?.cursor).toEqual({ historyId: "150" });
+  });
+
+  it("pauses a partial-page resume if the already-processed prefix changes", async () => {
+    const { connector, request, vault, provision } = setup();
+    await provision();
+    const cursor = { historyId: "100", resume: { count: 1, prefix: "0".repeat(64) } };
+    await vault.advance(binding, { historyId: "100" }, cursor);
+    request.mockClear();
+    request.mockResolvedValueOnce(Response.json(grant)).mockResolvedValueOnce(Response.json({
+      historyId: "150", history: [{ messagesAdded: [{ message: { id: "changed", threadId: "t" } }] }],
+    }));
+    const accept = vi.fn();
+    await expect(connector.poll(operator, accept)).resolves.toBe("rebaseline_required");
     expect(accept).not.toHaveBeenCalled();
-    expect(vault.advance).not.toHaveBeenCalled();
+    expect(request).toHaveBeenCalledTimes(2);
+    expect((await vault.get(binding))?.cursor).toEqual(cursor);
   });
 });

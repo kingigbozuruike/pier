@@ -91,6 +91,10 @@ describe("Gmail read-only pilot with mock provider and durable vault", () => {
     expect(await new PostgresGmailVault(db, jordan.userId).get(config.binding)).toBeNull();
     expect(await new PostgresGmailVault(db, jordan.userId).disconnect(config.binding)).toBeNull();
     expect(await vault.advance(config.binding, { historyId: "wrong" }, { historyId: "105" })).toBe(false);
+    const partial = { historyId: "100", resume: { count: 50, prefix: "a".repeat(64) } };
+    expect(await vault.advance(config.binding, { historyId: "100" }, partial)).toBe(true);
+    expect((await vault.get(config.binding))?.cursor).toEqual(partial);
+    expect(await vault.advance(config.binding, { historyId: "100" }, { historyId: "110" })).toBe(false);
     await db.query(`insert into gc_gmail_admission_markers
       (org_id,binding_id,message_key,review_message_id,reason,expires_at)
       values ($1,$2,$3,'fixture-review','insufficient_signals',now() + interval '1 hour')`,
@@ -109,7 +113,7 @@ describe("Gmail read-only pilot with mock provider and durable vault", () => {
     const { db, config, pilot, request, connect, makePilot } = fixture();
     expect((await connect()).status).toBe(200);
     request.mockResolvedValueOnce(Response.json(fixtureGrant)).mockResolvedValueOnce(historyResponse())
-      .mockResolvedValueOnce(message("newcandidate", "new", "Unknown <other@example.invalid>", "GC-123 Harbor steel"))
+      .mockResolvedValueOnce(message("newcandidate", "new", '"Unknown, Person" <other@example.invalid>', "GC-123 Harbor steel"))
       .mockRejectedValueOnce(new Error("Sensitive upstream provider diagnostic"));
     await expect(pilot.poll(operator)).rejects.toThrow(/^Gmail provider unavailable$/);
     const vault = new PostgresGmailVault(db, avery.userId);
@@ -122,7 +126,7 @@ describe("Gmail read-only pilot with mock provider and durable vault", () => {
 
     request.mockClear();
     request.mockResolvedValueOnce(Response.json(fixtureGrant)).mockResolvedValueOnce(historyResponse())
-      .mockResolvedValueOnce(message("newcandidate", "new", "Unknown <other@example.invalid>", "GC-123 Harbor steel"))
+      .mockResolvedValueOnce(message("newcandidate", "new", '"Unknown, Person" <other@example.invalid>', "GC-123 Harbor steel"))
       .mockResolvedValueOnce(message("knownreply", "known", "trade@example.invalid", "See attached", "<approved@fixture.invalid>"))
       .mockResolvedValueOnce(message("excluded", "elsewhere", "trade@example.invalid", "Private dinner"));
     await expect(makePilot().poll(operator)).resolves.toBe("advanced");

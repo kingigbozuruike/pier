@@ -1,12 +1,19 @@
 import type { Db } from "../db/pool";
 import type { GmailAccount, GmailBinding, GmailCursor, GmailReadOnlyVault } from "./gmail-readonly";
 
-type AccountRow = { provider_subject: string; sealed_refresh_token: string; history_id: string; page_token: string | null };
-const fields = "provider_subject, sealed_refresh_token, history_id, page_token";
+type AccountRow = {
+  provider_subject: string; sealed_refresh_token: string; history_id: string; page_token: string | null;
+  resume_count: number | null; resume_prefix: string | null;
+};
+const fields = "provider_subject, sealed_refresh_token, history_id, page_token, resume_count, resume_prefix";
 const toAccount = (row?: AccountRow): GmailAccount | null => row ? {
   subject: row.provider_subject,
   sealedRefreshToken: row.sealed_refresh_token,
-  cursor: { historyId: row.history_id, ...(row.page_token ? { pageToken: row.page_token } : {}) },
+  cursor: {
+    historyId: row.history_id,
+    ...(row.page_token ? { pageToken: row.page_token } : {}),
+    ...(row.resume_count && row.resume_prefix ? { resume: { count: row.resume_count, prefix: row.resume_prefix } } : {}),
+  },
 } : null;
 
 export class PostgresGmailVault implements GmailReadOnlyVault {
@@ -39,11 +46,16 @@ export class PostgresGmailVault implements GmailReadOnlyVault {
 
   async advance(binding: GmailBinding, previous: GmailCursor, next: GmailCursor) {
     const { rowCount } = await this.db.query(
-      `update gc_gmail_readonly_accounts a set history_id = $7, page_token = $8
+      `update gc_gmail_readonly_accounts a set history_id = $9, page_token = $10, resume_count = $11, resume_prefix = $12
        where (org_id,binding_id,user_id,mailbox_address,history_id) = ($1,$2,$3,$4,$5)
          and page_token is not distinct from $6
+         and resume_count is not distinct from $7 and resume_prefix is not distinct from $8
          and exists (select 1 from memberships m where (m.org_id,m.user_id) = (a.org_id,a.user_id) and m.role = 'admin')`,
-      [...this.scope(binding), previous.historyId, previous.pageToken ?? null, next.historyId, next.pageToken ?? null],
+      [
+        ...this.scope(binding), previous.historyId, previous.pageToken ?? null,
+        previous.resume?.count ?? null, previous.resume?.prefix ?? null,
+        next.historyId, next.pageToken ?? null, next.resume?.count ?? null, next.resume?.prefix ?? null,
+      ],
     );
     return rowCount === 1;
   }

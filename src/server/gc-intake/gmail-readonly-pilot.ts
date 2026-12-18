@@ -9,7 +9,7 @@ import { PostgresGmailVault } from "../mail/gmail-vault";
 const address = /^[^\s<>,;@]+@[^\s<>,;@]+$/;
 const parseAddress = (value: string) => {
   const trimmed = value.trim();
-  const candidate = /^[^<>,;]*<([^<>]+)>$/.exec(trimmed)?.[1] ?? trimmed;
+  const candidate = /^(?:"(?:[^"\\]|\\.)*"\s*|[^"<>,;]*)<([^<>]+)>$/.exec(trimmed)?.[1] ?? trimmed;
   return address.test(candidate) ? candidate : "";
 };
 
