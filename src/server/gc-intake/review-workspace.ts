@@ -59,6 +59,16 @@ export const intakeStatus = (review: IntakeReview): InboxStatus => statusFor({
 
 export const isResolved = (status: InboxStatus) => status === "Created new" || status === "Linked" || status === "Rejected";
 
+export async function hasIntakeReceipts(actor: Actor): Promise<boolean> {
+  const db = getPool();
+  await requireFixtureOperator(db, actor);
+  const { rows } = await db.query<{ present: boolean }>(
+    `select exists (select 1 from gc_intakes where org_id = $1) as present`,
+    [actor.orgId],
+  );
+  return rows[0]?.present ?? false;
+}
+
 export async function listIntakeInbox(actor: Actor): Promise<InboxItem[]> {
   const db = getPool();
   await requireFixtureOperator(db, actor);

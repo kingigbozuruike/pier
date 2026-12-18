@@ -20,13 +20,6 @@ const NAV_ITEMS: NavItem[] = [
     matches: (p) => p === "/" || p.startsWith("/projects"),
   },
   {
-    href: "/gc-intake",
-    label: "Intake review",
-    icon: Inbox,
-    intakeReview: true,
-    matches: (p) => p === "/gc-intake" || p.startsWith("/gc-intake/"),
-  },
-  {
     href: "/sourcing",
     label: "Sourcing",
     icon: PackageSearch,
@@ -37,6 +30,13 @@ const NAV_ITEMS: NavItem[] = [
     label: "Suppliers",
     icon: Building2,
     matches: (p) => p.startsWith("/suppliers"),
+  },
+  {
+    href: "/gc-intake",
+    label: "Intake review",
+    icon: Inbox,
+    intakeReview: true,
+    matches: (p) => p === "/gc-intake" || p.startsWith("/gc-intake/"),
   },
 ];
 

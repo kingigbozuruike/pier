@@ -157,7 +157,9 @@ function IntakeDetail({ detail, status, projects, focus, recorded }: {
           <p className="mt-1 break-words">Reason: {decision.reason}</p>
           <p className="mt-1">{decision.kind === "reject" ? "No project was created or linked. Original evidence is retained."
             : `${unresolved} fields are not Found. No unresolved facts were confirmed and no inquiry was authorized.`}</p>
-          <p className="mt-1">Proposal digest: <code className="break-all text-xs">{review.proposalSha256}</code></p>
+          <p className="mt-1">Proposal digest: <code className="text-xs">{review.proposalSha256.slice(0, 8)}…{review.proposalSha256.slice(-8)}</code>
+            {" "}<a href="#intake-audit" className="inline-flex min-h-8 items-center underline underline-offset-2 pointer-coarse:min-h-11">Full digest in audit trail</a>
+          </p>
         </section>
       ) : null}
       <IntakeAnnouncement message={showReceipt ? "Decision recorded. This choice is final." : ""} />
@@ -172,7 +174,9 @@ function IntakeDetail({ detail, status, projects, focus, recorded }: {
           <div className="space-y-3 p-4">
             {candidates.map((candidate) => <Candidate key={candidate.id} candidate={candidate} identity={identity} />)}
             {status === "Quarantined" && !candidates.length ? <p className="text-sm text-muted">No candidate project {note ? "can be linked." : "was found."}</p> : null}
-            {!note && isRevision && !linkProjects.length ? <p className="text-sm text-muted">The predecessor must have a recorded project decision before this revision can be linked.</p> : null}
+            {!note && isRevision && !linkProjects.length ? (
+              <Callout tone="warning" title="Project link locked">The predecessor must have a recorded project decision before this revision can be linked.</Callout>
+            ) : null}
             <IntakeActions action={decideIntakeAction.bind(null, review.id)} reloadHref={`${INBOX}/${review.id}`}
               digest={review.proposalSha256} projects={linkProjects}
               canCreate={!isRevision && !revision.issue} primary={status === "Proposed new" ? "create" : status === "Proposed link"
@@ -252,6 +256,7 @@ function IntakeDetail({ detail, status, projects, focus, recorded }: {
         </div>
       </Card>
       <Card>
+        <div id="intake-audit" />
         <CardHeader title="Audit trail" />
         <ul className="space-y-2 p-4 text-sm">
           <li>Received {formatDateTime(review.receivedAt)} · <span className="break-all">{review.providerEnvelopeId}</span></li>
@@ -339,7 +344,8 @@ function Fact({ label, fact, previous, review }: {
       <dt className="flex flex-wrap items-center gap-2 font-medium">{label} <Badge tone={tone}>{status}</Badge></dt>
       <dd className="min-w-0 wrap-anywhere">
         {fact.state === "found" ? <>
-          <strong className="font-semibold">{display(fact.value)}</strong> <Badge>Estimate</Badge>{origin(fact.source)}
+          <strong className="font-semibold">{display(fact.value)}</strong>
+          {typeof fact.value === "number" && fact.certainty === "estimate" ? <> <Badge>Estimate</Badge></> : null}{origin(fact.source)}
           {previous?.state === "found" && previous.value !== fact.value
             ? <p className="mt-1 text-xs text-info">Differs from predecessor: {display(previous.value)}</p> : null}
         </>

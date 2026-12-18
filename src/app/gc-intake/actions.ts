@@ -21,7 +21,9 @@ export async function decideIntakeAction(id: string, _previous: ActionState, for
     const reason = field("reason");
     const proposalSha256 = field("proposalSha256");
     const fieldErrors: Record<string, string> = {};
-    if (reason.length < 3 || reason.length > 500) fieldErrors.reason = "Enter a reason between 3 and 500 characters.";
+    if ((kind !== "create" || reason) && (reason.length < 3 || reason.length > 500)) {
+      fieldErrors.reason = "Enter a reason between 3 and 500 characters.";
+    }
     const projectId = field("projectId");
     const name = field("name");
     const jobReference = field("jobReference");
@@ -32,7 +34,7 @@ export async function decideIntakeAction(id: string, _previous: ActionState, for
     }
     if (Object.keys(fieldErrors).length) return { ok: false, fieldErrors };
     await decideIntake(actor, id, kind === "link" ? { kind, proposalSha256, reason, projectId }
-      : kind === "create" ? { kind, proposalSha256, reason, name, jobReference }
+      : kind === "create" ? { kind, proposalSha256, reason: reason || "No reason provided.", name, jobReference }
       : { kind, proposalSha256, reason });
   } catch (error) {
     if (error instanceof AppError && error.code === "not_found") nativeNotFound();

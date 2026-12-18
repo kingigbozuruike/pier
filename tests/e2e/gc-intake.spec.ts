@@ -50,13 +50,13 @@ test("opens the inbox and keeps facts unresolved after an explicit project creat
   await expect(dialog.getByLabel("Project name")).toHaveValue("Waterline Arts Center");
   await dialog.getByLabel("Project name").fill(`Waterline Arts Center ${prefix}`);
   await dialog.getByLabel("Job reference").fill(`BW-${prefix}`);
-  await dialog.getByLabel("Reason").fill("Fictional project identity confirmed");
+  await expect(dialog.getByLabel("Reason (optional)")).not.toHaveAttribute("required", "");
   await dialog.getByRole("button", { name: "Create new project" }).click();
   await expect(page.getByRole("heading", { name: "Project created" })).toBeFocused();
   await expect(page.getByText("Decision recorded. This choice is final.")).toHaveCount(1);
   await expect(page.getByRole("button", { name: "Create new", exact: true })).toHaveCount(0);
   await expect(page.getByText("Not provided", { exact: true }).first()).toBeVisible();
-  expect((await getIntakeReview(intakeDemoActor, ids.proposed)).decision?.kind).toBe("create");
+  expect((await getIntakeReview(intakeDemoActor, ids.proposed)).decision).toMatchObject({ kind: "create", reason: "No reason provided." });
 });
 
 test("a received successor stays pending until the project link is audited; a stale open form cannot overwrite it", async ({ page, context }) => {
@@ -128,6 +128,7 @@ test("quarantines unmatched lineage, preserves conflicts, and denies cross-tenan
   expect((await page.request.get(`/artifacts/${evidence.artifactId}`)).status()).toBe(404);
   await page.goto("/gc-intake");
   await expect(page.getByText("No inbound project emails waiting")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Intake review", exact: true })).toHaveCount(0);
   await identify(context, jordan);
   await page.goto(path(ids.unmatched));
   await expect(page.getByRole("heading", { name: "Not found", exact: true })).toBeVisible();
@@ -216,4 +217,70 @@ test("reviews desktop and 390px layouts with keyboard, coarse targets and axe", 
     kind: "reject", reason: "Fictional visual verification complete", proposalSha256: unlinked.proposalSha256,
   });
   expect((await getIntakeReview(intakeDemoActor, demo.original)).revision.linkedSuccessorId).toBeNull();
+});
+
+test("shows decision confirmations, optional Create reason and the real pending-predecessor lock at both widths", async ({ browser }) => {
+  for (const width of [1280, 390]) {
+    const demo = await seedIntakeDemo(`${prefix}-dialogs-${width}`);
+    const context = await browser.newContext({ viewport: { width, height: 900 }, reducedMotion: "reduce", colorScheme: "light",
+      hasTouch: width === 390, isMobile: width === 390 });
+    await identify(context);
+    const page = await context.newPage();
+    const capture = (name: string, fullPage = false) => process.env.GC_INTAKE_SCREENSHOTS
+      ? page.screenshot({ fullPage, style: "nextjs-portal { display: none }",
+        path: join(process.env.GC_INTAKE_SCREENSHOTS, `${name}-${width}.png`) }) : undefined;
+    const dialog = page.getByRole("dialog");
+
+    await page.goto(path(demo.proposed));
+    await expect(page.getByText("Estimate", { exact: true })).toHaveCount(1);
+    await expect(page.getByText("Structural steel framing", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Create new", exact: true }).click();
+    await expect(dialog.getByLabel("Reason (optional)")).toBeVisible();
+    await expect(dialog.getByLabel("Reason (optional)")).not.toHaveAttribute("required", "");
+    await capture("create-dialog");
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+
+    await page.goto(path(demo.unmatched));
+    await page.getByRole("button", { name: "Reject", exact: true }).click();
+    await expect(dialog.getByLabel("Reason")).toHaveAttribute("required", "");
+    await capture("reject-dialog");
+    await dialog.getByRole("button", { name: "Reject message" }).click();
+    await expect(dialog.getByLabel("Reason")).toBeFocused();
+    await expect(dialog.getByText("Enter a reason between 3 and 500 characters.")).toBeVisible();
+    await capture("missing-reason");
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+
+    await page.goto(path(demo.pending));
+    await page.getByRole("button", { name: "Link to…" }).click();
+    await expect(dialog.getByLabel("Project to link").locator("option:checked")).toContainText("Harbor Market Hall");
+    await expect(dialog.getByText(/This choice is final; there is no unlink or split/)).toBeVisible();
+    await dialog.getByLabel("Reason").fill("Reviewed the fictional predecessor and project identity.");
+    await capture("link-dialog");
+    await dialog.getByRole("button", { name: "Link to a project" }).click();
+    await expect(page.getByRole("heading", { name: "Project link recorded" })).toBeFocused();
+    const decided = await getIntakeReview(intakeDemoActor, demo.pending);
+    const short = `${decided.proposalSha256.slice(0, 8)}…${decided.proposalSha256.slice(-8)}`;
+    const receipt = page.getByRole("region", { name: "Project link recorded" });
+    await expect(receipt).toContainText(/Morgan Ellis · [A-Z][a-z]{2} \d+, \d{4}, \d+:\d{2} [AP]M UTC/);
+    await expect(receipt).toContainText("Reviewed the fictional predecessor and project identity.");
+    await expect(receipt).toContainText(short);
+    await expect(receipt).not.toContainText(decided.proposalSha256);
+    await expect(page.getByRole("link", { name: "Full digest in audit trail" })).toHaveAttribute("href", "#intake-audit");
+    await capture("outcome");
+
+    await page.goto(path(demo.original));
+    await expect(page.getByRole("heading", { name: "Project link recorded" })).toBeVisible();
+    await expect(page.getByRole("button", { name: /Create new|Link to…|^Reject$/ })).toHaveCount(0);
+    await capture("resolved-no-action", true);
+    await page.goto(path(demo.locked));
+    await expect(page.getByText("Project link locked")).toBeVisible();
+    await expect(page.getByText("The predecessor must have a recorded project decision before this revision can be linked.")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Link to…" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Reject", exact: true })).toBeEnabled();
+    const revision = await getIntakeReview(intakeDemoActor, demo.locked);
+    expect(revision.revision.issue).toBeNull();
+    expect((await getIntakeReview(intakeDemoActor, revision.revision.priorIntakeId!)).decision).toBeNull();
+    await capture("predecessor-locked", true);
+    await context.close();
+  }
 });

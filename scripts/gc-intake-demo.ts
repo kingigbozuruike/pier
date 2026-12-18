@@ -91,7 +91,15 @@ export async function seedIntakeDemo(prefix = "review") {
   const link = await ingest(fixture(`${prefix}-link`, "Juniper Library Annex · bid documents", "Juniper Library Annex", "BW-220", {
     time: "2027-01-05T10:00:00Z",
   }));
-  return { original: original.id, pending: pending.id, unmatched: unmatched.id, ambiguous: ambiguous.id, proposed: proposed.id, link: link.id };
+  const earlier = fixture(`${prefix}-locked-base`, "Canal House · original package sheet", "Canal House", "BW-510", {
+    time: "2027-01-06T13:00:00Z",
+  });
+  await ingest(earlier);
+  const locked = await ingest(fixture(`${prefix}-locked-update`, "Canal House · revised package sheet", "Canal House", "BW-510", {
+    thread: earlier.providerThreadId, prior: earlier.providerEnvelopeId, time: "2027-01-06T14:00:00Z", week: 52,
+  }));
+  return { original: original.id, pending: pending.id, unmatched: unmatched.id, ambiguous: ambiguous.id,
+    proposed: proposed.id, link: link.id, locked: locked.id };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

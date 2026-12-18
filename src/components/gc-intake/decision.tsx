@@ -125,9 +125,10 @@ function DecisionDialog({ kind, close, digest, action, reloadHref, projects, def
             </select>
           </Field>
         ) : null}
-        <Field label="Reason" name={`${uid}-reason`} error={errors.reason} announceError hint="Enter at least 3 characters.">
+        <Field label={kind === "create" ? "Reason (optional)" : "Reason"} name={`${uid}-reason`} error={errors.reason} announceError
+          hint={kind === "create" ? "Leave blank or enter at least 3 characters." : "Enter at least 3 characters."}>
           <textarea id={`${uid}-reason`} name="reason" rows={3} className="input" value={reason} onChange={(e) => setReason(e.target.value)}
-            maxLength={500} aria-invalid={!!errors.reason} aria-describedby={`${uid}-reason-${errors.reason ? "error" : "hint"}`} required />
+            maxLength={500} aria-invalid={!!errors.reason} aria-describedby={`${uid}-reason-${errors.reason ? "error" : "hint"}`} required={kind !== "create"} />
         </Field>
         <p className="text-sm text-muted">This choice is final; there is no unlink or split. It records you as the actor, the time, the reason and the proposal digest it applies to.</p>
         {state.message ? (
