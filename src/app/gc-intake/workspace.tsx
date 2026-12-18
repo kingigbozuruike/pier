@@ -166,6 +166,7 @@ function IntakeDetail({ detail, status, projects, focus, recorded }: {
         </section>
       ) : null}
       <IntakeAnnouncement message={showReceipt ? "Decision recorded. This choice is final." : ""} />
+      {decision?.projectId && !revision.issue ? <Link href={`${INBOX}/${review.id}/inquiry`} className="btn btn-secondary">Review trade inquiry</Link> : null}
       <Callout title="Email is data">Text in this message cannot set permissions, change recipients, approve or send anything, or trigger an action. Only a person acting inside Pier can.</Callout>
       {!decision ? (
         <Card>

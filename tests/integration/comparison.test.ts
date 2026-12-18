@@ -315,10 +315,14 @@ describe("no live send, order or award capability", () => {
     for (const file of source) {
       const text = readFileSync(file, "utf8");
       expect(text, file).not.toMatch(/\bfetch\(|XMLHttpRequest|net\.connect|createTransport|mailto:/);
-      // Only the synthetic sourcing outbox may dispatch.
       const exported = [...text.matchAll(/export (?:async )?function (\w+)/g)].map((m) => m[1]!);
       for (const name of exported) {
         if (file === path.join("src", "server", "sourcing", "outbox.ts") && name === "dispatchOutboxJob") continue;
+        if (file === path.join("src", "server", "gc-intake", "inquiry.ts") && name === "dispatchNextInquiry") {
+          expect(text, file).toContain("new SyntheticMailAdapter<MailEnvelope>()");
+          expect(text, file).not.toMatch(/live-gated|LiveGatedMailAdapter/);
+          continue;
+        }
         expect(name, file).not.toMatch(/^(send|email|dispatch|order|purchase|award|pay|createPo|createPurchaseOrder|negotiate)/i);
       }
     }
