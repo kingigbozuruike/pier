@@ -147,6 +147,45 @@ it("rejects project drift, replies, newly excluded labels and candidate removal 
   expect(f.source.plainText).not.toHaveBeenCalled();
 });
 
+it.each([
+  ["IN-REPLY-TO", ""],
+  ["references", " \t "],
+  ["In-Reply-To", "malformed-parent"],
+  ["ReFeReNcEs", "malformed-parent"],
+])("blocks text when %s is present with value %j", async (name, value) => {
+  const f = await fixture();
+  const metadata = f.metadata("candidate");
+  metadata.headers.push({ name, value });
+  f.source.metadata.mockResolvedValueOnce(metadata);
+  await expect(f.review()).rejects.toThrow(unavailable);
+  expect(f.source.plainText).not.toHaveBeenCalled();
+});
+
+it.each([
+  { gate: 1, metadataCalls: 0, textCalls: 0 },
+  { gate: 2, metadataCalls: 1, textCalls: 0 },
+  { gate: 3, metadataCalls: 1, textCalls: 1 },
+])("rejects gate $gate when the lease expires during eligibility lookup", async ({ gate, metadataCalls, textCalls }) => {
+  const f = await fixture();
+  const query = f.db.query.bind(f.db);
+  let lookups = 0;
+  const wrapped = vi.spyOn(f.db, "query").mockImplementation((async (sql: string, values?: unknown[]) => {
+    if (sql.includes("select a.provider_subject") && ++lookups === gate) {
+      await query("update gc_gmail_retention_health set healthy_at = clock_timestamp() - interval '89.9 seconds'");
+      await query("select pg_sleep(0.15)");
+    }
+    return query(sql, values);
+  }) as typeof f.db.query);
+  try {
+    await expect(f.review()).rejects.toThrow(unavailable);
+    expect(lookups).toBe(gate);
+    expect(f.source.metadata).toHaveBeenCalledTimes(metadataCalls);
+    expect(f.source.plainText).toHaveBeenCalledTimes(textCalls);
+  } finally {
+    wrapped.mockRestore();
+  }
+});
+
 it("drops mismatched, non-plain, attached, malformed, oversized or no-longer-eligible results", async () => {
   const f = await fixture();
   const body = f.text();

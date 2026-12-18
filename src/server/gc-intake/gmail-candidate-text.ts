@@ -69,6 +69,7 @@ async function readRetainedCandidate(
       subject ?? null, projectId],
   );
   if (rows.length !== 1) throw new Error("Candidate is not eligible");
+  await requireGmailRetentionHealthy(db);
   return rows[0]!;
 }
 
@@ -105,7 +106,8 @@ export async function reviewGmailCandidateText(
     const metadata = metadataSchema.parse(await source.metadata(request));
     if (metadata.messageId !== messageId) throw new Error("Candidate metadata mismatch");
     const headers = admissionHeaders(metadata);
-    if (headers.inReplyTo || headers.references?.length || /^(?:re|fw|fwd)\s*:/i.test(headers.subject.trim())) {
+    if (metadata.headers.some(({ name }) => /^(in-reply-to|references)$/i.test(name)) ||
+        /^(?:re|fw|fwd)\s*:/i.test(headers.subject.trim())) {
       throw new Error("Reply text is not eligible");
     }
     const decision = classifyGmailMetadata(metadata, headers, { ...currentPolicy, excludedLabels });
