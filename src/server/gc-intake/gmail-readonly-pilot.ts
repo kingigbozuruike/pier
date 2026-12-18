@@ -74,7 +74,7 @@ export class GmailReadOnlyPilot {
     }
   }
 
-  async callback(operator: GmailOperator, request: Request) {
+  async callback(operator: GmailOperator, request: Request, signal?: AbortSignal) {
     const url = new URL(request.url);
     const expected = new URL(gmailRedirectUri);
     const state = url.searchParams.getAll("state");
@@ -90,7 +90,7 @@ export class GmailReadOnlyPilot {
     }
     try {
       const [nonce, authCode] = [state[0], code[0]];
-      await this.exclusive(() => this.connector.complete(operator, nonce, authCode));
+      await this.exclusive(() => this.connector.complete(operator, nonce, authCode, signal));
       return new Response("Gmail test mailbox connected.", { headers: guard });
     } catch {
       return new Response("Gmail authorization could not be completed.", { status: 400, headers: guard });

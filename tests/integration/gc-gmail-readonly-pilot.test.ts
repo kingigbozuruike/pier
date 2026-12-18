@@ -136,8 +136,24 @@ describe("Gmail read-only pilot with mock provider and durable vault", () => {
       { review_message_id: null, reason: "unrelated", minutes: 60 },
       { review_message_id: "knownreply", reason: "unverified_sender", minutes: 1440 },
     ]);
+    await db.query(
+      "update gc_gmail_readonly_accounts set history_id = '100' where binding_id = $1",
+      [config.binding.bindingId],
+    );
+    const markerExpiries = () => db.query(
+      "select message_key, expires_at from gc_gmail_admission_markers where binding_id = $1 order by message_key",
+      [config.binding.bindingId],
+    );
+    const committedMarkers = (await markerExpiries()).rows;
+    request.mockResolvedValueOnce(Response.json(fixtureGrant)).mockResolvedValueOnce(historyResponse())
+      .mockResolvedValueOnce(message("newcandidate", "new", '"Unknown, Person" <other@example.invalid>', "GC-123 Harbor steel"))
+      .mockResolvedValueOnce(message("knownreply", "known", "trade@example.invalid", "See attached", "<approved@fixture.invalid>"))
+      .mockResolvedValueOnce(message("excluded", "elsewhere", "trade@example.invalid", "Private dinner"));
+    await expect(makePilot().poll(operator)).resolves.toBe("advanced");
+    expect((await vault.get(config.binding))?.cursor).toEqual({ historyId: "150" });
+    expect((await markerExpiries()).rows).toEqual(committedMarkers);
     expect(request.mock.calls[1]?.[0].searchParams.get("startHistoryId")).toBe("100");
-    expect(request.mock.calls.slice(2).every(([url]) =>
+    expect(request.mock.calls.slice(2, 5).every(([url]) =>
       url.pathname.startsWith("/gmail/v1/users/me/messages/") && url.searchParams.get("format") === "metadata",
     )).toBe(true);
     request.mockResolvedValueOnce(Response.json(fixtureGrant)).mockResolvedValueOnce(new Response(null, { status: 404 }));
