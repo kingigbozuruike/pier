@@ -15,12 +15,17 @@ async function main() {
   const db = new pg.Pool({ connectionString: url.toString(), max: 1, connectionTimeoutMillis: 5000 });
   const controller = new AbortController();
   const stop = () => controller.abort();
+  let databaseFailed = false;
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
-  db.on("error", stop);
+  db.on("error", () => {
+    databaseFailed = true;
+    stop();
+  });
   try {
     if (action === "once") await purgeExpiredGmailPilotData(db);
     else await runGmailPilotRetention(db, controller.signal);
+    if (databaseFailed) throw new Error("Gmail pilot retention database unavailable");
   } finally {
     process.removeListener("SIGINT", stop);
     process.removeListener("SIGTERM", stop);

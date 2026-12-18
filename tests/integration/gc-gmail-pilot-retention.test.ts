@@ -129,16 +129,90 @@ describe("Gmail pilot retention, with no provider access", () => {
       await expect(wrongKey.get("test_evidence")).rejects.toThrow(/^Gmail pilot item unavailable$/);
       const { Pool } = await import("pg");
       const unavailable = new Pool();
-      const query = vi.spyOn(unavailable, "query").mockRejectedValue(new Error("private store diagnostic"));
+      const connect = vi.spyOn(unavailable, "connect").mockRejectedValue(new Error("private store diagnostic"));
       try {
         await expect(purgeExpiredGmailPilotData(unavailable, now())).rejects.toThrow(/^Gmail pilot retention sweep failed$/);
       } finally {
-        query.mockRestore();
+        connect.mockRestore();
         await unavailable.end();
       }
       expect(log).not.toHaveBeenCalled();
     } finally {
       log.mockRestore();
     }
+  });
+
+  it("skips locked expired rows in both tables and deletes them on the next sweep after release", async () => {
+    const { db, binding, rows } = await fixture();
+    const values = [binding.orgId, binding.bindingId];
+    await db.query(
+      `insert into gc_gmail_pilot_items
+       (org_id,binding_id,message_key,disposition,recorded_at,expires_at)
+       select $1,$2,repeat(id,64),'excluded','2000-01-01T00:00:00Z','2000-01-01T01:00:00Z'
+       from unnest(array['a','b']) as id`,
+      values,
+    );
+    await db.query(
+      `insert into gc_gmail_admission_markers (org_id,binding_id,message_key,reason,expires_at)
+       select $1,$2,repeat(id,64),'unrelated','2000-01-01T01:00:00Z'
+       from unnest(array['a','b']) as id`,
+      values,
+    );
+    const legacy = () => db.query("select 1 from gc_gmail_admission_markers where org_id = $1 and binding_id = $2", values);
+    const locker = await db.connect();
+    try {
+      await locker.query("begin");
+      await locker.query(
+        `select 1 from gc_gmail_pilot_items where (org_id,binding_id,message_key) = ($1,$2,repeat('a',64)) for update`,
+        values,
+      );
+      await locker.query(
+        `select 1 from gc_gmail_admission_markers where (org_id,binding_id,message_key) = ($1,$2,repeat('a',64)) for update`,
+        values,
+      );
+      await purgeExpiredGmailPilotData(db);
+      expect((await rows()).rowCount).toBe(1);
+      expect((await legacy()).rowCount).toBe(1);
+    } finally {
+      await locker.query("rollback");
+      locker.release();
+    }
+    await purgeExpiredGmailPilotData(db);
+    expect((await rows()).rowCount).toBe(0);
+    expect((await legacy()).rowCount).toBe(0);
+  });
+
+  it("stops during backlog drain after a bounded batch, then a restarted worker removes the remainder", async () => {
+    const { db, binding, rows } = await fixture();
+    const values = [binding.orgId, binding.bindingId];
+    await db.query(
+      `insert into gc_gmail_pilot_items (org_id,binding_id,message_key,disposition,recorded_at,expires_at)
+       select $1,$2,lpad(to_hex(n),64,'0'),'excluded','2000-01-01T00:00:00Z','2000-01-01T01:00:00Z'
+       from generate_series(1,150) as n`,
+      values,
+    );
+    await db.query(
+      `insert into gc_gmail_admission_markers (org_id,binding_id,message_key,reason,expires_at)
+       select $1,$2,lpad(to_hex(n),64,'0'),'unrelated','2000-01-01T01:00:00Z'
+       from generate_series(1,150) as n`,
+      values,
+    );
+    const legacy = () => db.query("select 1 from gc_gmail_admission_markers where org_id = $1 and binding_id = $2", values);
+    const first = new AbortController();
+    await runGmailPilotRetention(db, first.signal, async (milliseconds) => {
+      expect(milliseconds).toBe(25);
+      expect((await rows()).rowCount).toBe(50);
+      expect((await legacy()).rowCount).toBe(50);
+      first.abort();
+    });
+    expect((await rows()).rowCount).toBe(50);
+    expect((await legacy()).rowCount).toBe(50);
+    const restarted = new AbortController();
+    await runGmailPilotRetention(db, restarted.signal, async (milliseconds) => {
+      expect(milliseconds).toBe(60_000);
+      restarted.abort();
+    });
+    expect((await rows()).rowCount).toBe(0);
+    expect((await legacy()).rowCount).toBe(0);
   });
 });
