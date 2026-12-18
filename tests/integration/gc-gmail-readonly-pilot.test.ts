@@ -72,12 +72,35 @@ describe("Gmail read-only pilot with mock provider and durable vault", () => {
     request.mockResolvedValueOnce(Response.json(fixtureGrant))
       .mockResolvedValueOnce(Response.json({ sub: subject, email: "wrong@example.invalid", email_verified: true }));
     const failed = await pilot.callback(operator, prepared);
-    expect(failed.status).toBe(400);
+    expect(failed.status).toBe(410);
     expect(failed.headers.get("Cache-Control")).toBe("no-store");
     expect(failed.headers.get("Referrer-Policy")).toBe("no-referrer");
     expect(await failed.text()).not.toMatch(/fixture-|wrong@/);
     expect((await pilot.callback(operator, prepared)).status).toBe(400);
     expect(request).toHaveBeenCalledTimes(2);
+    expect(await new PostgresGmailVault(db, avery.userId).get(config.binding)).toBeNull();
+  });
+
+  it("makes only a state-matched denial or a consumed-state provider failure terminal", async () => {
+    const { pilot, callback, request, db, config } = fixture();
+    const first = new URL(callback().url);
+    const denial = new URL(first);
+    denial.searchParams.delete("code");
+    denial.searchParams.set("error", "access_denied");
+    const stray = new URL(denial);
+    stray.searchParams.set("state", "unrelated");
+    expect((await pilot.callback(operator, new Request(stray))).status).toBe(400);
+    expect((await pilot.callback(operator, new Request(`${denial}&error=access_denied`))).status).toBe(400);
+    expect((await pilot.callback(operator, new Request(denial))).status).toBe(410);
+    expect((await pilot.callback(operator, new Request(first))).status).toBe(400);
+    expect(request).not.toHaveBeenCalled();
+
+    const next = callback();
+    request.mockResolvedValueOnce(new Response("private error body", { status: 503 }));
+    const failed = await pilot.callback(operator, next);
+    expect(failed.status).toBe(410);
+    expect(await failed.text()).not.toContain("private error body");
+    expect((await pilot.callback(operator, next)).status).toBe(400);
     expect(await new PostgresGmailVault(db, avery.userId).get(config.binding)).toBeNull();
   });
 
@@ -136,8 +159,24 @@ describe("Gmail read-only pilot with mock provider and durable vault", () => {
       { review_message_id: null, reason: "unrelated", minutes: 60 },
       { review_message_id: "knownreply", reason: "unverified_sender", minutes: 1440 },
     ]);
+    await db.query(
+      "update gc_gmail_readonly_accounts set history_id = '100' where binding_id = $1",
+      [config.binding.bindingId],
+    );
+    const markerExpiries = () => db.query(
+      "select message_key, expires_at from gc_gmail_admission_markers where binding_id = $1 order by message_key",
+      [config.binding.bindingId],
+    );
+    const committedMarkers = (await markerExpiries()).rows;
+    request.mockResolvedValueOnce(Response.json(fixtureGrant)).mockResolvedValueOnce(historyResponse())
+      .mockResolvedValueOnce(message("newcandidate", "new", '"Unknown, Person" <other@example.invalid>', "GC-123 Harbor steel"))
+      .mockResolvedValueOnce(message("knownreply", "known", "trade@example.invalid", "See attached", "<approved@fixture.invalid>"))
+      .mockResolvedValueOnce(message("excluded", "elsewhere", "trade@example.invalid", "Private dinner"));
+    await expect(makePilot().poll(operator)).resolves.toBe("advanced");
+    expect((await vault.get(config.binding))?.cursor).toEqual({ historyId: "150" });
+    expect((await markerExpiries()).rows).toEqual(committedMarkers);
     expect(request.mock.calls[1]?.[0].searchParams.get("startHistoryId")).toBe("100");
-    expect(request.mock.calls.slice(2).every(([url]) =>
+    expect(request.mock.calls.slice(2, 5).every(([url]) =>
       url.pathname.startsWith("/gmail/v1/users/me/messages/") && url.searchParams.get("format") === "metadata",
     )).toBe(true);
     request.mockResolvedValueOnce(Response.json(fixtureGrant)).mockResolvedValueOnce(new Response(null, { status: 404 }));

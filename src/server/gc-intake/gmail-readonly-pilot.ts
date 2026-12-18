@@ -74,26 +74,35 @@ export class GmailReadOnlyPilot {
     }
   }
 
-  async callback(operator: GmailOperator, request: Request) {
+  async callback(operator: GmailOperator, request: Request, signal?: AbortSignal) {
     const url = new URL(request.url);
     const expected = new URL(gmailRedirectUri);
     const state = url.searchParams.getAll("state");
     const code = url.searchParams.getAll("code");
+    const error = url.searchParams.getAll("error");
     const guard = {
       "Cache-Control": "no-store",
       "Referrer-Policy": "no-referrer",
       "Content-Type": "text/plain; charset=utf-8",
     };
+    const denial = error.length === 1 && !!error[0] && /^[a-z_]{1,64}$/.test(error[0]) && code.length === 0;
+    const grant = error.length === 0 && code.length === 1 && !!code[0];
     if (request.method !== "GET" || url.origin !== expected.origin || url.pathname !== expected.pathname ||
-        url.searchParams.has("error") || state.length !== 1 || code.length !== 1 || !state[0] || !code[0]) {
+        state.length !== 1 || !state[0] || (!denial && !grant)) {
       return new Response("Gmail authorization rejected.", { status: 400, headers: guard });
     }
+    const nonce = state[0];
+    let terminal = false;
     try {
-      const [nonce, authCode] = [state[0], code[0]];
-      await this.exclusive(() => this.connector.complete(operator, nonce, authCode));
+      if (denial) {
+        this.connector.deny(operator, nonce, signal);
+        return new Response("Gmail authorization was declined.", { status: 410, headers: guard });
+      }
+      const authCode = code[0]!;
+      await this.exclusive(() => this.connector.complete(operator, nonce, authCode, signal, () => { terminal = true; }));
       return new Response("Gmail test mailbox connected.", { headers: guard });
     } catch {
-      return new Response("Gmail authorization could not be completed.", { status: 400, headers: guard });
+      return new Response("Gmail authorization could not be completed.", { status: terminal ? 410 : 400, headers: guard });
     }
   }
 

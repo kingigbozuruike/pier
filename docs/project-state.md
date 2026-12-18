@@ -4,7 +4,7 @@ The new product direction is commercial GC preconstruction: project email → pr
 
 ## On main
 
-Baseline verified against `origin/main` at [`aa3eec2`](https://github.com/kingigbozuruike/pier/commit/aa3eec2618b6e8b65cd789b718d6c1b0b039b3be). “On main” means integrated into the repository, not deployed to a live environment.
+Baseline verified against `origin/main` at [`1ef0634`](https://github.com/kingigbozuruike/pier/commit/1ef0634c6b346542afb2729b6638ea90a4432966). “On main” means integrated into the repository, not deployed to a live environment.
 
 | Scope | Integrated behavior |
 | --- | --- |
@@ -22,12 +22,13 @@ Baseline verified against `origin/main` at [`aa3eec2`](https://github.com/kingig
 | GC inquiry approval and simulator outbox ([pier#42](https://github.com/kingigbozuruike/pier/pull/42), migration 0019) | An exact source-pinned approval atomically queues one fictional-recipient attempt. The local simulator worker revalidates authorization, persists a receipt when accepted, and does not blindly retry an uncertain attempt. No email is delivered. |
 | GC simulated replies and provisional register ([pier#43](https://github.com/kingigbozuruike/pier/pull/43), migration 0020) | Exact simulator-receipt correlation, immutable private originals and reply lineages, unlinked quarantine, and a read-only register with source-bearing fixture lead-time facts. No real mailbox acceptance. |
 | Gmail metadata admission ([pier#44](https://github.com/kingigbozuruike/pier/pull/44), migration 0021) | Offline fixture routing classifies new and known threads without manual labels and keeps expiring dispositions. No transport, inbox authorization, model or send path. |
+| Gmail read-only pilot ([pier#45](https://github.com/kingigbozuruike/pier/pull/45), migration 0022) | Mock-tested account-bound callback handler, encrypted per-user vault, incremental metadata/admission integration, and retention helpers. No operational listener or Gmail transport is installed on main. |
 
 Start in [sourcing](../src/server/sourcing/), [the worker entry point](../scripts/worker.ts), [the package solver](../src/server/comparison/sourcing-plan.ts), or [SQL migrations](../db/migrations/). The [operator golden test](../tests/integration/sourcing-golden.test.ts) exercises three lots, zero sends before approval, the exact unfiltered set of six approved requests with no duplicate sends across a restart, email and text-PDF replies, and an automatic USD 95 internal plan without buyer entry after approval. The [buyer browser replay](../tests/e2e/sourcing-run.spec.ts) uses a different fixture and reaches a USD 223 plan after one approval and six invented replies.
 
 ## In flight
 
-The [Gmail read-only pilot](gc-gmail-readonly.md) adds a mock-tested loopback callback handler, encrypted per-user vault and bounded incremental Gmail metadata/admission integration. Real OAuth, provider I/O, host scheduling, sending and model use are disabled; a successful fixture callback does not constitute account or transport acceptance.
+The [local Gmail OAuth runtime candidate](gc-gmail-readonly.md) adds a Mac-only connect/disconnect CLI, temporary loopback callback and bounded Google transport for account setup. It hard blocks history/message reads; operational polling and the independent retention scheduler remain gated. Fixture authorization does not constitute real account acceptance.
 
 The recovered operator stack (#31–#33) and sourcing redesign (#36–#39) are merged. The live-mail work below is not part of the shipped recovery.
 
@@ -47,6 +48,7 @@ The [CI workflow](../.github/workflows/ci.yml) uses Node 24, `npm ci`, typecheck
 | pier#42 head [`088d89b`](https://github.com/kingigbozuruike/pier/commit/088d89be1eae39e3bda3b5c8bdc352c75b1a45e1); main `b37fe32` | All five [PR CI jobs](https://github.com/kingigbozuruike/pier/actions/runs/50243831776) passed; the merged tree matches the tested head. Local verification included 292 unit/integration and 76 Chromium tests. |
 | pier#43 head [`a56e7c3`](https://github.com/kingigbozuruike/pier/commit/a56e7c3e7ead19f8e3c201d9f8ef8ab9ce5336f8); main `cb1ba43` | The merged tree matches the accepted head; [post-merge CI](https://github.com/kingigbozuruike/pier/actions/runs/50295739348) passed. Local verification included 298 unit/integration and 78 Chromium tests. |
 | pier#44 head [`7124861`](https://github.com/kingigbozuruike/pier/commit/71248616593d3b67048f5b1ea48ee97bccdee7e3); main `aa3eec2` | The merged tree matches the independently cleared head. All five [PR application CI jobs](https://github.com/kingigbozuruike/pier/actions/runs/50304793544) passed; local typecheck, lint and five focused admission tests passed on the final head. |
+| pier#45 head [`7f61f2c`](https://github.com/kingigbozuruike/pier/commit/7f61f2c6ec0c1acda40e033172c0e4c9e05a0a24); main `1ef0634` | The merged tree matches the independently cleared head. All five [PR application jobs](https://github.com/kingigbozuruike/pier/actions/runs/50311411810) passed; local typecheck, lint, build and all 316 unit/integration tests passed. |
 
 For a focused engine replay after [local setup](../README.md#running-locally), use `npm test -- tests/integration/sourcing-golden.test.ts tests/integration/sourcing-progression.test.ts tests/integration/sourcing-approval-recovery.test.ts tests/integration/migrations.test.ts`. For a focused buyer replay, use `npm run test:e2e -- tests/e2e/sourcing-run.spec.ts tests/e2e/sourcing-review-pin.spec.ts tests/e2e/sourcing-send-outcomes.spec.ts`. Use disposable databases and see [test setup](../tests/README.md) for prerequisites.
 
