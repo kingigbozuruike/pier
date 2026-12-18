@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type pg from "pg";
 import { requireProject, type ProjectRef } from "../access";
 import type { Actor } from "../actor";
 import { recordAudit } from "../audit";
@@ -36,25 +37,26 @@ const createProjectSchema = z.object({
 export async function createProject(actor: Actor, input: unknown): Promise<ProjectRef> {
   const parsed = createProjectSchema.safeParse(input);
   if (!parsed.success) throw invalid("Check the project details", fieldErrorsFrom(parsed.error));
-  const { name, jobReference } = parsed.data;
-  return withTx(async (tx) => {
-    const { rows } = await tx.query(
-      `insert into projects (org_id, name, job_reference, created_by)
-       values ($1, $2, $3, $4) returning id, name, job_reference`,
-      [actor.orgId, name, jobReference || null, actor.userId],
-    );
-    const project = rows[0];
-    await tx.query(`insert into project_members (org_id, project_id, user_id) values ($1, $2, $3)`, [
-      actor.orgId,
-      project.id,
-      actor.userId,
-    ]);
-    await recordAudit(tx, actor, {
-      eventType: "project.created",
-      entityType: "project",
-      entityId: project.id,
-      projectId: project.id,
-    });
-    return { id: project.id, name: project.name, jobReference: project.job_reference };
+  return withTx((tx) => createProjectInTx(tx, actor, parsed.data));
+}
+
+export async function createProjectInTx(tx: pg.PoolClient, actor: Actor, { name, jobReference }: z.infer<typeof createProjectSchema>): Promise<ProjectRef> {
+  const { rows } = await tx.query(
+    `insert into projects (org_id, name, job_reference, created_by)
+     values ($1, $2, $3, $4) returning id, name, job_reference`,
+    [actor.orgId, name, jobReference || null, actor.userId],
+  );
+  const project = rows[0];
+  await tx.query(`insert into project_members (org_id, project_id, user_id) values ($1, $2, $3)`, [
+    actor.orgId,
+    project.id,
+    actor.userId,
+  ]);
+  await recordAudit(tx, actor, {
+    eventType: "project.created",
+    entityType: "project",
+    entityId: project.id,
+    projectId: project.id,
   });
+  return { id: project.id, name: project.name, jobReference: project.job_reference };
 }

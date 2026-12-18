@@ -78,6 +78,7 @@ export async function storeArtifact(
   store: ObjectStore,
   actor: Actor,
   input: StoreArtifactInput,
+  retryId?: string,
 ): Promise<ArtifactMeta> {
   const inbound = input.kind === "inbound_email" || input.kind === "inbound_attachment";
   const projectId = input.projectId === null && inbound && actor.role === "admin"
@@ -102,9 +103,16 @@ export async function storeArtifact(
     });
   }
   const sha256 = createHash("sha256").update(input.bytes).digest("hex");
-  const id = randomUUID();
+  if (retryId && (!inbound || projectId !== null || !isUuid(retryId))) throw invalid("Invalid pre-project artifact ID");
+  const id = retryId ?? randomUUID();
   const storageKey = `${actor.orgId}/${id}`;
-  await store.put(storageKey, input.bytes);
+  try {
+    await store.put(storageKey, input.bytes);
+  } catch (error) {
+    if (!retryId || (error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    const existing = await store.get(storageKey);
+    if (!existing.equals(input.bytes)) throw invalid("Recovered artifact does not match the original bytes");
+  }
   const { rows } = await db.query(
     `insert into artifacts
        (id, org_id, project_id, kind, storage_key, sha256, byte_size, content_type, original_filename, uploaded_by)
