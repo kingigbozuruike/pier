@@ -29,7 +29,7 @@ test("opens the inbox and keeps facts unresolved after an explicit project creat
   const needs = page.getByRole("region", { name: "Inbox" });
   await expect(needs.getByRole("link").first()).toContainText("Quarantined");
   await expect(page.getByRole("heading", { name: "Juniper Library Annex · conflicting job references", level: 1 })).toBeVisible();
-  await needs.getByRole("link", { name: /Waterline Arts Center/ }).click();
+  await needs.getByRole("link", { name: /Waterline Arts Center/ }).and(page.locator(`a[href="${path(ids.proposed)}"]`)).click();
   const title = page.getByRole("heading", { level: 1, name: "Waterline Arts Center · bid invitation" });
   await expect(title).toBeFocused();
   await expect(page.getByText("No candidate project was found.")).toBeVisible();
@@ -203,7 +203,8 @@ test("reviews desktop and 390px layouts with keyboard, coarse targets and axe", 
       await expect(trigger).toBeFocused();
       await page.getByRole("link", { name: "Back to inbox" }).click();
       await expect(page.getByRole("heading", { name: "Intake review", level: 1 })).toBeFocused();
-      await page.getByRole("link", { name: /Harbor Market Hall · revised package sheet/ }).first().click();
+      await page.getByRole("link", { name: /Harbor Market Hall · revised package sheet/ })
+        .and(page.locator(`a[href="${path(demo.pending)}"]`)).click();
       await expect(page.getByRole("heading", { name: scenarios[1]!.title, level: 1 })).toBeFocused();
     }
     await context.close();
