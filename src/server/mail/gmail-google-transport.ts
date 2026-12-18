@@ -1,4 +1,4 @@
-import type { GmailProviderRequest } from "./gmail-readonly";
+import { gmailTextFields, type GmailProviderRequest } from "./gmail-readonly";
 
 function allowed(url: URL, method: string) {
   if (url.username || url.password || url.hash || url.search) return false;
@@ -85,5 +85,27 @@ export function googleGmailMetadataTransport(
     return boundedResponse(await send(url, {
       ...init, redirect: "error", cache: "no-store", signal: init.signal ?? AbortSignal.timeout(5000),
     }), limit);
+  };
+}
+
+export function googleGmailLiveTestTransport(
+  send: typeof globalThis.fetch, ready: () => Promise<void>,
+): GmailProviderRequest {
+  const metadata = googleGmailMetadataTransport(send, ready);
+  return async (url, init) => {
+    const method = init.method ?? "GET";
+    const params = url.searchParams;
+    const text = method === "GET" && url.origin === "https://gmail.googleapis.com" && !url.username && !url.password && !url.hash &&
+      /^\/gmail\/v1\/users\/me\/messages\/[A-Za-z0-9_-]{1,128}$/.test(url.pathname) &&
+      [...params.keys()].length === 2 && params.getAll("format").length === 1 && params.get("format") === "full" &&
+      params.getAll("fields").length === 1 && params.get("fields") === gmailTextFields;
+    const outbound = method === "POST" && url.href === "https://gmail.googleapis.com/gmail/v1/users/me/messages/send" &&
+      typeof init.body === "string" && init.body.length <= 9000 &&
+      /^\{"raw":"[A-Za-z0-9_-]{1,8192}"\}$/.test(init.body);
+    if (!text && !outbound) return metadata(url, init);
+    await ready();
+    return boundedResponse(await send(url, {
+      ...init, redirect: "error", cache: "no-store", signal: init.signal ?? AbortSignal.timeout(10_000),
+    }), text ? 256 * 1024 : 16 * 1024);
   };
 }

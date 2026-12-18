@@ -32,15 +32,15 @@ const bodySchema = z.strictObject({
 });
 const baseExclusions = ["SPAM", "TRASH", "DRAFT", "SENT"];
 
-interface CandidateRequest {
+export interface CandidateRequest {
   readonly orgId: string;
   readonly bindingId: string;
   readonly userId: string;
   readonly messageId: string;
 }
 
-interface GmailCandidateTextMock {
-  readonly kind: "gmail-candidate-text-mock";
+export interface GmailCandidateTextSource {
+  readonly kind: "gmail-candidate-text";
   metadata(request: CandidateRequest): Promise<unknown>;
   plainText(request: CandidateRequest & { readonly threadId: string; readonly maxDecodedBytes: number }): Promise<unknown>;
 }
@@ -70,7 +70,8 @@ async function readRetainedCandidate(
      ), locked_state as materialized (
        select c.*, l.healthy_at, least(
          (select min(expires_at) from gc_gmail_pilot_items),
-         (select min(expires_at) from gc_gmail_admission_markers)
+         (select min(expires_at) from gc_gmail_admission_markers),
+         (select min(expires_at) from gc_gmail_test_inquiries)
        ) as earliest_expiry
        from candidate c cross join lease l
      ), checked_state as materialized (
@@ -86,13 +87,13 @@ async function readRetainedCandidate(
   return rows[0]!;
 }
 
-export async function reviewGmailCandidateText(
+export async function openGmailCandidateTextReview(
   db: pg.Pool, binding: GmailBinding, userId: string, target: z.infer<typeof targetSchema>, policy: AdmissionPolicy,
-  options?: { enabled?: boolean; source?: GmailCandidateTextMock },
+  options?: { enabled?: boolean; source?: GmailCandidateTextSource },
 ) {
   const source = options?.source;
-  if (options?.enabled !== true || source?.kind !== "gmail-candidate-text-mock") {
-    throw new Error("Mock Gmail candidate review disabled");
+  if (options?.enabled !== true || source?.kind !== "gmail-candidate-text") {
+    throw new Error("Gmail candidate review disabled");
   }
   try {
     const { projectId, messageId } = targetSchema.parse(target);
@@ -144,8 +145,13 @@ export async function reviewGmailCandidateText(
       return code < 32 && char !== "\n" && char !== "\r" && char !== "\t" || code === 127;
     })) throw new Error("Invalid candidate text");
     await recheck();
-    return { text };
+    return { text, recheck };
   } catch {
-    throw new Error("Mock Gmail candidate text unavailable");
+    throw new Error("Gmail candidate text unavailable");
   }
+}
+
+export async function reviewGmailCandidateText(...args: Parameters<typeof openGmailCandidateTextReview>) {
+  const { text } = await openGmailCandidateTextReview(...args);
+  return { text };
 }

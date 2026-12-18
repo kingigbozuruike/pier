@@ -26,16 +26,16 @@ Baseline verified against `origin/main` at [`ffe062d`](https://github.com/kingig
 | Local Gmail account setup ([pier#46](https://github.com/kingigbozuruike/pier/pull/46)) | Opt-in Mac connect/disconnect with loopback callback and a transport for OAuth, identity and profile checkpoint only. A founder-operated isolated account setup completed without message metadata reads. |
 | Deletable Gmail pilot retention ([pier#47](https://github.com/kingigbozuruike/pier/pull/47), migration 0023) | Separate binding-owned store, atomic disposition/cursor writes and an independent bounded cleanup command. No host worker installed and no message calls enabled. |
 | Supervised Gmail metadata ([pier#48](https://github.com/kingigbozuruike/pier/pull/48), migration 0024) | One explicitly enabled metadata-only poll from the Gmail connect checkpoint; independent cleanup lease and wall-clock overdue guard before provider requests and the atomic disposition/cursor commit. No body, attachment, send, model or automated polling path. No live metadata acceptance verified. |
+| Offline interpretation ([pier#49](https://github.com/kingigbozuruike/pier/pull/49)) | Literal, source-linked proposals from admitted fictional email with duplicate-key rejection and one durable aggregate $3 reservation ledger. |
+| Gmail candidate text gate ([pier#50](https://github.com/kingigbozuruike/pier/pull/50)) | One locked retained-candidate check per phase before bounded plain text can be released. |
 
 Start in [sourcing](../src/server/sourcing/), [the worker entry point](../scripts/worker.ts), [the package solver](../src/server/comparison/sourcing-plan.ts), or [SQL migrations](../db/migrations/). The [operator golden test](../tests/integration/sourcing-golden.test.ts) exercises three lots, zero sends before approval, the exact unfiltered set of six approved requests with no duplicate sends across a restart, email and text-PDF replies, and an automatic USD 95 internal plan without buyer entry after approval. The [buyer browser replay](../tests/e2e/sourcing-run.spec.ts) uses a different fixture and reaches a USD 223 plan after one approval and six invented replies.
 
 ## In flight
 
-The [offline interpretation candidate](gc-interpretation.md) proposes literal, source-linked values from explicitly admitted fictional email bodies. It is default-off and only accepts an injected Anthropic-shaped mock; no app, Gmail or live model route is wired. Append-only budget reservations are aggregate across tenants in one database. Deterministic intake, inquiry approvals and the register are unchanged. Real Gmail metadata acceptance remains gated on explicit live enablement and verified cleanup operation.
+The Scope 2 live integration PR (branch `gc-live-scope2`, migration 0025) wires the [live Gmail test run](gc-gmail-live-test.md): real Gmail candidate text, Anthropic interpretation under the $3 ledger with projected usage, exact digest approval, one Gmail send with read-back RFC Message-ID, exact-reference reply correlation and a register entry in deletable pilot storage. Every step is behind explicit local gates; nothing has run against real providers. pier#51 (offline composition) is on hold and superseded by this path.
 
-The recovered operator stack (#31–#33) and sourcing redesign (#36–#39) are merged. The live-mail work below is not part of the shipped recovery.
-
-The [mock candidate-text seam](gc-gmail-candidate-text.md) can yield one bounded plain-text body only after checking an unexpired retained candidate and verifying its exact requested synthetic project against fresh mocked metadata. It has no live transport, app or CLI path and stores no text. The independent offline interpretation PR is not wired to this seam.
+The recovered operator stack (#31–#33) and sourcing redesign (#36–#39) are merged.
 
 ## Validation
 

@@ -33,3 +33,20 @@ export async function reserveInterpretationBudget(actor: Actor, worstCaseMicros:
     });
   });
 }
+
+export interface InterpretationUsage {
+  responseId: string;
+  model: string;
+  inputTokens: number;
+  outputTokens: number;
+  cacheCreationInputTokens: number;
+  cacheReadInputTokens: number;
+  actualMicros: number;
+  reservedMicros: number;
+}
+
+export async function recordInterpretationUsage(actor: Actor, usage: InterpretationUsage) {
+  await withTx((db) => recordAudit(db, actor, {
+    eventType: "gc_interpretation.usage", entityType: "gc_interpretation_budget", entityId: ledger, metadata: { ...usage },
+  }));
+}

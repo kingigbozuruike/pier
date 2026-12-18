@@ -111,6 +111,10 @@ export class GmailReadOnlyPilot {
     });
   }
 
+  liveTest<T>(run: (connector: GmailReadOnlyConnector) => Promise<T>) {
+    return this.exclusive(() => run(this.connector));
+  }
+
   async disconnect(operator: GmailOperator) {
     return this.exclusive(() => this.connector.disconnect(operator));
   }

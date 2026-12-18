@@ -12,7 +12,7 @@ const grant = {
   access_token: "fixture-access", refresh_token: "fixture-refresh", token_type: "Bearer",
   scope: "openid email https://www.googleapis.com/auth/gmail.readonly",
 };
-const unavailable = "Mock Gmail candidate text unavailable";
+const unavailable = "Gmail candidate text unavailable";
 
 async function fixture() {
   const db = getPool();
@@ -76,7 +76,7 @@ async function fixture() {
     } };
   };
   const source = {
-    kind: "gmail-candidate-text-mock" as const,
+    kind: "gmail-candidate-text" as const,
     metadata: vi.fn().mockImplementation(async () => metadata("candidate")),
     plainText: vi.fn().mockImplementation(async () => text()),
   };

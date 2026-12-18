@@ -3,6 +3,7 @@ import { z } from "zod";
 
 export const gmailRedirectUri = "http://localhost:3210/oauth/gmail/callback";
 const readScope = "https://www.googleapis.com/auth/gmail.readonly";
+const sendScope = "https://www.googleapis.com/auth/gmail.send";
 const emailScope = "https://www.googleapis.com/auth/userinfo.email";
 const tokenUrl = "https://oauth2.googleapis.com/token";
 const api = "https://gmail.googleapis.com/gmail/v1/users/me";
@@ -40,6 +41,7 @@ export type GmailConnectorConfig = {
   encryptionKey: Uint8Array;
   binding: GmailBinding;
   operator: GmailOperator;
+  testSendGrant?: true;
 };
 export type GmailProviderRequest = (url: URL, init: RequestInit) => Promise<Response>;
 
@@ -84,6 +86,29 @@ const metadata = listing.extend({
     name: z.string().max(64), value: z.string().max(4096),
   })).max(32).optional() }).optional(),
 });
+const base64url = /^[A-Za-z0-9_-]*$/;
+const textPart = z.strictObject({
+  mimeType: z.string().max(100),
+  filename: z.literal("").optional(),
+  body: z.strictObject({ size: z.int().min(0).max(131072), data: z.string().max(174763).regex(base64url).optional() }),
+});
+const textMessage = listing.extend({
+  labelIds: z.array(z.string().max(128)).max(100).optional(),
+  payload: textPart.extend({ parts: z.array(textPart).max(2).optional() }),
+});
+export const gmailTextFields = "id,threadId,labelIds,payload(mimeType,filename,body,parts(mimeType,filename,body))";
+
+function plainPart(payload: z.infer<typeof textMessage>["payload"]) {
+  const parts = payload.parts ?? [];
+  if (payload.mimeType === "text/plain" && !parts.length) return payload.body;
+  const kinds = parts.map((part) => part.mimeType);
+  if (payload.mimeType !== "multipart/alternative" || !kinds.includes("text/plain") ||
+      kinds.some((kind) => kind !== "text/plain" && kind !== "text/html") || new Set(kinds).size !== kinds.length) {
+    throw new Error("Unsupported Gmail text structure");
+  }
+  return parts.find((part) => part.mimeType === "text/plain")!.body;
+}
+
 export type GmailHeaderPage = Array<{
   messageId: string;
   threadId: string;
@@ -118,7 +143,7 @@ export class GmailReadOnlyConnector {
       client_id: this.config.clientId,
       redirect_uri: gmailRedirectUri,
       response_type: "code",
-      scope: `openid email ${readScope}`,
+      scope: `openid email ${readScope}${this.config.testSendGrant ? ` ${sendScope}` : ""}`,
       access_type: "offline",
       prompt: "consent",
       login_hint: this.config.binding.email,
@@ -152,10 +177,11 @@ export class GmailReadOnlyConnector {
       body: new URLSearchParams({ ...params, client_id: this.config.clientId, client_secret: this.config.clientSecret }),
     });
     const result = await this.decode(response, token);
-    if (initial || result.scope !== undefined) {
+    if (initial || result.scope !== undefined || this.config.testSendGrant) {
       const scopes = result.scope?.split(/\s+/) ?? [];
-      if (!scopes.includes(readScope) || scopes.some((scope) =>
-        ![readScope, "openid", "email", emailScope].includes(scope))) throw new Error("Unexpected Gmail grant");
+      const allowed = [readScope, "openid", "email", emailScope, ...(this.config.testSendGrant ? [sendScope] : [])];
+      if (!scopes.includes(readScope) || (this.config.testSendGrant && !scopes.includes(sendScope)) ||
+          scopes.some((scope) => !allowed.includes(scope))) throw new Error("Unexpected Gmail grant");
     }
     return result;
   }
@@ -210,18 +236,83 @@ export class GmailReadOnlyConnector {
     });
   }
 
+  private async access(operator: GmailOperator) {
+    this.checkOperator(operator);
+    const account = await this.vault.get(this.config.binding);
+    if (!account) throw new Error("Gmail mailbox is not connected");
+    const grant = await this.exchange({
+      grant_type: "refresh_token", refresh_token: unseal(this.config.encryptionKey, this.config.binding, operator.userId, account),
+    }, false);
+    return { account, auth: { headers: { Authorization: `Bearer ${grant.access_token}` } } };
+  }
+
+  private async readHeaders(messageId: string, auth: RequestInit) {
+    const message = new URL(`${api}/messages/${providerId.parse(messageId)}`);
+    message.searchParams.set("format", "metadata");
+    message.searchParams.set("fields", "id,threadId,labelIds,payload(headers)");
+    for (const header of headers) message.searchParams.append("metadataHeaders", header);
+    const response = await this.call(message, auth);
+    if (response.status === 404) return null;
+    const selected = await this.decode(response, metadata);
+    if (selected.id !== messageId) throw new Error("Gmail message identity mismatch");
+    return {
+      messageId, threadId: selected.threadId, labelIds: selected.labelIds ?? [],
+      headers: (selected.payload?.headers ?? []).filter((header) =>
+        headers.some((wanted) => wanted.toLowerCase() === header.name.toLowerCase())),
+    };
+  }
+
+  async inspectTestMessage(operator: GmailOperator, messageId: string, ready: () => Promise<void>) {
+    if (!this.config.testSendGrant) throw new Error("Gmail test session disabled");
+    await ready();
+    const { auth } = await this.access(operator);
+    await ready();
+    const selected = await this.readHeaders(messageId, auth);
+    if (!selected) throw new Error("Gmail test message unavailable");
+    return selected;
+  }
+
+  async readTestText(operator: GmailOperator, selected: GmailHeaderPage[number], ready: () => Promise<void>) {
+    if (!this.config.testSendGrant) throw new Error("Gmail test session disabled");
+    const message = new URL(`${api}/messages/${providerId.parse(selected.messageId)}`);
+    message.searchParams.set("format", "full");
+    message.searchParams.set("fields", gmailTextFields);
+    await ready();
+    const { auth } = await this.access(operator);
+    await ready();
+    const body = await this.decode(await this.call(message, auth), textMessage);
+    if (body.id !== selected.messageId || body.threadId !== selected.threadId ||
+        (body.labelIds ?? []).some((label) => ["SENT", "SPAM", "TRASH", "DRAFT"].includes(label))) {
+      throw new Error("Gmail test text identity changed");
+    }
+    const { data, size } = plainPart(body.payload);
+    const bytes = Buffer.from(data ?? "", "base64url");
+    if (!data || size < 1 || size > 4096 || bytes.length !== size || bytes.toString("base64url") !== data) {
+      throw new Error("Invalid Gmail test text");
+    }
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes).replaceAll("\r\n", "\n");
+    if (!text.trim() || [...text].some((char) => {
+      const code = char.charCodeAt(0);
+      return code < 32 && char !== "\n" && char !== "\t" || code === 127;
+    })) throw new Error("Invalid Gmail test text");
+    return text;
+  }
+
+  async sendTestMime(operator: GmailOperator, raw: string, ready: () => Promise<void>) {
+    if (!this.config.testSendGrant || !/^[A-Za-z0-9_-]{1,8192}$/.test(raw)) throw new Error("Gmail test send disabled");
+    await ready();
+    const { auth } = await this.access(operator);
+    await ready();
+    return this.decode(await this.call(`${api}/messages/send`, {
+      method: "POST", headers: { ...auth.headers, "content-type": "application/json" }, body: JSON.stringify({ raw }),
+    }), listing);
+  }
+
   async pollAndCommit(
     operator: GmailOperator,
     commit: (page: GmailHeaderPage, previous: GmailCursor, next: GmailCursor) => Promise<"advanced" | "cursor_conflict">,
   ): Promise<"advanced" | "rebaseline_required" | "cursor_conflict"> {
-    this.checkOperator(operator);
-    const binding = this.config.binding;
-    const account = await this.vault.get(binding);
-    if (!account) throw new Error("Gmail mailbox is not connected");
-    const grant = await this.exchange({
-      grant_type: "refresh_token", refresh_token: unseal(this.config.encryptionKey, binding, operator.userId, account),
-    }, false);
-    const auth = { headers: { Authorization: `Bearer ${grant.access_token}` } };
+    const { account, auth } = await this.access(operator);
     const url = new URL(`${api}/history`);
     url.search = new URLSearchParams({
       startHistoryId: account.cursor.historyId, historyTypes: "messageAdded", maxResults: "25",
@@ -249,19 +340,10 @@ export class GmailReadOnlyConnector {
     const end = Math.min(start + 50, listed.length);
     const output: GmailHeaderPage = [];
     for (const [messageId, threadId] of listed.slice(start, end)) {
-      const message = new URL(`${api}/messages/${messageId}`);
-      message.searchParams.set("format", "metadata");
-      message.searchParams.set("fields", "id,threadId,labelIds,payload(headers)");
-      for (const header of headers) message.searchParams.append("metadataHeaders", header);
-      const selectedResponse = await this.call(message, auth);
-      if (selectedResponse.status === 404) continue;
-      const selected = await this.decode(selectedResponse, metadata);
-      if (selected.id !== messageId || selected.threadId !== threadId) throw new Error("Gmail message identity mismatch");
-      output.push({
-        messageId, threadId, labelIds: selected.labelIds ?? [],
-        headers: (selected.payload?.headers ?? []).filter((header) =>
-          headers.some((wanted) => wanted.toLowerCase() === header.name.toLowerCase())),
-      });
+      const selected = await this.readHeaders(messageId, auth);
+      if (!selected) continue;
+      if (selected.threadId !== threadId) throw new Error("Gmail message identity mismatch");
+      output.push(selected);
     }
     const next = end < listed.length
       ? { ...account.cursor, resume: { count: end, prefix: prefix(end) } }
