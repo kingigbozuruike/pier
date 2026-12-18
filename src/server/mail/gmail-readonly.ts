@@ -1,0 +1,258 @@
+import { createCipheriv, createDecipheriv, createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { z } from "zod";
+
+export const gmailRedirectUri = "http://localhost:3210/oauth/gmail/callback";
+const readScope = "https://www.googleapis.com/auth/gmail.readonly";
+const emailScope = "https://www.googleapis.com/auth/userinfo.email";
+const tokenUrl = "https://oauth2.googleapis.com/token";
+const api = "https://gmail.googleapis.com/gmail/v1/users/me";
+const headers = ["From", "To", "Subject", "Message-ID", "In-Reply-To", "References"];
+const providerId = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
+const historyId = z.string().regex(/^\d{1,32}$/);
+const pageToken = z.string().min(1).max(2048);
+const token = z.object({
+  access_token: z.string().min(1).max(8192),
+  refresh_token: z.string().min(1).max(8192).optional(),
+  scope: z.string().max(1024).optional(),
+  token_type: z.string().regex(/^Bearer$/i),
+});
+
+export type GmailBinding = {
+  orgId: string;
+  bindingId: string;
+  subject?: string;
+  email: string;
+};
+export type GmailOperator = { userId: string; sessionId: string };
+export type GmailCursor = { historyId: string; pageToken?: string };
+export type GmailAccount = { subject: string; sealedRefreshToken: string; cursor: GmailCursor };
+
+export interface GmailReadOnlyVault {
+  get(binding: GmailBinding): Promise<GmailAccount | null>;
+  insert(binding: GmailBinding, account: GmailAccount): Promise<boolean>;
+  advance(binding: GmailBinding, previous: GmailCursor, next: GmailCursor): Promise<boolean>;
+  disconnect(binding: GmailBinding): Promise<GmailAccount | null>;
+}
+
+export type GmailConnectorConfig = {
+  clientId: string;
+  clientSecret: string;
+  encryptionKey: Uint8Array;
+  binding: GmailBinding;
+  operator: GmailOperator;
+};
+export type GmailProviderRequest = (url: URL, init: RequestInit) => Promise<Response>;
+
+const email = (address: string) => address.trim().toLowerCase();
+const aad = (binding: GmailBinding, userId: string, subject: string) =>
+  Buffer.from(JSON.stringify(["gmail-readonly:v1", binding.orgId, binding.bindingId, userId, subject, email(binding.email)]));
+
+function seal(key: Uint8Array, binding: GmailBinding, userId: string, subject: string, value: string) {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", key, iv);
+  cipher.setAAD(aad(binding, userId, subject));
+  const encrypted = Buffer.concat([cipher.update(value, "utf8"), cipher.final()]);
+  return Buffer.concat([iv, cipher.getAuthTag(), encrypted]).toString("base64url");
+}
+
+function unseal(key: Uint8Array, binding: GmailBinding, userId: string, account: GmailAccount) {
+  try {
+    if (binding.subject && account.subject !== binding.subject) throw new Error();
+    const bytes = Buffer.from(account.sealedRefreshToken, "base64url");
+    const decipher = createDecipheriv("aes-256-gcm", key, bytes.subarray(0, 12));
+    decipher.setAAD(aad(binding, userId, account.subject));
+    decipher.setAuthTag(bytes.subarray(12, 28));
+    return Buffer.concat([decipher.update(bytes.subarray(28)), decipher.final()]).toString("utf8");
+  } catch {
+    throw new Error("Gmail credential could not be opened");
+  }
+}
+
+const profile = z.object({ emailAddress: z.email(), historyId });
+const identity = z.object({ sub: z.string().min(1).max(255), email: z.email(), email_verified: z.literal(true) });
+const listing = z.object({ id: providerId, threadId: providerId });
+const history = z.object({
+  historyId,
+  nextPageToken: pageToken.optional(),
+  history: z.array(z.object({
+    messagesAdded: z.array(z.object({ message: listing })).max(50).optional(),
+  })).max(25).optional(),
+});
+const metadata = listing.extend({
+  labelIds: z.array(z.string().max(128)).max(100).optional(),
+  payload: z.object({ headers: z.array(z.object({
+    name: z.string().max(64), value: z.string().max(4096),
+  })).max(32).optional() }).optional(),
+});
+export type GmailHeaderPage = Array<{
+  messageId: string;
+  threadId: string;
+  labelIds: string[];
+  headers: { name: string; value: string }[];
+}>;
+
+export class GmailReadOnlyConnector {
+  private pending?: { state: string; verifier: string; expires: number };
+
+  constructor(private readonly config: GmailConnectorConfig, private readonly vault: GmailReadOnlyVault, private readonly request: GmailProviderRequest) {
+    if (config.encryptionKey.byteLength !== 32 || !config.clientId || !config.clientSecret ||
+        !z.email().safeParse(config.binding.email).success ||
+        !config.operator.userId || !config.operator.sessionId) {
+      throw new Error("Gmail connector configuration is incomplete");
+    }
+  }
+
+  private checkOperator(operator: GmailOperator) {
+    if (operator.userId !== this.config.operator.userId || operator.sessionId !== this.config.operator.sessionId) {
+      throw new Error("Gmail operator session mismatch");
+    }
+  }
+
+  begin(operator: GmailOperator) {
+    this.checkOperator(operator);
+    const state = randomBytes(32).toString("base64url");
+    const verifier = randomBytes(32).toString("base64url");
+    this.pending = { state, verifier, expires: Date.now() + 5 * 60_000 };
+    const url = new URL("https://accounts.google.com/o/oauth2/v2/auth");
+    url.search = new URLSearchParams({
+      client_id: this.config.clientId,
+      redirect_uri: gmailRedirectUri,
+      response_type: "code",
+      scope: `openid email ${readScope}`,
+      access_type: "offline",
+      prompt: "consent",
+      login_hint: this.config.binding.email,
+      state,
+      code_challenge: createHash("sha256").update(verifier).digest("base64url"),
+      code_challenge_method: "S256",
+    }).toString();
+    return url;
+  }
+
+  private async call(url: string | URL, init: RequestInit) {
+    try {
+      return await this.request(new URL(url), { ...init, redirect: "error", cache: "no-store", signal: AbortSignal.timeout(5000) });
+    } catch {
+      throw new Error("Gmail provider unavailable");
+    }
+  }
+
+  private async decode<T>(response: Response, schema: z.ZodType<T>): Promise<T> {
+    try {
+      if (response.ok) return schema.parse(await response.json());
+    } catch {
+      throw new Error("Gmail provider response rejected");
+    }
+    throw new Error("Gmail provider response rejected");
+  }
+
+  private async exchange(params: Record<string, string>, initial: boolean) {
+    const response = await this.call(tokenUrl, {
+      method: "POST",
+      body: new URLSearchParams({ ...params, client_id: this.config.clientId, client_secret: this.config.clientSecret }),
+    });
+    const result = await this.decode(response, token);
+    if (initial || result.scope !== undefined) {
+      const scopes = result.scope?.split(/\s+/) ?? [];
+      if (!scopes.includes(readScope) || scopes.some((scope) =>
+        ![readScope, "openid", "email", emailScope].includes(scope))) throw new Error("Unexpected Gmail grant");
+    }
+    return result;
+  }
+
+  async complete(operator: GmailOperator, state: string, code: string) {
+    this.checkOperator(operator);
+    const attempt = this.pending;
+    if (!attempt || attempt.expires <= Date.now() || !/^[A-Za-z0-9_-]{43}$/.test(state) ||
+        !timingSafeEqual(Buffer.from(state), Buffer.from(attempt.state)) || !code || code.length > 4096) {
+      throw new Error("Invalid or expired Gmail authorization");
+    }
+    this.pending = undefined;
+    const binding = this.config.binding;
+    if (await this.vault.get(binding)) throw new Error("Gmail mailbox already connected");
+    const grant = await this.exchange({
+      code, code_verifier: attempt.verifier, grant_type: "authorization_code", redirect_uri: gmailRedirectUri,
+    }, true);
+    if (!grant.refresh_token) throw new Error("Gmail offline grant missing");
+    const auth = { headers: { Authorization: `Bearer ${grant.access_token}` } };
+    const user = await this.decode(await this.call("https://openidconnect.googleapis.com/v1/userinfo", auth), identity);
+    if ((binding.subject && user.sub !== binding.subject) || email(user.email) !== email(binding.email)) {
+      throw new Error("Gmail account does not match the authorized binding");
+    }
+    const inbox = await this.decode(await this.call(`${api}/profile`, auth), profile);
+    if (email(inbox.emailAddress) !== email(binding.email)) throw new Error("Gmail mailbox address mismatch");
+    const saved = await this.vault.insert(binding, {
+      subject: user.sub,
+      sealedRefreshToken: seal(this.config.encryptionKey, binding, operator.userId, user.sub, grant.refresh_token),
+      cursor: { historyId: inbox.historyId },
+    });
+    if (!saved) throw new Error("Gmail mailbox already connected");
+  }
+
+  async poll(
+    operator: GmailOperator, accept: (page: GmailHeaderPage) => Promise<void>,
+  ): Promise<"advanced" | "rebaseline_required" | "cursor_conflict"> {
+    this.checkOperator(operator);
+    const binding = this.config.binding;
+    const account = await this.vault.get(binding);
+    if (!account) throw new Error("Gmail mailbox is not connected");
+    const grant = await this.exchange({
+      grant_type: "refresh_token", refresh_token: unseal(this.config.encryptionKey, binding, operator.userId, account),
+    }, false);
+    const auth = { headers: { Authorization: `Bearer ${grant.access_token}` } };
+    const url = new URL(`${api}/history`);
+    url.search = new URLSearchParams({
+      startHistoryId: account.cursor.historyId, historyTypes: "messageAdded", maxResults: "25",
+      fields: "history(messagesAdded(message(id,threadId)),id),nextPageToken,historyId",
+    }).toString();
+    if (account.cursor.pageToken) url.searchParams.set("pageToken", account.cursor.pageToken);
+    const response = await this.call(url, auth);
+    if (response.status === 404) return "rebaseline_required";
+    const page = await this.decode(response, history);
+    const unique = new Map<string, string>();
+    for (const record of page.history ?? []) {
+      for (const { message } of record.messagesAdded ?? []) {
+        const previous = unique.get(message.id);
+        if (previous && previous !== message.threadId) throw new Error("Gmail history identity conflict");
+        unique.set(message.id, message.threadId);
+      }
+    }
+    if (unique.size > 50) throw new Error("Gmail history page exceeds the message budget");
+    const output: GmailHeaderPage = [];
+    for (const [messageId, threadId] of unique) {
+      const message = new URL(`${api}/messages/${messageId}`);
+      message.searchParams.set("format", "metadata");
+      message.searchParams.set("fields", "id,threadId,labelIds,payload(headers)");
+      for (const header of headers) message.searchParams.append("metadataHeaders", header);
+      const selected = await this.decode(await this.call(message, auth), metadata);
+      if (selected.id !== messageId || selected.threadId !== threadId) throw new Error("Gmail message identity mismatch");
+      output.push({
+        messageId, threadId, labelIds: selected.labelIds ?? [],
+        headers: (selected.payload?.headers ?? []).filter((header) =>
+          headers.some((wanted) => wanted.toLowerCase() === header.name.toLowerCase())),
+      });
+    }
+    await accept(output);
+    const next = page.nextPageToken
+      ? { historyId: account.cursor.historyId, pageToken: page.nextPageToken }
+      : { historyId: page.historyId };
+    return await this.vault.advance(binding, account.cursor, next) ? "advanced" : "cursor_conflict";
+  }
+
+  async disconnect(operator: GmailOperator): Promise<"revoked" | "revocation_pending" | "not_connected"> {
+    this.checkOperator(operator);
+    this.pending = undefined;
+    const binding = this.config.binding;
+    const account = await this.vault.disconnect(binding);
+    if (!account) return "not_connected";
+    try {
+      const response = await this.call("https://oauth2.googleapis.com/revoke", {
+        method: "POST",
+        body: new URLSearchParams({ token: unseal(this.config.encryptionKey, binding, operator.userId, account) }),
+      });
+      return response.ok ? "revoked" : "revocation_pending";
+    } catch {
+      return "revocation_pending";
+    }
+  }
+}

@@ -19,6 +19,7 @@ export type GmailMetadata = {
   inReplyTo?: string;
   references?: readonly string[];
   authenticatedSender?: string;
+  invalid?: boolean;
 };
 
 export interface GmailAdmissionSource {
@@ -40,9 +41,8 @@ type ProjectSignal = {
   subjectPhrases?: readonly string[];
 };
 
-type AdmissionPolicy = {
+export type AdmissionPolicy = {
   mailboxAddress: string;
-  allowedSenders: readonly string[];
   knownThreads: readonly Correspondence[];
   projects: readonly ProjectSignal[];
   excludedLabels?: readonly string[];
@@ -56,7 +56,7 @@ type Decision =
       "multiple_projects" | "insufficient_signals" | "invalid_metadata" };
 
 type Binding = { orgId: string; bindingId: string };
-type Options = { retentionMinutes: number; allowCandidateExcerpts?: boolean };
+type Options = { retentionMinutes: number; dedupRetentionMinutes?: number; allowCandidateExcerpts?: boolean };
 type Result = { messageId: string; decision: Decision; excerpt?: Uint8Array; excerptUnavailable?: true };
 
 const normalize = (address: string) => address.trim().toLowerCase();
@@ -68,7 +68,7 @@ function containsToken(text: string, token: string, edge: string) {
 }
 
 function route(item: GmailListing, headers: GmailMetadata, policy: AdmissionPolicy): Decision {
-  if (headers.from.length > 320 || headers.to.length > 10 ||
+  if (headers.invalid || headers.from.length > 320 || headers.to.length > 10 ||
       headers.to.some((to) => to.length > 320) || headers.subject.length > 512 ||
       (headers.authenticatedSender?.length ?? 0) > 320 || (headers.inReplyTo?.length ?? 0) > 512 ||
       (headers.references?.length ?? 0) > 32 || headers.references?.some((ref) => ref.length > 512)) {
@@ -77,13 +77,12 @@ function route(item: GmailListing, headers: GmailMetadata, policy: AdmissionPoli
 
   const verified = headers.authenticatedSender !== undefined &&
     equalsAddress(headers.authenticatedSender, headers.from);
-  const allowed = policy.allowedSenders.some((sender) => equalsAddress(sender, headers.from));
   const addressed = headers.to.length === 1 && headers.to.some((to) => equalsAddress(to, policy.mailboxAddress));
   const known = policy.knownThreads.filter((thread) => thread.threadId === item.threadId);
   const refs = [headers.inReplyTo, ...(headers.references ?? [])].filter((ref) => ref !== undefined);
   if (known.length) {
     if (!verified) return { tier: "ambiguous", reason: "unverified_sender" };
-    const expected = known.filter((thread) => allowed && addressed && equalsAddress(thread.sender, headers.from));
+    const expected = known.filter((thread) => addressed && equalsAddress(thread.sender, headers.from));
     if (!expected.length) return { tier: "ambiguous", reason: "participant_mismatch" };
     const matched = expected.filter((thread) =>
       refs.length > 0 && refs.every((ref) => thread.referenceIds.includes(ref)));
@@ -108,9 +107,12 @@ function route(item: GmailListing, headers: GmailMetadata, policy: AdmissionPoli
       ? { tier: "ambiguous", reason: "insufficient_signals" }
       : { tier: "exclude", reason: "unrelated" };
   }
-  if (!verified) return { tier: "ambiguous", reason: "unverified_sender" };
-  if (!allowed || !addressed) return { tier: "ambiguous", reason: "participant_mismatch" };
-  if (expectedSender(hit) || hit.subjectPhrases?.some((phrase) => containsToken(headers.subject, phrase, "a-z0-9"))) {
+  if (headers.authenticatedSender && !verified) return { tier: "ambiguous", reason: "unverified_sender" };
+  if (!addressed) return { tier: "ambiguous", reason: "participant_mismatch" };
+  const independentPhrase = hit.subjectPhrases?.some((phrase) =>
+    !policy.projects.some((project) => project.jobIds.some((id) => containsToken(phrase, id, "a-z0-9_-"))) &&
+    containsToken(headers.subject, phrase, "a-z0-9"));
+  if ((verified && expectedSender(hit)) || independentPhrase) {
     return { tier: "candidate", reason: "project_candidate", suggestedProjectId: hit.projectId };
   }
   return { tier: "ambiguous", reason: "insufficient_signals" };
@@ -127,9 +129,11 @@ export async function admitGmailBatch(
   db: Db, binding: Binding, source: GmailAdmissionSource, listings: readonly GmailListing[],
   policy: AdmissionPolicy, options: Options,
 ) {
+  const dedupMinutes = options.dedupRetentionMinutes ?? options.retentionMinutes;
   if (listings.length > batchLimit || listings.some((item) =>
     !providerId.test(item.messageId) || !providerId.test(item.threadId) || (item.labelIds?.length ?? 0) > 100) ||
-      !Number.isInteger(options.retentionMinutes) || options.retentionMinutes < 1 || options.retentionMinutes > 1440) {
+      !Number.isInteger(options.retentionMinutes) || options.retentionMinutes < 1 || options.retentionMinutes > 1440 ||
+      !Number.isInteger(dedupMinutes) || dedupMinutes < 1 || dedupMinutes > options.retentionMinutes) {
     throw new Error("Gmail admission batch or retention limit exceeded");
   }
   await purgeExpiredGmailAdmissionMarkers(db, binding);
@@ -160,14 +164,16 @@ export async function admitGmailBatch(
     message_key,
     review_message_id: decision.tier === "ambiguous" || decision.tier === "candidate" ? messageId : null,
     reason: decision.reason,
+    retention_minutes: decision.tier === "ambiguous" || decision.tier === "candidate"
+      ? options.retentionMinutes : dedupMinutes,
   }));
   const claim = await db.query<{ message_key: string }>(
     `insert into gc_gmail_admission_markers (org_id, binding_id, message_key, review_message_id, reason, expires_at)
-     select $1, $2, message_key, review_message_id, reason, now() + $3::int * interval '1 minute'
-     from jsonb_to_recordset($4::jsonb) as rows(message_key text, review_message_id text, reason text)
+     select $1, $2, message_key, review_message_id, reason, now() + retention_minutes * interval '1 minute'
+     from jsonb_to_recordset($3::jsonb) as rows(message_key text, review_message_id text, reason text, retention_minutes int)
      order by message_key
      on conflict do nothing returning message_key`,
-    [binding.orgId, binding.bindingId, options.retentionMinutes, JSON.stringify(markers)],
+    [binding.orgId, binding.bindingId, JSON.stringify(markers)],
   );
   const claimed = new Set(claim.rows.map(({ message_key }) => message_key));
   const results: Result[] = [];
