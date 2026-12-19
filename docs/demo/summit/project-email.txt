@@ -1,0 +1,45 @@
+Dana Whitfield, Halstead & Pike Architects
+16 December 2026
+
+Morgan,
+
+Summit Ridge Development has released the schematic design package for the Summit Office Development
+so Breakwater can begin preconstruction procurement. The owner wants procurement exposure against the
+preliminary schedule before the design development set is issued.
+
+Project name: Summit Office Development
+Job reference: SUM-104
+Location: 1180 Kestrel Parkway, Summit Ridge, Colorado
+Owner: Summit Ridge Development LLC
+Architect: Halstead & Pike Architects
+Project phase: Schematic design, approximately 60 percent complete
+Scope: Base building shell and core for Levels 1-9 plus two levels of below-grade parking
+Program: 239,600 gsf above grade, 93,600 sf below grade, 282 parking stalls
+Schedule basis: Project week 1 begins Monday 4 January 2027, the week of the owner's notice to proceed
+Target milestones: Phase 1 shell and core complete 1 September 2028, Phase 2 complete 1 November 2028, final completion 15 December 2028
+
+Attachments:
+1. SRD-2614-PGM-003 Rev 3, Owner Project Program and Milestone Requirements (PDF and markdown)
+2. HPA-2614-SD-100 Rev 0, Schematic Design Narrative and Outline Specification (PDF)
+3. SRD-2614-SCH-001 Rev A, Preliminary Milestone Schedule with package required-on-site dates (CSV and PDF)
+
+The packages the owner expects to procure, with required-on-site weeks counted from project week 1:
+
+package_code,project_name,job_reference,scope,need_by_week,depends_on
+steel,Summit Office Development,SUM-104,Structural steel framing and steel deck,48,
+roofing,Summit Office Development,SUM-104,Roof assembly and roof accessories,52,steel
+cooling,Summit Office Development,SUM-104,Packaged cooling equipment and air handling,54,
+switchgear,Summit Office Development,SUM-104,Main electrical switchgear and distribution,56,cooling
+glazing,Summit Office Development,SUM-104,Unitized curtain wall and storefront glazing,58,steel
+
+The design narrative lists the information that is still outstanding for each package. The owner is not
+asking for binding bids at this stage. A preliminary lead time, an indicative price where you can give one
+without a full takeoff, and your exclusions are what we need.
+
+Two questions please. For any package where the schedule week looks impossible, tell us what would have to
+change. And tell us which single outstanding design item is holding your release.
+
+Please reply by 23 December 2026 to Breakwater preconstruction.
+
+Dana Whitfield AIA
+Project Architect, Halstead & Pike Architects

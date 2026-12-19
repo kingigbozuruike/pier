@@ -1,0 +1,18 @@
+row_type,id,name,phase,project_week,date,procurement_start_week,procurement_start_date,required_on_site_week,required_on_site_date,install_complete_week,depends_on,lead_basis,note
+milestone,M-01,Notice to proceed; base building construction start,Preconstruction,1,2027-01-04,,,,,,,,Owner issues NTP; project week 1 begins 2027-01-04
+milestone,M-02,Foundations and below-grade structure complete,Phase 1,16,2027-04-19,,,,,,,,Drilled piers and the P-2 and P-1 slabs
+milestone,M-03,Structural steel first delivery to site,Phase 1,48,2027-11-29,,,,,,,,Levels 1-3 framing only; balance follows in rolling releases
+milestone,M-05,Podium and Level 5 terrace roofs dry-in,Phase 1,58,2028-02-07,,,,,,,,Low roofs close first so Levels 1-5 can be enclosed
+milestone,M-04,Electrical service energization,Phase 1,60,2028-02-21,,,,,,,,Switchgear set and utility energization before cooling startup
+milestone,M-06,"Structural steel topping out, Levels 1-9",Phase 2,62,2028-03-06,,,,,,,,Deck complete; main roof can start
+milestone,M-07,Main roof dry-in complete,Phase 2,66,2028-04-03,,,,,,,,Roofing complete except roof screen and access hatches
+milestone,M-08,Cooling equipment startup and TAB complete,Phase 2,68,2028-04-17,,,,,,,,Requires energization at week 60
+milestone,M-09,Curtain wall and storefront complete,Phase 2,78,2028-06-26,,,,,,,,Levels 1-9; tenant storefronts excluded
+milestone,M-10,Phase 1 shell and core substantial completion,Phase 1,86,2028-08-21,,,,,,,,Levels 1-5 and the podium; owner target 2028-09-01
+milestone,M-11,Phase 2 shell and core substantial completion,Phase 2,96,2028-10-30,,,,,,,,Levels 6-9 and the penthouse; owner target 2028-11-01
+milestone,M-12,Final completion and closeout,Closeout,102,2028-12-11,,,,,,,,Owner target 2028-12-15
+package,steel,Structural steel framing,Phase 1-2,,,16,2027-04-19,48,2027-11-29,62,,After subcontract execution and approved shop drawings,Mill order and fabrication follow the column sizes on the structural mill order list (gap ST-02)
+package,roofing,Roof assembly,Phase 1-2,,,30,2027-07-26,52,2027-12-27,66,steel,After approved shop drawings and curb and dunnage details,Podium and Level 5 terrace roofs follow steel over Levels 1-5; main roof follows topping out
+package,cooling,Cooling equipment,Phase 2,,,24,2027-06-14,54,2028-01-10,68,,After approved equipment submittals and a released load calculation,Rooftop units and the chiller module are selected once the cooling load is released (gap ME-04)
+package,switchgear,Electrical switchgear,Phase 1,,,26,2027-06-28,56,2028-01-24,60,cooling,After the approved single-line diagram and the utility fault current letter,The continuous bus rating waits for the utility letter (EL-05) and the mechanical loads (ME-04)
+package,glazing,Curtain wall and glazing,Phase 2,,,30,2027-07-26,58,2028-02-07,78,steel,After delegated design approval and a successful mock-up,Delegated design starts from the performance specification in the design narrative (gap GL-08)

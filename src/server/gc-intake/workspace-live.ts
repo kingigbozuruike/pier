@@ -1,5 +1,6 @@
 import type pg from "pg";
 import { requireProject } from "../access";
+import type { LiveCounterparty } from "./gmail-live-test";
 import type { LiveFollowupEnvelope } from "./gmail-live-followup";
 import type { ProcurementBaseline } from "./procurement-forecast";
 import type { PackageCode } from "./proposal";
@@ -43,7 +44,11 @@ interface LiveRevision {
 interface InquiryRow {
   id: string;
   status: "draft" | "approved" | "sending" | "provider_accepted" | "uncertain";
-  envelope: { from: string; to: string; subject: string; bodyText: string; projectId: string; returnBy?: string | null };
+  envelope: { from: string; to: string; subject: string; bodyText: string; projectId: string; returnBy?: string | null;
+    package?: { code: string; scope: string; needByWeek: number | null }; counterparty?: LiveCounterparty };
+  /** The pinned package and directory contact; null only on a row drafted before a contact was required. */
+  package_code: string | null;
+  contact_id: string | null;
   envelope_sha256: string;
   approved_by: string | null;
   approved_at: Date | null;
@@ -304,7 +309,8 @@ export function createLiveWorkspaceAdapter(ctx: LiveWorkspaceSource): GcWorkspac
       const now = new Date();
       const [inquiries, followups, health] = await Promise.all([
         ctx.db.query<InquiryRow>(
-          `select id, status, envelope, envelope_sha256, approved_by, approved_at, provider_message_id, provider_thread_id,
+          `select id, status, envelope, package_code, contact_id, envelope_sha256, approved_by, approved_at,
+                  provider_message_id, provider_thread_id,
                   rfc_message_id, (register is not null) as has_register,
                   (select jsonb_agg(fact) from jsonb_array_elements(register->'proposal'->'facts') as fact) as reviewed_facts,
                   register_sha256, register_reviewed_by, forecast_baseline, forecast_revisions,
@@ -417,18 +423,22 @@ export function createLiveWorkspaceAdapter(ctx: LiveWorkspaceSource): GcWorkspac
           revisions, current, prior, decision, followup: followupView, audit, inquiry: inquiryView, steps,
         });
       }
-      // One comparison per package code, over the inquiries this workspace already read.
+      // One comparison per package code, over the inquiries this workspace already read. The inquiry's
+      // own pinned package groups it, so two contacts quoting steel compare before any baseline exists.
+      const packageKey = (row: InquiryRow) => row.package_code
+        ?? row.forecast_baseline?.packageCode ?? null;
       const comparisonByCode = new Map<string, ReturnType<typeof comparePackage>>();
-      for (const code of new Set(inquiries.rows.flatMap((row) =>
-        packages.find((pkg) => pkg.id === row.id)?.code ? [packages.find((pkg) => pkg.id === row.id)!.code!] : []))) {
-        const rows = inquiries.rows.filter((row) => packages.find((pkg) => pkg.id === row.id)?.code === code);
-        comparisonByCode.set(code, comparePackage(rows.map((row) => ({
-          id: row.id, recipient: row.envelope.to, reviewed: !!row.register_reviewed_by,
-          facts: row.reviewed_facts ?? [],
-        }))));
+      for (const code of new Set(inquiries.rows.flatMap((row) => packageKey(row) ? [packageKey(row)!] : []))) {
+        comparisonByCode.set(code, comparePackage(inquiries.rows.filter((row) => packageKey(row) === code)
+          .map((row) => ({
+            id: row.id, recipient: row.envelope.to, counterparty: row.envelope.counterparty ?? null,
+            reviewed: !!row.register_reviewed_by, facts: row.reviewed_facts ?? [],
+          }))));
       }
       for (const pkg of packages) {
-        if (pkg.code) pkg.comparison = comparisonByCode.get(pkg.code);
+        const row = inquiries.rows.find((item) => item.id === pkg.id);
+        const code = row ? packageKey(row) : null;
+        if (code) pkg.comparison = comparisonByCode.get(code);
       }
       const project = await requireProject(ctx.db, actor, projectId);
       const intakeCtx = { db: ctx.db, binding: ctx.binding } as never;

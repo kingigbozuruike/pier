@@ -1,0 +1,107 @@
+%PDF-1.7
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [6 0 R 8 0 R] /Count 2 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>
+endobj
+6 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 7 0 R /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> >>
+endobj
+7 0 obj
+<< /Length 4871 >>
+stream
+0.6 w 0.35 0.35 0.35 RG
+54 750 m 558 750 l S
+54 72 m 558 72 l S
+BT /F1 7.5 Tf 1 0 0 1 54.00 760.00 Tm (Summit Office Development - Preliminary Milestone Schedule SRD-2614-SCH-001 Rev A) Tj ET
+BT /F1 7.5 Tf 1 0 0 1 514.54 760.00 Tm (Page 1 of 2) Tj ET
+BT /F2 17 Tf 1 0 0 1 54.00 708.00 Tm (Preliminary Milestone Schedule) Tj ET
+BT /F2 11.5 Tf 1 0 0 1 54.00 678.00 Tm (Summit Office Development: Base Building Shell and Core) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54.00 657.00 Tm (SRD-2614-SCH-001 | Revision A | Issued 2026-12-15 | Milestones and package required-on-site dates) Tj ET
+BT /F2 11.5 Tf 1 0 0 1 54.00 619.00 Tm (Schedule basis) Tj ET
+BT /F1 9.6 Tf 1 0 0 1 54.00 594.80 Tm (Project week 1 is the week of Monday 4 January 2027, the owner's notice to proceed. A week runs Monday to Sunday.) Tj ET
+BT /F1 9.6 Tf 1 0 0 1 54.00 581.60 Tm (Every date below is the Monday of that project week. Weeks and dates are owner requirements and targets, not) Tj ET
+BT /F1 9.6 Tf 1 0 0 1 54.00 568.40 Tm (commitments by any trade. Durations between milestones include the work of every trade in that phase and assume) Tj ET
+BT /F1 9.6 Tf 1 0 0 1 54.00 555.20 Tm (one tower crane.) Tj ET
+BT /F2 11.5 Tf 1 0 0 1 54.00 517.20 Tm (Milestones) Tj ET
+BT /F3 7 Tf 1 0 0 1 54.00 500.30 Tm (ID     WK  MONDAY      MILESTONE) Tj ET
+BT /F3 7 Tf 1 0 0 1 54.00 491.40 Tm (M-01   1  2027-01-04  Notice to proceed; base building construction start) Tj ET
+BT /F3 7 Tf 1 0 0 1 54.00 482.50 Tm (M-02  16  2027-04-19  Foundations and below-grade structure complete) Tj ET
+BT /F3 7 Tf 1 0 0 1 54.00 473.60 Tm (M-03  48  2027-11-29  Structural steel first delivery to site) Tj ET
+BT /F3 7 Tf 1 0 0 1 54.00 464.70 Tm (M-05  58  2028-02-07  Podium and Level 5 terrace roofs dry-in) Tj ET
+BT /F3 7 Tf 1 0 0 1 54.00 455.80 Tm (M-04  60  2028-02-21  Electrical service energization) Tj ET
+BT /F3 7 Tf 1 0 0 1 54.00 446.90 Tm (M-06  62  2028-03-06  Structural steel topping out, Levels 1-9) Tj ET
+BT /F3 7 Tf 1 0 0 1 54.00 438.00 Tm (M-07  66  2028-04-03  Main roof dry-in complete) Tj ET
+BT /F3 7 Tf 1 0 0 1 54.00 429.10 Tm (M-08  68  2028-04-17  Cooling equipment startup and TAB complete) Tj ET
+BT /F3 7 Tf 1 0 0 1 54.00 420.20 Tm (M-09  78  2028-06-26  Curtain wall and storefront complete) Tj ET
+BT /F3 7 Tf 1 0 0 1 54.00 411.30 Tm (M-10  86  2028-08-21  Phase 1 shell and core substantial completion) Tj ET
+BT /F3 7 Tf 1 0 0 1 54.00 402.40 Tm (M-11  96  2028-10-30  Phase 2 shell and core substantial completion) Tj ET
+BT /F3 7 Tf 1 0 0 1 54.00 393.50 Tm (M-12 102  2028-12-11  Final completion and closeout) Tj ET
+BT /F2 11.5 Tf 1 0 0 1 54.00 355.50 Tm (Package procurement requirements) Tj ET
+BT /F1 9.6 Tf 1 0 0 1 54.00 331.30 Tm (Required-on-site is the week the package's material must be at the site. Start is the week the package) Tj ET
+BT /F1 9.6 Tf 1 0 0 1 54.00 318.10 Tm (procurement must begin, and lead is the duration assumed from that start to delivery, so start plus lead gives the) Tj ET
+BT /F1 9.6 Tf 1 0 0 1 54.00 304.90 Tm (forecast week. Depends on names the package whose status gates this one. A package with no dependency starts from) Tj ET
+BT /F1 9.6 Tf 1 0 0 1 54.00 291.70 Tm (its own design readiness.) Tj ET
+BT /F3 7 Tf 1 0 0 1 54.00 274.80 Tm (CODE       NEED  ON SITE     START  LEAD  INSTALL BY  DEPENDS) Tj ET
+BT /F3 7 Tf 1 0 0 1 54.00 265.90 Tm (-------------------------------------------------------------) Tj ET
+BT /F3 7 Tf 1 0 0 1 54.00 257.00 Tm (steel        48  2027-11-29     16    34  2028-03-06  -) Tj ET
+BT /F3 7 Tf 1 0 0 1 54.00 248.10 Tm (roofing      52  2027-12-27     30    22  2028-04-03  steel) Tj ET
+BT /F3 7 Tf 1 0 0 1 54.00 239.20 Tm (cooling      54  2028-01-10     24    30  2028-04-17  -) Tj ET
+BT /F3 7 Tf 1 0 0 1 54.00 230.30 Tm (switchgear   56  2028-01-24     26    30  2028-02-21  cooling) Tj ET
+BT /F3 7 Tf 1 0 0 1 54.00 221.40 Tm (glazing      58  2028-02-07     30    28  2028-06-26  steel) Tj ET
+BT /F2 11.5 Tf 1 0 0 1 54.00 183.40 Tm (Basis notes) Tj ET
+BT /F1 9.6 Tf 1 0 0 1 68.00 161.20 Tm (- The steel lead assumes mill order and fabrication after approved shop drawings. Mill rolling positions) Tj ET
+BT /F1 9.6 Tf 1 0 0 1 68.00 148.00 Tm (are the constraint, not fabrication shop hours.) Tj ET
+BT /F1 9.6 Tf 1 0 0 1 68.00 133.80 Tm (- Roofing follows the steel over Levels 1-5 for the podium and terrace roofs. The main roof follows topping) Tj ET
+BT /F1 9.6 Tf 1 0 0 1 68.00 120.60 Tm (out.) Tj ET
+BT /F1 9.6 Tf 1 0 0 1 68.00 106.40 Tm (- Cooling equipment is selected after the cooling load is released. The rooftop units set the roof curbs.) Tj ET
+BT /F1 9.6 Tf 1 0 0 1 68.00 92.20 Tm (- Switchgear is linked to cooling: the continuous bus rating follows the confirmed mechanical loads and the) Tj ET
+BT /F1 7.5 Tf 1 0 0 1 54.00 60.00 Tm (Project week 1 is the week of 2027-01-04 - owner requirements, not trade commitments) Tj ET
+endstream
+endobj
+8 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 9 0 R /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> >>
+endobj
+9 0 obj
+<< /Length 914 >>
+stream
+0.6 w 0.35 0.35 0.35 RG
+54 750 m 558 750 l S
+54 72 m 558 72 l S
+BT /F1 7.5 Tf 1 0 0 1 54.00 760.00 Tm (Summit Office Development - Preliminary Milestone Schedule SRD-2614-SCH-001 Rev A) Tj ET
+BT /F1 7.5 Tf 1 0 0 1 514.54 760.00 Tm (Page 2 of 2) Tj ET
+BT /F1 9.6 Tf 1 0 0 1 68.00 716.80 Tm (utility fault current letter.) Tj ET
+BT /F1 9.6 Tf 1 0 0 1 68.00 702.60 Tm (- Glazing depends on steel for anchor and embed locations and on the owner's acceptance of the curtain wall) Tj ET
+BT /F1 9.6 Tf 1 0 0 1 68.00 689.40 Tm (performance values.) Tj ET
+BT /F1 9.6 Tf 1 0 0 1 68.00 675.20 Tm (- The schedule contains no float allowance. Any lead-time change is reported as exposure against the) Tj ET
+BT /F1 9.6 Tf 1 0 0 1 68.00 662.00 Tm (required-on-site week rather than absorbed.) Tj ET
+BT /F1 7.5 Tf 1 0 0 1 54.00 60.00 Tm (Project week 1 is the week of 2027-01-04 - owner requirements, not trade commitments) Tj ET
+endstream
+endobj
+xref
+0 10
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000121 00000 n 
+0000000218 00000 n 
+0000000320 00000 n 
+0000000415 00000 n 
+0000000561 00000 n 
+0000005483 00000 n 
+0000005629 00000 n 
+trailer
+<< /Size 10 /Root 1 0 R >>
+startxref
+6593
+%%EOF

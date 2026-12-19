@@ -102,7 +102,11 @@ function LivePilotCard({ pkg, actions, expiresAt, asOf }: { pkg: GcPackageView; 
     <div className="space-y-4 p-4 text-sm">
       {inquiry ? <section>
         <h3 className="font-semibold">Initial inquiry</h3>
-        {inquiry.envelope ? <p className="text-xs text-muted">Recipient {inquiry.envelope.to} · subject “{inquiry.envelope.subject}” · see the exact message</p>
+        {inquiry.envelope ? <p className="text-xs text-muted">
+          {inquiry.envelope.package ? `Package ${inquiry.envelope.package.code} · ` : ""}
+          Recipient {inquiry.envelope.counterparty ? `${inquiry.envelope.counterparty.company} (${inquiry.envelope.counterparty.trade}) ·`
+            : ""} {inquiry.envelope.to} · subject “{inquiry.envelope.subject}” · see the exact message
+        </p>
           : <p className="text-xs text-muted">The exact message is no longer retained.</p>}
         <div className="mt-2"><LiveDraftActions draft={{
           kind: "inquiry", refId: inquiry.id, sha256: inquiry.sha256, status: expired || inquiry.expired ? "expired" : inquiry.status,
@@ -133,8 +137,9 @@ function LivePilotCard({ pkg, actions, expiresAt, asOf }: { pkg: GcPackageView; 
           <ul className="mt-1 space-y-1 text-xs">
             {pkg.comparison.offers.map((offer) => <li key={offer.inquiryId}>
               <span className="font-medium">{offer.amount} {offer.currency}</span> {offer.basis}
-              {" · "}{offer.senderDomain}{offer.leadWeeks === null ? "" : ` · lead ${offer.leadWeeks} weeks`}
-              {" · "}<span className="text-muted">inquiry {offer.inquiryId.slice(0, 8)}</span>
+              {" · "}{offer.counterparty.company}{" · "}{offer.counterparty.trade}
+              {offer.leadWeeks === null ? "" : ` · lead ${offer.leadWeeks} weeks`}
+              {" · "}<span className="text-muted">{offer.counterparty.address} · contact {offer.counterparty.id}</span>
               {offer.quote ? <span className="block text-muted">“{offer.quote}”{offer.location ? ` · ${offer.location}` : ""}</span> : null}
             </li>)}
           </ul>
@@ -144,7 +149,8 @@ function LivePilotCard({ pkg, actions, expiresAt, asOf }: { pkg: GcPackageView; 
           <p className="mt-1 text-xs text-muted">{pkg.comparison.reason}</p>
           <ul className="mt-1 space-y-1 text-xs">
             {pkg.comparison.offers.map((offer) => <li key={offer.inquiryId}>
-              <span className="font-medium">{offer.senderDomain}</span> states {offer.amount} {offer.currency} {offer.basis}
+              <span className="font-medium">{offer.counterparty.company}</span> ({offer.counterparty.id}) states{" "}
+              {offer.amount} {offer.currency} {offer.basis}
               {offer.quote ? <span className="block text-muted">“{offer.quote}”{offer.location ? ` · ${offer.location}` : ""}</span> : null}
             </li>)}
           </ul>
@@ -162,8 +168,8 @@ function LivePilotCard({ pkg, actions, expiresAt, asOf }: { pkg: GcPackageView; 
       {expired ? null : !actions.policy.approve ? <p className="text-xs text-muted">
         Nothing here is enabled: the operator has not opened the local Gmail live-test gate for this workspace.
       </p> : !actions.policy.send ? <p className="text-xs text-muted">
-        Live send stays closed until the operator also opens the mail read and send gates and names one allowed test recipient.
-        Approval never sends on its own.
+        Live send stays closed until the operator also opens the mail read and send gates and configures the protected
+        trade directory whose approved contacts are the only test recipients. Approval never sends on its own.
       </p> : null}
     </div>
   </Card>;
@@ -236,7 +242,7 @@ export function GcWorkspaceView({ workspace, attentionOnly, liveActions, liveHre
         Every project record below is demo data; no supplier, spend or purchase is connected. Transport is{" "}
         <strong>{workspace.transport === "live" ? "Live" : "Local"}</strong> —{" "}
         {workspace.transport === "live"
-          ? "a real email goes only to the founder-controlled test address below, and nothing is sent until the separate send step after an exact approval."
+          ? "a real email goes only to an approved trade directory contact's address on the pilot allowlist, and nothing is sent until the separate send step after an exact approval."
           : "no email is delivered."}{" "}
         Supplier statements are unverified assertions, not commitments or confirmed capacity.
         {workspace.label ? ` Source: ${workspace.label}.` : null}
