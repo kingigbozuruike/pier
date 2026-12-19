@@ -329,6 +329,13 @@ describe("no live send, order or award capability", () => {
           expect(text, file).toContain("mailbox.liveSendEnabled");
           continue;
         }
+        if (file === path.join("src", "server", "gc-intake", "gmail-live-followup.ts") && name === "sendLiveFollowup") {
+          expect(text, file).toContain('row.status !== "approved"');
+          expect(text, file).toContain("canonicalHash(row.envelope) !== row.envelope_sha256");
+          expect(text, file).toContain("row.envelope.to !== allowed");
+          expect(text, file).toContain("connector.sendTestMime(ctx.operator, mime(envelope), ctx.ready, dispatchable)");
+          continue;
+        }
         if (file === path.join("src", "server", "gc-intake", "gmail-live-test.ts") && name === "sendLiveInquiry") {
           expect(text, file).toContain('row.status !== "approved"');
           expect(text, file).toContain("canonicalHash(row.envelope) !== row.envelope_sha256");

@@ -39,6 +39,17 @@ After `review`, three database-only commands (no Gmail read, send or model call;
 
 A database trigger makes the baseline immutable and the revision array append-only. Next steps (options proposal, exact follow-up approval and send, reply, closure) are not implemented here.
 
+## Live follow-up (Scope 3, step 2)
+
+One threaded follow-up per inquiry, to the same approved counterpart only. Migration 0030 stores it in `gc_gmail_test_followups`, which cascades with the inquiry row and so shares its expiry and retention sweep. Commands (all need `PIER_GMAIL_LIVE_TEST=1`):
+
+- `followup-draft <draftId> <forecastRevisionId> <objective> <selection> <bodyFile>`: no Gmail call. Requires a reviewed register and the **current** accepted forecast revision. The envelope is exact: from the mailbox, to the original approved recipient, `Re:` subject, a fresh Message-ID, `In-Reply-To`/`References` set to the stored inquiry Message-ID, plain ASCII body (no attachments), pinned revision, register digest and operator (owner). Prints the id and SHA-256.
+- `followup-approve <followupId> <sha256>`: exact digest only; refused if the forecast has a newer revision. Sends nothing.
+- `followup-send <followupId>` (needs read and send gates and `PIER_GMAIL_TEST_RECIPIENT`, which must equal the envelope's `to`): rechecks digest, recipient, thread, reference and that the pinned revision is still the tip, again just before submission with the lease. Failure before submission returns the draft to `approved`; a provider error or missing acceptance write is `uncertain` and is never resent; the Sent copy must be on the inquiry thread with one Message-ID.
+- `followup-show <followupId>`.
+
+Interpreting the reply to the follow-up, the new forecast revision and closure are not implemented yet.
+
 ## Correlation and identifiers
 
 Pier generates the RFC `Message-ID` in the MIME it sends and stores three distinct values: the Gmail message id, the Gmail thread id, and the RFC Message-ID **read back** from the sent copy (it must carry the `SENT` label, be on the same thread, and have exactly one Message-ID). A reply reaches the model only when all of these hold: it is retained, on that exact thread, from the approved counterpart, to the mailbox, with matching `In-Reply-To`/`References` and no excluded label, **and** the operator attests the counterpart's Sent-copy Message-ID and the body digest. From/To, thread and references alone are never treated as sender proof. Anything else is `Reply quarantined: <reason>` and nothing is stored. The register write itself rechecks, in the same statement, that the reply is still retained and unexpired and that the cleanup lease is fresh; otherwise nothing is written. Every full-content read first rejects a message whose fresh metadata carries `SPAM`, `TRASH`, `SENT` or `DRAFT`.

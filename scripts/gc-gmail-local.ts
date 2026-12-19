@@ -8,6 +8,7 @@ import {
   approveLiveInquiry, inspectLiveMessage, proposeLiveInquiry, recordLiveReply, reviewLiveRegister, sendLiveInquiry,
   showLiveInquiry, type LiveContext,
 } from "../src/server/gc-intake/gmail-live-test";
+import { approveLiveFollowup, draftLiveFollowup, sendLiveFollowup, showLiveFollowup } from "../src/server/gc-intake/gmail-live-followup";
 import {
   acceptLiveForecastRevision, createLiveForecastBaseline, exportLiveForecastCsv, showLiveForecast,
 } from "../src/server/gc-intake/gmail-live-forecast";
@@ -63,10 +64,12 @@ async function loadReviewPolicy(db: pg.Pool, orgId: string) {
 const arity: Record<string, number> = {
   connect: 0, disconnect: 0, poll: 0, inspect: 1, propose: 3, approve: 2, send: 1, reply: 4, review: 2, show: 1,
   "forecast-baseline": 3, "forecast-accept": 4, "forecast-show": 1, "forecast-export": 1,
+  "followup-draft": 5, "followup-approve": 2, "followup-send": 1, "followup-show": 1,
 };
 const live = new Set(["inspect", "propose", "approve", "send", "reply", "review", "show",
-  "forecast-baseline", "forecast-accept", "forecast-show", "forecast-export"]);
-const reads = new Set(["poll", "inspect", "propose", "send", "reply"]);
+  "forecast-baseline", "forecast-accept", "forecast-show", "forecast-export",
+  "followup-draft", "followup-approve", "followup-send", "followup-show"]);
+const reads = new Set(["poll", "inspect", "propose", "send", "reply", "followup-send"]);
 const models = new Set(["propose", "reply"]);
 
 async function knownThreads(db: pg.Pool, orgId: string, bindingId: string) {
@@ -85,7 +88,7 @@ async function main() {
       (live.has(action) && !liveTest) || (reads.has(action) && process.env.PIER_GMAIL_READ_ENABLE !== "1") ||
       (models.has(action) && (process.env.PIER_GMAIL_MODEL_ENABLE !== "1" ||
         process.env.PIER_ANTHROPIC_PRICING_CONFIRMED !== anthropicPricing)) ||
-      (action === "send" && process.env.PIER_GMAIL_SEND_ENABLE !== "1")) {
+      ((action === "send" || action === "followup-send") && process.env.PIER_GMAIL_SEND_ENABLE !== "1")) {
     throw new Error("Local Gmail action not enabled");
   }
   const databaseUrl = new URL(required("PIER_GMAIL_DATABASE_URL"));
@@ -177,6 +180,16 @@ async function main() {
         priorRevisionId: args[2] === "none" ? null : args[2]!, reason: args[3]! }));
     } else if (action === "forecast-show") {
       print(await showLiveForecast(ctx, args[0]!));
+    } else if (action === "followup-draft") {
+      print(await draftLiveFollowup(ctx, args[0]!, { forecastRevisionId: args[1]!, objective: args[2]!, selection: args[3]!,
+        bodyText: await readFile(args[4]!, "utf8") }));
+    } else if (action === "followup-approve") {
+      await approveLiveFollowup(ctx, args[0]!, args[1]!);
+      console.log("Exact follow-up approved. Nothing was sent.");
+    } else if (action === "followup-send") {
+      print(await sendLiveFollowup(ctx, args[0]!, required("PIER_GMAIL_TEST_RECIPIENT")));
+    } else if (action === "followup-show") {
+      print(await showLiveFollowup(ctx, args[0]!));
     } else if (action === "forecast-export") {
       process.stdout.write(await exportLiveForecastCsv(ctx, args[0]!));
     } else {
@@ -191,7 +204,7 @@ async function main() {
 }
 
 main().catch((error: unknown) => {
-  const message = error instanceof Error && /^(Forecast|Evidence was|A forecast|No forecast|Register is not reviewed|Reviewed register|Inquiry unavailable|Reply quarantined|Gmail send outcome is uncertain|Interpretation budget|Inquiry|A test inquiry|Proposal|Gmail message is not retained|Register|Attestation|Gmail send not submitted)/.test(error.message)
+  const message = error instanceof Error && /^(Follow-up|Inquiry has no reviewed|Forecast|Evidence was|A forecast|No forecast|Register is not reviewed|Reviewed register|Inquiry unavailable|Reply quarantined|Gmail send outcome is uncertain|Interpretation budget|Inquiry|A test inquiry|Proposal|Gmail message is not retained|Register|Attestation|Gmail send not submitted)/.test(error.message)
     ? ` ${error.message}` : "";
   const detail = error instanceof Error && "diagnostic" in error && typeof error.diagnostic === "string"
     ? ` [${error.diagnostic}]` : error instanceof Error ? ` [${error.constructor.name}${"code" in error && typeof error.code === "string" && /^[0-9A-Z]{5}$/.test(error.code) ? ` ${error.code}` : ""}]` : "";
