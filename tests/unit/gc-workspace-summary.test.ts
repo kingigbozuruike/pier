@@ -53,6 +53,11 @@ describe("GC workspace register states", () => {
     expect(nextAction({ status: "exposed", decision: "approved", followup: "ready_to_close" })).toBe("Close with the matched evidence");
     expect(nextAction({ status: "exposed", decision: "approved", followup: "closed", weeksBeyondNeed: 8 })).toBe("Objective resolved; still 8 weeks past need");
     expect(nextAction({ status: "on_time", decision: "approved", followup: "closed", weeksBeyondNeed: 0 })).toBe("Objective resolved; on or before need");
+    expect(nextAction({ status: "exposed", decision: "approved", followup: "closed", weeksBeyondNeed: 8,
+      closureResolution: "unresolved" })).toBe("Closed unresolved; objective still open");
+    expect(nextAction({ status: "on_time", decision: "approved", followup: "closed", weeksBeyondNeed: 0,
+      closureResolution: "unresolved" })).toBe("Closed unresolved; objective still open");
+    expect(needsAttention({ status: "on_time", decision: "approved", followup: "closed" })).toBe(false);
     expect(nextAction({ status: "expired", decision: null, followup: null })).toBe("Source evidence expired");
   });
 

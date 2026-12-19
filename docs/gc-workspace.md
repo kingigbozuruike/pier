@@ -10,7 +10,7 @@ Read-only binding of the canonical GC records into one screen: the package regis
 
 The screen is rendered from [the workspace read model](../src/server/gc-intake/workspace-read-model.ts), never from ad-hoc screen queries:
 
-- [migration 0032](../db/migrations/0032_gc_package_register.sql) holds the project's package register: a stable package ID, the source's own label, a source label, and an optional canonical package code. A register row without a code is shown as **Not yet interpreted** and contributes no forecast, variance or decision.
+- [migration 0032](../db/migrations/0032_gc_package_register.sql) holds the project's package register: a stable package ID, the source's own label, a source label, an optional canonical package code and `code_verified`. The screen shows a code only when `code_verified` is true; a labelled stand-in keeps the code for record linkage but reads "No package code · synthetic sheet row". A register row without a code is shown as **Not yet interpreted** and contributes no forecast, variance or decision.
 - [#56 forecast history](../src/server/gc-intake/forecast-history.ts) supplies the assumed baseline and the append-only revisions with their stored results.
 - [#58 decision approvals](../src/server/gc-intake/decision-approval.ts) supplies the latest draft, its current/stale status and any exact approval receipt.
 - [#59 follow-through](../src/server/gc-intake/followup-result.ts) supplies the attempt, transport result, matched reply, accepted revision and human closure.
@@ -18,7 +18,7 @@ The screen is rendered from [the workspace read model](../src/server/gc-intake/w
 
 The adapter interface (`GcWorkspaceAdapter`) is the seam for a later slice: a live adapter can read the expiring Gmail pilot rows (`gc_gmail_test_*`) and report its own `transport`, `expiresAt` and an `expired` package state without changing the screen. Rows from the pilot store must never be presented as canonical records.
 
-The CSV is generated from the same read model the screen used (`exportWorkspaceRegisterCsv`), so an uninterpreted package, an unknown forecast and the "Supplier claims estimate/commitment" basis wording export exactly what was shown.
+The CSV is generated from the same read model the screen used (`exportWorkspaceRegisterCsv`), so an uninterpreted package, an unverified code, an unknown forecast and the "Supplier claims estimate/commitment" basis wording export exactly what was shown. A closed follow-up exports "Objective resolved; …" only for a resolved closure; an unresolved closure reads "Closed unresolved; objective still open".
 
 ## States
 
@@ -42,7 +42,7 @@ npm run dev
 
 Choose **Morgan Ellis · Breakwater GC (synthetic)**, open Intake review, then **Open GC workspace** on the linked intake, or go directly to `/projects/<projectId>/gc`. The seed composes the canonical services: synthetic intake and project link, approved synthetic inquiry and simulated dispatch, two matched synthetic replies, one assumed baseline per package, append-only forecast revisions, one authorized participant, one exact decision approval and simulated follow-up attempt, and one human closure. It is repeatable and does nothing on a second run.
 
-The fictional register has four packages: Structural steel (week 50 → 56, eight weeks past a week-48 need), Roofing (the intake sheet's `metal_deck` row, whose facts back the unknown forecast because the roof dependency is unresolved), and Cooling and Switchgear, which have no source-backed facts and stay "Not yet interpreted". Package names come from the synthetic intake sheet; a code is shown only where a canonical record backs that row. No price, award or spend is recorded.
+The fictional register has four packages: Structural steel (week 50 → 56, eight weeks past a week-48 need; `code_verified`), Roofing (the intake sheet's `metal_deck` row and the source of its facts, shown as a synthetic stand-in with no verified package code; the forecast is unknown because the roof dependency is unresolved), and Cooling and Switchgear, which have no source-backed facts and stay "Not yet interpreted". Export rows carry `code_verified` and leave `package_code` blank for an unverified mapping. No price, award or spend is recorded.
 
 ## Limits
 

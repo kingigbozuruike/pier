@@ -50,11 +50,13 @@ export function nextAction(input: {
   decision: "draft" | "approved" | "stale" | null;
   followup: GcFollowupState | null;
   weeksBeyondNeed?: number | null;
+  closureResolution?: "resolved" | "unresolved" | null;
 }): string {
   const { status, decision, followup } = input;
   if (status === "expired") return "Source evidence expired";
   if (status === "not_interpreted") return "View source";
   if (followup === "closed") {
+    if (input.closureResolution === "unresolved") return "Closed unresolved; objective still open";
     if (input.weeksBeyondNeed && input.weeksBeyondNeed > 0) return `Objective resolved; still ${input.weeksBeyondNeed} weeks past need`;
     return status === "on_time" ? "Objective resolved; on or before need" : "Objective resolved";
   }

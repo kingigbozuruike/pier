@@ -1,7 +1,7 @@
 import { csvCell } from "./register-export";
 import type { GcPackageView, GcWorkspace } from "./workspace-read-model";
 
-const columns = ["package_id", "package_name", "package_code", "source_label", "status", "baseline_lead_weeks",
+const columns = ["package_id", "package_name", "package_code", "code_verified", "source_label", "status", "baseline_lead_weeks",
   "assumed_baseline_week", "need_by_week", "prior_forecast_week", "current_forecast_week", "variance_to_need_weeks",
   "variance", "basis_certainty", "source_count", "next_action", "owner", "decision_status", "approval_digest",
   "transport", "followup_status", "closure", "forecast_revision_id", "reply_id", "rule_version", "scope"] as const;
@@ -26,7 +26,7 @@ function row(pkg: GcPackageView, transport: string) {
   const forecast = pkg.current?.result.forecast ?? null;
   const certainty = pkg.current?.evidence.certainty;
   return [
-    pkg.id, pkg.name, pkg.code ?? "", pkg.sourceLabel, statusText[pkg.status],
+    pkg.id, pkg.name, pkg.codeVerified ? pkg.code ?? "" : "", pkg.codeVerified, pkg.sourceLabel, statusText[pkg.status],
     pkg.baseline?.baseline.originalLeadWeeks.value ?? "", pkg.current?.result.baselineWeek ?? "",
     pkg.needByWeek ?? "", pkg.prior?.result.forecast?.week ?? "", forecast?.week ?? "",
     forecast ? forecast.weeksBeyondNeed : "", varianceText(pkg),

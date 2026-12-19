@@ -22,7 +22,8 @@ it("binds the package register, canonical forecast, decision, follow-through and
   expect(packageCountLine(workspace.packages)).toBe("4 packages: 1 exposed, 1 unknown, 2 not yet interpreted");
 
   const steel = workspace.packages.find((pkg) => pkg.name === "Structural steel")!;
-  expect(steel).toMatchObject({ code: "steel", status: "exposed", needByWeek: 48, nextAction: "Objective resolved; still 8 weeks past need" });
+  expect(steel).toMatchObject({ code: "steel", codeVerified: true, status: "exposed", needByWeek: 48,
+    nextAction: "Objective resolved; still 8 weeks past need" });
   expect(steel.baseline!.baseline.originalLeadWeeks.value).toBe(34);
   expect(steel.revisions).toHaveLength(2);
   expect(steel.current!.result).toMatchObject({
@@ -37,7 +38,7 @@ it("binds the package register, canonical forecast, decision, follow-through and
   expect(steel.current!.acceptedByName).toBe("Avery Chen");
 
   const roofing = workspace.packages.find((pkg) => pkg.name === "Roofing")!;
-  expect(roofing).toMatchObject({ code: "metal_deck", status: "unknown", needByWeek: 44 });
+  expect(roofing).toMatchObject({ code: "metal_deck", codeVerified: false, status: "unknown", needByWeek: 44 });
   expect(roofing.current!.evidence.leadWeeks).toMatchObject({ state: "found", value: 6 });
   expect(roofing.current!.result.forecast).toBeNull();
   expect(roofing.current!.result.unknowns).toContain("Dependency relationship is unknown");
@@ -46,7 +47,7 @@ it("binds the package register, canonical forecast, decision, follow-through and
 
   for (const name of ["Cooling", "Switchgear"]) {
     const pkg = workspace.packages.find((item) => item.name === name)!;
-    expect(pkg).toMatchObject({ code: null, status: "not_interpreted", baseline: null, current: null, nextAction: "View source" });
+    expect(pkg).toMatchObject({ code: null, codeVerified: false, status: "not_interpreted", baseline: null, current: null, nextAction: "View source" });
     expect(pkg.needByWeek).toBeNull();
     expect(pkg.sourceLabel).toContain("synthetic fixture");
   }
@@ -83,6 +84,8 @@ it("binds the package register, canonical forecast, decision, follow-through and
   const cellsFor = (name: string) => rows.find((row) => row.split(",")[1] === name)!.split(",");
   const steelRow = cellsFor("Structural steel");
   expect(steelRow[header.indexOf("status")]).toBe("Exposed");
+  expect(steelRow[header.indexOf("package_code")]).toBe("steel");
+  expect(steelRow[header.indexOf("code_verified")]).toBe("true");
   expect(steelRow[header.indexOf("assumed_baseline_week")]).toBe("50");
   expect(steelRow[header.indexOf("current_forecast_week")]).toBe("56");
   expect(steelRow[header.indexOf("variance_to_need_weeks")]).toBe("8");
@@ -96,6 +99,8 @@ it("binds the package register, canonical forecast, decision, follow-through and
   expect(steelRow[header.indexOf("scope")]).toBe("package_dependency_only");
   const roofingRow = cellsFor("Roofing");
   expect(roofingRow[header.indexOf("status")]).toBe("Unknown");
+  expect(roofingRow[header.indexOf("package_code")]).toBe("");
+  expect(roofingRow[header.indexOf("code_verified")]).toBe("false");
   expect(roofingRow[header.indexOf("current_forecast_week")]).toBe("");
   const coolingRow = cellsFor("Cooling");
   expect(coolingRow[header.indexOf("status")]).toBe("Not interpreted");

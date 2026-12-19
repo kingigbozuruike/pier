@@ -88,6 +88,8 @@ export interface GcPackageView {
   id: string;
   name: string;
   code: PackageCode | null;
+  /** True only when this row's facts are backed by that canonical package code. */
+  codeVerified: boolean;
   sourceLabel: string;
   status: GcPackageStatus;
   needByWeek: number | null;
@@ -139,6 +141,7 @@ interface RegisteredPackage {
   id: string;
   label: string;
   package_code: PackageCode | null;
+  code_verified: boolean;
   source_label: string;
   baseline_id: string | null;
 }
@@ -327,7 +330,7 @@ async function readBaselinePackage(db: Db, actor: Actor, projectId: string, base
 type BaselinePackage = NonNullable<Awaited<ReturnType<typeof readBaselinePackage>>>;
 
 function buildPackage(input: {
-  id: string; name: string; code: PackageCode | null; sourceLabel: string;
+  id: string; name: string; code: PackageCode | null; codeVerified: boolean; sourceLabel: string;
   data: BaselinePackage | null; expiresAt: Date | null; now: Date; audit: GcAuditEntry[];
 }): GcPackageView {
   const { data } = input;
@@ -339,7 +342,8 @@ function buildPackage(input: {
     expiresAt: input.expiresAt, now: input.now,
   });
   const action = summarizeNextAction({ status, decision: data?.decision?.status ?? null,
-    followup: data?.followup?.state ?? null, weeksBeyondNeed: forecast?.weeksBeyondNeed ?? null });
+    followup: data?.followup?.state ?? null, weeksBeyondNeed: forecast?.weeksBeyondNeed ?? null,
+    closureResolution: data?.followup?.closure?.resolution ?? null });
   const ids = new Set<string>([input.id]);
   if (data) {
     for (const item of [data.baseline.id, data.intakeId, data.inquiryId, data.decision?.id, data.followup?.attemptId]) {
@@ -348,7 +352,7 @@ function buildPackage(input: {
     for (const revision of data.revisions) ids.add(revision.id);
   }
   return {
-    id: input.id, name: input.name, code: input.code, sourceLabel: input.sourceLabel,
+    id: input.id, name: input.name, code: input.code, codeVerified: input.codeVerified, sourceLabel: input.sourceLabel,
     status, needByWeek: data?.baseline.baseline.requiredWeek.value ?? null, nextAction: action,
     baseline: data?.baseline ?? null, revisions: data?.revisions ?? [], current: data?.current ?? null,
     prior: data?.prior ?? null, decision: data?.decision ?? null, followup: data?.followup ?? null,
@@ -366,7 +370,7 @@ export const canonicalGcWorkspace: GcWorkspaceAdapter = {
     const now = new Date();
     const [registered, audit] = await Promise.all([
       db.query<RegisteredPackage>(
-        `select r.id, r.label, r.package_code, r.source_label, b.id as baseline_id
+        `select r.id, r.label, r.package_code, r.code_verified, r.source_label, b.id as baseline_id
            from gc_package_register r
            left join gc_forecast_baselines b on b.org_id = r.org_id and b.project_id = r.project_id
              and b.package_code = r.package_code
@@ -382,14 +386,16 @@ export const canonicalGcWorkspace: GcWorkspaceAdapter = {
         order by b.package_code`,
       [actor.orgId, projectId],
     );
-    const entries: { id: string; name: string; code: PackageCode | null; sourceLabel: string; baselineId: string | null }[] = [
+    const entries: { id: string; name: string; code: PackageCode | null; codeVerified: boolean;
+      sourceLabel: string; baselineId: string | null }[] = [
       ...registered.rows.map((row) => ({ id: row.id, name: row.label, code: row.package_code,
-        sourceLabel: row.source_label, baselineId: row.baseline_id })),
+        codeVerified: row.code_verified, sourceLabel: row.source_label, baselineId: row.baseline_id })),
       ...fallback.rows.map((row) => ({ id: row.id, name: packageNames[row.package_code], code: row.package_code,
-        sourceLabel: "Canonical forecast baseline", baselineId: row.id })),
+        codeVerified: true, sourceLabel: "Canonical forecast baseline", baselineId: row.id })),
     ];
     const packages = sortPackages(await Promise.all(entries.map(async (entry) => buildPackage({
-      id: entry.id, name: entry.name, code: entry.code, sourceLabel: entry.sourceLabel,
+      id: entry.id, name: entry.name, code: entry.code, codeVerified: entry.codeVerified,
+      sourceLabel: entry.sourceLabel,
       data: entry.baselineId ? await readBaselinePackage(db, actor, projectId, entry.baselineId) : null,
       expiresAt: null, now, audit,
     }))));

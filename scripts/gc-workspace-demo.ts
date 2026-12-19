@@ -122,11 +122,11 @@ export async function seedSummitWorkspace(options: { actor?: Actor; projectId?: 
        values ($1, $2, 'Summit Office Development', 'SUM-104', $3) on conflict (id) do nothing`,
       [projectId, actor.orgId, actor.userId]);
     await tx.query(
-      `insert into gc_package_register (org_id, project_id, label, package_code, source_label, created_by)
-       values ($1, $2, 'Structural steel', 'steel', $3, $4),
-              ($1, $2, 'Roofing', 'metal_deck', $3, $4),
-              ($1, $2, 'Cooling', null, $3, $4),
-              ($1, $2, 'Switchgear', null, $3, $4)
+      `insert into gc_package_register (org_id, project_id, label, package_code, code_verified, source_label, created_by)
+       values ($1, $2, 'Structural steel', 'steel', true, $3, $4),
+              ($1, $2, 'Roofing', 'metal_deck', false, $3, $4),
+              ($1, $2, 'Cooling', null, false, $3, $4),
+              ($1, $2, 'Switchgear', null, false, $3, $4)
        on conflict do nothing`,
       [actor.orgId, projectId, "Summit package sheet (synthetic fixture)", actor.userId]);
   });

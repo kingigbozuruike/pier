@@ -33,6 +33,24 @@ const followupStageLabels: Record<GcFollowupState, string> = {
   closed: "Closed",
 };
 
+const entityLabels: Record<string, string> = {
+  gc_intake: "Intake",
+  gc_inquiry: "Trade inquiry",
+  gc_trade_reply: "Trade reply",
+  gc_forecast_baseline: "Forecast baseline",
+  gc_forecast_revision: "Forecast revision",
+  gc_followup_participant: "Follow-up participant",
+  gc_decision_draft: "Follow-up decision",
+  gc_followup_attempt: "Follow-up attempt",
+};
+
+const digestLabels: Record<string, string> = {
+  payloadSha256: "Approved payload digest",
+  approvalSha256: "Approval digest",
+  snapshotSha256: "Reply snapshot digest",
+  envelopeSha256: "Envelope digest",
+};
+
 const auditLabels: Record<string, string> = {
   "gc_inquiry.approved": "Inquiry approved",
   "gc_inquiry.provider_accepted": "Inquiry accepted by simulator, no email delivered",
@@ -48,6 +66,11 @@ const auditLabels: Record<string, string> = {
   "gc_followup.uncertain": "Follow-up delivery unknown",
   "gc_followup.closed": "Follow-up closed",
 };
+
+function codeText(pkg: GcPackageView) {
+  if (pkg.code && pkg.codeVerified) return `Code ${pkg.code}`;
+  return pkg.code ? "No package code · synthetic sheet row" : "No package code";
+}
 
 function StatusBadge({ status }: { status: GcPackageStatus }) {
   const { label, tone, Icon } = statusMeta[status];
@@ -133,7 +156,7 @@ function PackageTable({ packages }: { packages: GcPackageView[] }) {
         {packages.map((pkg) => <tr key={pkg.id} className="align-top">
           <th scope="row" className="py-3 pr-3 text-left font-medium">
             <span className="block">{pkg.name}</span>
-            <span className="block text-xs font-normal text-muted">{pkg.code ? `Code ${pkg.code}` : "No package code"}</span>
+            <span className="block text-xs font-normal text-muted">{codeText(pkg)}</span>
           </th>
           <td className="py-3 pr-3"><StatusBadge status={pkg.status} /></td>
           <td className="py-3 pr-3"><BaselineCell pkg={pkg} /></td>
@@ -158,7 +181,7 @@ function PackageCards({ packages }: { packages: GcPackageView[] }) {
         <div className="flex flex-wrap items-start justify-between gap-2 border-b border-divider px-4 py-3">
           <div className="min-w-0">
             <h3 className="font-semibold wrap-anywhere">{pkg.name}</h3>
-            <p className="text-xs text-muted">{pkg.code ? `Code ${pkg.code}` : "No package code"}</p>
+            <p className="text-xs text-muted">{codeText(pkg)}</p>
           </div>
           <StatusBadge status={pkg.status} />
         </div>
@@ -510,7 +533,7 @@ function AuditList({ audit, empty }: { audit: GcAuditEntry[]; empty: string }) {
   const digestOf = (entry: GcAuditEntry) => {
     for (const key of ["payloadSha256", "approvalSha256", "snapshotSha256", "envelopeSha256"]) {
       const value = entry.metadata[key];
-      if (typeof value === "string" && /^[a-f0-9]{64}$/.test(value)) return { label: key, value };
+      if (typeof value === "string" && /^[a-f0-9]{64}$/.test(value)) return { label: digestLabels[key] ?? key, value };
     }
     return null;
   };
@@ -523,8 +546,7 @@ function AuditList({ audit, empty }: { audit: GcAuditEntry[]; empty: string }) {
           <time className="text-xs text-muted" dateTime={entry.occurredAt.toISOString()}>{formatDateTime(entry.occurredAt)}</time>
           <span className="text-xs text-muted">{entry.actorName}</span>
         </p>
-        <p className="text-xs text-muted wrap-anywhere">{entry.entityType} · {entry.entityId.slice(0, 8)}
-          {digest ? <> · {digest.label} {shortDigest(digest.value)}</> : null}</p>
+        <p className="text-xs text-muted wrap-anywhere">{entityLabels[entry.entityType] ?? "Recorded action"} · {entry.entityId.slice(0, 8)}</p>
         {digest ? <Digests entries={[digest]} /> : null}
       </li>;
     })}
