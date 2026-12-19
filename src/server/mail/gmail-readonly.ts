@@ -98,23 +98,48 @@ const textMessage = listing.extend({
 });
 export const gmailTextFields = "id,threadId,labelIds,payload(mimeType,filename,body,parts(mimeType,filename,body))";
 export const gmailAttachmentFields = "id,threadId,labelIds,payload(parts(mimeType,filename,body(attachmentId,size)))";
-/** The attachment parts a message declares, without reading any of their bytes. */
-const attachmentPart = z.strictObject({
-  mimeType: z.string().min(3).max(120),
-  filename: z.string().min(1).max(200),
-  body: z.strictObject({
-    attachmentId: z.string().min(16).max(2048).regex(/^[A-Za-z0-9_-]+={0,2}$/),
-    size: z.int().min(1).max(2 * 1024 * 1024),
-  }),
-});
+/**
+ * A message's parts as Gmail reports them: containers, bodies and inline parts mixed together. This
+ * schema stays permissive on purpose — it accepts any part shape — and the attachment list is chosen
+ * afterwards from parts that carry both a file name and a provider attachment ID.
+ */
+const anyPart = z.object({
+  mimeType: z.string().max(200).optional(),
+  filename: z.string().max(200).optional(),
+  body: z.object({
+    attachmentId: z.string().min(1).max(2048).optional(),
+    size: z.int().min(0).max(2 * 1024 * 1024).optional(),
+    data: z.string().max(174_763).optional(),
+  }).passthrough().optional(),
+  parts: z.array(z.unknown()).max(50).optional(),
+}).passthrough();
 const attachmentParts = listing.extend({
   labelIds: z.array(z.string().max(128)).max(100).optional(),
-  payload: z.strictObject({ parts: z.array(attachmentPart).max(20).optional() }),
+  payload: z.object({ parts: z.array(anyPart).max(50).optional() }).passthrough().optional(),
 });
 const attachmentBytes = z.strictObject({
   size: z.int().min(1).max(2 * 1024 * 1024),
   data: z.string().max(2_796_203).regex(base64url),
 });
+
+export function attachmentPartsOf(payload: unknown): GmailAttachmentPart[] {
+  const root = z.object({ parts: z.array(anyPart).max(50).optional() }).passthrough().safeParse(payload);
+  if (!root.success) throw new Error("Unsupported Gmail text structure");
+  const candidates: z.infer<typeof anyPart>[] = [];
+  for (const part of root.data.parts ?? []) {
+    candidates.push(part);
+    for (const nested of part.parts ?? []) {
+      const parsed = anyPart.safeParse(nested);
+      if (parsed.success) candidates.push(parsed.data);
+    }
+  }
+  return candidates.flatMap((part) => {
+    const attachmentId = part.body?.attachmentId;
+    const size = part.body?.size;
+    if (!part.filename || !attachmentId || !size || !part.mimeType) return [];
+    return [{ filename: part.filename, mimeType: part.mimeType, size, attachmentId }];
+  }).slice(0, 20);
+}
 
 export interface GmailAttachmentPart {
   filename: string;
@@ -350,12 +375,14 @@ export class GmailReadOnlyConnector {
         (body.labelIds ?? []).some((label) => ["SENT", "SPAM", "TRASH", "DRAFT"].includes(label))) {
       throw new Error("Gmail test attachment identity changed");
     }
-    return (body.payload.parts ?? []).map(({ filename, mimeType, body: part }) => ({
-      filename, mimeType, size: part.size, attachmentId: part.attachmentId,
-    }));
+    return attachmentPartsOf(body.payload);
   }
 
-  /** Read one attachment's bytes, bounded to the same size the message declared. */
+  /**
+   * Choose the attachment parts out of a message payload. A real payload nests a
+   * multipart/alternative under a multipart/mixed, so containers and inline bodies are walked but
+   * only parts with a file name, a provider attachment ID, a size and a type become attachments.
+   */
   async readTestAttachment(operator: GmailOperator, selected: GmailHeaderPage[number], part: GmailAttachmentPart,
     ready: () => Promise<void>, eligible: () => Promise<void>): Promise<Buffer> {
     if (!this.config.testSendGrant) throw new Error("Gmail test session disabled");

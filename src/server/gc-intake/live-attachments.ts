@@ -10,9 +10,11 @@ export const maxAttachmentBytes = 2 * 1024 * 1024;
 
 export type LiveAttachment =
   | { state: "text_read"; filename: string; mimeType: string; sizeBytes: number; sha256: string;
-    text: string; textSha256: string }
+    text: string; textSha256: string; truncated: boolean }
   | { state: "unsupported_type" | "unreadable"; filename: string; mimeType: string; sizeBytes: number;
     sha256: string; reason: string };
+
+export interface LiveAttachmentRead { attachments: LiveAttachment[]; declared: number }
 
 const readable = (part: GmailAttachmentPart) => part.size >= 1 && part.size <= maxAttachmentBytes;
 
@@ -23,10 +25,10 @@ const readable = (part: GmailAttachmentPart) => part.size >= 1 && part.size <= m
  */
 export async function readLiveAttachments(
   connector: GmailReadOnlyConnector, ctx: LiveContext, metadata: GmailHeaderPage[number],
-): Promise<LiveAttachment[]> {
+): Promise<LiveAttachmentRead> {
   const eligible = async () => { await requireGmailRetentionHealthy(ctx.db); };
-  const parts = (await connector.listTestAttachments(ctx.operator, metadata, ctx.ready, eligible))
-    .filter(readable).slice(0, maxAttachments);
+  const declared = await connector.listTestAttachments(ctx.operator, metadata, ctx.ready, eligible);
+  const parts = declared.filter(readable).slice(0, maxAttachments);
   const out: LiveAttachment[] = [];
   for (const part of parts) {
     const bytes = await connector.readTestAttachment(ctx.operator, metadata, part, ctx.ready, eligible);
@@ -34,9 +36,9 @@ export async function readLiveAttachments(
     const read = await readAttachmentText({ mimeType: part.mimeType, bytes });
     out.push(read.state === "text_read"
       ? { state: "text_read", filename: part.filename, mimeType: part.mimeType, sizeBytes: part.size, sha256,
-        text: read.text, textSha256: read.textSha256 }
+        text: read.text, textSha256: read.textSha256, truncated: read.truncated }
       : { state: read.state, filename: part.filename, mimeType: part.mimeType, sizeBytes: part.size, sha256,
         reason: read.reason });
   }
-  return out;
+  return { attachments: out, declared: declared.length };
 }

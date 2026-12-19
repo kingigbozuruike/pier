@@ -45,6 +45,15 @@ it("says what an attachment read is and is not", () => {
   expect(intakeCopy.attachmentsUnread).toBe("No text could be read from this file; its name, type, size and digest are kept.");
 });
 
+it("never hides a short, cut or switched-off attachment read", () => {
+  expect(intakeCopy.attachmentsOff)
+    .toBe("Attachments are not read for this workspace: the attachment gate is off, so only the message body is read.");
+  expect(intakeCopy.attachmentsCapped(5, 7))
+    .toBe("Pier read 5 of the 7 attachments on this message; the rest were not read and are not recorded.");
+  expect(intakeCopy.attachmentsTruncated(32768))
+    .toBe("Text cut at 32,768 characters; the rest of this file was not read.");
+});
+
 it("says a reject leaves a line and what the expiring store keeps", () => {
   expect(intakeCopy.rejectedHeading).toBe("Rejected intakes");
   expect(intakeCopy.rejectedDescription)

@@ -241,12 +241,13 @@ async function stepsFor({ inquiry, followup, reply, binding, db }: {
 }
 
 type LiveAttachmentRow = { intake_id: string; filename: string; mime_type: string; size_bytes: number;
-  sha256: string; read_state: string; extracted_text: string | null };
+  sha256: string; read_state: string; extracted_text: string | null; text_truncated: boolean };
 
 /** Attachment evidence for the intakes this workspace shows, keyed by intake. Text only, never bytes. */
 async function attachmentRows(db: pg.Pool, binding: { orgId: string; bindingId: string }, projectId: string) {
   const { rows } = await db.query<LiveAttachmentRow>(
-    `select a.intake_id, a.filename, a.mime_type, a.size_bytes, a.sha256, a.read_state, a.extracted_text
+    `select a.intake_id, a.filename, a.mime_type, a.size_bytes, a.sha256, a.read_state, a.extracted_text,
+            a.text_truncated
        from gc_gmail_live_intake_attachments a join gc_gmail_live_intakes i on i.id = a.intake_id
       where (a.org_id,a.binding_id) = ($1,$2) and a.expires_at > clock_timestamp()
         and i.expires_at > clock_timestamp()
@@ -271,12 +272,15 @@ function toLiveIntakeView(row: Awaited<ReturnType<typeof listLiveIntakes>>[numbe
       quote: item.quote, location: `${item.source.providerSourceId} · ${item.source.location}` }))),
     packages: { state: row.packages.state, reason: row.packages.state === "not_read" ? row.packages.reason : null,
       items: row.packages.state === "found" ? row.packages.packages : [] },
+    attachmentDeclared: row.attachment_declared_count,
     attachments: attachments.map((item) => ({ filename: item.filename, mimeType: item.mime_type,
       sizeBytes: item.size_bytes, sha256: item.sha256,
       state: item.read_state === "text_read" ? "text_read" : item.read_state === "unsupported_type"
         ? "unsupported_type" : "unreadable",
-      text: item.extracted_text, reason: item.extracted_text ? null
-        : item.read_state === "text_read" ? null : `No text read from this ${item.mime_type} file` })),
+      text: item.extracted_text, truncated: item.text_truncated, reason: item.extracted_text ? null
+        : item.read_state === "text_read" ? null
+          : item.read_state === "unsupported_type" ? `Pier does not read ${item.mime_type} files`
+            : `Pier could not read any text from this ${item.mime_type} file` })),
     decision: row.decision ? { kind: row.decision, projectId: row.project_id, reason: row.decision_reason ?? "",
       decidedByName: row.decided_by_name ?? "Recorded operator", decidedAt: row.decided_at ?? new Date() } : null,
     expiresAt: row.expires_at,

@@ -208,7 +208,10 @@ export interface GcLiveIntakeView {
   };
   /** The message's own attachment parts, reduced to text or an explicit reason; never the bytes. */
   attachments: { filename: string; mimeType: string; sizeBytes: number; sha256: string;
-    state: "text_read" | "unsupported_type" | "unreadable"; text: string | null; reason: string | null }[];
+    state: "text_read" | "unsupported_type" | "unreadable"; text: string | null; reason: string | null;
+    truncated: boolean }[];
+  /** How many attachment parts the message declared, so a capped read is never silently short. */
+  attachmentDeclared: number;
   decision: { kind: "create" | "link" | "reject"; projectId: string | null; reason: string;
     decidedByName: string; decidedAt: Date } | null;
   expiresAt: Date;

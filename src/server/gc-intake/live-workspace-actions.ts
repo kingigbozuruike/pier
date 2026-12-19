@@ -41,7 +41,7 @@ export async function deliverDraftFromWorkspace(ctx: LiveContext, projectId: str
 export async function inspectIntakeMessageFromWorkspace(ctx: LiveContext, messageId: string) {
   const inspected = await inspectLiveIntakeMessage(ctx, messageId.trim());
   return { messageId: inspected.messageId, threadId: inspected.threadId, bodySha256: inspected.sha256,
-    from: inspected.from, subject: inspected.subject, text: inspected.text };
+    from: inspected.from, subject: inspected.subject, text: inspected.text, attachments: inspected.attachments };
 }
 
 /**

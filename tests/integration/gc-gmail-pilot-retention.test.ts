@@ -51,8 +51,8 @@ describe("Gmail pilot retention, with no provider access", () => {
     const { db, binding } = await fixture();
     const { rows: [intake] } = await db.query<{ id: string }>(`insert into gc_gmail_live_intakes
       (org_id,binding_id,source_message_key,source_message_id,headers,body_sha256,proposal,proposal_sha256,
-       packages,packages_sha256,attachment_count,attachments_sha256,created_by,expires_at)
-      values ($1,$2,$3,'msg-2',$4,$5,$6,$7,$8,$9,1,$10,$11, now() + interval '168 hours') returning id`,
+       packages,packages_sha256,attachment_count,attachments_sha256,attachment_declared_count,created_by,expires_at)
+      values ($1,$2,$3,'msg-2',$4,$5,$6,$7,$8,$9,1,$10,1,$11, now() + interval '168 hours') returning id`,
     [ORG_A, binding.bindingId, "e".repeat(64), { from: "a@example.invalid", subject: "s", messageId: "msg-2", threadId: "t" },
       "f".repeat(64), { messageId: "msg-2", facts: [] }, "1".repeat(64),
       { state: "not_read", reason: "No explicit package table in the message body" }, "2".repeat(64),

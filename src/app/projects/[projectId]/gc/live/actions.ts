@@ -162,9 +162,13 @@ export async function inspectLiveIntake(projectId: string, _state: ActionState, 
       throw new Error("Use the Gmail message ID, not a subject, link or search text.");
     }
     const actor = await authorized();
-    const inspected = await inspectIntakeMessageFromWorkspace(await createLiveContext(actor, projectId), requested);
+    const ctx = await createLiveContext(actor, projectId);
+    if (policy.attachments) ctx.attachments = true;
+    const inspected = await inspectIntakeMessageFromWorkspace(ctx, requested);
     return { ok: true, data: { messageId: inspected.messageId, threadId: inspected.threadId, sha256: inspected.bodySha256,
-      from: inspected.from || "Not recorded", subject: inspected.subject || "Not recorded", text: inspected.text } };
+      from: inspected.from || "Not recorded", subject: inspected.subject || "Not recorded", text: inspected.text,
+      attachments: inspected.attachments.map((file) =>
+        `${file.filename} · ${file.mimeType} · ${Math.ceil(file.sizeBytes / 1024)} KB`).join("\n") } };
   } catch (error) {
     return failure(error);
   }

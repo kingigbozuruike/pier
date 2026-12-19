@@ -18,6 +18,7 @@ create table gc_gmail_live_intake_attachments (
   read_state text not null check (read_state in ('text_read', 'unsupported_type', 'unreadable')),
   text_sha256 text check (text_sha256 is null or text_sha256 ~ '^[a-f0-9]{64}$'),
   extracted_text text check (extracted_text is null or length(extracted_text) between 1 and 32768),
+  text_truncated boolean not null default false,
   created_at timestamptz not null default now(),
   expires_at timestamptz not null,
   unique (intake_id, position),
@@ -31,9 +32,20 @@ create table gc_gmail_live_intake_attachments (
 
 alter table gc_gmail_live_intakes
   add column attachment_count int not null default 0 check (attachment_count between 0 and 5),
+  add column attachment_declared_count int not null default 0
+    check (attachment_declared_count between 0 and 20 and attachment_declared_count >= attachment_count),
   add column attachments_sha256 text check (attachments_sha256 is null or attachments_sha256 ~ '^[a-f0-9]{64}$'),
+  add column decision_attachments_sha256 text
+    check (decision_attachments_sha256 is null or decision_attachments_sha256 ~ '^[a-f0-9]{64}$'),
   add constraint gc_gmail_live_intakes_attachments_pinned
     check ((attachment_count = 0) = (attachments_sha256 is null));
+
+-- The decision pins the attachment digest it was made against, exactly as it pins the proposal and
+-- package-table digests, so a later read cannot be swapped under an approval.
+alter table gc_gmail_live_intakes
+  add constraint gc_gmail_live_intakes_decision_attachments_pinned
+    check (decision is null or decision_attachments_sha256 is not distinct from attachments_sha256)
+    not valid;
 
 create function pier_gc_gmail_live_intake_attachment_guard() returns trigger language plpgsql as $$
 begin
@@ -43,3 +55,16 @@ $$;
 
 create trigger gc_gmail_live_intake_attachment_guard before update on gc_gmail_live_intake_attachments
   for each row execute function pier_gc_gmail_live_intake_attachment_guard();
+
+create or replace function pier_gc_gmail_live_intake_guard() returns trigger language plpgsql as $$
+begin
+  if (to_jsonb(new) - array['decision', 'project_id', 'decision_reason', 'decision_sha256',
+                          'decision_packages_sha256', 'decision_attachments_sha256', 'decided_by', 'decided_at'])
+     is distinct from (to_jsonb(old) - array['decision', 'project_id', 'decision_reason', 'decision_sha256',
+                                            'decision_packages_sha256', 'decision_attachments_sha256', 'decided_by', 'decided_at'])
+     or old.decision is not null then
+    raise exception 'Live intake evidence and its decision are immutable' using errcode = 'P0001';
+  end if;
+  return new;
+end;
+$$;

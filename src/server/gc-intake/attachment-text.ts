@@ -19,7 +19,7 @@ const pdfKind = "application/pdf";
 const sheetKind = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
 export type AttachmentRead =
-  | { state: "text_read"; text: string; textSha256: string }
+  | { state: "text_read"; text: string; textSha256: string; truncated: boolean }
   | { state: "unsupported_type" | "unreadable"; reason: string };
 
 const unreadable = (reason: string): AttachmentRead => ({ state: "unreadable", reason });
@@ -45,6 +45,12 @@ function textOf(bytes: Buffer): string | null {
  * page that pushes the text past the bound. Anything the renderer refuses is reported, not guessed.
  */
 async function pdfText(bytes: Buffer): Promise<string | null> {
+  // A hostile or broken file must not hold the request open: the parse gets a hard wall-clock budget.
+  const budget = new Promise<null>((resolve) => { setTimeout(() => resolve(null), 20_000).unref?.(); });
+  return Promise.race([pdfParse(bytes), budget]);
+}
+
+async function pdfParse(bytes: Buffer): Promise<string | null> {
   if (bytes.length > maxPdfBytes || !bytes.subarray(0, 5).equals(Buffer.from("%PDF-")) ||
       !/%%EOF\s*$/.test(bytes.subarray(-32).toString("latin1"))) return null;
   const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
@@ -92,6 +98,16 @@ async function pdfText(bytes: Buffer): Promise<string | null> {
  * anything abnormal (an encrypted or compressed entry it cannot inflate, more than 200 entries,
  * a cell value past the bound). A value the reader cannot place is left out; nothing is inferred.
  */
+/** The only two archive members this reader ever opens, and the most it will inflate in total. */
+const sheetMembers = ["xl/sharedStrings.xml", "xl/worksheets/sheet1.xml"] as const;
+const maxInflatedBytes = 4 * 1024 * 1024;
+
+/**
+ * Read the two workbook members out of a zip archive, and nothing else. Only entries named in
+ * `sheetMembers` are ever inflated, and their inflated bytes together are capped, so a small
+ * archive cannot expand into unbounded work. Duplicate member names or two central-directory
+ * records pointing at one local header are refused.
+ */
 function zipEntries(bytes: Buffer): Map<string, Buffer> | null {
   const entries = new Map<string, Buffer>();
   let eocd = -1;
@@ -102,6 +118,9 @@ function zipEntries(bytes: Buffer): Map<string, Buffer> | null {
   const count = bytes.readUInt16LE(eocd + 10);
   if (count < 1 || count > 200) return null;
   let cursor = bytes.readUInt32LE(eocd + 16);
+  const names = new Set<string>();
+  const offsets = new Set<number>();
+  let inflated = 0;
   for (let index = 0; index < count; index += 1) {
     if (cursor + 46 > bytes.length || bytes.readUInt32LE(cursor) !== 0x02014b50) return null;
     const method = bytes.readUInt16LE(cursor + 10);
@@ -112,48 +131,82 @@ function zipEntries(bytes: Buffer): Map<string, Buffer> | null {
     const commentLength = bytes.readUInt16LE(cursor + 32);
     const local = bytes.readUInt32LE(cursor + 42);
     const name = bytes.subarray(cursor + 46, cursor + 46 + nameLength).toString("utf8");
-    if (compressed > 8 * 1024 * 1024 || size > 8 * 1024 * 1024) return null;
+    cursor += 46 + nameLength + extraLength + commentLength;
+    if (names.has(name) || offsets.has(local)) return null;
+    names.add(name);
+    offsets.add(local);
+    if (!(sheetMembers as readonly string[]).includes(name)) continue;
+    if (compressed > maxInflatedBytes || size > maxInflatedBytes) return null;
     if (local + 30 > bytes.length || bytes.readUInt32LE(local) !== 0x04034b50) return null;
     const start = local + 30 + bytes.readUInt16LE(local + 26) + bytes.readUInt16LE(local + 28);
     const raw = bytes.subarray(start, start + compressed);
     if (raw.length !== compressed) return null;
-    if (method === 0) entries.set(name, raw);
-    else if (method === 8) {
-      try { entries.set(name, inflateRawSync(raw, { maxOutputLength: 8 * 1024 * 1024 })); } catch { return null; }
+    if (method === 0) {
+      entries.set(name, raw);
+      inflated += raw.length;
+    } else if (method === 8) {
+      const room = maxInflatedBytes - inflated;
+      if (room < 1 || size > room) return null;
+      try { entries.set(name, inflateRawSync(raw, { maxOutputLength: room })); } catch { return null; }
+      inflated += size;
     } else return null;
-    cursor += 46 + nameLength + extraLength + commentLength;
+    if (inflated > maxInflatedBytes) return null;
   }
   return entries;
+}
+
+
+/** The most XML this reader will scan. */
+const maxXmlBytes = 1024 * 1024;
+
+interface XmlElement { attributes: string; inner: string }
+
+/**
+ * Walk `<tag ...>…</tag>` elements linearly: the next opening tag with `indexOf`, then its own
+ * closing tag from there. No nested quantifiers over the whole document, so a pathological file
+ * costs a single pass and is refused once it passes the byte bound.
+ */
+function elements(xml: string, tag: string, limit = 4000): XmlElement[] {
+  const out: XmlElement[] = [];
+  const open = `<${tag}`;
+  const close = `</${tag}>`;
+  let index = 0;
+  while (out.length < limit) {
+    const start = xml.indexOf(open, index);
+    if (start < 0) break;
+    const tagEnd = xml.indexOf(">", start);
+    if (tagEnd < 0) break;
+    const end = xml.indexOf(close, tagEnd);
+    if (end < 0) break;
+    out.push({ attributes: xml.slice(start + open.length, tagEnd), inner: xml.slice(tagEnd + 1, end) });
+    index = end + close.length;
+  }
+  return out;
 }
 
 const decodeXml = (value: string) => value
   .replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&quot;", "\"")
   .replaceAll("&apos;", "'").replaceAll("&#39;", "'").replaceAll("&amp;", "&");
 
+const allText = (xml: string) => elements(xml, "t").map(({ inner }) => decodeXml(inner)).join("");
+
 function sheetText(bytes: Buffer): string | null {
   const entries = zipEntries(bytes);
   if (!entries) return null;
   const shared = entries.get("xl/sharedStrings.xml")?.toString("utf8") ?? "";
-  const strings: string[] = [];
-  for (const match of shared.matchAll(/<si>([\s\S]*?)<\/si>/g)) {
-    const text = [...match[1]!.matchAll(/<t[^>]*>([\s\S]*?)<\/t>/g)].map((item) => decodeXml(item[1]!)).join("");
-    strings.push(text);
-    if (strings.length > 2000) return null;
-  }
   const sheet = entries.get("xl/worksheets/sheet1.xml")?.toString("utf8");
-  if (!sheet) return null;
+  if (!sheet || shared.length > maxXmlBytes || sheet.length > maxXmlBytes) return null;
+  const strings = elements(shared, "si").map(({ inner }) => allText(inner));
+  if (strings.length > 2000) return null;
   const rows: string[] = [];
-  for (const row of sheet.matchAll(/<row[^>]*>([\s\S]*?)<\/row>/g)) {
+  for (const row of elements(sheet, "row")) {
     const cellsHere: string[] = [];
-    for (const cell of row[1]!.matchAll(/<c([^>]*)>([\s\S]*?)<\/c>/g)) {
-      const inline = /t="inlineStr"/.test(cell[1]!);
-      const type = /t="(\w+)"/.exec(cell[1]!)?.[1];
-      const value = /<v>([\s\S]*?)<\/v>/.exec(cell[2]!)?.[1];
-      const inlineText = /<is>([\s\S]*?)<\/is>/.exec(cell[2]!)?.[1];
-      if (inline && inlineText) {
-        cellsHere.push(decodeXml([...inlineText.matchAll(/<t[^>]*>([\s\S]*?)<\/t>/g)]
-          .map((item) => item[1]!).join("")));
-      } else if (value === undefined) cellsHere.push("");
+    for (const cell of elements(row.inner, "c")) {
+      const type = /t="(\w+)"/.exec(cell.attributes)?.[1];
+      const value = elements(cell.inner, "v")[0]?.inner;
+      const inline = elements(cell.inner, "is")[0];
+      if (type === "inlineStr" && inline) cellsHere.push(allText(inline.inner));
+      else if (value === undefined) cellsHere.push("");
       else if (type === "s") cellsHere.push(strings[Number(value)] ?? "");
       else cellsHere.push(decodeXml(value));
       if (cellsHere.join(",").length > attachmentMaxText) return null;
@@ -177,6 +230,6 @@ export async function readAttachmentText(input: { mimeType: string; bytes: Buffe
   else return unsupported(mimeType);
   if (text === null) return unreadable(`No readable text in this ${mimeType} file`);
   const bounded = text.slice(0, attachmentMaxText);
-  return { state: "text_read", text: bounded,
+  return { state: "text_read", text: bounded, truncated: text.length > bounded.length,
     textSha256: createHash("sha256").update(Buffer.from(bounded, "utf8")).digest("hex") };
 }

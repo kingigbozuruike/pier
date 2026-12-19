@@ -20,6 +20,11 @@ export const intakeCopy = {
   attachmentsHeading: "Attachments from the same message",
   attachmentsNote: "Read for text only, from this exact message, at the same 168-hour retention. The original file is not stored and no attachment is interpreted by the model.",
   attachmentsUnread: "No text could be read from this file; its name, type, size and digest are kept.",
+  attachmentsInspectNote: "Names, types and sizes only until you record: the text is read then, and each file's digest is pinned with the record.",
+  attachmentsOff: "Attachments are not read for this workspace: the attachment gate is off, so only the message body is read.",
+  attachmentsCapped: (read: number, declared: number) =>
+    `Pier read ${read} of the ${declared} attachments on this message; the rest were not read and are not recorded.`,
+  attachmentsTruncated: (limit: number) => `Text cut at ${limit.toLocaleString("en-US")} characters; the rest of this file was not read.`,
   rejectNote: "Reject keeps the message out of every project. Your reason and the digests stay in the expiring pilot store, and the record is deleted when it expires.",
   rejectKeptLine: "No project was created or changed. The headers, digests and interpretation stay in the expiring pilot store until it expires.",
   rejectedHeading: "Rejected intakes",
