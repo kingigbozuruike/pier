@@ -59,6 +59,26 @@ it("drives the guarded pilot steps from the workspace with exact digests", async
      values ($1,$2,$3,'sub',$4,$5,'1')`, [ORG_A, bindingId, avery.userId, binding.email, "x".repeat(64)]);
   const healthy = () => getPool().query(`insert into gc_gmail_retention_health(singleton,worker_id,healthy_at)
     values (true,$1,clock_timestamp()) on conflict (singleton) do update set healthy_at = clock_timestamp()`, [randomUUID()]);
+  // Other suites hold lapsed pilot rows in this shared database for a moment; the retention lease
+  // reads those too, so retry until the lease is clean instead of racing them.
+  const pause = () => new Promise((resolve) => setTimeout(resolve, 200));
+  const withLease = async <T,>(run: () => Promise<T>): Promise<T> => {
+    for (let attempt = 0; attempt < 50; attempt++) {
+      await healthy();
+      try {
+        return await run();
+      } catch (error) {
+        if (!/retention is not healthy/.test(String(error))) throw error;
+        await pause();
+      }
+    }
+    throw new Error("The pilot retention lease never became healthy");
+  };
+  const load = () => withLease(async () => {
+    const workspace = await loadGcWorkspace(avery, projectId, createLiveWorkspaceAdapter({ db: getPool(), binding }));
+    if (workspace.label.includes("withheld")) throw new Error("Gmail retention is not healthy");
+    return workspace;
+  });
   await healthy();
 
   const inquiryId = randomUUID();
@@ -82,8 +102,7 @@ it("drives the guarded pilot steps from the workspace with exact digests", async
       "e".repeat(64), JSON.stringify([first])]);
 
   await closePool();
-  await healthy();
-  const workspace = await loadGcWorkspace(avery, projectId, createLiveWorkspaceAdapter({ db: getPool(), binding }));
+  const workspace = await load();
   const pkg = workspace.packages[0]!;
   expect(pkg.steps).toMatchObject({
     draftFollowup: { forecastRevisionId: first.id },
@@ -95,38 +114,34 @@ it("drives the guarded pilot steps from the workspace with exact digests", async
   const ctx = { db: getPool(), pilot: {} as never, operator: { userId: avery.userId, sessionId: "steps" },
     binding, actor: avery, policy: { projects: [] }, ready: async () => undefined } as unknown as LiveContext;
 
-  await expect(draftFollowupFromWorkspace(ctx, randomUUID(), inquiryId, { forecastRevisionId: first.id,
-    objective: "Confirm the lead", selection: "Revised lead", bodyText: "Please confirm." }))
+  await expect(withLease(() => draftFollowupFromWorkspace(ctx, randomUUID(), inquiryId, { forecastRevisionId: first.id,
+    objective: "Confirm the lead", selection: "Revised lead", bodyText: "Please confirm." })))
     .rejects.toThrow(/does not belong to this project/);
-  await healthy();
-  const draft = await draftFollowupFromWorkspace(ctx, projectId, inquiryId, { forecastRevisionId: first.id,
-    objective: "Confirm the lead", selection: "Revised lead", bodyText: "Please confirm the revised lead time." });
+  const draft = await withLease(() => draftFollowupFromWorkspace(ctx, projectId, inquiryId, { forecastRevisionId: first.id,
+    objective: "Confirm the lead", selection: "Revised lead", bodyText: "Please confirm the revised lead time." }));
   expect(draft.id).toBeTruthy();
-  await healthy();
-  const drafted = await loadGcWorkspace(avery, projectId, createLiveWorkspaceAdapter({ db: getPool(), binding }));
+  const drafted = await load();
   expect(drafted.packages[0]!.steps?.draftFollowup).toBeNull();
   expect(drafted.packages[0]!.followup).toMatchObject({ state: "not_sent", status: "draft" });
 
-  await expect(acceptRevisionFromWorkspace(ctx, randomUUID(), { kind: "inquiry", refId: inquiryId,
-    priorRevisionId: first.id, sha256: reviewedSha, reason: "Reviewed evidence" }))
+  await expect(withLease(() => acceptRevisionFromWorkspace(ctx, randomUUID(), { kind: "inquiry", refId: inquiryId,
+    priorRevisionId: first.id, sha256: reviewedSha, reason: "Reviewed evidence" })))
     .rejects.toThrow(/does not belong to this project/);
-  await expect(acceptRevisionFromWorkspace(ctx, projectId, { kind: "inquiry", refId: inquiryId,
-    priorRevisionId: randomUUID(), sha256: reviewedSha, reason: "Reviewed evidence" }))
+  await expect(withLease(() => acceptRevisionFromWorkspace(ctx, projectId, { kind: "inquiry", refId: inquiryId,
+    priorRevisionId: randomUUID(), sha256: reviewedSha, reason: "Reviewed evidence" })))
     .rejects.toThrow(/stale/);
-  await healthy();
-  const accepted = await acceptRevisionFromWorkspace(ctx, projectId, { kind: "inquiry", refId: inquiryId,
-    priorRevisionId: first.id, sha256: reviewedSha, reason: "Reviewed evidence" });
+  const accepted = await withLease(() => acceptRevisionFromWorkspace(ctx, projectId, { kind: "inquiry", refId: inquiryId,
+    priorRevisionId: first.id, sha256: reviewedSha, reason: "Reviewed evidence" }));
   expect(accepted.revisionId).toBeTruthy();
-  await expect(acceptRevisionFromWorkspace(ctx, projectId, { kind: "inquiry", refId: inquiryId,
-    priorRevisionId: accepted.revisionId, sha256: reviewedSha, reason: "Reviewed evidence" }))
+  await expect(withLease(() => acceptRevisionFromWorkspace(ctx, projectId, { kind: "inquiry", refId: inquiryId,
+    priorRevisionId: accepted.revisionId, sha256: reviewedSha, reason: "Reviewed evidence" })))
     .rejects.toThrow(/already accepted/);
 
-  await healthy();
-  const after = await loadGcWorkspace(avery, projectId, createLiveWorkspaceAdapter({ db: getPool(), binding }));
+  const after = await load();
   expect(after.packages[0]!.steps?.acceptInquiryRevision).toBeNull();
   expect(after.packages[0]!.current!.result.forecast!.week).toBe(56);
 
-  await expect(closeFollowupFromWorkspace(ctx, randomUUID(), randomUUID(), { forecastRevisionId: accepted.revisionId,
-    assessmentSha256: "f".repeat(64), resolution: "unresolved", note: "Not enough evidence" }))
+  await expect(withLease(() => closeFollowupFromWorkspace(ctx, randomUUID(), randomUUID(), { forecastRevisionId: accepted.revisionId,
+    assessmentSha256: "f".repeat(64), resolution: "unresolved", note: "Not enough evidence" })))
     .rejects.toThrow(/does not belong to this project/);
 });
