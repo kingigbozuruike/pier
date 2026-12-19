@@ -179,6 +179,8 @@ async function main() {
 main().catch((error: unknown) => {
   const message = error instanceof Error && /^(Reply quarantined|Gmail send outcome is uncertain|Interpretation budget|Inquiry|A test inquiry|Proposal|Gmail message is not retained|Register|Attestation|Gmail send not submitted)/.test(error.message)
     ? ` ${error.message}` : "";
-  console.error(`Local Gmail action did not complete.${message} Check protected configuration and account consent; no provider details were logged.`);
+  const detail = error instanceof Error && "diagnostic" in error && typeof error.diagnostic === "string"
+    ? ` [${error.diagnostic}]` : error instanceof Error ? ` [${error.constructor.name}${"code" in error && typeof error.code === "string" && /^[0-9A-Z]{5}$/.test(error.code) ? ` ${error.code}` : ""}]` : "";
+  console.error(`Local Gmail action did not complete.${message}${detail} Check protected configuration and account consent; no provider details were logged.`);
   process.exitCode = 1;
 });

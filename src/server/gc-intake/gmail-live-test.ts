@@ -9,7 +9,7 @@ import { canonicalHash } from "../sourcing/canonical";
 import { admissionHeaders, type AdmissionPolicy } from "./gmail-admission";
 import { openGmailCandidateTextReview, type GmailCandidateTextSource } from "./gmail-candidate-text";
 import type { GmailReadOnlyPilot } from "./gmail-readonly-pilot";
-import { interpretGmailText, type AnthropicMessages } from "./model-interpretation";
+import { interpretationDiagnostic, interpretGmailText, type AnthropicMessages } from "./model-interpretation";
 
 export type LiveContext = {
   db: pg.Pool;
@@ -150,6 +150,15 @@ export async function inspectLiveMessage(ctx: LiveContext, messageId: string) {
   });
 }
 
+async function step<T>(name: string, run: () => Promise<T> | T): Promise<T> {
+  try {
+    return await run();
+  } catch (error) {
+    if (error instanceof Error && !("diagnostic" in error)) Object.assign(error, { diagnostic: `${name}: ${interpretationDiagnostic(error)}` });
+    throw error;
+  }
+}
+
 export async function proposeLiveInquiry(
   ctx: LiveContext, target: { messageId: string; projectId: string; recipient: string; bodySha256: string },
   model: ModelOptions,
@@ -159,7 +168,7 @@ export async function proposeLiveInquiry(
   const existing = await ctx.db.query("select 1 from gc_gmail_test_inquiries where (org_id,binding_id,source_message_key) = ($1,$2,$3)",
     [...scope(ctx), key]);
   if (existing.rowCount) throw new Error("A test inquiry already exists for this message");
-  const proposal = await ctx.pilot.liveTest(async (connector) => {
+  const proposal = await step("candidate_or_model", () => ctx.pilot.liveTest(async (connector) => {
     let selected: GmailHeaderPage[number] | undefined;
     const source: GmailCandidateTextSource = {
       kind: "gmail-candidate-text",
@@ -178,16 +187,16 @@ export async function proposeLiveInquiry(
       { projectId: target.projectId, messageId: target.messageId }, ctx.policy, { enabled: true, source });
     if (bodySha256(text) !== attested) throw new Error("Attestation does not match the message body");
     return interpretGmailText(ctx.actor, "project", { messageId: target.messageId, text }, model, recheck);
-  });
-  const envelope = draftEnvelope(ctx, proposal, target.projectId, target.messageId, target.recipient);
+  }));
+  const envelope = await step("envelope", () => draftEnvelope(ctx, proposal, target.projectId, target.messageId, target.recipient));
   const sha256 = canonicalHash(envelope);
-  await requireGmailRetentionHealthy(ctx.db);
-  const { rows } = await ctx.db.query<{ id: string }>(
+  await step("retention", () => requireGmailRetentionHealthy(ctx.db));
+  const { rows } = await step("insert", () => ctx.db.query<{ id: string }>(
     `insert into gc_gmail_test_inquiries
        (org_id,binding_id,project_id,source_message_key,proposal,envelope,envelope_sha256,expires_at)
      values ($1,$2,$3,$4,$5,$6,$7,now() + interval '168 hours') returning id`,
     [...scope(ctx), target.projectId, key, proposal, envelope, sha256],
-  );
+  ));
   return { id: rows[0]!.id, proposal, envelope, sha256 };
 }
 

@@ -31,10 +31,11 @@ const multipart = (id: string, threadId: string, text: string) => Response.json(
     { mimeType: "text/html", filename: "", body: { size: 9, data: b64("<p>x</p>") } },
   ] },
 });
-const anthropic = (facts: unknown, cached = 0) => Response.json({
+const anthropic = (facts: unknown, cached = 0, fenced = false) => Response.json({
   id: "msg_1", type: "message", role: "assistant", model: "claude-sonnet-4-6", stop_sequence: null,
-  usage: { input_tokens: 400, output_tokens: 80, cache_read_input_tokens: cached }, stop_reason: "end_turn",
-  content: [{ type: "text", text: JSON.stringify({ facts }) }],
+  usage: { input_tokens: 400, output_tokens: 80, cache_read_input_tokens: cached, cache_creation_input_tokens: 0, service_tier: "standard" },
+  stop_reason: "end_turn",
+  content: [{ type: "text", text: fenced ? `\`\`\`json\n${JSON.stringify({ facts }, null, 2)}\n\`\`\`` : JSON.stringify({ facts }) }],
 });
 
 afterEach(async () => {
@@ -99,9 +100,9 @@ it("runs Gmail candidate text, model proposal, exact approval, Gmail send and an
   const ctx: LiveContext = { db, pilot, operator, binding, actor: avery, policy, ready };
   const model = vi.fn<typeof globalThis.fetch>()
     .mockResolvedValueOnce(anthropic([
-      { field: "job_reference", citations: [{ line: 2, quote: "Job reference: HPC-2417" }] },
+      { field: "job_reference", citations: [{ line: 2, quote: "Job reference: HPC-2417", value: "HPC-2417" }] },
       { field: "scope", citations: [{ line: 3, quote: "Scope: Structural steel framing" }] },
-    ]))
+    ], 0, true))
     .mockRejectedValueOnce(new TypeError("fetch failed"))
     .mockResolvedValueOnce(anthropic([], 5))
     .mockResolvedValueOnce(anthropic([{ field: "exclusions", citations: [{ line: 2, quote: "Galvanizing excluded", value: "Galvanizing" }] }]))
