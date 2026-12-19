@@ -1,0 +1,23 @@
+Morgan,
+
+Lead weeks: 30
+Lead basis: from receipt of approved equipment submittals and the released cooling load calculation
+Certainty: estimate
+Exclusions: rigging and crane; final piping and duct connections; controls integration by the BAS vendor; electrical power wiring; roof curbs and dunnage
+
+Design readiness for the cooling package. Our basis of design carries 520 tons of cooling. Four packaged
+rooftop units at 90 tons each serve Levels 3 through 9, and a 160-ton air-cooled chiller with two 40-ton
+modules serves Levels 1 and 2, the electrical rooms and the telecom rooms. RTU-1 through RTU-4 weigh
+about 21,500 lb each and need 4 ft of clear service access on the compressor side.
+
+What is not frozen: the selections move with the west elevation loads. We are carrying gap EN-06, the
+glazing solar heat gain and U values, as an open input. Once the owner accepts those two values and the
+load is re-run we release final selections four weeks later. Until then the 90-ton unit is our assumption
+and not a selection.
+
+Capacity: we can hold four roof units in that window. The chiller module is the constraint, not the
+rooftops. We can also supply the panel schedule for the switchgear trade once the selections are frozen,
+which is the point at which the electrical bus rating stops moving.
+
+Tomas Reyes
+Estimating Manager, Coldwater Mechanical Systems

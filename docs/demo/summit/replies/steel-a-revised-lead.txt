@@ -1,0 +1,25 @@
+Morgan,
+
+A schedule update on SUM-104. Please treat this as a revision of the estimate we gave you on 21 December.
+
+Lead weeks: 40
+Lead basis: from release of approved shop drawings and mill order placement
+Certainty: estimate
+Unit price: 1240
+Price currency: USD
+Price basis: per ton
+What changed: Rolling Line 4 at our primary mill has moved to an extended outage. The W14 columns and the
+plate girders move to the following rolling cycle. This is a mill position, not a fabrication or shipping
+problem, and it applies to every fabricator buying from that mill, not only to us.
+
+Consequence: at a release in project week 16 we would now deliver in project week 56 instead of week 50.
+
+Alternate: our alternate mill can hold a 36-week rolling position if we place the mill order within 10
+business days. That route is ex-works, has no shop priming and adds USD 85 per ton. Galvanizing is not
+available on that route, and the mill confirmation, not our schedule, is what makes it real.
+
+What we need: a decision on the mill route and the connection design criteria. We will not book either
+route without a mill confirmation, and we would want that decision in writing from Breakwater.
+
+Dale Brannigan
+Chief Estimator, Kestrel Iron Works LLC
