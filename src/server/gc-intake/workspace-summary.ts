@@ -72,13 +72,16 @@ export function nextAction(input: {
     if (!clock) return "Await the counterpart reply";
     return clock.state === "overdue" ? `Chase the counterpart reply — ${clock.text}` : `Await the counterpart reply — ${clock.text}`;
   }
-  if (followup === "open_send_failed_or_uncertain") return "Resolve the delivery outcome";
+  // An overdue request must show its clock on any line, including the states that never mention a reply.
+  const withOverdue = (action: string) =>
+    clock?.state === "overdue" && !action.includes(clock.text) ? `${action} — ${clock.text}` : action;
+  if (followup === "open_send_failed_or_uncertain") return withOverdue("Resolve the delivery outcome");
   if (followup === "reply_matched_forecast_unreviewed") return "Accept the reply into the forecast";
-  if (decision === "draft") return "Approve or revise the decision";
-  if (decision === "stale") return "Re-draft the decision against current evidence";
-  if (decision === "approved" && followup === "not_sent") return "Dispatch the approved follow-up";
-  if (decision === "approved") return "Queue the approved follow-up";
-  return status === "unknown" ? "Provide the missing dependency fact" : "Record a follow-up decision";
+  if (decision === "draft") return withOverdue("Approve or revise the decision");
+  if (decision === "stale") return withOverdue("Re-draft the decision against current evidence");
+  if (decision === "approved" && followup === "not_sent") return withOverdue("Dispatch the approved follow-up");
+  if (decision === "approved") return withOverdue("Queue the approved follow-up");
+  return withOverdue(status === "unknown" ? "Provide the missing dependency fact" : "Record a follow-up decision");
 }
 
 export function needsAttention(input: {

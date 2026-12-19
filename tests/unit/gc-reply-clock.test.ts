@@ -57,6 +57,14 @@ it("makes the next action line carry the clock for open work and leave settled w
     .toBe("Closed unresolved; objective still open — Overdue by 4 days");
   expect(nextAction({ status: "not_interpreted", decision: null, followup: null, clock: awaiting })).toBe("View source");
   expect(nextAction({ status: "expired", decision: null, followup: null, clock: overdue })).toBe("Source evidence expired");
+  expect(nextAction({ status: "unknown", decision: null, followup: null, clock: overdue }))
+    .toBe("Provide the missing dependency fact — Overdue by 4 days");
+  expect(nextAction({ status: "unknown", decision: null, followup: null, clock: awaiting }))
+    .toBe("Provide the missing dependency fact");
+  expect(nextAction({ status: "exposed", decision: "stale", followup: null, clock: overdue }))
+    .toBe("Re-draft the decision against current evidence — Overdue by 4 days");
+  expect(nextAction({ status: "exposed", decision: "draft", followup: null, clock: received }))
+    .toBe("Approve or revise the decision");
 });
 
 it("raises attention for an overdue request without changing the other triggers", () => {
