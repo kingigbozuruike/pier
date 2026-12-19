@@ -7,6 +7,8 @@ import { googleGmailLiveTestTransport } from "../mail/gmail-google-transport";
 import type { LiveContext } from "./gmail-live-test";
 import { GmailReadOnlyPilot } from "./gmail-readonly-pilot";
 import { anthropicPricing } from "./model-interpretation";
+import { readPilotPolicy } from "./pilot-policy";
+import type { TradeDirectoryContact } from "./trade-directory";
 import { randomUUID } from "node:crypto";
 
 export interface LiveLocalConfig {
@@ -61,12 +63,30 @@ export function liveActionPolicy(env: Record<string, string | undefined> = proce
     return { approve: false, send: false, read, interpret: false, attachments, modelReason,
       reason: "The local Gmail live-test gate is not enabled for this workspace." };
   }
-  if (env.PIER_GMAIL_READ_ENABLE !== "1" || env.PIER_GMAIL_SEND_ENABLE !== "1" || !env.PIER_GMAIL_TEST_RECIPIENT) {
+  if (env.PIER_GMAIL_READ_ENABLE !== "1" || env.PIER_GMAIL_SEND_ENABLE !== "1" || !env.PIER_GMAIL_POLICY_FILE?.trim()) {
     return { approve: true, send: false, read, interpret, attachments,
-      reason: "Approval is available, but a live send needs the read gate, the send gate and the allowed test recipient.",
+      reason: "Approval is available, but a live send needs the read gate, the send gate and the protected trade "
+        + "directory whose approved contacts are the only test recipients.",
       modelReason };
   }
   return { approve: true, send: true, read, interpret, attachments, reason: "", modelReason };
+}
+
+/**
+ * The approved trade directory comes only from the protected policy file. It never falls back to a
+ * default contact or to "any address the mailbox can reach": an unreadable file leaves the directory
+ * empty and a live send refuses.
+ */
+async function liveDirectory(): Promise<{ directory: TradeDirectoryContact[]; error: string | null }> {
+  const path = read("PIER_GMAIL_POLICY_FILE");
+  if (!path) {
+    return { directory: [], error: "The protected trade directory is not configured, so no test recipient is approved." };
+  }
+  try {
+    return { directory: (await readPilotPolicy(path)).directory, error: null };
+  } catch {
+    return { directory: [], error: "The protected trade directory could not be read, so no test recipient is approved." };
+  }
 }
 
 export async function createLiveContext(actor: Actor, projectId: string): Promise<LiveContext> {
@@ -91,6 +111,7 @@ export async function createLiveContext(actor: Actor, projectId: string): Promis
   const pilot = new GmailReadOnlyPilot(db, {
     operator, binding, clientId, clientSecret, encryptionKey, testSendGrant: true as const,
   }, policy, googleGmailLiveTestTransport(globalThis.fetch, ready));
-  return { db, pilot, operator, binding, policy, ready,
+  const { directory, error } = await liveDirectory();
+  return { db, pilot, operator, binding, policy, ready, directory, directoryError: error,
     actor: { orgId: actor.orgId, userId: actor.userId, role: actor.role, displayName: actor.displayName, orgName: actor.orgName } };
 }

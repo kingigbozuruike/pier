@@ -6,11 +6,14 @@ import { requireGmailRetentionHealthy } from "../mail/gmail-pilot-retention";
 import { gmailPilotMessageKey } from "../mail/gmail-pilot-store";
 import type { GmailBinding, GmailHeaderPage, GmailOperator } from "../mail/gmail-readonly";
 import { canonicalHash } from "../sourcing/canonical";
+import { readBodyPackageTable } from "./body-packages";
 import { admissionHeaders, type AdmissionPolicy } from "./gmail-admission";
 import { openGmailCandidateTextReview, type GmailCandidateTextSource } from "./gmail-candidate-text";
 import type { GmailReadOnlyPilot } from "./gmail-readonly-pilot";
 import { interpretationDiagnostic, interpretGmailText, type AnthropicMessages } from "./model-interpretation";
+import { isPackageCode } from "./proposal";
 import { returnByDate } from "./reply-clock";
+import { approvedRecipient, contactForPackage, type TradeDirectoryContact } from "./trade-directory";
 
 export type LiveContext = {
   db: pg.Pool;
@@ -20,6 +23,10 @@ export type LiveContext = {
   actor: Actor;
   policy: AdmissionPolicy;
   ready: () => Promise<void>;
+  /** The approved trade directory from the protected policy; every inquiry recipient comes from it. */
+  directory: TradeDirectoryContact[];
+  /** Why the directory could not be read, when it could not; a send then refuses rather than guesses. */
+  directoryError?: string | null;
   /** Reading the message's attachment parts needs its own gate, on top of the read and model gates. */
   attachments?: boolean;
 };
@@ -31,6 +38,14 @@ type Register = {
   proposal: Proposal;
 };
 
+/** The approved directory contact an inquiry is addressed to; part of the approved digest. */
+export interface LiveCounterparty {
+  id: string;
+  trade: string;
+  company: string;
+  address: string;
+}
+
 export interface LiveInquiryEnvelope {
   purpose: "pier_gmail_test_inquiry";
   from: string;
@@ -41,6 +56,9 @@ export interface LiveInquiryEnvelope {
   returnBy: string;
   rfcMessageId: string;
   projectId: string;
+  /** The one package this inquiry asks about, with the scope line the message states for it. */
+  package: { code: string; scope: string; needByWeek: number | null };
+  counterparty: LiveCounterparty;
   source: { messageId: string; proposalSha256: string };
 }
 
@@ -117,8 +135,14 @@ async function loadInquiry(ctx: LiveContext, id: string, db: pg.Pool | pg.PoolCl
   return row;
 }
 
-function draftEnvelope(ctx: LiveContext, proposal: Proposal, projectId: string, messageId: string, recipient: string) {
-  const project = ctx.policy.projects.find((item) => item.projectId === projectId);
+/**
+ * Draft one package's inquiry for one directory contact. The package and its scope come from the
+ * message's own body table, not from the model, and the recipient is the contact's approved
+ * address; the job reference must still be one the project policy names.
+ */
+function draftEnvelope(ctx: LiveContext, proposal: Proposal, target: { projectId: string; messageId: string;
+  packageCode: string; contactId: string; body: string }) {
+  const project = ctx.policy.projects.find((item) => item.projectId === target.projectId);
   const resolved = (field: string) => {
     const fact = proposal.facts.find((item) => item.field === field);
     return fact?.state === "provisional" ? String(fact.evidence[0]!.value) : "";
@@ -127,32 +151,40 @@ function draftEnvelope(ctx: LiveContext, proposal: Proposal, projectId: string, 
   if (!project || !project.jobIds.some((id) => id.toLowerCase() === jobId.toLowerCase()) || !ascii.test(jobId)) {
     throw new Error("Proposal does not confirm the project job reference");
   }
-  const scopeText = resolved("scope");
-  if (!scopeText) throw new Error("Proposal has no single resolved scope line");
-  const to = recipientSchema.parse(recipient);
+  const contact = contactForPackage(ctx.directory, target.packageCode, target.contactId);
+  const table = readBodyPackageTable(target.body);
+  if (table.state !== "found") throw new Error(`No package can be pinned for this inquiry: ${table.reason}`);
+  const row = table.packages.find((item) => item.code === target.packageCode);
+  if (!row) throw new Error(`The message body does not name package ${target.packageCode}`);
+  if (!row.scope) throw new Error(`The message body gives package ${target.packageCode} no scope line`);
+  const to = recipientSchema.parse(contact.address);
   if (to === ctx.binding.email.trim().toLowerCase()) throw new Error("Inquiry recipient must differ from the mailbox");
   const returnBy = returnByDate(new Date());
   return {
     purpose: "pier_gmail_test_inquiry",
     from: ctx.binding.email.trim().toLowerCase(),
     to,
-    subject: `Pier test inquiry ${jobId}: lead times`,
+    subject: `Pier test inquiry ${jobId} ${target.packageCode}: lead time and indicative price`.slice(0, 180),
     bodyText: [
       "Pier test inquiry with fictional project data only. This is not an RFQ, order or authorization to proceed.",
       "",
       `Job reference: ${jobId}`,
-      `Scope requested: ${scopeText}`,
+      `Package: ${target.packageCode}`,
+      `Scope requested: ${row.scope}`,
       "",
       `Please reply in this thread by ${returnBy}, or say if you cannot, with one line for each item:`,
       "Lead weeks: <number>",
       "Lead basis: <what starts the lead time>",
       "Certainty: estimate or commitment",
       "Exclusions: <text>",
+      "Price (optional, indicative only): <amount> <currency> <per what>",
     ].join("\r\n"),
     returnBy,
     rfcMessageId: `<pier-test-${randomUUID()}@pier.local>`,
-    projectId,
-    source: { messageId, proposalSha256: canonicalHash(proposal) },
+    projectId: target.projectId,
+    package: { code: row.code, scope: row.scope, needByWeek: row.needByWeek },
+    counterparty: { id: contact.id, trade: contact.trade, company: contact.company, address: to },
+    source: { messageId: target.messageId, proposalSha256: canonicalHash(proposal) },
   } satisfies LiveInquiryEnvelope;
 }
 
@@ -179,15 +211,28 @@ async function step<T>(name: string, run: () => Promise<T> | T): Promise<T> {
   }
 }
 
+/**
+ * Propose one inquiry for one package and one approved directory contact. There is deliberately no
+ * recipient argument: the contact id resolves through the directory, so a free-form address cannot
+ * become a counterparty.
+ */
 export async function proposeLiveInquiry(
-  ctx: LiveContext, target: { messageId: string; projectId: string; recipient: string; bodySha256: string },
+  ctx: LiveContext, target: { messageId: string; projectId: string; packageCode: string;
+    contactId: string; bodySha256: string },
   model: ModelOptions,
 ) {
   const attested = z.string().regex(digest).parse(target.bodySha256);
+  const packageCode = z.string().trim().min(1).max(64).refine(isPackageCode).parse(target.packageCode);
+  const contact = contactForPackage(ctx.directory, packageCode, z.string().trim().min(1).max(64).parse(target.contactId));
   const key = gmailPilotMessageKey(target.messageId);
-  const existing = await ctx.db.query("select 1 from gc_gmail_test_inquiries where (org_id,binding_id,source_message_key) = ($1,$2,$3)",
-    [...scope(ctx), key]);
-  if (existing.rowCount) throw new Error("A test inquiry already exists for this message");
+  const existing = await ctx.db.query(
+    `select 1 from gc_gmail_test_inquiries
+      where (org_id,binding_id,source_message_key) = ($1,$2,$3) and package_code = $4 and contact_id = $5`,
+    [...scope(ctx), key, packageCode, contact.id]);
+  if (existing.rowCount) {
+    throw new Error(`A test inquiry already exists for this message, package ${packageCode} and ${contact.id}`);
+  }
+  let body = "";
   const proposal = await step("candidate_or_model", () => ctx.pilot.liveTest(async (connector) => {
     let selected: GmailHeaderPage[number] | undefined;
     const source: GmailCandidateTextSource = {
@@ -206,16 +251,17 @@ export async function proposeLiveInquiry(
     const { text, recheck } = await openGmailCandidateTextReview(ctx.db, ctx.binding, ctx.actor.userId,
       { projectId: target.projectId, messageId: target.messageId }, ctx.policy, { enabled: true, source });
     if (bodySha256(text) !== attested) throw new Error("Attestation does not match the message body");
+    body = text;
     return interpretGmailText(ctx.actor, "project", { messageId: target.messageId, text }, model, recheck);
   }));
-  const envelope = await step("envelope", () => draftEnvelope(ctx, proposal, target.projectId, target.messageId, target.recipient));
+  const envelope = await step("envelope", () => draftEnvelope(ctx, proposal, { ...target, packageCode, contactId: contact.id, body }));
   const sha256 = canonicalHash(envelope);
   await step("retention", () => requireGmailRetentionHealthy(ctx.db));
   const { rows } = await step("insert", () => ctx.db.query<{ id: string }>(
     `insert into gc_gmail_test_inquiries
-       (org_id,binding_id,project_id,source_message_key,proposal,envelope,envelope_sha256,expires_at)
-     values ($1,$2,$3,$4,$5,$6,$7,now() + interval '168 hours') returning id`,
-    [...scope(ctx), target.projectId, key, proposal, envelope, sha256],
+       (org_id,binding_id,project_id,source_message_key,package_code,contact_id,proposal,envelope,envelope_sha256,expires_at)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,now() + interval '168 hours') returning id`,
+    [...scope(ctx), target.projectId, key, packageCode, contact.id, proposal, envelope, sha256],
   ));
   return { id: rows[0]!.id, proposal, envelope, sha256 };
 }
@@ -255,9 +301,17 @@ async function readBack(ctx: LiveContext, row: Pick<InquiryRow, "id" | "attempt_
   return values[0]!;
 }
 
-export async function sendLiveInquiry(ctx: LiveContext, id: string, allowedRecipient: string) {
-  const allowed = recipientSchema.parse(allowedRecipient);
+/**
+ * Send one approved inquiry, only to the exact allowlisted address of the approved directory
+ * contact it was drafted for. The allowlist is the directory's approved addresses; an envelope
+ * whose recipient is not on it is refused before any provider call.
+ */
+export async function sendLiveInquiry(ctx: LiveContext, id: string, allowlist: readonly string[]) {
   const current = await loadInquiry(ctx, id);
+  const allowed = approvedRecipient(allowlist, current.envelope.to);
+  if (!allowed || current.envelope.counterparty?.address !== allowed || !current.envelope.counterparty.id) {
+    throw new Error("Inquiry is not an approved exact send for the allowed recipient");
+  }
   if (current.status === "provider_accepted" && !current.rfc_message_id) {
     const rfcMessageId = await readBack(ctx, current);
     return { providerMessageId: current.provider_message_id, threadId: current.provider_thread_id, rfcMessageId };

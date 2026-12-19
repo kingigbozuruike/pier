@@ -12,7 +12,7 @@ Code: [live flow](../src/server/gc-intake/gmail-live-test.ts), [Anthropic adapte
 | `PIER_GMAIL_LIVE_TEST=1` | `inspect`, `propose`, `approve`, `send`, `reply`, `review`, `show`; requests `gmail.send` at consent and requires it on every grant; uses the live-test transport allowlist. |
 | `PIER_GMAIL_READ_ENABLE=1` | `poll`, `inspect`, `propose`, `send` (Sent read-back), `reply`, `followup-send`, `followup-reply`. |
 | `PIER_GMAIL_MODEL_ENABLE=1`, `ANTHROPIC_API_KEY`, `PIER_ANTHROPIC_PRICING_CONFIRMED` | `propose`, `reply`, `followup-reply`. The confirmation must equal `anthropicPricing` in [interpretation](../src/server/gc-intake/model-interpretation.ts) exactly, after the operator rechecks the official pricing page. |
-| `PIER_GMAIL_SEND_ENABLE=1` + `PIER_GMAIL_TEST_RECIPIENT` | `send`, only to that exact recipient, which must equal the approved envelope's `to`. |
+| `PIER_GMAIL_SEND_ENABLE=1` + `PIER_GMAIL_POLICY_FILE` | `send` and `followup-send`, only to an approved trade directory contact's address, which must equal the approved envelope's `to` and its pinned contact. |
 
 The live-test transport allows only: the existing metadata calls, `messages/{id}?format=full` with the fixed text field mask, and `POST messages/send` with a `{"raw"}` body or `{"raw","threadId"}` with a validated thread ID. No attachment, modify, label or settings calls.
 
@@ -22,7 +22,7 @@ The live-test transport allows only: the existing metadata calls, `messages/{id}
 2. `connect` with `PIER_GMAIL_LIVE_TEST=1` (fresh consent including `gmail.send`).
 3. Send the fictional intake email to the mailbox, then `poll`.
 4. `inspect <messageId>` prints binding, message, thread, From/Subject, Message-ID, the body text and its normalized SHA-256. No model call. Confirm that it is the exact fictional intake.
-5. `propose <messageId> <projectId> <bodySha256>`: the body digest must match before Anthropic is called. It prints the draft id, proposal, exact envelope and SHA-256. Drafting requires one resolved labelled `Job reference:` line matching the policy and one resolved `Scope:` line; conflicting or free-form values block the draft.
+5. `propose <messageId> <projectId> <packageCode> <contactId> <bodySha256>`: one package and one approved directory contact. The body digest must match before Anthropic is called. It prints the draft id, proposal, exact envelope and SHA-256. Drafting requires one resolved labelled `Job reference:` line matching the policy, the package row in the message's own body table (its scope and need-by week are copied from that row, never from the model), and a contact the directory approves for that package. One inquiry exists per package per contact for a source message, so a second contact for the same package is a separate inquiry with its own exact approval.
 6. Review the envelope, then `approve <draftId> <sha256>`. Nothing is sent.
 7. `send <draftId>`. A failure before submission (lease, token refresh, or the dispatch check) returns the draft to `approved` and sends nothing. A provider error after submission, or a missing acceptance write, means `uncertain`: never resend, and check Sent mail. If the Sent-copy read-back failed, running `send` again only retries the read-back.
 8. Reply from the counterpart account in the same thread, then `poll` and `inspect <replyId>`. In the **counterpart's own Sent copy**, open "Show original", then compare its Message-ID and body with the inspect output.
@@ -45,7 +45,7 @@ One threaded follow-up per inquiry, to the same approved counterpart only. Migra
 
 - `followup-draft <draftId> <forecastRevisionId> <objective> <selection> <bodyFile>`: no Gmail call. Requires a reviewed register and the **current** accepted forecast revision. The envelope is exact: from the mailbox, to the original approved recipient, `Re:` subject, a fresh Message-ID, `In-Reply-To`/`References` set to the stored inquiry Message-ID, plain ASCII body (no attachments), pinned revision, register digest and operator (owner). Prints the id and SHA-256.
 - `followup-approve <followupId> <sha256>`: exact digest only; refused if the forecast has a newer revision. Sends nothing.
-- `followup-send <followupId>` (needs read and send gates and `PIER_GMAIL_TEST_RECIPIENT`, which must equal the envelope's `to`): rechecks digest, recipient, thread, reference and that the pinned revision is still the tip, again just before submission with the lease. It sends Gmail the pinned `threadId` along with the MIME references. Failure before submission returns the draft to `approved`; a provider error or missing acceptance write is `uncertain` and is never resent. A provider response on a different thread is recorded as `thread_mismatch` and never resent; the Sent copy must also confirm the inquiry thread and one Message-ID.
+- `followup-send <followupId>` (needs read and send gates and the protected directory, and the envelope's `to` must be an approved contact address): rechecks digest, recipient, thread, reference and that the pinned revision is still the tip, again just before submission with the lease. It sends Gmail the pinned `threadId` along with the MIME references. Failure before submission returns the draft to `approved`; a provider error or missing acceptance write is `uncertain` and is never resent. A provider response on a different thread is recorded as `thread_mismatch` and never resent; the Sent copy must also confirm the inquiry thread and one Message-ID.
 - `followup-show <followupId>`.
 
 ## Follow-up reply and closeout (migration 0031)
@@ -65,7 +65,26 @@ The separate follow-up reply, review and closure rows cascade with the inquiry o
 
 Pier generates the RFC `Message-ID` in the MIME it sends and stores three distinct values: the Gmail message id, the Gmail thread id, and the RFC Message-ID **read back** from the sent copy (it must carry the `SENT` label, be on the same thread, and have exactly one Message-ID). A reply reaches the model only when all of these hold: it is retained, on that exact thread, from the approved counterpart, to the mailbox, with matching `In-Reply-To`/`References` and no excluded label, **and** the operator attests the counterpart's Sent-copy Message-ID and the body digest. From/To, thread and references alone are never treated as sender proof. Anything else is `Reply quarantined: <reason>` and nothing is stored. The register write itself rechecks, in the same statement, that the reply is still retained and unexpired and that the cleanup lease is fresh; otherwise nothing is written. Every full-content read first rejects a message whose fresh metadata carries `SPAM`, `TRASH`, `SENT` or `DRAFT`.
 
-## Facts
+## Counterparties and the approved trade directory
+
+A counterparty is a contact in the approved trade directory, not a mail domain. The protected policy file (`PIER_GMAIL_POLICY_FILE`, mode `0600`) holds `projects` and `directory`; each directory entry is `{ "id", "trade", "company", "address", "packages" }`:
+
+```json
+{
+  "projects": [{ "projectId": "…", "jobIds": ["SUM-104"], "subjectPhrases": ["Summit Office"] }],
+  "directory": [
+    { "id": "steelworks-mills", "trade": "structural steel", "company": "Steelworks Mills (fictional)",
+      "address": "pilot+steelworks@example.test", "packages": ["steel"] },
+    { "id": "harbor-fabrication", "trade": "structural steel", "company": "Harbor Fabrication (fictional)",
+      "address": "pilot+fabrication@example.test", "packages": ["steel"] }
+  ]
+}
+```
+
+- The id is stable and unique; the address is unique and is the whole pilot allowlist — `send` and `followup-send` resolve the envelope's `to` against it and refuse anything else. There is no free-form recipient and no default contact.
+- `packages` lists the package codes (the source's own tokens) that contact is approved to quote. Selection is an exact token match, in id order; there is no fuzzy trade matching and no model choice.
+- Two replies are **independent** when they come from two distinct directory contacts for the same package. A shared domain decides nothing: plus-addressed variants of one pilot inbox are two approved contacts and compare, and one supplier writing from two addresses is still one contact. A row recorded before contacts were pinned is not compared, because Pier cannot prove independence for it.
+- The live workspace reads the same file, so the page's enabled state and the CLI agree: without it, approval still works and every send refuses with the reason shown.
 
 Pier checks the digest of the full normalized reply, then strips clearly quoted Gmail history before sending the authored text to the model or validating citations. Authored lines after inline quotes keep their original line numbers; a citation cannot cross a quoted gap. The model interprets both prose and labels, proposes typed values and qualifications, and cites original line ranges. Pier copies the exact text of those ranges into the register without reinterpreting it. Proposed values remain `unresolved` until a human checks them against their evidence and runs `review` with the exact register digest. Facts marked `uncertain`, `conflicting` or `unknown` stay open even after that review.
 
@@ -83,4 +102,4 @@ Inquiries, envelopes, proposals and the register live only in `gc_gmail_test_inq
 
 ## Not verified
 
-One supervised, founder-owned pilot run with fictional data exercised the live path: real Gmail metadata and body-text reads, one exact-approved send, its Sent-copy read-back, an unscripted reply and Anthropic interpretation under the shared ledger. Not verified: attachments in the live transport (the allowlist has no attachment call), a `resolved` follow-up closeout, and any behavior after the 168-hour pilot expiry. Gmail's preservation of the client-supplied Message-ID is checked by read-back, not assumed. Acceptance remains one clean operator-run end-to-end pass with fictional data on an authorized account.
+One supervised, founder-owned pilot run with fictional data exercised the live path: real Gmail metadata and body-text reads, one exact-approved send, its Sent-copy read-back, an unscripted reply and Anthropic interpretation under the shared ledger. Not verified: attachments in the live transport (the allowlist has no attachment call), a `resolved` follow-up closeout, any behavior after the 168-hour pilot expiry, and a two-contact comparison driven by two real sends and two real replies (the comparison itself is covered only by stub-transport tests). Gmail's preservation of the client-supplied Message-ID is checked by read-back, not assumed. Acceptance remains one clean operator-run end-to-end pass with fictional data on an authorized account.
