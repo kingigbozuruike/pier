@@ -89,6 +89,24 @@ it("reads a deflated workbook and leaves out what it cannot place", async () => 
   expect(read.state === "text_read" ? read.text : "").toBe("switchgear");
 });
 
+it("keeps the columns of a real worksheet with empty styled and inline cells", async () => {
+  // A spreadsheet application writes self-closing cells for styled-but-empty positions, mixes shared
+  // and inline strings, and leaves out cells it never used. Columns must still line up per row.
+  const workbook = zip({
+    "xl/sharedStrings.xml": "<sst count=\"2\"><si><t>steel</t></si><si><t>cooling</t></si></sst>",
+    "xl/worksheets/sheet1.xml": "<worksheet><sheetData>"
+      + "<row r=\"1\"><c r=\"A1\" s=\"2\"/><c r=\"B1\" t=\"s\"><v>0</v></c><c r=\"C1\" s=\"2\"/>"
+      + "<c r=\"D1\"><v>48</v></c></row>"
+      + "<row r=\"2\"><c r=\"A2\" t=\"inlineStr\"><is><t>roofing</t></is></c><c r=\"B2\" s=\"2\"/>"
+      + "<c r=\"C2\" t=\"s\"><v>1</v></c><c r=\"D2\"><v>44</v></c></row>"
+      + "</sheetData></worksheet>",
+  });
+  const read = await readAttachmentText({
+    mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", bytes: workbook });
+  expect(read.state).toBe("text_read");
+  expect(read.state === "text_read" ? read.text.split("\n") : []).toEqual([",steel,,48", "roofing,,cooling,44"]);
+});
+
 it("bounds the text it keeps", async () => {
   const long = await readAttachmentText({ mimeType: "text/plain", bytes: bytes("a".repeat(attachmentMaxText + 500)) });
   expect(long.state).toBe("text_read");

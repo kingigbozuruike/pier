@@ -45,12 +45,24 @@ function textOf(bytes: Buffer): string | null {
  * page that pushes the text past the bound. Anything the renderer refuses is reported, not guessed.
  */
 async function pdfText(bytes: Buffer): Promise<string | null> {
-  // A hostile or broken file must not hold the request open: the parse gets a hard wall-clock budget.
-  const budget = new Promise<null>((resolve) => { setTimeout(() => resolve(null), 20_000).unref?.(); });
-  return Promise.race([pdfParse(bytes), budget]);
+  // A hostile or broken file must not hold the request open: the parse gets a hard wall-clock budget
+  // and the document is destroyed when it runs out, so nothing keeps rendering in the background.
+  let cancelled = false;
+  let cancel: (() => void) | null = null;
+  const timer = setTimeout(() => { cancelled = true; cancel?.(); }, 20_000);
+  timer.unref?.();
+  try {
+    return await Promise.race([
+      pdfParse(bytes, (stop) => { cancel = stop; }, () => cancelled),
+      new Promise<null>((resolve) => { timer.unref?.(); setTimeout(() => resolve(null), 20_000).unref?.(); }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
-async function pdfParse(bytes: Buffer): Promise<string | null> {
+async function pdfParse(bytes: Buffer, onTask: (cancel: () => void) => void,
+  cancelled: () => boolean): Promise<string | null> {
   if (bytes.length > maxPdfBytes || !bytes.subarray(0, 5).equals(Buffer.from("%PDF-")) ||
       !/%%EOF\s*$/.test(bytes.subarray(-32).toString("latin1"))) return null;
   const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
@@ -59,11 +71,14 @@ async function pdfParse(bytes: Buffer): Promise<string | null> {
     data: Uint8Array.from(bytes), stopAtErrors: true, disableFontFace: true, enableXfa: false,
     useWorkerFetch: false, standardFontDataUrl: join(pdfRoot, "standard_fonts") + sep,
   });
+  onTask(() => { void task.destroy().catch(() => undefined); });
   try {
     const pdf = await task.promise;
+    if (cancelled()) return null;
     if (pdf.numPages < 1 || pdf.numPages > 20) return null;
     let text = "";
     for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
+      if (cancelled()) return null;
       const page = await pdf.getPage(pageNumber);
       const reader = page.streamTextContent().getReader();
       try {
@@ -176,6 +191,13 @@ function elements(xml: string, tag: string, limit = 4000): XmlElement[] {
     if (start < 0) break;
     const tagEnd = xml.indexOf(">", start);
     if (tagEnd < 0) break;
+    // `<c r="B1" s="2"/>` is a complete, empty element; scanning on for `</c>` would swallow the
+    // next real cell and shift every column after it.
+    if (xml[tagEnd - 1] === "/") {
+      out.push({ attributes: xml.slice(start + open.length, tagEnd - 1), inner: "" });
+      index = tagEnd + 1;
+      continue;
+    }
     const end = xml.indexOf(close, tagEnd);
     if (end < 0) break;
     out.push({ attributes: xml.slice(start + open.length, tagEnd), inner: xml.slice(tagEnd + 1, end) });
