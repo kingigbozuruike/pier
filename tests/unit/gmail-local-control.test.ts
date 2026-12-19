@@ -2,7 +2,7 @@ import { request as httpRequest } from "node:http";
 import { Server } from "node:net";
 import { describe, expect, it, vi } from "vitest";
 import { connectLocalGmail, gmailCallbackOutcome, gmailLocalCallbackRequest } from "../../src/server/mail/gmail-local-control";
-import { googleGmailAccountTransport, googleGmailMetadataTransport } from "../../src/server/mail/gmail-google-transport";
+import { googleGmailAccountTransport, googleGmailLiveTestTransport, googleGmailMetadataTransport } from "../../src/server/mail/gmail-google-transport";
 
 describe("local Gmail account setup boundary", () => {
   it("waits for an active callback to reconcile cancellation before reporting the connection", async () => {
@@ -143,5 +143,21 @@ describe("local Gmail account setup boundary", () => {
     expect(http).not.toHaveBeenCalled();
     await expect((await poll(selected, {})).json()).resolves.toEqual({ fixture: true });
     expect(http).toHaveBeenCalledOnce();
+  });
+
+  it("allows only the exact raw or raw plus validated threadId send body on the live-test transport", async () => {
+    const http = vi.fn<typeof globalThis.fetch>().mockImplementation(async () => Response.json({ id: "m", threadId: "t" }));
+    const ready = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
+    const live = googleGmailLiveTestTransport(http, ready);
+    const url = new URL("https://gmail.googleapis.com/gmail/v1/users/me/messages/send");
+    for (const body of ['{"raw":"abc_-"}', '{"raw":"abc_-","threadId":"t-1_A"}']) {
+      await expect((await live(url, { method: "POST", body })).json()).resolves.toEqual({ id: "m", threadId: "t" });
+    }
+    expect(http).toHaveBeenCalledTimes(2);
+    for (const body of ['{"threadId":"t","raw":"abc"}', '{"raw":"abc","threadId":""}', '{"raw":"abc","threadId":"a b"}',
+      '{"raw":"abc","labelIds":["INBOX"]}', '{"raw":"abc","threadId":"t","extra":1}', `{"raw":"abc","threadId":"${"a".repeat(129)}"}`]) {
+      await expect(live(url, { method: "POST", body })).rejects.toThrow();
+    }
+    expect(http).toHaveBeenCalledTimes(2);
   });
 });

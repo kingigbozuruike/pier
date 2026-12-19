@@ -5,6 +5,7 @@ import {
   approveLiveInquiry, inspectLiveMessage, proposeLiveInquiry, recordLiveReply, reviewLiveRegister, sendLiveInquiry, showLiveInquiry,
   type LiveContext,
 } from "../../src/server/gc-intake/gmail-live-test";
+import { approveLiveFollowup, draftLiveFollowup, sendLiveFollowup, showLiveFollowup } from "../../src/server/gc-intake/gmail-live-followup";
 import { acceptLiveForecastRevision, createLiveForecastBaseline, exportLiveForecastCsv, showLiveForecast } from "../../src/server/gc-intake/gmail-live-forecast";
 import { GmailReadOnlyPilot } from "../../src/server/gc-intake/gmail-readonly-pilot";
 import { interpretGmailText } from "../../src/server/gc-intake/model-interpretation";
@@ -87,6 +88,9 @@ it("runs Gmail candidate text, model proposal, exact approval, Gmail send and an
     { field: "scope", state: "unknown", citations: [] },
   ];
   let raw = "";
+  let sends = 0;
+  let forceThread: string | undefined;
+  const sentBodies: { raw: string; threadId?: string }[] = [];
   const metadata: Record<string, { threadId: string; labelIds?: string[]; headers: { name: string; value: string }[] }> = {
     intake1: { threadId: "t-intake", headers: [{ name: "From", value: "planner@example.invalid" }, { name: "To", value: email },
       { name: "Subject", value: "HPC-2417 Harbor Point new project" }] },
@@ -105,8 +109,12 @@ it("runs Gmail candidate text, model proposal, exact approval, Gmail send and an
     if (url.pathname.endsWith("/messages/send")) {
       raw = Buffer.from(JSON.parse(String(init?.body)).raw, "base64url").toString();
       const rfc = /Message-ID: (\S+)/.exec(raw)![1]!;
-      metadata.sent1 = { threadId: "t-inquiry", labelIds: ["SENT"], headers: [{ name: "Message-ID", value: rfc }] };
-      return Response.json({ id: "sent1", threadId: "t-inquiry", labelIds: ["SENT"] });
+      const sentId = `sent${++sends}`;
+      const requested = JSON.parse(String(init?.body)) as { raw: string; threadId?: string };
+      sentBodies.push(requested);
+      const threadId = forceThread ?? requested.threadId ?? (sends === 1 ? "t-inquiry" : `t-new-${sends}`);
+      metadata[sentId] = { threadId, labelIds: ["SENT"], headers: [{ name: "Message-ID", value: rfc }] };
+      return Response.json({ id: sentId, threadId, labelIds: ["SENT"] });
     }
     const id = url.pathname.split("/").pop()!;
     if (url.searchParams.get("format") === "full") return multipart(id, metadata[id]!.threadId, texts[id]!);
@@ -231,6 +239,69 @@ it("runs Gmail candidate text, model proposal, exact approval, Gmail send and an
   await expect(db.query("update gc_gmail_test_inquiries set forecast_revisions = '[]'::jsonb where id = $1", [draft.id])).rejects.toThrow();
   expect((await showLiveForecast(ctx, draft.id)).revisions).toHaveLength(1);
   expect(await exportLiveForecastCsv(ctx, draft.id)).toContain(`,${revision.id},,${registerDigest},reply1,gmail:${sha(reply)},reply1,Body line 1,46,conditional,estimate,on_or_before_need,0,`);
+  const followInput = { forecastRevisionId: revision.id, objective: "Confirm the lead-time trigger", selection: "Ask whether 30 weeks starts at subcontract signing",
+    bodyText: "Fictional follow-up. Please confirm whether the 30 week estimate starts at subcontract signing.\nThis is not an order or authorization to proceed." };
+  await expect(draftLiveFollowup(ctx, draft.id, { ...followInput, forecastRevisionId: randomUUID() })).rejects.toThrow("stale");
+  const follow = await draftLiveFollowup(ctx, draft.id, followInput);
+  expect(follow.envelope).toMatchObject({ to: counterpart, from: email, subject: "Re: Pier test inquiry HPC-2417: lead times",
+    inReplyTo: rfc, references: rfc, source: { forecastRevisionId: revision.id, registerSha256: registerDigest, ownerId: avery.userId } });
+  await expect(draftLiveFollowup(ctx, draft.id, followInput)).rejects.toThrow("already exists");
+  await expect(sendLiveFollowup(ctx, follow.id, counterpart)).rejects.toThrow("not an approved exact send");
+  await expect(approveLiveFollowup(ctx, follow.id, "0".repeat(64))).rejects.toThrow("not approvable");
+  await approveLiveFollowup(ctx, follow.id, follow.sha256);
+  await expect(sendLiveFollowup(ctx, follow.id, "other@example.invalid")).rejects.toThrow("not an approved exact send");
+  await db.query("delete from gc_gmail_retention_health");
+  const before = raw;
+  await expect(sendLiveFollowup(ctx, follow.id, counterpart)).rejects.toThrow("not submitted; nothing was sent");
+  expect(raw).toBe(before);
+  await db.query("insert into gc_gmail_retention_health(singleton,worker_id,healthy_at) values (true,$1,clock_timestamp())", [randomUUID()]);
+  const followSent = await sendLiveFollowup(ctx, follow.id, counterpart);
+  expect(followSent).toEqual({ providerMessageId: "sent2", threadId: "t-inquiry", rfcMessageId: follow.envelope.rfcMessageId });
+  expect(raw).toContain(`In-Reply-To: ${rfc}`);
+  expect(raw).toContain(`References: ${rfc}`);
+  expect(raw).toContain("Subject: Re: Pier test inquiry HPC-2417: lead times");
+  expect(sends).toBe(2);
+  expect(sentBodies[0]).not.toHaveProperty("threadId");
+  expect(sentBodies[1]).toMatchObject({ threadId: "t-inquiry" });
+  expect(Object.keys(sentBodies[1]!)).toEqual(["raw", "threadId"]);
+  await expect(sendLiveFollowup(ctx, follow.id, counterpart)).resolves.toEqual(followSent);
+  expect(sends).toBe(2);
+  expect(await showLiveFollowup(ctx, follow.id)).toMatchObject({ status: "provider_accepted" });
+  await expect(db.query("update gc_gmail_test_followups set envelope = envelope || '{\"to\":\"x@example.invalid\"}' where id = $1", [follow.id])).rejects.toThrow();
+
+  await db.query(
+    `insert into gc_gmail_test_inquiries (org_id,binding_id,project_id,source_message_key,proposal,envelope,envelope_sha256,status,approved_by,approved_at,
+       provider_message_id,provider_thread_id,rfc_message_id,register,register_sha256,register_reviewed_by,register_reviewed_at,reply_message_key,
+       forecast_baseline,forecast_baseline_sha256,forecast_revisions,expires_at)
+     select org_id,binding_id,project_id,repeat('a',64),proposal,envelope,envelope_sha256,status,approved_by,approved_at,
+       provider_message_id,provider_thread_id,rfc_message_id,register,register_sha256,register_reviewed_by,register_reviewed_at,repeat('b',64),
+       forecast_baseline,forecast_baseline_sha256,forecast_revisions,expires_at from gc_gmail_test_inquiries where id = $1`, [draft.id]);
+  const cloneId = (await db.query<{ id: string }>("select id from gc_gmail_test_inquiries where source_message_key = repeat('a',64)")).rows[0]!.id;
+  const stale = await draftLiveFollowup(ctx, cloneId, followInput);
+  await approveLiveFollowup(ctx, stale.id, stale.sha256);
+  await db.query("update gc_gmail_test_inquiries set forecast_revisions = forecast_revisions || $2::jsonb where id = $1",
+    [cloneId, JSON.stringify([{ id: randomUUID(), registerSha256: "1".repeat(64) }])]);
+  await expect(sendLiveFollowup(ctx, stale.id, counterpart)).rejects.toThrow("not an approved exact send");
+  expect(sends).toBe(2);
+  await expect(draftLiveFollowup(ctx, cloneId, followInput)).rejects.toThrow();
+
+  await db.query(
+    `insert into gc_gmail_test_inquiries (org_id,binding_id,project_id,source_message_key,proposal,envelope,envelope_sha256,status,approved_by,approved_at,
+       provider_message_id,provider_thread_id,rfc_message_id,register,register_sha256,register_reviewed_by,register_reviewed_at,reply_message_key,
+       forecast_baseline,forecast_baseline_sha256,forecast_revisions,expires_at)
+     select org_id,binding_id,project_id,repeat('c',64),proposal,envelope,envelope_sha256,status,approved_by,approved_at,
+       provider_message_id,provider_thread_id,rfc_message_id,register,register_sha256,register_reviewed_by,register_reviewed_at,repeat('d',64),
+       forecast_baseline,forecast_baseline_sha256,forecast_revisions,expires_at from gc_gmail_test_inquiries where id = $1`, [draft.id]);
+  const splitId = (await db.query<{ id: string }>("select id from gc_gmail_test_inquiries where source_message_key = repeat('c',64)")).rows[0]!.id;
+  const split = await draftLiveFollowup(ctx, splitId, followInput);
+  await approveLiveFollowup(ctx, split.id, split.sha256);
+  forceThread = "t-wrong";
+  await expect(sendLiveFollowup(ctx, split.id, counterpart)).rejects.toThrow("different thread");
+  forceThread = undefined;
+  expect(sends).toBe(3);
+  expect(await showLiveFollowup(ctx, split.id)).toMatchObject({ status: "thread_mismatch", sent: { threadId: "t-wrong" } });
+  await expect(sendLiveFollowup(ctx, split.id, counterpart)).rejects.toThrow("different thread");
+  expect(sends).toBe(3);
   const usage = await db.query("select metadata from audit_events where event_type = 'gc_interpretation.usage' and metadata->>'responseId' = 'msg_1'");
   expect(reservations).toHaveLength(6);
   expect(reservations.every((micros) => micros > 15_360 && micros < 70_000)).toBe(true);

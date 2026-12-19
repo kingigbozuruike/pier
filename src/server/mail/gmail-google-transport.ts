@@ -101,7 +101,7 @@ export function googleGmailLiveTestTransport(
       params.getAll("fields").length === 1 && params.get("fields") === gmailTextFields;
     const outbound = method === "POST" && url.href === "https://gmail.googleapis.com/gmail/v1/users/me/messages/send" &&
       typeof init.body === "string" && init.body.length <= 9000 &&
-      /^\{"raw":"[A-Za-z0-9_-]{1,8192}"\}$/.test(init.body);
+      /^\{"raw":"[A-Za-z0-9_-]{1,8192}"(?:,"threadId":"[A-Za-z0-9_-]{1,128}")?\}$/.test(init.body);
     if (!text && !outbound) return metadata(url, init);
     await ready();
     return boundedResponse(await send(url, {
