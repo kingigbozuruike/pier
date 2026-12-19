@@ -232,9 +232,10 @@ it("runs Gmail candidate text, model proposal, exact approval, Gmail send and an
   expect((await showLiveForecast(ctx, draft.id)).revisions).toHaveLength(1);
   expect(await exportLiveForecastCsv(ctx, draft.id)).toContain(`,${revision.id},,${registerDigest},reply1,gmail:${sha(reply)},reply1,Body line 1,46,conditional,estimate,on_or_before_need,0,`);
   const usage = await db.query("select metadata from audit_events where event_type = 'gc_interpretation.usage' and metadata->>'responseId' = 'msg_1'");
-  expect(reservations).toEqual(Array(6).fill(615_360));
+  expect(reservations).toHaveLength(6);
+  expect(reservations.every((micros) => micros > 15_360 && micros < 70_000)).toBe(true);
   expect(JSON.parse(String(model.mock.calls[0]![1]!.body))).toMatchObject({ service_tier: "standard_only", inference_geo: "global" });
-  expect(usage.rows.at(-1)!.metadata).toMatchObject({ inputTokens: 400, outputTokens: 80, actualMicros: 2400, reservedMicros: 615360 });
+  expect(usage.rows.at(-1)!.metadata).toMatchObject({ inputTokens: 400, outputTokens: 80, actualMicros: 2400, reservedMicros: reservations.at(-1) });
 
   const freeform = "Figure about three months after your shop drawing sign-off.\n> Can you commit to 12 weeks?\nNot a promise; it's too early to tell whether freight is included.\nThe other mill insists on six months.";
   model.mockResolvedValueOnce(anthropic([

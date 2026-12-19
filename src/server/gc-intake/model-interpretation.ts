@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { Actor } from "../actor";
 import { readArtifactOriginal } from "../artifacts/service";
 import type { ObjectStore } from "../storage/object-store";
-import { haltInterpretationBudget, recordInterpretationUsage, reserveInterpretationBudget } from "./interpretation-budget";
+import { haltInterpretationBudget, recordInterpretationUsage, releaseInterpretationBudget, reserveInterpretationBudget } from "./interpretation-budget";
 import type { SourcePointer } from "./proposal";
 import { parseProposalJson } from "./proposal-json";
 import { getIntakeReview } from "./service";
@@ -12,7 +12,6 @@ import { getTradeReply } from "./trade-replies";
 const model = "claude-sonnet-4-6";
 const schemaVersion = "gc-mail-literal-v1";
 const maxOutputTokens = 1024;
-const worstCaseMicros = 200_000 * 3 + maxOutputTokens * 15;
 export const anthropicPricing =
   "claude-sonnet-4-6 input=3 output=15 cache_write_5m=3.75 cache_write_1h=6 cache_read=0.30 USD/MTok inference_geo=global service_tier=standard_only";
 const maxBodyBytes = 4_096;
@@ -253,7 +252,8 @@ async function propose(
   });
   if (Buffer.byteLength(content) > 16_384) throw new Error("Interpretation input cannot be bounded");
   const inputBound = Buffer.byteLength(instruction) + Buffer.byteLength(content) + 256;
-  await reserveInterpretationBudget(actor, worstCaseMicros);
+  const worstCaseMicros = inputBound * 3 + maxOutputTokens * 15;
+  const reservationId = await reserveInterpretationBudget(actor, worstCaseMicros);
   let stage = "recheck_before_model";
   try {
     await recheck?.();
@@ -278,6 +278,7 @@ async function propose(
       await haltInterpretationBudget(actor);
       throw new Error("Interpretation budget halted: usage mismatch");
     }
+    await releaseInterpretationBudget(actor, reservationId, usage.actualMicros).catch(() => undefined);
     stage = "output_validation";
     const proposal = { model, schemaVersion: liveReply ? "gc-mail-reply-spans-v1" : schemaVersion,
       originalSha256, facts: validateProposals(raw, lines, allowed, source, liveReply) };
