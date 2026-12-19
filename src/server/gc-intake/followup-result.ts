@@ -151,6 +151,7 @@ export async function closeFollowup(actor: Actor, projectId: string, attemptId: 
     await lock(db, actor);
     const state = await readFollowupState(db, actor, projectId, attemptId);
     if (state.closure) throw conflict("Follow-up already closed");
+    if (state.attempt.status === "queued" || state.attempt.status === "sending") throw conflict("An unsent follow-up cannot be closed");
     if (input.resolution === "resolved" && state.state !== "ready_to_close") {
       throw conflict("Resolved requires a matched reply and the accepted forecast revision it produced");
     }

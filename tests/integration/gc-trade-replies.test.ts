@@ -360,10 +360,21 @@ it("records the follow-up attempt, matched reply, new forecast revision and huma
 
   const b = await prepare("metal_deck");
   const stale = await queueFollowupAttempt(avery, b.pid, b.base.id, b.draft.id);
+  await expectAppError(closeFollowup(avery, b.pid, stale.id, { resolution: "unresolved", reason: "Closing before send" }), "conflict");
   await b.revise(40);
   expect(await dispatchFollowupAttempt(avery, b.pid, stale.id)).toEqual({ id: stale.id, status: "invalidated" });
   const failed = await getFollowupState(avery, b.pid, stale.id);
   expect(failed.state).toBe("open_send_failed_or_uncertain");
   await closeFollowup(avery, b.pid, stale.id, { resolution: "unresolved", reason: "Approval went stale before sending" });
   expect((await getFollowupState(avery, b.pid, stale.id)).closure).toMatchObject({ resolution: "unresolved", reply_id: null });
+
+  const c = await prepare();
+  const racing = await queueFollowupAttempt(avery, c.pid, c.base.id, c.draft.id);
+  await getPool().query("update gc_followup_attempts set status='sending', attempt_id=$2, lease_until=clock_timestamp()+interval '2 minutes' where id=$1",
+    [racing.id, randomUUID()]);
+  await expectAppError(closeFollowup(avery, c.pid, racing.id, { resolution: "unresolved", reason: "Closing mid-send" }), "conflict");
+  const unsent = new SyntheticMailAdapter<MailEnvelope>();
+  expect(await dispatchFollowupAttempt(avery, c.pid, racing.id, unsent)).toEqual({ id: racing.id, status: "uncertain" });
+  expect(unsent.sends).toHaveLength(0);
+  expect((await getPool().query("select 1 from gc_followup_closures where attempt_id=$1", [racing.id])).rowCount).toBe(0);
 });
