@@ -80,6 +80,9 @@ describe("the research gate", () => {
     expect(researchEnabled({ PIER_RESEARCH_ENABLE: "1" }).enabled).toBe(false);
     expect(researchEnabled({ PIER_RESEARCH_ENABLE: "1", PIER_ANTHROPIC_PRICING_CONFIRMED: "wrong",
       ANTHROPIC_API_KEY: "k" }).enabled).toBe(false);
+    expect(researchEnabled({}).reason).toBe("Public-source research is switched off for this workspace.");
+    expect(researchEnabled({ PIER_RESEARCH_ENABLE: "1" }).reason)
+      .toBe("Research needs the confirmed Anthropic pricing line and an API key.");
   });
 });
 

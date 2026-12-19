@@ -32,6 +32,11 @@ export const researchBoundCopy = (remainingMicros: number | null) => {
     + " and sends those plus the text you paste.";
 };
 
+/** The empty card after a run that kept nothing, and what happened to the rest. */
+export const emptyNotesCopy = (dropped: string | undefined) => dropped
+  ? `No research notes for this project yet. The last run dropped ${dropped} for missing or unusable sources.`
+  : "No research notes for this project yet.";
+
 /** The citation link: host and the start of the path stay visible, the full URL sits behind it. */
 export const citationLabel = (url: string) => {
   const bare = url.replace(/^https?:\/\//, "");

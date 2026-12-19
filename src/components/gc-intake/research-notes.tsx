@@ -5,7 +5,7 @@ import { Badge, Card, CardHeader, formatDateTime } from "@/components/ui";
 import { INITIAL_ACTION_STATE, type ActionState } from "@/server/action-state";
 import type { StoredResearchNote } from "@/server/gc-intake/web-research";
 import {
-  acceptNoteCopy, citationLabel, modeChoiceCopy, researchBoundCopy, researchModes,
+  acceptNoteCopy, citationLabel, emptyNotesCopy, modeChoiceCopy, researchBoundCopy, researchModes,
 } from "@/components/gc-intake/research-copy";
 
 type Action = (state: ActionState, form: FormData) => Promise<ActionState>;
@@ -100,9 +100,7 @@ export function ResearchNotes({ notes, enabled, reason, canAct, projectId, run, 
               {reviewState.message}
             </p> : null}
         </section>)}
-      </div> : <p className="text-xs text-muted">No research notes for this project yet.
-        {state.data?.dropped ? ` The last run dropped ${state.data.dropped} for missing or unusable sources.` : ""}
-      </p>}
+      </div> : <p className="text-xs text-muted">{emptyNotesCopy(state.data?.dropped)}</p>}
     </div>
   </Card>;
 }

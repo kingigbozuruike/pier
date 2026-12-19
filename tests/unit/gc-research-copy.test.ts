@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import {
-  acceptNoteCopy, citationLabel, modeChoiceCopy, researchBoundCopy, researchCeilingMicros, researchModes,
+  acceptNoteCopy, citationLabel, emptyNotesCopy, modeChoiceCopy, researchBoundCopy, researchCeilingMicros, researchModes,
 } from "../../src/components/gc-intake/research-copy";
 
 /**
@@ -17,6 +17,11 @@ it("names both run modes and what each one reserves, before the click", () => {
     + " and sends your questions plus this project's stored facts; reading pasted text reserves at most $0.16"
     + " and sends those plus the text you paste.");
   expect(researchBoundCopy(null)).toContain("of the $6.00 ledger and sends");
+});
+
+it("says how many notes a run dropped when the card comes back empty", () => {
+  expect(emptyNotesCopy(undefined)).toBe("No research notes for this project yet.");
+  expect(emptyNotesCopy("2")).toBe("No research notes for this project yet. The last run dropped 2 for missing or unusable sources.");
 });
 
 it("says what accepting a note does, and that it still feeds nothing", () => {
