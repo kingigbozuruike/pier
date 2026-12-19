@@ -13,8 +13,9 @@ types a package. The project email path lands in the same project record.
    them it opens the project as before. An owner or architect email goes through **Intake review** and
    its create or link decision attaches that message and its attachments to the same project record.
 3. **Read documents** classifies each document and proposes candidate packages. Every value shows the
-   quote and the document line it came from. Documents that disagree, values that are absent and
-   dependencies no document names are listed for review.
+   quote and the document line it came from. A fact reads "Not read yet" until a document that states
+   it has been read, and "Not stated in the documents" only after that. Documents that disagree,
+   values that are absent and dependencies no document names are listed for review.
 
 Nothing on this path approves a specification, commits a quantity, maps a trade contact or authorises an
 inquiry. A package is a proposal until somebody uses it.
@@ -48,7 +49,12 @@ The reader is the same deterministic reader the live attachment intake uses
   `package_list`, `correspondence` or `other`.
 - Extraction: project name, job reference, location, owner, architect and start date, and candidate
   packages with scope, estimated quantity and unit, required-on-site date, dependency and design
-  readiness — each only where the document states it.
+  readiness — each only where the document states it. Every citation carries the document's line and
+  its quote plus, where the quote holds one, the fact itself as short text (`text`). That text must
+  appear inside the quote, so a model can shorten "Owner: Summit Ridge Development LLC" to
+  "Summit Ridge Development LLC" but never add words the document does not contain. The screen shows the
+  text as the value with the quote beneath it, and shows only the quote — labelled as the document's
+  words — when there is no text.
 - Deterministic validation refuses the whole reading when any quote is not on the line it cites, a
   quantity is not the number in its quote, a date is not in its quote or is not a real calendar date, a
   package code repeats, or the output is malformed. A refused reading is stored as unreadable with the

@@ -8,7 +8,7 @@ import { AppError } from "@/server/errors";
 import { documentTypeLabels, readinessStates, readingEnabled } from "@/server/project-intake/reading";
 import { projectPhaseLabels, projectTypeLabels } from "@/server/project-intake/profile";
 import { getProjectDocumentation } from "@/server/project-intake/service";
-import type { Evidence, MergedValue } from "@/server/project-intake/register";
+import type { Evidence, MergedValue, TextValue } from "@/server/project-intake/register";
 import { readDocumentsAction } from "./actions";
 
 const readinessLabels: Record<(typeof readinessStates)[number], string> = {
@@ -32,12 +32,12 @@ function Citations({ evidence }: { evidence: Evidence[] }) {
   );
 }
 
-function Fact<T>({ label, value, format = String }: {
-  label: string; value: MergedValue<T>; format?: (value: T) => string;
+function Fact<T>({ label, value, format = String, placeholder = "Not stated in the documents" }: {
+  label: string; value: MergedValue<T>; format?: (value: T) => string; placeholder?: string;
 }) {
   if (value.state === "missing") {
     return <div className="py-2"><dt className="text-xs font-medium text-muted">{label}</dt>
-      <dd className="text-sm text-muted">Not stated in the documents</dd></div>;
+      <dd className="text-sm text-muted">{placeholder}</dd></div>;
   }
   if (value.state === "conflicting") {
     return <div className="py-2"><dt className="text-xs font-medium text-muted">{label}</dt>
@@ -51,6 +51,44 @@ function Fact<T>({ label, value, format = String }: {
     <dd className="text-sm"><span className="font-medium text-fg">{format(value.value)}</span>
       <Citations evidence={value.evidence} /></dd></div>;
 }
+
+/**
+ * A text fact: the document's extracted value when it gives one, otherwise only its own words. The
+ * same sentence is never printed as both the value and the quote.
+ */
+function TextFact({ label, value, placeholder }: {
+  label: string; value: MergedValue<TextValue>; placeholder: string;
+}) {
+  const text = (item: TextValue) => item.extracted ? item.text : null;
+  if (value.state === "missing") {
+    return <div className="py-2"><dt className="text-xs font-medium text-muted">{label}</dt>
+      <dd className="text-sm text-muted">{placeholder}</dd></div>;
+  }
+  if (value.state === "conflicting") {
+    return <div className="py-2"><dt className="text-xs font-medium text-muted">{label}</dt>
+      <dd className="text-sm"><Badge tone="warning">Conflicting</Badge>
+        <ul className="mt-1 space-y-2">{value.alternatives.map((item, index) => (
+          <li key={index}>
+            {text(item.value) ? <span className="font-medium text-fg">{text(item.value)}</span>
+              : <span className="text-xs font-medium text-muted">The document&rsquo;s words</span>}
+            <Citations evidence={item.evidence} />
+          </li>
+        ))}</ul></dd></div>;
+  }
+  return <div className="py-2"><dt className="text-xs font-medium text-muted">{label}</dt>
+    <dd className="text-sm">
+      {text(value.value) ? <><span className="font-medium text-fg">{text(value.value)}</span>
+        <Citations evidence={value.evidence} /></>
+        : <><span className="text-xs font-medium text-muted">The document&rsquo;s words</span>
+          <Citations evidence={value.evidence} /></>}
+    </dd></div>;
+}
+
+/** A code is shown by the package name the register already knows, with the code for reference. */
+const asText = <T,>(value: MergedValue<T>, map: (item: T) => string): MergedValue<TextValue> =>
+  value.state === "missing" ? value
+    : value.state === "supported" ? { ...value, value: { text: map(value.value), extracted: true } }
+      : { ...value, alternatives: value.alternatives.map((item) => ({ ...item, value: { text: map(item.value), extracted: true } })) };
 
 const weekOf = (value: { date: string | null; week: number | null }) =>
   value.date === null ? `Project week ${value.week ?? "not stated"}`
@@ -69,6 +107,11 @@ export default async function ProjectIntakePage({ params, searchParams }: {
   });
   const { project, documents, register } = view;
   const gate = readingEnabled();
+  const hasReadings = documents.some((document) => document.reading.state === "read");
+  // A fact can only be "not stated" once something was read; before that it is simply unknown.
+  const factPlaceholder = documents.length === 0 ? "No documents"
+    : !hasReadings ? "Not read yet" : "Not stated in the documents";
+  const labelOf = (code: string) => register.packages.find((pkg) => pkg.code === code)?.label ?? code;
   const facts = [
     project.location ? project.location : null,
     project.jobReference ? `Job ${project.jobReference}` : null,
@@ -86,7 +129,7 @@ export default async function ProjectIntakePage({ params, searchParams }: {
           </Link>
         }
         title="Project documents and packages"
-        description={facts.length ? facts.join(" · ") : "No location, owner or phase recorded yet."}
+        description={facts.length ? `Entered when created: ${facts.join(" · ")}` : "No location, owner or phase was entered."}
         actions={<Link href={`/projects/${project.id}/gc`} className="btn btn-secondary">GC workspace</Link>}
       />
       {reading === "failed" ? (
@@ -143,14 +186,15 @@ export default async function ProjectIntakePage({ params, searchParams }: {
         ) : <EmptyState title="No documents"><p>This project was created without documents. Add them from the project email path, or create a project with documents.</p></EmptyState>}
       </Card>
       <Card className="mt-4">
-        <CardHeader title="Project facts from the documents" description="Each fact is the document's own words." />
+        <CardHeader title="Project facts from the documents"
+          description="Only what the documents state, with the line each fact came from. The header shows what the GC entered." />
         <dl className="divide-y divide-divider px-4 py-2">
-          <Fact label="Project name" value={register.projectFields.name} />
-          <Fact label="Job reference" value={register.projectFields.jobReference} />
-          <Fact label="Location" value={register.projectFields.location} />
-          <Fact label="Owner" value={register.projectFields.owner} />
-          <Fact label="Architect" value={register.projectFields.architect} />
-          <Fact label="Project start" value={register.startDate} />
+          <TextFact label="Project name" value={register.projectFields.name} placeholder={factPlaceholder} />
+          <TextFact label="Job reference" value={register.projectFields.jobReference} placeholder={factPlaceholder} />
+          <TextFact label="Location" value={register.projectFields.location} placeholder={factPlaceholder} />
+          <TextFact label="Owner" value={register.projectFields.owner} placeholder={factPlaceholder} />
+          <TextFact label="Architect" value={register.projectFields.architect} placeholder={factPlaceholder} />
+          <Fact label="Project start" value={register.startDate} placeholder={factPlaceholder} />
         </dl>
       </Card>
       <section className="mt-4" aria-labelledby="packages">
@@ -162,11 +206,12 @@ export default async function ProjectIntakePage({ params, searchParams }: {
                 <CardHeader title={pkg.label} description={<span className="font-mono text-xs">{pkg.code}</span>}
                   actions={<Badge tone="info">Provisional</Badge>} />
                 <dl className="divide-y divide-divider px-4 py-2">
-                  <Fact label="Scope" value={pkg.scope} />
-                  <Fact label="Estimated quantity" value={pkg.quantity} format={(value) => `${value.value.toLocaleString("en-US")} ${value.unit}`} />
-                  <Fact label="Required on site" value={pkg.needBy} format={weekOf} />
-                  <Fact label="Depends on" value={pkg.dependsOn} />
-                  <Fact label="Design readiness" value={pkg.readiness}
+                  <TextFact label="Scope" value={pkg.scope} placeholder={factPlaceholder} />
+                  <Fact label="Estimated quantity" value={pkg.quantity} placeholder={factPlaceholder}
+                    format={(value) => `${value.value.toLocaleString("en-US")} ${value.unit}`} />
+                  <Fact label="Required on site" value={pkg.needBy} format={weekOf} placeholder={factPlaceholder} />
+                  <TextFact label="Depends on" value={asText(pkg.dependsOn, labelOf)} placeholder={factPlaceholder} />
+                  <Fact label="Design readiness" value={pkg.readiness} placeholder={factPlaceholder}
                     format={(value) => readinessLabels[value as keyof typeof readinessLabels] ?? value} />
                 </dl>
                 {pkg.ambiguities.length ? (
@@ -178,9 +223,11 @@ export default async function ProjectIntakePage({ params, searchParams }: {
             ))}
           </div>
         ) : (
-          <Card><EmptyState title="No candidate packages yet">
-            {view.pending ? "Read the documents to classify them and propose packages."
-              : "The documents do not state a package Pier can key."}
+          <Card><EmptyState title={documents.length ? "No candidate packages yet" : "No documents"}>
+            {documents.length === 0 ? "This project was opened without documents. Add them from the project email path, or open a project with documents."
+              : view.pending ? "Read the documents to classify them and propose packages."
+                : hasReadings ? "The documents do not state a package Pier can key."
+                  : "No document has been read, so nothing is claimed about its packages."}
           </EmptyState></Card>
         )}
       </section>

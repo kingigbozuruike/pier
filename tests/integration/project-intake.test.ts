@@ -52,11 +52,11 @@ function readingFor(filename: string, line: (needle: string) => { line: number; 
     return {
       document_type: "program",
       project: {
-        name: line("# Summit Office Development"),
+        name: { ...line("# Summit Office Development"), text: "Summit Office Development" },
         job_reference: null,
-        location: line("Location:"),
-        owner: line("Owner:"),
-        architect: line("Architect of record:"),
+        location: { ...line("Location:"), text: "2400 Summit Parkway, Boise, Idaho" },
+        owner: { ...line("Owner:"), text: "Breakwater Holdings" },
+        architect: { ...line("Architect of record:"), text: "Hollis & Park Architects" },
         start_date: { ...line("Notice to proceed"), date: "2027-01-04" },
       },
       packages: [],
@@ -69,7 +69,7 @@ function readingFor(filename: string, line: (needle: string) => { line: number; 
       project: emptyProject,
       packages: [{
         label: "Structural steel", code: "steel",
-        scope: line("The gravity frame is ordinary moment frames"),
+        scope: { ...line("The gravity frame is ordinary moment frames"), text: "ordinary moment frames" },
         quantity: { ...line("The steel package is approximately"), quote: "approximately 2,700 short tons",
           value: 2700, unit: "short tons" },
         need_by: null, depends_on: null,
@@ -110,7 +110,8 @@ function readingFor(filename: string, line: (needle: string) => { line: number; 
     document_type: "package_list",
     project: emptyProject,
     packages: [
-      { label: "Structural steel", code: "steel", scope: line("Structural steel"),
+      { label: "Structural steel", code: "steel",
+        scope: { ...line("Structural steel"), text: "Hot-rolled structural frame for six storeys" },
         quantity: { ...line("Structural steel"), quote: "2650,short tons", value: 2650, unit: "short tons" },
         need_by: { ...line("Structural steel"), date: "2027-11-29" },
         depends_on: null, readiness: null },
@@ -178,7 +179,7 @@ it("opens a project from the short form and reads its documents into a cited reg
     .toEqual(["program", "schematic", "schedule", "specification", "package_list"]);
   expect(after.register.startDate.state === "supported" ? after.register.startDate.value : null).toBe("2027-01-04");
   expect(after.register.projectFields.owner.state === "supported" ? after.register.projectFields.owner.value : null)
-    .toBe("Owner: Breakwater Holdings");
+    .toEqual({ text: "Breakwater Holdings", extracted: true });
 
   const codes = after.register.packages.map((pkg) => pkg.code);
   expect(codes).toEqual(["cooling", "metal_deck", "roofing", "steel", "switchgear"]);
@@ -189,8 +190,8 @@ it("opens a project from the short form and reads its documents into a cited reg
   expect(steel.needBy.state === "supported" ? steel.needBy.evidence.map((item) => item.document) : [])
     .toContain("summit-preliminary-schedule.csv");
   expect(steel.scope.state).toBe("conflicting");
-  expect(steel.scope.state === "conflicting" ? steel.scope.alternatives.map((item) => item.value).join(" ") : "")
-    .toContain("ordinary moment frames");
+  expect(steel.scope.state === "conflicting" ? steel.scope.alternatives.map((item) => item.value.text) : [])
+    .toEqual(["ordinary moment frames", "Hot-rolled structural frame for six storeys"]);
   expect(steel.readiness.state === "supported" ? steel.readiness.value : null).toBe("schematic");
   expect(steel.ambiguities).toContain("Documents disagree about the scope.");
 

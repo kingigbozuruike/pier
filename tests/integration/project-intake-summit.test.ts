@@ -31,6 +31,8 @@ const envelope = (value: unknown) => ({
 });
 
 const emptyProject = { name: null, job_reference: null, location: null, owner: null, architect: null, start_date: null };
+const labels: Record<string, string> = { steel: "Structural steel framing", roofing: "Roof assembly",
+  cooling: "Cooling equipment", switchgear: "Electrical switchgear", glazing: "Curtain wall and glazing" };
 
 it("reads the Summit Office demonstration set into a cited register that matches its own schedule", async () => {
   const store = await tempStore();
@@ -64,8 +66,11 @@ it("reads the Summit Office demonstration set into a cited register that matches
       if (payload.document.filename === "owner-program.md") {
         return envelope({
           document_type: "program",
-          project: { ...emptyProject, name: line("# Summit Office Development"), location: line("- Site:"),
-            owner: line("- Owner: Summit Ridge Development"), architect: line("- Architect of record:"),
+          project: { ...emptyProject,
+            name: { ...line("# Summit Office Development"), text: "Summit Office Development" },
+            location: { ...line("- Site:"), text: "1180 Kestrel Parkway, Summit Ridge, Colorado" },
+            owner: { ...line("- Owner: Summit Ridge Development"), text: "Summit Ridge Development LLC" },
+            architect: { ...line("- Architect of record:"), text: "Halstead & Pike Architects" },
             start_date: { ...line("| Notice to proceed | 2027-01-04"), date: "2027-01-04" } },
           packages: [],
           information_needed: ["The cooling load release is owned by the mechanical engineer."],
@@ -76,10 +81,9 @@ it("reads the Summit Office demonstration set into a cited register that matches
           document_type: "schedule",
           project: emptyProject,
           packages: packages.map((code) => ({
-            label: code === "steel" ? "Structural steel framing" : code === "roofing" ? "Roof assembly"
-              : code === "cooling" ? "Cooling equipment" : code === "switchgear" ? "Electrical switchgear" : "Curtain wall and glazing",
+            label: labels[code]!,
             code,
-            scope: line(`package,${code}`),
+            scope: { ...line(`package,${code}`), text: labels[code]! },
             quantity: null,
             need_by: { ...line(`package,${code}`), date: weeks[code]! },
             depends_on: depends[code] ? { ...line(`package,${code}`), code: depends[code]! } : null,
@@ -92,11 +96,14 @@ it("reads the Summit Office demonstration set into a cited register that matches
         document_type: "schematic",
         project: emptyProject,
         packages: [
-          { label: "Structural steel framing", code: "steel", scope: line("structural steel"), quantity: null,
-            need_by: null, depends_on: null,
+          { label: "Structural steel framing", code: "steel",
+            scope: { ...line("structural steel"), text: "structural steel frame on drilled pier foundations" },
+            quantity: null, need_by: null, depends_on: null,
             readiness: { ...line("structural steel"), state: "schematic" } },
-          { label: "Curtain wall and glazing", code: "glazing", scope: line("curtain wall"), quantity: null,
-            need_by: null, depends_on: null, readiness: { ...line("curtain wall"), state: "design_development" } },
+          { label: "Curtain wall and glazing", code: "glazing",
+            scope: { ...line("unitized curtain wall"), text: "unitized curtain wall" },
+            quantity: null, need_by: null, depends_on: null,
+            readiness: { ...line("unitized curtain wall"), state: "design_development" } },
         ],
         information_needed: ["The mill order list is not issued (gap ST-02)."],
       });
@@ -111,10 +118,10 @@ it("reads the Summit Office demonstration set into a cited register that matches
   expect(view.documents.map((document) => document.reading.state === "read" && document.reading.reading.documentType))
     .toEqual(["program", "schedule", "schematic"]);
   expect(view.register.startDate.state === "supported" ? view.register.startDate.value : null).toBe("2027-01-04");
-  expect(view.register.projectFields.location.state === "supported" ? view.register.projectFields.location.value : "")
-    .toContain("1180 Kestrel Parkway");
-  expect(view.register.projectFields.owner.state === "supported" ? view.register.projectFields.owner.value : "")
-    .toContain("Summit Ridge Development LLC");
+  expect(view.register.projectFields.location.state === "supported" ? view.register.projectFields.location.value : null)
+    .toEqual({ text: "1180 Kestrel Parkway, Summit Ridge, Colorado", extracted: true });
+  expect(view.register.projectFields.owner.state === "supported" ? view.register.projectFields.owner.value : null)
+    .toEqual({ text: "Summit Ridge Development LLC", extracted: true });
 
   const register = new Map(view.register.packages.map((pkg) => [pkg.code, pkg]));
   expect([...register.keys()]).toEqual([...packages]);
@@ -133,6 +140,8 @@ it("reads the Summit Office demonstration set into a cited register that matches
   expect(value(register.get("steel")!.readiness)).toBe("schematic");
   const steelScope = register.get("steel")!.scope;
   expect(steelScope.state).toBe("conflicting");
+  expect(steelScope.state === "conflicting" ? steelScope.alternatives.map((item) => item.value.text) : [])
+    .toEqual(["Structural steel framing", "structural steel frame on drilled pier foundations"]);
   expect(steelScope.state === "conflicting" ? steelScope.alternatives
     .flatMap((item) => item.evidence.map((evidence) => evidence.document)) : [])
     .toEqual(["milestone-schedule.csv", "architect-schematic-design.pdf"]);

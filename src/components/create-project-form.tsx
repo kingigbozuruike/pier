@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useEffect, useRef } from "react";
 import { createProjectAction } from "@/app/actions";
 import { Callout, Field } from "@/components/ui";
 import { INITIAL_ACTION_STATE } from "@/server/action-state";
@@ -9,11 +9,21 @@ import { projectPhaseLabels, projectTypeLabels } from "@/server/project-intake/p
 const types = Object.entries(projectTypeLabels) as [string, string][];
 const phases = Object.entries(projectPhaseLabels) as [string, string][];
 
-export function CreateProjectForm() {
+export function CreateProjectForm({ reading }: { reading: boolean }) {
   const [state, action, pending] = useActionState(createProjectAction, INITIAL_ACTION_STATE);
   const errors = state.fieldErrors ?? {};
+  const form = useRef<HTMLFormElement>(null);
+  // A rejected submit puts the cursor on the field that needs fixing, so the message is on screen
+  // even when the panel is scrolled to its middle.
+  useEffect(() => {
+    const first = Object.keys(state.fieldErrors ?? {})[0];
+    if (!first) return;
+    const field = form.current?.querySelector<HTMLElement>(`[name="${first}"]`);
+    field?.focus({ preventScroll: true });
+    field?.scrollIntoView({ block: "center" });
+  }, [state]);
   return (
-    <form action={action} className="max-h-[calc(100dvh-9rem)] space-y-4 overflow-y-auto px-5 py-4" noValidate>
+    <form ref={form} action={action} className="max-h-[calc(100dvh-9rem)] space-y-4 overflow-y-auto px-5 py-4" noValidate>
       <Field label="Project name" name="name" error={errors.name} announceError>
         <input
           id="name"
@@ -89,7 +99,13 @@ export function CreateProjectForm() {
         </Field>
       </div>
       <Field label="Project documents" name="documents" error={errors.documents} announceError
-        hint="Optional. Owner program, schematic narrative, specification sections, preliminary schedule or package list. CSV, Excel, PDF, text or markdown, up to 8 files and 10 MB each.">
+        hint={<>
+          Optional. Owner program, schematic narrative, specification sections, preliminary schedule or package list:
+          CSV, Excel, PDF, text or markdown, up to 8 files and 10 MB each. Documents are kept as received.{" "}
+          {reading
+            ? "Pier reads them to propose packages, each value quoting its source line; nothing is approved."
+            : "Reading is switched off for this workspace, so they are kept and not read; nothing is approved."}
+        </>}>
         <input
           id="documents"
           name="documents"

@@ -144,6 +144,21 @@ it("accepts a reading whose every quote is in the document", () => {
   expect(reading.informationNeeded).toEqual(["The mill order is not released."]);
 });
 
+it("keeps an extracted value only when the quote contains it", () => {
+  const text = schematicNarrative();
+  const scope = cited(text, "The gravity frame is ordinary moment frames");
+  const read = (value: string) => validateReading(envelope({
+    document_type: "schematic",
+    project: { name: null, job_reference: null, location: null, owner: null, architect: null, start_date: null },
+    packages: [{ label: "Structural steel", code: "steel", scope: { ...scope, text: value },
+      quantity: null, need_by: null, depends_on: null, readiness: null }],
+    information_needed: [],
+  }), text.split("\n"));
+  expect(read("ordinary moment frames").packages[0]!.scope).toMatchObject({ text: "ordinary moment frames" });
+  expect(read("moment frames").packages[0]!.scope!.text).toBe("moment frames");
+  expect(() => read("post-tensioned slab")).toThrow(/text for Structural steel scope is not in its quote/);
+});
+
 it("refuses a reading that cites text the document does not contain", () => {
   const text = schematicNarrative();
   const scope = cited(text, "The gravity frame is ordinary moment frames");
@@ -197,8 +212,11 @@ it("refuses a reading that names one package twice or invents a code it cannot k
   expect(packageCode("???")).toBeNull();
 });
 
+const plain = (at: { line: number; quote: string }) => ({ ...at, text: null });
+const plainDate = (at: { line: number; quote: string; date: string }) => ({ ...at, text: null });
+
 function reading(documentType: "schematic" | "schedule", packages: ReturnType<typeof validateReading>["packages"],
-  startDate: { line: number; quote: string; date: string } | null = null) {
+  startDate: { line: number; quote: string; text: null; date: string } | null = null) {
   return { model: "claude-haiku-4-5", documentType, project: { name: null, jobReference: null, location: null,
     owner: null, architect: null, startDate }, packages, informationNeeded: [] };
 }
@@ -210,15 +228,15 @@ it("merges documents into one register and flags a disagreement instead of picki
   const scheduleRow = cited(schedule, "Structural steel required on site");
   const documents: ReadDocument[] = [
     { id: "doc-1", filename: "narrative.md", reading: reading("schematic", [{
-      code: "steel", label: "Structural steel", scope: cited(narrative, "The gravity frame is ordinary moment frames"),
-      quantity: { value: 2700, unit: "short tons", ...scope }, needBy: null, dependsOn: null, readiness: null,
+      code: "steel", label: "Structural steel", scope: plain(cited(narrative, "The gravity frame is ordinary moment frames")),
+      quantity: { value: 2700, unit: "short tons", ...plain(scope) }, needBy: null, dependsOn: null, readiness: null,
     }]) },
     { id: "doc-2", filename: "schedule.csv", reading: reading("schedule", [{
       code: "steel", label: "Structural steel", scope: null,
-      quantity: { value: 2650, unit: "short tons", ...scope },
-      needBy: { date: "2027-11-29", week: null, line: scheduleRow.line, quote: "Structural steel required on site,2027-11-29" },
+      quantity: { value: 2650, unit: "short tons", ...plain(scope) },
+      needBy: { date: "2027-11-29", week: null, ...plain({ line: scheduleRow.line, quote: "Structural steel required on site,2027-11-29" }) },
       dependsOn: null, readiness: null,
-    }], { line: cited(schedule, "Notice to proceed").line, quote: "Notice to proceed,2027-01-04", date: summitStart }) },
+    }], plainDate({ line: cited(schedule, "Notice to proceed").line, quote: "Notice to proceed,2027-01-04", date: summitStart })) },
   ];
   const merged = mergeReadings(documents, [], [{ id: "doc-3", filename: "schedule-appendix.pdf" }]);
   expect(merged.startDate.state).toBe("supported");
@@ -229,7 +247,8 @@ it("merges documents into one register and flags a disagreement instead of picki
     .toEqual([2700, 2650]);
   expect(steel.needBy.state === "supported" ? steel.needBy.value.week : null).toBe(48);
   expect(steel.ambiguities).toContain("Documents disagree about the quantity.");
-  expect(merged.informationNeeded.map((item) => item.text)).toContain("Structural steel: design readiness is not stated.");
+  expect(merged.informationNeeded.map((item) => item.text))
+    .toContain("Structural steel: the documents state no design readiness.");
   expect(merged.informationNeeded.map((item) => item.text)).toContain("Not read yet: read the documents to classify them and propose packages.");
 });
 
@@ -238,7 +257,7 @@ it("leaves weeks empty when no document cites a project start date", () => {
   const scheduleRow = cited(schedule, "Structural steel required on site");
   const merged = mergeReadings([{ id: "doc-2", filename: "schedule.csv", reading: reading("schedule", [{
     code: "steel", label: "Structural steel", scope: null, quantity: null,
-    needBy: { date: "2027-11-29", week: null, line: scheduleRow.line, quote: "Structural steel required on site,2027-11-29" },
+    needBy: { date: "2027-11-29", week: null, ...plain({ line: scheduleRow.line, quote: "Structural steel required on site,2027-11-29" }) },
     dependsOn: null, readiness: null,
   }]) }]);
   const steel = merged.packages[0]!;
