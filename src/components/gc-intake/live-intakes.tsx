@@ -138,7 +138,9 @@ function IntakeCard({ intake, projects, canAct, reason, action }: { intake: GcLi
           {item.needByWeek !== null ? ` · need-by week ${item.needByWeek}` : ""}
           {item.dependsOn ? ` · depends on ${item.dependsOn}` : ""} <span className="text-muted">· {item.location}</span>
         </li>)}
-        <li className="text-muted">{intakeCopy.packagesCaveat(intake.packages.source)}</li>
+        <li className="text-muted">{intakeCopy.packagesCaveat(
+          // The artifact each row was read from is the first part of its location.
+          intake.packages.source ?? intake.packages.items[0]?.location.split(" · ")[0] ?? null)}</li>
       </ul> : <p className="mt-1 text-xs text-muted">{intake.packages.reason ?? "Packages not read from this message"}.</p>}
     </div>
     {intake.attachments.length ? <div className="space-y-1">
