@@ -3,6 +3,7 @@ import { GcWorkspaceView } from "@/components/gc-intake/gc-workspace";
 import { getSessionProvider } from "@/server/auth/session";
 import { getConfig } from "@/server/config";
 import { AppError } from "@/server/errors";
+import { canViewGcWorkspace } from "@/server/gc-intake/workspace-access";
 import { loadGcWorkspace } from "@/server/gc-intake/workspace-read-model";
 import { needsAttention } from "@/server/gc-intake/workspace-summary";
 import { nativeNotFound } from "@/server/not-found";
@@ -12,9 +13,8 @@ export const metadata = { title: "GC procurement workspace" };
 export default async function GcWorkspacePage({ params, searchParams }: {
   params: Promise<{ projectId: string }>; searchParams: Promise<{ filter?: string }>;
 }) {
-  if (getConfig().mode !== "local") nativeNotFound();
   const actor = await getSessionProvider().getActor();
-  if (!actor || actor.role !== "admin") nativeNotFound();
+  if (!canViewGcWorkspace(actor, getConfig().mode)) nativeNotFound();
   const [{ projectId }, query] = await Promise.all([params, searchParams]);
   const workspace = await loadGcWorkspace(actor, projectId).catch((error: unknown) => {
     if (error instanceof AppError && error.code === "not_found") notFound();

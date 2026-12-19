@@ -30,7 +30,7 @@ function row(pkg: GcPackageView, transport: string) {
     pkg.baseline?.baseline.originalLeadWeeks.value ?? "", pkg.current?.result.baselineWeek ?? "",
     pkg.needByWeek ?? "", pkg.prior?.result.forecast?.week ?? "", forecast?.week ?? "",
     forecast ? forecast.weeksBeyondNeed : "", varianceText(pkg),
-    certainty?.state === "found" ? certainty.value : "", sourceCount(pkg),
+    certainty?.state === "found" ? `Supplier claims ${certainty.value}` : "", sourceCount(pkg),
     pkg.nextAction, pkg.decision?.payload.ownerName ?? "", pkg.decision?.status ?? "",
     pkg.decision?.payloadSha256 ?? "", pkg.decision ? transport : "", pkg.followup?.state ?? "",
     pkg.followup?.closure?.resolution ?? "", pkg.current?.id ?? "", pkg.current?.replyId ?? "",

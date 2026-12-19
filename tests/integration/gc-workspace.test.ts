@@ -22,7 +22,7 @@ it("binds the package register, canonical forecast, decision, follow-through and
   expect(packageCountLine(workspace.packages)).toBe("4 packages: 1 exposed, 1 unknown, 2 not yet interpreted");
 
   const steel = workspace.packages.find((pkg) => pkg.name === "Structural steel")!;
-  expect(steel).toMatchObject({ code: "steel", status: "exposed", needByWeek: 48, nextAction: "Closed — no action" });
+  expect(steel).toMatchObject({ code: "steel", status: "exposed", needByWeek: 48, nextAction: "Objective resolved; still 8 weeks past need" });
   expect(steel.baseline!.baseline.originalLeadWeeks.value).toBe(34);
   expect(steel.revisions).toHaveLength(2);
   expect(steel.current!.result).toMatchObject({
@@ -87,7 +87,7 @@ it("binds the package register, canonical forecast, decision, follow-through and
   expect(steelRow[header.indexOf("current_forecast_week")]).toBe("56");
   expect(steelRow[header.indexOf("variance_to_need_weeks")]).toBe("8");
   expect(steelRow[header.indexOf("variance")]).toBe("8 weeks past need");
-  expect(steelRow[header.indexOf("basis_certainty")]).toBe("estimate");
+  expect(steelRow[header.indexOf("basis_certainty")]).toBe("Supplier claims estimate");
   expect(steelRow[header.indexOf("transport")]).toBe("simulated");
   expect(steelRow[header.indexOf("decision_status")]).toBe("stale");
   expect(steelRow[header.indexOf("followup_status")]).toBe("closed");

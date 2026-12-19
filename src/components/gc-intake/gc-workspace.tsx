@@ -35,7 +35,7 @@ const followupStageLabels: Record<GcFollowupState, string> = {
 
 const auditLabels: Record<string, string> = {
   "gc_inquiry.approved": "Inquiry approved",
-  "gc_inquiry.provider_accepted": "Inquiry transport-confirmed",
+  "gc_inquiry.provider_accepted": "Inquiry accepted by simulator, no email delivered",
   "gc_trade_reply.matched": "Reply matched",
   "gc_forecast.baseline_created": "Forecast baseline recorded",
   "gc_forecast.revision_accepted": "Forecast revision accepted",
@@ -43,7 +43,7 @@ const auditLabels: Record<string, string> = {
   "gc_decision.drafted": "Follow-up decision drafted",
   "gc_decision.approved": "Follow-up decision approved",
   "gc_followup.queued": "Follow-up attempt queued",
-  "gc_followup.provider_accepted": "Follow-up transport-confirmed",
+  "gc_followup.provider_accepted": "Follow-up accepted by simulator, no email delivered",
   "gc_followup.invalidated": "Follow-up attempt invalidated",
   "gc_followup.uncertain": "Follow-up delivery unknown",
   "gc_followup.closed": "Follow-up closed",
@@ -67,6 +67,7 @@ function Digests({ entries }: { entries: { label: string; value: string }[] }) {
 export function GcWorkspaceView({ workspace, attentionOnly }: { workspace: GcWorkspace; attentionOnly: boolean }) {
   const base = `/projects/${workspace.project.id}/gc`;
   const anchor = workspace.packages.find((pkg) => pkg.baseline)?.baseline?.baseline.timeBasis.origin;
+  const sourceNote = [...new Set(workspace.packages.map((pkg) => pkg.sourceLabel))].join(" · ");
   const decisionPackages = workspace.packages.filter((pkg) => pkg.baseline);
   return (
     <div className="space-y-5">
@@ -92,6 +93,7 @@ export function GcWorkspaceView({ workspace, attentionOnly }: { workspace: GcWor
             <h2 id="register-heading" className="text-lg font-semibold">Register</h2>
             <p className="text-sm text-muted">{packageCountLine(workspace.packages)}</p>
             {anchor ? <p className="text-xs text-muted">Project weeks · Project week 1 = {anchor} (fictional fixture).</p> : null}
+            {sourceNote ? <p className="text-xs text-muted">Package names come from {sourceNote}.</p> : null}
           </div>
           <Link href={attentionOnly ? base : `${base}?filter=attention`} className="btn btn-secondary" scroll={false}>
             {attentionOnly ? "Show all packages" : "Needs attention"}
@@ -131,8 +133,7 @@ function PackageTable({ packages }: { packages: GcPackageView[] }) {
         {packages.map((pkg) => <tr key={pkg.id} className="align-top">
           <th scope="row" className="py-3 pr-3 text-left font-medium">
             <span className="block">{pkg.name}</span>
-            <span className="block text-xs font-normal text-muted">{pkg.code ?? "No package code"}</span>
-            <span className="block text-xs font-normal text-muted">{pkg.sourceLabel}</span>
+            <span className="block text-xs font-normal text-muted">{pkg.code ? `Code ${pkg.code}` : "No package code"}</span>
           </th>
           <td className="py-3 pr-3"><StatusBadge status={pkg.status} /></td>
           <td className="py-3 pr-3"><BaselineCell pkg={pkg} /></td>
@@ -157,7 +158,7 @@ function PackageCards({ packages }: { packages: GcPackageView[] }) {
         <div className="flex flex-wrap items-start justify-between gap-2 border-b border-divider px-4 py-3">
           <div className="min-w-0">
             <h3 className="font-semibold wrap-anywhere">{pkg.name}</h3>
-            <p className="text-xs text-muted">{pkg.code ?? "No package code"} · {pkg.sourceLabel}</p>
+            <p className="text-xs text-muted">{pkg.code ? `Code ${pkg.code}` : "No package code"}</p>
           </div>
           <StatusBadge status={pkg.status} />
         </div>
@@ -397,15 +398,18 @@ function SupplierAssertions({ revision }: { revision: GcRevisionView | null }) {
 
 function FollowThrough({ pkg, transport }: { pkg: GcPackageView; transport: GcWorkspace["transport"] }) {
   const { decision, followup, current } = pkg;
-  const stages = [
-    ["Proposed", !!decision],
-    ["Approved", !!decision?.approvedAt],
-    ["Queued", !!followup],
-    ["Accepted / confirmed", followup?.status === "provider_accepted"],
-    ["Reply", !!followup?.replyHref],
-    ["Closed", !!followup?.closure],
-  ] as const;
-  const lastDone = stages.reduce((last, stage, index) => stage[1] ? index : last, -1);
+  const stages: { label: string; done: boolean; detail: string | null }[] = [
+    { label: "Proposed", done: !!decision, detail: decision ? `drafted ${formatDateTime(decision.createdAt)} by ${decision.createdByName}` : null },
+    { label: "Approved", done: !!decision?.approvedAt,
+      detail: decision?.approvedAt ? `${decision.approvedByName ?? "Recorded approver"} · ${formatDateTime(decision.approvedAt)}${decision.status === "stale" ? " · approved, then superseded by a later reply" : ""}` : null },
+    { label: "Queued", done: !!followup, detail: followup ? `${formatDateTime(followup.queuedAt)} by ${followup.queuedByName}` : null },
+    { label: "Accepted by simulator", done: followup?.status === "provider_accepted",
+      detail: followup?.providerMessageId ? `no email delivered · receipt ${followup.providerMessageId}` : null },
+    { label: "Reply", done: !!followup?.replyHref, detail: followup?.replyHref ? "matched reply recorded" : null },
+    { label: "Closed", done: !!followup?.closure,
+      detail: followup?.closure ? `${followup.closure.closedByName} · ${formatDateTime(followup.closure.closedAt)}` : null },
+  ];
+  const lastDone = stages.reduce((last, stage, index) => stage.done ? index : last, -1);
   return <section id={`follow-through-${pkg.id}`} aria-label="Follow-through" className="scroll-mt-24"><Card>
     <CardHeader title="Follow-through"
       description={decision ? "The next question, owner and status chain. Approval is authority to communicate, not to award or approve design." : "No follow-up decision recorded."} />
@@ -418,22 +422,24 @@ function FollowThrough({ pkg, transport }: { pkg: GcPackageView; transport: GcWo
       </dl> : null}
       <div>
         <h3 className="text-sm font-semibold">Status chain</h3>
-        <ol className="mt-1 flex flex-wrap gap-x-2 gap-y-1 text-xs">
-          {stages.map(([label, done], index) => <li key={label}
+        <ol className="mt-1 space-y-1 text-xs">
+          {stages.map((stage, index) => <li key={stage.label}
             aria-current={index === lastDone ? "step" : undefined}
-            className={index === lastDone ? "font-semibold text-fg" : done ? "text-muted" : "text-muted/60"}>
-            {index ? <span aria-hidden="true">→ </span> : null}{label}{done ? " ✓" : ""}
+            className={index === lastDone ? "font-semibold text-fg" : stage.done ? "text-muted" : "text-muted/60"}>
+            <span aria-hidden="true" className="inline-block w-4">{stage.done ? "✓" : "○"}</span>
+            <span className="sr-only">{stage.done ? "Done: " : "Not yet: "}</span>{stage.label}
+            {stage.detail ? <span className="block pl-4 text-muted wrap-anywhere">— {stage.detail}</span> : null}
           </li>)}
         </ol>
-        <p className="mt-1 text-xs text-muted">
+        {followup?.state === "closed" ? null : <p className="mt-1 text-xs text-muted">
           {followup ? followupStageLabels[followup.state] : decision?.status === "approved" ? "Approved — no send attempt recorded yet." : "Not approved — nothing can be sent."}
-        </p>
+        </p>}
       </div>
       {followup ? <>
         <dl className="grid gap-3 min-[640px]:grid-cols-2">
           <CardCell label="Attempt">Queued {formatDateTime(followup.queuedAt)} by {followup.queuedByName}</CardCell>
           <CardCell label="Receipt">
-            {followup.status === "provider_accepted" ? "Transport-confirmed by the simulated adapter"
+            {followup.status === "provider_accepted" ? "Accepted by simulator, no email delivered"
               : followup.status === "uncertain" ? "Delivery unknown — not a failure"
               : followup.status === "invalidated" ? "Invalidated before dispatch" : followup.status.replaceAll("_", " ")}
             <span className="block text-xs text-muted">{followup.providerMessageId ? `Receipt ${followup.providerMessageId}` : "No provider receipt"}</span>
@@ -452,7 +458,7 @@ function FollowThrough({ pkg, transport }: { pkg: GcPackageView; transport: GcWo
           Ready to close — evidence: the matched reply and its accepted forecast revision. Only an authorized person can close this item.
         </p> : null}
         {followup.closure ? <div className="rounded-lg bg-success-fill p-3 text-success">
-          <p className="font-semibold">{followup.closure.resolution === "resolved" ? "Closed by an operator — objective resolved" : "Closed by an operator — objective unresolved"}</p>
+          <p className="font-semibold">{followup.closure.resolution === "resolved" ? "Objective resolved by an operator" : "Objective left unresolved by an operator"}</p>
           <p className="mt-1">{followup.closure.note}</p>
           <p className="mt-1 text-xs">{followup.closure.closedByName} · {formatDateTime(followup.closure.closedAt)}. Closure is not trade or design approval.</p>
         </div> : null}

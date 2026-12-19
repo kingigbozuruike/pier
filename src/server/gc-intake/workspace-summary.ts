@@ -49,11 +49,15 @@ export function nextAction(input: {
   status: GcPackageStatus;
   decision: "draft" | "approved" | "stale" | null;
   followup: GcFollowupState | null;
+  weeksBeyondNeed?: number | null;
 }): string {
   const { status, decision, followup } = input;
   if (status === "expired") return "Source evidence expired";
   if (status === "not_interpreted") return "View source";
-  if (followup === "closed") return "Closed — no action";
+  if (followup === "closed") {
+    if (input.weeksBeyondNeed && input.weeksBeyondNeed > 0) return `Objective resolved; still ${input.weeksBeyondNeed} weeks past need`;
+    return status === "on_time" ? "Objective resolved; on or before need" : "Objective resolved";
+  }
   if (followup === "ready_to_close") return "Close with the matched evidence";
   if (followup === "awaiting_reply") return "Await the counterpart reply";
   if (followup === "open_send_failed_or_uncertain") return "Resolve the delivery outcome";

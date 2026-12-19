@@ -36,7 +36,7 @@ function summitFixture(mailboxAddress: string): SyntheticMailboxFixture {
       bytes: Buffer.from([
         "package_code,project_name,job_reference,scope,need_by_week,depends_on",
         "steel,Summit Office Development,SUM-104,Structural steel framing,48,",
-        "metal_deck,Summit Office Development,SUM-104,Roof deck,44,steel",
+        "metal_deck,Summit Office Development,SUM-104,Roofing,44,steel",
         "",
       ].join("\n")),
     },

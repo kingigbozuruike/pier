@@ -338,7 +338,8 @@ function buildPackage(input: {
     dependency: data?.baseline.baseline.dependency.kind ?? null,
     expiresAt: input.expiresAt, now: input.now,
   });
-  const action = summarizeNextAction({ status, decision: data?.decision?.status ?? null, followup: data?.followup?.state ?? null });
+  const action = summarizeNextAction({ status, decision: data?.decision?.status ?? null,
+    followup: data?.followup?.state ?? null, weeksBeyondNeed: forecast?.weeksBeyondNeed ?? null });
   const ids = new Set<string>([input.id]);
   if (data) {
     for (const item of [data.baseline.id, data.intakeId, data.inquiryId, data.decision?.id, data.followup?.attemptId]) {

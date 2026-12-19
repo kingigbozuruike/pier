@@ -4,7 +4,7 @@ Read-only binding of the canonical GC records into one screen: the package regis
 
 ## Route and access
 
-`/projects/[projectId]/gc` is available in local mode to an org admin with access to the project. `/projects/[projectId]/gc/register` downloads the same register as CSV. Both deny through the existing not-found document; nothing is exposed to a non-member or another tenant.
+`/projects/[projectId]/gc` and `/projects/[projectId]/gc/register` share one access gate: local mode, an org admin, and the existing project authorization in the read model. Both deny through the existing not-found response; nothing is exposed to a buyer member, a non-member or another tenant.
 
 ## Data
 
@@ -18,7 +18,7 @@ The screen is rendered from [the workspace read model](../src/server/gc-intake/w
 
 The adapter interface (`GcWorkspaceAdapter`) is the seam for a later slice: a live adapter can read the expiring Gmail pilot rows (`gc_gmail_test_*`) and report its own `transport`, `expiresAt` and an `expired` package state without changing the screen. Rows from the pilot store must never be presented as canonical records.
 
-The CSV is generated from the same read model the screen used (`exportWorkspaceRegisterCsv`), so an uninterpreted package and an unknown forecast export exactly what was shown.
+The CSV is generated from the same read model the screen used (`exportWorkspaceRegisterCsv`), so an uninterpreted package, an unknown forecast and the "Supplier claims estimate/commitment" basis wording export exactly what was shown.
 
 ## States
 
@@ -42,7 +42,7 @@ npm run dev
 
 Choose **Morgan Ellis · Breakwater GC (synthetic)**, open Intake review, then **Open GC workspace** on the linked intake, or go directly to `/projects/<projectId>/gc`. The seed composes the canonical services: synthetic intake and project link, approved synthetic inquiry and simulated dispatch, two matched synthetic replies, one assumed baseline per package, append-only forecast revisions, one authorized participant, one exact decision approval and simulated follow-up attempt, and one human closure. It is repeatable and does nothing on a second run.
 
-The fictional register has four packages: Structural steel (week 50 → 56, eight weeks past a week-48 need), Roofing (unknown forecast because the roof dependency is unresolved), and Cooling and Switchgear, which have no source-backed facts and stay "Not yet interpreted". No price, award or spend is recorded.
+The fictional register has four packages: Structural steel (week 50 → 56, eight weeks past a week-48 need), Roofing (the intake sheet's `metal_deck` row, whose facts back the unknown forecast because the roof dependency is unresolved), and Cooling and Switchgear, which have no source-backed facts and stay "Not yet interpreted". Package names come from the synthetic intake sheet; a code is shown only where a canonical record backs that row. No price, award or spend is recorded.
 
 ## Limits
 
