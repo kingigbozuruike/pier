@@ -1,0 +1,83 @@
+export type GcPackageStatus = "exposed" | "unknown" | "conditional" | "on_time" | "not_interpreted" | "expired";
+
+export type GcFollowupState = "not_sent" | "open_send_failed_or_uncertain" | "awaiting_reply"
+  | "reply_matched_forecast_unreviewed" | "ready_to_close" | "closed";
+
+export interface GcStatusInput {
+  hasBaseline: boolean;
+  forecast: { week: number; weeksBeyondNeed: number } | null;
+  dependency: "sequential" | "overlap" | "unknown" | null;
+  expiresAt: Date | null;
+  now: Date;
+}
+
+/** Status order follows the register's fixed sort: exposure first, uninterpreted last. */
+export const statusRank: Record<GcPackageStatus, number> = {
+  exposed: 0, unknown: 1, conditional: 2, on_time: 3, not_interpreted: 4, expired: 5,
+};
+
+export function packageStatus(input: GcStatusInput): GcPackageStatus {
+  if (input.expiresAt && input.now.getTime() > input.expiresAt.getTime()) return "expired";
+  if (!input.hasBaseline) return "not_interpreted";
+  if (!input.forecast || input.dependency === "unknown") return "unknown";
+  if (input.dependency === "overlap") return "conditional";
+  return input.forecast.weeksBeyondNeed > 0 ? "exposed" : "on_time";
+}
+
+export function sortPackages<T extends { status: GcPackageStatus; needByWeek: number | null; name: string }>(packages: T[]): T[] {
+  return [...packages].sort((a, b) => statusRank[a.status] - statusRank[b.status]
+    || (a.needByWeek ?? Number.MAX_SAFE_INTEGER) - (b.needByWeek ?? Number.MAX_SAFE_INTEGER)
+    || a.name.localeCompare(b.name));
+}
+
+const countLabels: Record<GcPackageStatus, string> = {
+  exposed: "exposed", unknown: "unknown", conditional: "conditional", on_time: "on time",
+  not_interpreted: "not yet interpreted", expired: "expired",
+};
+
+export function packageCountLine(packages: { status: GcPackageStatus }[]): string {
+  const total = packages.length;
+  if (!total) return "No packages in the register";
+  const counts = new Map<GcPackageStatus, number>();
+  for (const pkg of packages) counts.set(pkg.status, (counts.get(pkg.status) ?? 0) + 1);
+  const parts = [...counts].sort((a, b) => statusRank[a[0]] - statusRank[b[0]])
+    .map(([status, count]) => `${count} ${countLabels[status]}`);
+  return `${total} ${total === 1 ? "package" : "packages"}: ${parts.join(", ")}`;
+}
+
+export function nextAction(input: {
+  status: GcPackageStatus;
+  decision: "draft" | "approved" | "stale" | null;
+  followup: GcFollowupState | null;
+  weeksBeyondNeed?: number | null;
+  closureResolution?: "resolved" | "unresolved" | null;
+}): string {
+  const { status, decision, followup } = input;
+  if (status === "expired") return "Source evidence expired";
+  if (status === "not_interpreted") return "View source";
+  if (followup === "closed") {
+    if (input.closureResolution === "unresolved") return "Closed unresolved; objective still open";
+    if (input.weeksBeyondNeed && input.weeksBeyondNeed > 0) return `Objective resolved; still ${input.weeksBeyondNeed} weeks past need`;
+    return status === "on_time" ? "Objective resolved; on or before need" : "Objective resolved";
+  }
+  if (followup === "ready_to_close") return "Close with the matched evidence";
+  if (followup === "awaiting_reply") return "Await the counterpart reply";
+  if (followup === "open_send_failed_or_uncertain") return "Resolve the delivery outcome";
+  if (followup === "reply_matched_forecast_unreviewed") return "Accept the reply into the forecast";
+  if (followup === "not_sent") return "Dispatch the approved follow-up";
+  if (decision === "approved") return "Queue the approved follow-up";
+  if (decision === "draft") return "Approve or revise the decision";
+  if (decision === "stale") return "Re-draft the decision against current evidence";
+  return status === "unknown" ? "Provide the missing dependency fact" : "Record a follow-up decision";
+}
+
+export function needsAttention(input: {
+  status: GcPackageStatus;
+  decision: "draft" | "approved" | "stale" | null;
+  followup: GcFollowupState | null;
+}): boolean {
+  if (input.status === "exposed" || input.status === "unknown" || input.status === "expired") return true;
+  if (input.decision === "draft" || input.decision === "stale") return true;
+  return input.followup === "ready_to_close" || input.followup === "reply_matched_forecast_unreviewed"
+    || input.followup === "open_send_failed_or_uncertain";
+}

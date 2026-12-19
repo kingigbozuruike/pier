@@ -9,6 +9,7 @@
     "gc-intake:demo": "tsx scripts/gc-intake-demo.ts",
     "gc-inquiry:dispatch": "tsx scripts/gc-inquiry-dispatch.ts",
     "gc-reply:demo": "tsx scripts/gc-trade-reply-demo.ts",
+    "gc-workspace:demo": "tsx scripts/gc-workspace-demo.ts",
     "gc-gmail:local": "tsx scripts/gc-gmail-local.ts",
     "gc-gmail:retention": "tsx scripts/gc-gmail-retention.ts",
     "sourcing:ui-demo": "tsx scripts/sourcing-ui-demo.ts",

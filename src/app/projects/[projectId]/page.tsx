@@ -8,6 +8,7 @@ import { CreatePanel } from "@/components/workspace/create-panel";
 import { DirectoryEmpty, DirectoryLoading, DirectoryRow, DirectorySurface } from "@/components/workspace/directory";
 import type { Actor } from "@/server/actor";
 import { requireActor } from "@/server/auth/session";
+import { getConfig } from "@/server/config";
 import { AppError } from "@/server/errors";
 import { listPackages } from "@/server/packages/service";
 import { getProject } from "@/server/projects/service";
@@ -36,6 +37,13 @@ async function PackageDirectory({ actor, project }: { actor: Actor; project: Awa
       <CreatePackageForm projectId={project.id} />
     </CreatePanel>
   );
+  const local = getConfig().mode === "local";
+  const actions = local || packages.length ? (
+    <div className="flex flex-wrap items-center gap-2">
+      {local ? <Link href={`/projects/${project.id}/gc`} className="btn btn-secondary">GC workspace</Link> : null}
+      {packages.length ? createPackage : null}
+    </div>
+  ) : undefined;
 
   return (
     <>
@@ -48,7 +56,7 @@ async function PackageDirectory({ actor, project }: { actor: Actor; project: Awa
         }
         title={project.name}
         description={project.jobReference ? <>Job <span className="font-mono break-all">{project.jobReference}</span></> : "No job reference"}
-        actions={packages.length ? createPackage : undefined}
+        actions={actions}
       />
       {packages.length === 0 ? (
         <DirectoryEmpty
