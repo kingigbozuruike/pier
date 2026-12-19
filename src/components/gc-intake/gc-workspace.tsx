@@ -6,6 +6,7 @@ import { LiveDraftActions, type LiveActionPolicyView, type LiveDraft } from "@/c
 import { LiveIntakes } from "@/components/gc-intake/live-intakes";
 import { LiveReplyStepRows } from "@/components/gc-intake/live-replies";
 import { LiveSteps } from "@/components/gc-intake/live-steps";
+import { ResearchNotes } from "@/components/gc-intake/research-notes";
 import type { ActionState } from "@/server/action-state";
 import { assessRecordedAlternatives } from "@/server/gc-intake/workspace-alternatives";
 import { packageCountLine } from "@/server/gc-intake/workspace-summary";
@@ -15,6 +16,7 @@ import type {
 import type { ReplyClock } from "@/server/gc-intake/reply-clock";
 import type { GcFollowupState, GcPackageStatus } from "@/server/gc-intake/workspace-summary";
 import type { ReplyFact } from "@/server/gc-intake/reply-facts";
+import type { StoredResearchNote } from "@/server/gc-intake/web-research";
 import type { SourcePointer } from "@/server/gc-intake/proposal";
 
 const week = (value: number) => `week ${value}`;
@@ -175,8 +177,15 @@ export interface GcLiveActionSet {
   policy: LiveActionPolicyView;
 }
 
-export function GcWorkspaceView({ workspace, attentionOnly, liveActions, liveHref }: {
+export interface ResearchPanelView {
+  notes: StoredResearchNote[]; enabled: boolean; reason: string; canAct: boolean; projectId: string;
+  run: (state: ActionState, form: FormData) => Promise<ActionState>;
+  review: (state: ActionState, form: FormData) => Promise<ActionState>;
+}
+
+export function GcWorkspaceView({ workspace, attentionOnly, liveActions, liveHref, research }: {
   workspace: GcWorkspace; attentionOnly: boolean; liveActions?: GcLiveActionSet; liveHref?: string;
+  research?: ResearchPanelView;
 }) {
   const base = `/projects/${workspace.project.id}/gc`;
   const anchor = workspace.packages.find((pkg) => pkg.baseline)?.baseline?.baseline.timeBasis.origin;
@@ -239,6 +248,8 @@ export function GcWorkspaceView({ workspace, attentionOnly, liveActions, liveHre
         record={liveActions.intake.record} decide={liveActions.intake.decide} /> : null}
       {liveActions ? workspace.packages.filter((pkg) => pkg.inquiry || pkg.decision).map((pkg) =>
         <LivePilotCard key={`live-${pkg.id}`} pkg={pkg} actions={liveActions} expiresAt={workspace.expiresAt} asOf={workspace.asOf} />) : null}
+      {research ? <ResearchNotes notes={research.notes} enabled={research.enabled} reason={research.reason}
+        canAct={research.canAct} projectId={research.projectId} run={research.run} review={research.review} /> : null}
       <ProjectAudit audit={workspace.audit} />
     </div>
   );

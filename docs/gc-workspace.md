@@ -52,6 +52,14 @@ The clock is presentation and wording only. Nothing is auto-sent, retried or rem
 
 Supplier claims are shown in a separate "Supplier assertions, unverified" panel. Each carries its quote, source location and claimed certainty; a claim never becomes a confirmed fact, a date or a recommendation. Options compare only supplier statements already accepted into forecast revisions (reusing [#57](../src/server/gc-intake/option-assessment.ts)); unrecorded compliance, capacity, specification, approval and cost stay unknown, and every option is labelled "Not a commitment".
 
+## Public-source research
+
+Behind `PIER_RESEARCH_ENABLE=1` and the confirmed model gate, the GC workspace runs **one metered research call per run** against the operator's own questions (one to three, 12–240 characters each) and Pier's own stored context: project name and job reference, each package's scope, need-by week and latest accepted forecast, and a risk line per package that is behind its need-by week. With the Anthropic route entitled to the server-side search tool the call searches at most three times; without it the operator can paste up to three sources instead, and each pasted source is `https://url` followed by its text on the next lines.
+
+Findings are stored as **unverified notes** in `gc_research_notes` (migration 0036), one row per note, 168 hours, immutable except for the review columns. A note survives validation only when it is marked `unverified`, carries at least one `https` citation whose URL the run actually saw (and, in pasted mode, whose quote really appears in the pasted text), and states no price, award, equivalence or recommendation. Notes the model returns without usable sources are dropped and counted. A human then accepts or dismisses each note; an accepted note is still labelled "Accepted, still unverified" and still feeds no forecast, package, inquiry or decision.
+
+What this cannot promise: in tool mode the quote text comes from the model, so Pier can refuse an invented URL but cannot re-check the quote against the page. That difference is stated on the card and is why a note is never more than an unverified note.
+
 ## Synthetic demo
 
 ```sh

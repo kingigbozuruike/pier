@@ -14,6 +14,7 @@ export function anthropicMessages(apiKey: string, send: typeof globalThis.fetch 
         body: JSON.stringify({
           model: request.model, max_tokens: request.max_tokens, system: request.system, messages: request.messages,
           service_tier: request.service_tier, inference_geo: request.inference_geo,
+          ...(request.tools ? { tools: request.tools } : {}),
         }),
         redirect: "error", cache: "no-store", signal: AbortSignal.timeout(60_000),
       });

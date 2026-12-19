@@ -52,6 +52,8 @@ Start in [sourcing](../src/server/sourcing/), [the worker entry point](../script
 
 ## In flight
 
+Light public-source research (open PR, migration 0036) runs one metered call per run over the operator's own questions and Pier's stored project context and stores each cited finding as an **unverified** note in `gc_research_notes` (168 hours, immutable apart from its review columns). Validation refuses a note without a citation, an invented URL, a quote that is not in the pasted source, a non-`unverified` state and any price, award or recommendation claim; a human accepts or dismisses every note and none feeds a forecast, a package or a decision. See [the research section](gc-workspace.md#public-source-research).
+
 Slices F, P and the live body-only intake are merged (rows above). The next deliverable is the [Summit Office demo runbook](gc-demo-runbook.md): a scripted operator run from project email to register CSV and audit history, with each step's gate, expected output, abort criteria, ledger charge and retention clock. It is a script, not authorization — every live step still needs King's approval for that run.
 
 The qualitative follow-up assertions are merged (#65, `5e65d28`). They remain supplier claims with fixture-level validation: the live fictional follow-up reported a post-model generic error, and the exact failing gate and persisted state from that output were not established. Rerun it on the current head before relying on the live path.
