@@ -11,9 +11,14 @@ type Action = (state: ActionState, form: FormData) => Promise<ActionState>;
  * Unverified public-source research: one metered run against the operator's own questions, then a
  * human accept or dismiss per note. A note never becomes a fact, a forecast input or a decision.
  */
-export function ResearchNotes({ notes, enabled, reason, canAct, projectId, run, review }: {
+/** What one run can cost, before the button: a single call, at most three searches, inside the $6 cap. */
+const costLine = (remainingMicros: number | null) => "One call per run with at most three searches"
+  + (remainingMicros === null ? "" : `, charged to the same $6 ledger ($${(remainingMicros / 1_000_000).toFixed(2)} left)`)
+  + ". Searching sends your questions and this project's stored facts; pasting sends those plus the text you paste.";
+
+export function ResearchNotes({ notes, enabled, reason, canAct, projectId, run, review, costMicros }: {
   notes: StoredResearchNote[]; enabled: boolean; reason: string; canAct: boolean; projectId: string;
-  run: Action; review: Action;
+  run: Action; review: Action; costMicros: number | null;
 }) {
   const [state, submit, pending] = useActionState(run, INITIAL_ACTION_STATE);
   const [reviewState, reviewSubmit, reviewing] = useActionState(review, INITIAL_ACTION_STATE);
@@ -27,6 +32,7 @@ export function ResearchNotes({ notes, enabled, reason, canAct, projectId, run, 
           <textarea name="questions" className="input mt-1 block min-h-20 w-full" required
             placeholder={"Are there public notices of steel mill outages for this delivery window?\nIs there a published building-code change affecting metal deck?"} />
         </label>
+        <p className="text-xs text-muted">{costLine(costMicros)}</p>
         <label className="block text-xs text-muted">Optional: paste sources instead of searching
           <textarea name="sources" className="input mt-1 block min-h-20 w-full font-mono text-xs"
             placeholder={"https://example.gov/notice\nPasted text of that page, at least a sentence."} />
@@ -60,6 +66,8 @@ export function ResearchNotes({ notes, enabled, reason, canAct, projectId, run, 
               <span className="font-medium">{citation.title}</span>{" · "}<code className="break-all">{citation.url}</code>
               {citation.publishedOrUpdated ? ` · ${citation.publishedOrUpdated}` : ""}
               <span className="block text-muted">“{citation.quote}”</span>
+              {note.mode === "tool" ? <span className="block text-warning">
+                Tool mode cannot re-check this quote against the page; open the source before relying on it.</span> : null}
             </li>)}
           </ul>
           <p className="text-xs text-muted">

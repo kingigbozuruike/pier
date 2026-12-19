@@ -179,6 +179,7 @@ export interface GcLiveActionSet {
 
 export interface ResearchPanelView {
   notes: StoredResearchNote[]; enabled: boolean; reason: string; canAct: boolean; projectId: string;
+  costMicros: number | null;
   run: (state: ActionState, form: FormData) => Promise<ActionState>;
   review: (state: ActionState, form: FormData) => Promise<ActionState>;
 }
@@ -249,7 +250,8 @@ export function GcWorkspaceView({ workspace, attentionOnly, liveActions, liveHre
       {liveActions ? workspace.packages.filter((pkg) => pkg.inquiry || pkg.decision).map((pkg) =>
         <LivePilotCard key={`live-${pkg.id}`} pkg={pkg} actions={liveActions} expiresAt={workspace.expiresAt} asOf={workspace.asOf} />) : null}
       {research ? <ResearchNotes notes={research.notes} enabled={research.enabled} reason={research.reason}
-        canAct={research.canAct} projectId={research.projectId} run={research.run} review={research.review} /> : null}
+        canAct={research.canAct} projectId={research.projectId} run={research.run} review={research.review}
+        costMicros={research.costMicros} /> : null}
       <ProjectAudit audit={workspace.audit} />
     </div>
   );
