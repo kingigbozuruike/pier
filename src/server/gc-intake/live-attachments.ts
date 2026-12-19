@@ -16,6 +16,10 @@ export type LiveAttachment =
 
 export interface LiveAttachmentRead { attachments: LiveAttachment[]; declared: number }
 
+/** The exact bytes of each file beside its evidence, so an intake can keep them pre-project. */
+export interface LiveAttachmentSource { attachment: LiveAttachment; bytes: Buffer }
+export interface LiveAttachmentSourceRead { sources: LiveAttachmentSource[]; declared: number }
+
 const readable = (part: GmailAttachmentPart) => part.size >= 1 && part.size <= maxAttachmentBytes;
 
 /**
@@ -23,22 +27,29 @@ const readable = (part: GmailAttachmentPart) => part.size >= 1 && part.size <= m
  * message, so these are that message's own parts; each file is bounded, digested over the exact
  * bytes read, and reduced to text or an explicit reason. Nothing is interpreted here.
  */
-export async function readLiveAttachments(
+export async function readLiveAttachmentSources(
   connector: GmailReadOnlyConnector, ctx: LiveContext, metadata: GmailHeaderPage[number],
-): Promise<LiveAttachmentRead> {
+): Promise<LiveAttachmentSourceRead> {
   const eligible = async () => { await requireGmailRetentionHealthy(ctx.db); };
   const declared = await connector.listTestAttachments(ctx.operator, metadata, ctx.ready, eligible);
   const parts = declared.filter(readable).slice(0, maxAttachments);
-  const out: LiveAttachment[] = [];
+  const sources: LiveAttachmentSource[] = [];
   for (const part of parts) {
     const bytes = await connector.readTestAttachment(ctx.operator, metadata, part, ctx.ready, eligible);
     const sha256 = createHash("sha256").update(bytes).digest("hex");
     const read = await readAttachmentText({ mimeType: part.mimeType, bytes });
-    out.push(read.state === "text_read"
+    sources.push({ bytes, attachment: read.state === "text_read"
       ? { state: "text_read", filename: part.filename, mimeType: part.mimeType, sizeBytes: part.size, sha256,
         text: read.text, textSha256: read.textSha256, truncated: read.truncated }
       : { state: read.state, filename: part.filename, mimeType: part.mimeType, sizeBytes: part.size, sha256,
-        reason: read.reason });
+        reason: read.reason } });
   }
-  return { attachments: out, declared: declared.length };
+  return { sources, declared: declared.length };
+}
+
+export async function readLiveAttachments(
+  connector: GmailReadOnlyConnector, ctx: LiveContext, metadata: GmailHeaderPage[number],
+): Promise<LiveAttachmentRead> {
+  const { sources, declared } = await readLiveAttachmentSources(connector, ctx, metadata);
+  return { attachments: sources.map((source) => source.attachment), declared };
 }

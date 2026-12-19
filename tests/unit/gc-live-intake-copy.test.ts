@@ -29,6 +29,21 @@ it("pins the attestation copy, its cost line and that nothing is sent", () => {
   expect(intakeNotice(6_000_000, true))
     .toBe("Recording interprets this message once against the pilot ledger — $6 cap, $6.00 left. "
       + "It reads the body and this message's attachments as text only, and sends nothing.");
+  expect(intakeNotice(6_000_000, true, true))
+    .toBe("Recording interprets this message once against the pilot ledger — $6 cap, $6.00 left. "
+      + "It reads the body, then reads each attachment as text and classifies it with the document reader, "
+      + "one metered call per file, and sends nothing.");
+});
+
+it("pins what a reading shows: the classification, the citation and the refusal reason", () => {
+  expect(intakeCopy.readingsHeading).toBe("Documents read from this message");
+  expect(intakeCopy.readingsNote).toMatch(/quotes the line it came from/);
+  expect(intakeCopy.readingUnreadable("The reading cited a line that is not in the document."))
+    .toBe("Not read: The reading cited a line that is not in the document.");
+  expect(intakeCopy.readingNoPackages).toBe("No package in this document is backed by a quote.");
+  expect(intakeCopy.readingNeeded(["A duration."])).toBe("Information needed: A duration.");
+  expect(intakeCopy.readingReasonOff).toMatch(/attachments stay text-only/);
+  expect(intakeCopy.attachmentsNote).not.toMatch(/no attachment is interpreted/);
 });
 
 it("keeps the decision honest: a digest attestation, an empty reason and an editable identity", () => {
@@ -44,7 +59,8 @@ it("keeps the decision honest: a digest attestation, an empty reason and an edit
 it("says what an attachment read is and is not", () => {
   expect(intakeCopy.attachmentsHeading).toBe("Attachments from the same message");
   expect(intakeCopy.attachmentsNote)
-    .toBe("Read for text only, from this exact message, at the same 168-hour retention. The original file is not stored and no attachment is interpreted by the model.");
+    .toBe("Read from this exact message at the same 168-hour retention. The original file is kept only if this "
+      + "intake is decided into a project; nothing is sent.");
   expect(intakeCopy.attachmentsUnread).toBe("No text could be read from this file; its name, type, size and digest are kept.");
 });
 

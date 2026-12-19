@@ -199,6 +199,33 @@ export interface GcAuditEntry {
 }
 
 /** One live, body-only intake in the expiring pilot store: evidence, its deterministic package read and the decision. */
+export interface GcLiveIntakeReadingCitation {
+  field: string;
+  line: number;
+  quote: string;
+  /** The value the document states inside the quote, when it states one. */
+  text: string | null;
+}
+export interface GcLiveIntakeReadingPackage {
+  code: string;
+  label: string;
+  scope: string | null;
+  quantity: string | null;
+  needBy: string | null;
+  dependsOn: string | null;
+  citations: GcLiveIntakeReadingCitation[];
+}
+export interface GcLiveIntakeReadingView {
+  filename: string;
+  sha256: string;
+  state: "read" | "unreadable";
+  documentType: string | null;
+  documentLabel: string | null;
+  reason: string | null;
+  packages: GcLiveIntakeReadingPackage[];
+  informationNeeded: string[];
+}
+
 export interface GcLiveIntakeView {
   id: string;
   source: { messageId: string; threadId: string; from: string; subject: string };
@@ -220,6 +247,10 @@ export interface GcLiveIntakeView {
     truncated: boolean }[];
   /** How many attachment parts the message declared, so a capped read is never silently short. */
   attachmentDeclared: number;
+  /** The digest the decision pins over the readings the operator reviewed; null when none were read. */
+  readingsSha256: string | null;
+  /** One reading per attachment the document reader classified, with the packages it cited. */
+  readings: GcLiveIntakeReadingView[];
   decision: { kind: "create" | "link" | "reject"; projectId: string | null; reason: string;
     decidedByName: string; decidedAt: Date } | null;
   expiresAt: Date;

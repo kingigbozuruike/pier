@@ -8,12 +8,14 @@ import type { ReplyPackageFacts } from "./reply-facts";
 import { liveFollowupCloseTarget, liveReplyFacts } from "./gmail-live-forecast";
 import { deriveProcurementForecast } from "./procurement-forecast";
 import {
-  type ForecastResult, type GcAuditEntry, type GcDecisionView, type GcFollowupView, type GcLiveIntakeView,
+  type ForecastResult, type GcAuditEntry, type GcDecisionView, type GcFollowupView,
+  type GcLiveIntakeReadingCitation, type GcLiveIntakeReadingView, type GcLiveIntakeView,
   type GcAcceptStepView, type GcLiveInquiryView, type GcLiveStepsView, type GcPackageView, type GcRevisionView,
   type GcWorkspaceAdapter,
 } from "./workspace-read-model";
 import { comparePackage } from "./live-comparison";
 import { listRejectedLiveIntakes, listLiveIntakes } from "./gmail-live-intake";
+import { documentTypeLabels, storedReadingSchema } from "../project-intake/reading";
 import { replyClock } from "./reply-clock";
 import { nextAction, packageLabel, packageStatus, sortPackages, type GcFollowupState } from "./workspace-summary";
 
@@ -247,13 +249,14 @@ async function stepsFor({ inquiry, followup, reply, binding, db }: {
 }
 
 type LiveAttachmentRow = { intake_id: string; filename: string; mime_type: string; size_bytes: number;
-  sha256: string; read_state: string; extracted_text: string | null; text_truncated: boolean };
+  sha256: string; read_state: string; extracted_text: string | null; text_truncated: boolean;
+  reading: unknown; reading_state: string | null; reading_reason: string | null };
 
 /** Attachment evidence for the intakes this workspace shows, keyed by intake. Text only, never bytes. */
 async function attachmentRows(db: pg.Pool, binding: { orgId: string; bindingId: string }, projectId: string) {
   const { rows } = await db.query<LiveAttachmentRow>(
     `select a.intake_id, a.filename, a.mime_type, a.size_bytes, a.sha256, a.read_state, a.extracted_text,
-            a.text_truncated
+            a.text_truncated, a.reading, a.reading_state, a.reading_reason
        from gc_gmail_live_intake_attachments a join gc_gmail_live_intakes i on i.id = a.intake_id
       where (a.org_id,a.binding_id) = ($1,$2) and a.expires_at > clock_timestamp()
         and i.expires_at > clock_timestamp()
@@ -264,6 +267,43 @@ async function attachmentRows(db: pg.Pool, binding: { orgId: string; bindingId: 
   const grouped = new Map<string, LiveAttachmentRow[]>();
   for (const row of rows) grouped.set(row.intake_id, [...(grouped.get(row.intake_id) ?? []), row]);
   return grouped;
+}
+
+/** The stored reading, reduced to what the card shows: the classification and each cited value. */
+function toReadingView(row: LiveAttachmentRow): GcLiveIntakeReadingView | null {
+  if (!row.reading_state) return null;
+  const parsed = storedReadingSchema.safeParse(row.reading);
+  if (row.reading_state === "unreadable" || !parsed.success) {
+    return { filename: row.filename, sha256: row.sha256, state: "unreadable", documentType: null,
+      documentLabel: null, reason: row.reading_reason ?? "The reading was refused.", packages: [],
+      informationNeeded: [] };
+  }
+  const reading = parsed.data;
+  return {
+    filename: row.filename, sha256: row.sha256, state: "read", documentType: reading.documentType,
+    documentLabel: documentTypeLabels[reading.documentType],
+    reason: null,
+    packages: reading.packages.map((item) => {
+      const citations: GcLiveIntakeReadingCitation[] = [];
+      const cite = (field: string, value: { line: number; quote: string } | null, text?: string | null) => {
+        if (value) citations.push({ field, line: value.line, quote: value.quote, text: text ?? null });
+      };
+      cite("scope", item.scope, item.scope?.text);
+      cite("quantity", item.quantity, item.quantity ? `${item.quantity.value} ${item.quantity.unit}` : null);
+      cite("need-by date", item.needBy, item.needBy?.date ?? (item.needBy?.week ? `week ${item.needBy.week}` : null));
+      cite("dependency", item.dependsOn, item.dependsOn?.code);
+      cite("readiness", item.readiness, item.readiness?.state);
+      return {
+        code: item.code, label: item.label,
+        scope: item.scope ? item.scope.text ?? item.scope.quote : null,
+        quantity: item.quantity ? `${item.quantity.value} ${item.quantity.unit}` : null,
+        needBy: item.needBy ? item.needBy.date ?? (item.needBy.week ? `week ${item.needBy.week}` : null) : null,
+        dependsOn: item.dependsOn?.code ?? null,
+        citations,
+      };
+    }),
+    informationNeeded: reading.informationNeeded,
+  };
 }
 
 function toLiveIntakeView(row: Awaited<ReturnType<typeof listLiveIntakes>>[number],
@@ -281,6 +321,8 @@ function toLiveIntakeView(row: Awaited<ReturnType<typeof listLiveIntakes>>[numbe
       reason: row.packages.state === "not_read" ? row.packages.reason : null,
       items: row.packages.state === "found" ? row.packages.packages : [] },
     attachmentDeclared: row.attachment_declared_count,
+    readingsSha256: row.readings_sha256,
+    readings: attachments.flatMap((item) => toReadingView(item) ?? []),
     attachments: attachments.map((item) => ({ filename: item.filename, mimeType: item.mime_type,
       sizeBytes: item.size_bytes, sha256: item.sha256,
       state: item.read_state === "text_read" ? "text_read" : item.read_state === "unsupported_type"
