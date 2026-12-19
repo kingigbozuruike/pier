@@ -7,7 +7,7 @@ create table gc_gmail_test_followups (
   envelope jsonb not null check (jsonb_typeof(envelope) = 'object'),
   envelope_sha256 text not null check (envelope_sha256 ~ '^[0-9a-f]{64}$'),
   status text not null default 'draft'
-    check (status in ('draft', 'approved', 'sending', 'provider_accepted', 'uncertain')),
+    check (status in ('draft', 'approved', 'sending', 'provider_accepted', 'thread_mismatch', 'uncertain')),
   created_by uuid not null,
   approved_by uuid,
   approved_at timestamptz,
@@ -22,14 +22,14 @@ create table gc_gmail_test_followups (
   check ((approved_by is null) = (approved_at is null)),
   check (status = 'draft' or approved_at is not null),
   check ((provider_message_id is null) = (provider_thread_id is null)),
-  check ((status = 'provider_accepted') = (provider_message_id is not null))
+  check ((status in ('provider_accepted', 'thread_mismatch')) = (provider_message_id is not null))
 );
 
 create function pier_gc_gmail_followup_guard() returns trigger language plpgsql as $$
 begin
   if (to_jsonb(new) - array['status', 'approved_by', 'approved_at', 'attempt_id', 'provider_message_id', 'provider_thread_id', 'rfc_message_id'])
      is distinct from (to_jsonb(old) - array['status', 'approved_by', 'approved_at', 'attempt_id', 'provider_message_id', 'provider_thread_id', 'rfc_message_id'])
-     or old.status = 'uncertain' or old.status = 'provider_accepted' and (new.status <> old.status or new.provider_message_id is distinct from old.provider_message_id
+     or old.status in ('uncertain', 'thread_mismatch') or old.status = 'provider_accepted' and (new.status <> old.status or new.provider_message_id is distinct from old.provider_message_id
        or new.attempt_id is distinct from old.attempt_id or (old.rfc_message_id is not null and new.rfc_message_id is distinct from old.rfc_message_id))
      or (old.status <> 'draft' and new.envelope_sha256 <> old.envelope_sha256) then
     raise exception 'Live follow-up envelope and send results are immutable' using errcode = 'P0001';

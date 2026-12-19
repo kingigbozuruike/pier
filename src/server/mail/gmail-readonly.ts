@@ -301,8 +301,9 @@ export class GmailReadOnlyConnector {
     return text;
   }
 
-  async sendTestMime(operator: GmailOperator, raw: string, ready: () => Promise<void>, dispatchable: () => Promise<void>) {
-    if (!this.config.testSendGrant || !/^[A-Za-z0-9_-]{1,8192}$/.test(raw)) throw new Error("Gmail send not submitted");
+  async sendTestMime(operator: GmailOperator, raw: string, ready: () => Promise<void>, dispatchable: () => Promise<void>, threadId?: string) {
+    if (!this.config.testSendGrant || !/^[A-Za-z0-9_-]{1,8192}$/.test(raw) ||
+        (threadId !== undefined && !/^[A-Za-z0-9_-]{1,128}$/.test(threadId))) throw new Error("Gmail send not submitted");
     let auth: RequestInit;
     try {
       await ready();
@@ -313,7 +314,8 @@ export class GmailReadOnlyConnector {
       throw new Error("Gmail send not submitted");
     }
     return this.decode(await this.call(`${api}/messages/send`, {
-      method: "POST", headers: { ...auth.headers, "content-type": "application/json" }, body: JSON.stringify({ raw }),
+      method: "POST", headers: { ...auth.headers, "content-type": "application/json" },
+      body: JSON.stringify(threadId === undefined ? { raw } : { raw, threadId }),
     }), listing);
   }
 

@@ -28,7 +28,7 @@ export interface LiveFollowupEnvelope {
 
 interface Row {
   id: string; inquiry_id: string; forecast_revision_id: string; envelope: LiveFollowupEnvelope; envelope_sha256: string;
-  status: "draft" | "approved" | "sending" | "provider_accepted" | "uncertain"; attempt_id: string | null;
+  status: "draft" | "approved" | "sending" | "provider_accepted" | "thread_mismatch" | "uncertain"; attempt_id: string | null;
   provider_message_id: string | null; provider_thread_id: string | null; rfc_message_id: string | null;
 }
 interface InquiryState {
@@ -139,6 +139,7 @@ async function readBack(ctx: LiveContext, row: Row, inquiryThreadId: string) {
 export async function sendLiveFollowup(ctx: LiveContext, followupId: string, allowedRecipient: string) {
   const allowed = z.string().trim().toLowerCase().max(254).pipe(z.email()).refine((value) => ascii.test(value)).parse(allowedRecipient);
   const current = await load(ctx, followupId);
+  if (current.status === "thread_mismatch") throw new Error("Gmail accepted the follow-up on a different thread. Do not resend; check Sent mail.");
   if (current.status === "provider_accepted") {
     const inquiry = await inquiryState(ctx, current.inquiry_id, ctx.db, false);
     const rfc = current.rfc_message_id ?? await readBack(ctx, current, inquiry.provider_thread_id!);
@@ -183,7 +184,7 @@ export async function sendLiveFollowup(ctx: LiveContext, followupId: string, all
   };
   let sent: { id: string; threadId: string };
   try {
-    sent = await ctx.pilot.liveTest((connector) => connector.sendTestMime(ctx.operator, mime(envelope), ctx.ready, dispatchable));
+    sent = await ctx.pilot.liveTest((connector) => connector.sendTestMime(ctx.operator, mime(envelope), ctx.ready, dispatchable, inquiryThreadId));
   } catch (error) {
     if (error instanceof Error && error.message === "Gmail send not submitted") {
       await ctx.db.query("update gc_gmail_test_followups set status = 'approved', attempt_id = null where id = $1 and attempt_id = $2 and status = 'sending'",
@@ -194,10 +195,13 @@ export async function sendLiveFollowup(ctx: LiveContext, followupId: string, all
     throw new Error("Gmail send outcome is uncertain. Do not resend; check Sent mail.");
   }
   const accepted = await ctx.db.query(
-    "update gc_gmail_test_followups set status = 'provider_accepted', provider_message_id = $3, provider_thread_id = $4 where id = $1 and attempt_id = $2 and status = 'sending'",
-    [row.id, attempt, sent.id, sent.threadId]).catch(() => ({ rowCount: 0 }));
+    "update gc_gmail_test_followups set status = $5, provider_message_id = $3, provider_thread_id = $4 where id = $1 and attempt_id = $2 and status = 'sending'",
+    [row.id, attempt, sent.id, sent.threadId, sent.threadId === inquiryThreadId ? "provider_accepted" : "thread_mismatch"]).catch(() => ({ rowCount: 0 }));
   if (accepted.rowCount !== 1) {
     throw new Error("Gmail send outcome is uncertain: Gmail accepted it but Pier did not record it. Do not resend; check Sent mail.");
+  }
+  if (sent.threadId !== inquiryThreadId) {
+    throw new Error("Gmail accepted the follow-up on a different thread than the inquiry. Do not resend; check Sent mail.");
   }
   let rfcMessageId: string | null = null;
   try {

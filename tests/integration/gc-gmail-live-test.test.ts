@@ -89,6 +89,8 @@ it("runs Gmail candidate text, model proposal, exact approval, Gmail send and an
   ];
   let raw = "";
   let sends = 0;
+  let forceThread: string | undefined;
+  const sentBodies: { raw: string; threadId?: string }[] = [];
   const metadata: Record<string, { threadId: string; labelIds?: string[]; headers: { name: string; value: string }[] }> = {
     intake1: { threadId: "t-intake", headers: [{ name: "From", value: "planner@example.invalid" }, { name: "To", value: email },
       { name: "Subject", value: "HPC-2417 Harbor Point new project" }] },
@@ -108,8 +110,11 @@ it("runs Gmail candidate text, model proposal, exact approval, Gmail send and an
       raw = Buffer.from(JSON.parse(String(init?.body)).raw, "base64url").toString();
       const rfc = /Message-ID: (\S+)/.exec(raw)![1]!;
       const sentId = `sent${++sends}`;
-      metadata[sentId] = { threadId: "t-inquiry", labelIds: ["SENT"], headers: [{ name: "Message-ID", value: rfc }] };
-      return Response.json({ id: sentId, threadId: "t-inquiry", labelIds: ["SENT"] });
+      const requested = JSON.parse(String(init?.body)) as { raw: string; threadId?: string };
+      sentBodies.push(requested);
+      const threadId = forceThread ?? requested.threadId ?? (sends === 1 ? "t-inquiry" : `t-new-${sends}`);
+      metadata[sentId] = { threadId, labelIds: ["SENT"], headers: [{ name: "Message-ID", value: rfc }] };
+      return Response.json({ id: sentId, threadId, labelIds: ["SENT"] });
     }
     const id = url.pathname.split("/").pop()!;
     if (url.searchParams.get("format") === "full") return multipart(id, metadata[id]!.threadId, texts[id]!);
@@ -256,6 +261,9 @@ it("runs Gmail candidate text, model proposal, exact approval, Gmail send and an
   expect(raw).toContain(`References: ${rfc}`);
   expect(raw).toContain("Subject: Re: Pier test inquiry HPC-2417: lead times");
   expect(sends).toBe(2);
+  expect(sentBodies[0]).not.toHaveProperty("threadId");
+  expect(sentBodies[1]).toMatchObject({ threadId: "t-inquiry" });
+  expect(Object.keys(sentBodies[1]!)).toEqual(["raw", "threadId"]);
   await expect(sendLiveFollowup(ctx, follow.id, counterpart)).resolves.toEqual(followSent);
   expect(sends).toBe(2);
   expect(await showLiveFollowup(ctx, follow.id)).toMatchObject({ status: "provider_accepted" });
@@ -276,6 +284,24 @@ it("runs Gmail candidate text, model proposal, exact approval, Gmail send and an
   await expect(sendLiveFollowup(ctx, stale.id, counterpart)).rejects.toThrow("not an approved exact send");
   expect(sends).toBe(2);
   await expect(draftLiveFollowup(ctx, cloneId, followInput)).rejects.toThrow();
+
+  await db.query(
+    `insert into gc_gmail_test_inquiries (org_id,binding_id,project_id,source_message_key,proposal,envelope,envelope_sha256,status,approved_by,approved_at,
+       provider_message_id,provider_thread_id,rfc_message_id,register,register_sha256,register_reviewed_by,register_reviewed_at,reply_message_key,
+       forecast_baseline,forecast_baseline_sha256,forecast_revisions,expires_at)
+     select org_id,binding_id,project_id,repeat('c',64),proposal,envelope,envelope_sha256,status,approved_by,approved_at,
+       provider_message_id,provider_thread_id,rfc_message_id,register,register_sha256,register_reviewed_by,register_reviewed_at,repeat('d',64),
+       forecast_baseline,forecast_baseline_sha256,forecast_revisions,expires_at from gc_gmail_test_inquiries where id = $1`, [draft.id]);
+  const splitId = (await db.query<{ id: string }>("select id from gc_gmail_test_inquiries where source_message_key = repeat('c',64)")).rows[0]!.id;
+  const split = await draftLiveFollowup(ctx, splitId, followInput);
+  await approveLiveFollowup(ctx, split.id, split.sha256);
+  forceThread = "t-wrong";
+  await expect(sendLiveFollowup(ctx, split.id, counterpart)).rejects.toThrow("different thread");
+  forceThread = undefined;
+  expect(sends).toBe(3);
+  expect(await showLiveFollowup(ctx, split.id)).toMatchObject({ status: "thread_mismatch", sent: { threadId: "t-wrong" } });
+  await expect(sendLiveFollowup(ctx, split.id, counterpart)).rejects.toThrow("different thread");
+  expect(sends).toBe(3);
   const usage = await db.query("select metadata from audit_events where event_type = 'gc_interpretation.usage' and metadata->>'responseId' = 'msg_1'");
   expect(reservations).toHaveLength(6);
   expect(reservations.every((micros) => micros > 15_360 && micros < 70_000)).toBe(true);

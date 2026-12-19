@@ -14,7 +14,7 @@ Code: [live flow](../src/server/gc-intake/gmail-live-test.ts), [Anthropic adapte
 | `PIER_GMAIL_MODEL_ENABLE=1`, `ANTHROPIC_API_KEY`, `PIER_ANTHROPIC_PRICING_CONFIRMED` | `propose`, `reply`. The confirmation must equal `anthropicPricing` in [interpretation](../src/server/gc-intake/model-interpretation.ts) exactly, after the operator rechecks the official pricing page. |
 | `PIER_GMAIL_SEND_ENABLE=1` + `PIER_GMAIL_TEST_RECIPIENT` | `send`, only to that exact recipient, which must equal the approved envelope's `to`. |
 
-The live-test transport allows only: the existing metadata calls, `messages/{id}?format=full` with the fixed text field mask, and `POST messages/send` with a `{"raw"}` body. No attachment, modify, label or settings calls.
+The live-test transport allows only: the existing metadata calls, `messages/{id}?format=full` with the fixed text field mask, and `POST messages/send` with a `{"raw"}` body or `{"raw","threadId"}` with a validated thread ID. No attachment, modify, label or settings calls.
 
 ## Operator sequence
 
@@ -45,7 +45,7 @@ One threaded follow-up per inquiry, to the same approved counterpart only. Migra
 
 - `followup-draft <draftId> <forecastRevisionId> <objective> <selection> <bodyFile>`: no Gmail call. Requires a reviewed register and the **current** accepted forecast revision. The envelope is exact: from the mailbox, to the original approved recipient, `Re:` subject, a fresh Message-ID, `In-Reply-To`/`References` set to the stored inquiry Message-ID, plain ASCII body (no attachments), pinned revision, register digest and operator (owner). Prints the id and SHA-256.
 - `followup-approve <followupId> <sha256>`: exact digest only; refused if the forecast has a newer revision. Sends nothing.
-- `followup-send <followupId>` (needs read and send gates and `PIER_GMAIL_TEST_RECIPIENT`, which must equal the envelope's `to`): rechecks digest, recipient, thread, reference and that the pinned revision is still the tip, again just before submission with the lease. Failure before submission returns the draft to `approved`; a provider error or missing acceptance write is `uncertain` and is never resent; the Sent copy must be on the inquiry thread with one Message-ID.
+- `followup-send <followupId>` (needs read and send gates and `PIER_GMAIL_TEST_RECIPIENT`, which must equal the envelope's `to`): rechecks digest, recipient, thread, reference and that the pinned revision is still the tip, again just before submission with the lease. It sends Gmail the pinned `threadId` along with the MIME references. Failure before submission returns the draft to `approved`; a provider error or missing acceptance write is `uncertain` and is never resent. A provider response on a different thread is recorded as `thread_mismatch` and never resent; the Sent copy must also confirm the inquiry thread and one Message-ID.
 - `followup-show <followupId>`.
 
 Interpreting the reply to the follow-up, the new forecast revision and closure are not implemented yet.
