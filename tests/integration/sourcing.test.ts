@@ -52,7 +52,7 @@ describe("headless takeoff to sourcing plan", () => {
     const before = await getSourcingRun(avery, runId);
     expect(before.status).toBe("planning");
     expect(before.plan).toBeNull();
-    expect(before.project).toMatchObject({ name: "Riverside Medical Office (synthetic)", jobReference: "NB-ELEC-0001" });
+    expect(before.project).toMatchObject({ name: "Riverside Medical Office", jobReference: "NB-ELEC-0001" });
     expect(before.jobs).toEqual([{ kind: "plan_sourcing_run", status: "queued", attempts: 0, lastError: null }]);
     // Every source row is kept; the malformed one is out of scope, not dropped; the repeat is kept.
     expect(before.lines).toHaveLength(13);
@@ -87,7 +87,7 @@ describe("headless takeoff to sourcing plan", () => {
     expect(decision("Metro").contact).toMatchObject({ email: "rfq@metroelectric.example" });
 
     const lighting = lot(view, "electrical.lighting");
-    expect(lighting.candidates.filter((c) => c.decision === "invited").map((c) => c.supplierName)).toEqual(["Metro Electric Supply (synthetic)"]);
+    expect(lighting.candidates.filter((c) => c.decision === "invited").map((c) => c.supplierName)).toEqual(["Metro Electric Supply"]);
     const lightingReasons = Object.fromEntries(lighting.candidates.map((c) => [c.supplierName.split(" (")[0], c.reasons]));
     expect(lightingReasons["Beacon Lighting"]).toEqual(["rfq_contact_not_designated"]);
     expect(lightingReasons["Northstar Fixtures"]).toEqual(["service_area_unknown"]);
@@ -97,7 +97,7 @@ describe("headless takeoff to sourcing plan", () => {
     expect(devices.eligibleCount).toBe(5);
     expect(devices.invitedCount).toBe(4);
     expect(devices.candidates.filter((c) => c.decision === "eligible_not_invited")).toHaveLength(1);
-    expect(devices.candidates[0]!.supplierName).toBe("Switchgear Direct (synthetic)");
+    expect(devices.candidates[0]!.supplierName).toBe("Switchgear Direct");
     expect(devices.candidates.find((c) => c.supplierName.startsWith("Relay"))!.reasons).toEqual(["no_active_contact"]);
     // "Wire nut" is a device, not wire: the more specific term wins.
     const wireNut = view.lines.find((l) => l.itemRef === "E-304")!;
@@ -160,7 +160,7 @@ describe("headless takeoff to sourcing plan", () => {
       categories: [],
       suppliers: [
         {
-          name: "Late Entrant Wire (synthetic)",
+          name: "Late Entrant Wire",
           contacts: [{ name: "Lia Late", email: "lia@latewire.example" }],
           capabilities: [{ category: "electrical.wire" }],
           servicePostalPrefixes: ["787"],
@@ -211,7 +211,7 @@ describe("same takeoff, changed job details", () => {
   const moved = electricalJob({
     jobReference: "NB-CTX-0001",
     needBy: "2027-04-15",
-    deliveryLocation: "Remote site (synthetic)",
+    deliveryLocation: "Remote site",
     deliveryPostalCode: "99999",
   });
   let first: RunView;
@@ -236,7 +236,7 @@ describe("same takeoff, changed job details", () => {
 
     await drainJobs(JOB_DEFINITIONS);
     second = await getSourcingRun(avery, result.runId);
-    expect(second.job).toMatchObject({ needBy: "2027-04-15", deliveryLocation: "Remote site (synthetic)", deliveryPostalCode: "99999" });
+    expect(second.job).toMatchObject({ needBy: "2027-04-15", deliveryLocation: "Remote site", deliveryPostalCode: "99999" });
     expect(second.takeoffSha256).toBe(first.takeoffSha256);
     const scope = (v: RunView) => v.lines.map((l) => [l.sourceRowNumber, l.description, l.quantity, l.unit, l.selected]);
     expect(scope(second)).toEqual(scope(first));
@@ -346,7 +346,7 @@ describe("input validation", () => {
     const file = electricalTakeoff();
     await expectAppError(startSourcingFromTakeoff(store, avery, electricalJob({ deliveryPostalCode: null }), file, opts), "validation");
     await expectAppError(
-      startSourcingFromTakeoff(store, avery, electricalJob({ deliveryBasis: "other", deliveryNotes: "Crane lift (synthetic)", deliveryPostalCode: null }), file, opts),
+      startSourcingFromTakeoff(store, avery, electricalJob({ deliveryBasis: "other", deliveryNotes: "Crane lift", deliveryPostalCode: null }), file, opts),
       "validation",
     );
     await expectAppError(startSourcingFromTakeoff(store, avery, electricalJob({ needBy: "2026-12-01" }), file, opts), "validation");
@@ -398,7 +398,7 @@ describe("tenancy and access", () => {
   it("only lets admins change routing data", async () => {
     await expectAppError(importSupplierDirectory(jordan, { categories: [], suppliers: [] }), "forbidden");
     await expectAppError(
-      importSupplierDirectory(avery, { categories: [], suppliers: [{ name: "X (synthetic)", capabilities: [{ category: "no.such" }] }] }),
+      importSupplierDirectory(avery, { categories: [], suppliers: [{ name: "X", capabilities: [{ category: "no.such" }] }] }),
       "validation",
     );
   });
@@ -480,7 +480,7 @@ describe("directory fixes after planning", () => {
     expect((await getSourcingRun(avery, first.runId)).status).toBe("blocked");
     expect(await startSourcingFromTakeoff(store, avery, job, electricalTakeoff(), opts)).toMatchObject({ runId: first.runId, replay: true });
 
-    await addSupplier("Far Reach Electric (synthetic)", "fran@farreach.example", ["electrical.wire", "electrical.lighting", "electrical.devices"]);
+    await addSupplier("Far Reach Electric", "fran@farreach.example", ["electrical.wire", "electrical.lighting", "electrical.devices"]);
     const replanned = await startSourcingFromTakeoff(store, avery, job, electricalTakeoff(), opts);
     expect(replanned).toMatchObject({ replay: false, revisionNo: 2, supersededRunId: first.runId, packageId: first.packageId });
     const old = await getSourcingRun(avery, first.runId);
@@ -500,7 +500,7 @@ describe("directory fixes after planning", () => {
     await drainJobs(JOB_DEFINITIONS);
     const copperline = electricalDirectory().suppliers.find((s) => s.name.startsWith("Copperline"))!;
     await importSupplierDirectory(avery, { categories: [], suppliers: [{ ...copperline, servicePostalPrefixes: [...copperline.servicePostalPrefixes!, "555"] }] });
-    await addSupplier("Elsewhere Electric (synthetic)", "elle@elsewhere.example", ["electrical.wire"]);
+    await addSupplier("Elsewhere Electric", "elle@elsewhere.example", ["electrical.wire"]);
 
     expect(await startSourcingFromTakeoff(store, avery, job, electricalTakeoff(), opts)).toMatchObject({ runId: first.runId, replay: true });
     expect(await countRows("sourcing_runs", "package_id = $1", [first.packageId])).toBe(1);
@@ -515,7 +515,7 @@ describe("directory fixes after planning", () => {
     expect(view.status).toBe("needs_batch_approval");
     await markSent(first.packageId, view.plan!.proposedRequests[0]!.supplierId);
 
-    await addSupplier("Second Reach Electric (synthetic)", "sid@secondreach.example", ["electrical.wire"]);
+    await addSupplier("Second Reach Electric", "sid@secondreach.example", ["electrical.wire"]);
     expect(await startSourcingFromTakeoff(store, avery, job, electricalTakeoff(), opts)).toMatchObject({ runId: first.runId, replay: true });
     expect(await countRows("sourcing_runs", "package_id = $1", [first.packageId])).toBe(1);
     expect((await getSourcingRun(avery, first.runId)).status).toBe("needs_batch_approval");

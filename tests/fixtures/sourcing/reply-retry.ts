@@ -25,9 +25,9 @@ export async function openReplyRetryScenario(actor: Actor, store: ObjectStore, f
     },
   };
   await importSupplierDirectory(actor, {
-    categories: [{ code: "ui.retry", name: "Retry wire (synthetic)", terms: ["synthetic retry test wire"] }],
+    categories: [{ code: "ui.retry", name: "Retry wire", terms: ["synthetic retry test wire"] }],
     suppliers: ["Cedar", "Maple", "Oak"].map((name) => ({
-      name: `${name} retry fixture (synthetic)`, contacts: [{ name: `${name} desk`, email: `rfq@${name.toLowerCase()}-retry.example`, rfqDefault: true }],
+      name: `${name} retry fixture`, contacts: [{ name: `${name} desk`, email: `rfq@${name.toLowerCase()}-retry.example`, rfqDefault: true }],
       capabilities: [{ category: "ui.retry" }], servicePostalPrefixes: ["787"],
     })),
   });

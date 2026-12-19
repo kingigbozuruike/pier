@@ -180,7 +180,7 @@ it("carries any package the source names through intake, inquiry and the synthet
   expect(draft.status).toBe("draft");
   expect(draft.envelope!.scope.map((item) => item.code)).toEqual(["cooling", "switchgear"]);
   expect(draft.envelope).toMatchObject({
-    subject: "Synthetic availability inquiry: Chilled water plant, Main switchgear",
+    subject: "Availability inquiry: Chilled water plant, Main switchgear",
     returnBy: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
     recipient: { email: "estimating@steel-trade.example.invalid" },
   });

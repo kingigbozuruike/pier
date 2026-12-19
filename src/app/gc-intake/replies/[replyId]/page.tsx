@@ -6,7 +6,7 @@ import { AppError } from "@/server/errors";
 import { getTradeReply, type QuarantineReason } from "@/server/gc-intake/trade-replies";
 import { nativeNotFound } from "@/server/not-found";
 
-export const metadata = { title: "Synthetic reply evidence" };
+export const metadata = { title: "Reply evidence" };
 
 const reasons: Record<QuarantineReason, string> = {
   thread_mismatch: "The thread does not identify an accepted simulator receipt in this mailbox.",
@@ -30,10 +30,10 @@ export default async function TradeReplyPage({ params }: { params: Promise<{ rep
     <Link href={reply.intake_id ? `/gc-intake/${reply.intake_id}/inquiry` : "/gc-intake"} className="btn btn-secondary">
       {reply.intake_id ? "Back to inquiry" : "Back to intake"}
     </Link>
-    <h1 className="text-2xl font-semibold tracking-tight">Synthetic reply evidence</h1>
+    <h1 className="text-2xl font-semibold tracking-tight">Reply evidence</h1>
     {reply.quarantine_reason ? <Callout tone="warning" title="Reply not linked">
       {reasons[reply.quarantine_reason]} Originals are retained in this tenant’s private evidence. No project or package facts changed.
-    </Callout> : <Callout tone="success" title="Simulated reply matched">The original evidence is immutable. This was not connected mail.</Callout>}
+    </Callout> : <Callout tone="success" title="Reply matched">The original evidence is immutable. This reply came through the local inbox, not connected mail.</Callout>}
     <Card>
       <CardHeader title="Received envelope" />
       <dl className="grid gap-3 p-4 text-sm sm:grid-cols-2">

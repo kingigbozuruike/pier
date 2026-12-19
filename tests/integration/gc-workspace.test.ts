@@ -14,7 +14,7 @@ it("binds the package register, canonical forecast, decision, follow-through and
   await closePool();
 
   const workspace = await loadGcWorkspace(avery, projectId);
-  expect(workspace.label).toBe("Canonical synthetic records");
+  expect(workspace.label).toBe("Canonical project records");
   expect(workspace.transport).toBe("simulated");
   expect(workspace.expiresAt).toBeNull();
   expect(workspace.project).toMatchObject({ name: "Summit Office Development", jobReference: "SUM-104" });

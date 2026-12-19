@@ -121,7 +121,7 @@ describe("database guards", () => {
   });
 
   it("records audit events scoped to the acting org", async () => {
-    const project = await createProject(sam, { name: "Audit check (synthetic)" });
+    const project = await createProject(sam, { name: "Audit check" });
     const { rows } = await getPool().query(
       `select org_id, actor_user_id, event_type from audit_events where entity_id = $1`,
       [project.id],

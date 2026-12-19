@@ -14,14 +14,14 @@ export function ReplyRegister({ register }: { register: Register }) {
   const location = (source: SourcePointer) => [sources.find((item) => item.artifactId === source.artifactId)?.filename,
     source.location].filter(Boolean).join(" · ");
   return <Card>
-    <CardHeader title="Provisional reply register" description="Deterministic fixture sheet interpretation. These are fictional trade statements, not confirmed facts." />
+    <CardHeader title="Provisional reply register" description="Deterministic fixture sheet interpretation. These are trade statements read from the local inbox, not confirmed facts." />
     <div className="space-y-4 p-4 text-sm">
       <p className="wrap-anywhere font-semibold">{project.name}{project.jobReference ? ` · ${project.jobReference}` : ""}</p>
       {register.historicalSource ? <Callout title="Historical source" tone="warning">
         A newer intake source was received. This reply remains evidence for the earlier inquiry and does not update the newer source.
       </Callout> : null}
       <div>
-        <Badge tone="success">Simulated reply matched</Badge>
+        <Badge tone="success">Reply matched</Badge>
         <p className="mt-2 wrap-anywhere">{current.sender_address} · <time dateTime={current.received_at.toISOString()}>{formatDateTime(current.received_at)}</time></p>
         <Link className="inline-flex min-h-8 items-center text-link underline pointer-coarse:min-h-11" href={`/gc-intake/replies/${current.id}`}>View original reply and attachments</Link>
         <p className="text-muted">A reply does not close the inquiry or authorize another action.</p>

@@ -80,7 +80,7 @@ const auditLabels: Record<string, string> = {
 
 function codeText(pkg: GcPackageView) {
   if (pkg.code && pkg.codeVerified) return `Code ${pkg.code}`;
-  return pkg.code ? "No package code · synthetic sheet row" : "No package code";
+  return pkg.code ? "No package code · sheet label only" : "No package code";
 }
 
 function draftStatus(raw: string): LiveDraft["status"] {
@@ -232,9 +232,9 @@ export function GcWorkspaceView({ workspace, attentionOnly, liveActions, liveHre
           </a> : null}
         </div> : undefined}
       />
-      <Callout tone="warning" title="Synthetic workspace">
-        Every project record below is fictional demo data; no supplier, spend or purchase is connected. Transport is{" "}
-        <strong>{workspace.transport === "live" ? "Live" : "Simulated"}</strong> —{" "}
+      <Callout tone="warning" title="Demo workspace">
+        Every project record below is demo data; no supplier, spend or purchase is connected. Transport is{" "}
+        <strong>{workspace.transport === "live" ? "Live" : "Local"}</strong> —{" "}
         {workspace.transport === "live"
           ? "a real email goes only to the founder-controlled test address below, and nothing is sent until the separate send step after an exact approval."
           : "no email is delivered."}{" "}
@@ -251,7 +251,7 @@ export function GcWorkspaceView({ workspace, attentionOnly, liveActions, liveHre
           <div>
             <h2 id="register-heading" className="text-lg font-semibold">Register</h2>
             <p className="text-sm text-muted">{packageCountLine(workspace.packages)}</p>
-            {anchor ? <p className="text-xs text-muted">Project weeks · Project week 1 = {anchor} (fictional fixture).</p> : null}
+            {anchor ? <p className="text-xs text-muted">Project weeks · Project week 1 = {anchor} (demo project).</p> : null}
             {sourceNote ? <p className="text-xs text-muted">Package names come from {sourceNote}.</p> : null}
           </div>
           <Link href={attentionOnly ? base : `${base}?filter=attention`} className="btn btn-secondary" scroll={false}>
@@ -262,7 +262,7 @@ export function GcWorkspaceView({ workspace, attentionOnly, liveActions, liveHre
           <PackageTable packages={workspace.packages} />
           <PackageCards packages={workspace.packages} />
         </> : <Card><EmptyState title="No packages in the register">
-          {attentionOnly ? "No package needs attention right now." : "Run the synthetic workspace demo to seed a fictional project, its package register and its procurement records."}
+          {attentionOnly ? "No package needs attention right now." : "Run the workspace demo to seed a demo project, its package register and its procurement records."}
         </EmptyState></Card>}
       </section>
       {decisionPackages.map((pkg) => <DecisionDetail key={pkg.id} pkg={pkg} transport={workspace.transport} />)}
@@ -672,13 +672,13 @@ function FollowThrough({ pkg, transport }: { pkg: GcPackageView; transport: GcWo
         <dl className="mt-1 grid gap-2 min-[640px]:grid-cols-2">
           <CardCell label="Recipient">{decision.payload.participant.name} · {decision.payload.participant.email}</CardCell>
           <CardCell label="Attachments">{decision.payload.attachments ? `${decision.payload.attachments} files` : "None"}</CardCell>
-          <CardCell label="Transport mode">{transport === "live" ? "Live" : "Simulated"}</CardCell>
+          <CardCell label="Transport mode">{transport === "live" ? "Live" : "Local"}</CardCell>
           <CardCell label="Pinned source revision">{pkg.current ? `Reply ${pkg.current.replyId.slice(0, 8)} · ${shortDigest(pkg.current.snapshotSha256)}` : "Not recorded"}</CardCell>
         </dl>
         <p className="mt-2"><span className="text-xs text-muted">Subject</span><br /><span className="font-medium wrap-anywhere">{decision.payload.subject}</span></p>
         <p className="mt-1 whitespace-pre-wrap wrap-anywhere rounded bg-rail p-3 text-xs">{decision.payload.body}</p>
         <p className="mt-2 text-sm">
-          {decision.status === "approved" ? <Badge tone="success">Approved (synthetic)</Badge>
+          {decision.status === "approved" ? <Badge tone="success">Approved</Badge>
             : decision.status === "stale" ? <Badge tone={decision.approvedAt ? "warning" : "danger"}>
               {decision.approvedAt ? "Approved, then superseded" : "Stale — superseded"}</Badge>
             : <Badge tone="warning">Draft — awaiting approval</Badge>}

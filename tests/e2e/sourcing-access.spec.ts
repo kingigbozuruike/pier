@@ -73,7 +73,7 @@ for (const kind of ["override", "revised run"] as const) {
       const page = await context.newPage();
       const path = `/sourcing/${fixture.runId}`;
       await page.goto(path);
-      await expect(page.getByText(/Local synthetic workspace/)).toBeVisible();
+      await expect(page.getByRole("note").filter({ hasText: "Local workspace" }).first()).toBeVisible();
       if (kind === "override") {
         await page.getByLabel(/Birch split wire/).uncheck();
         await page.getByLabel(/Cedar split wire/).check();
@@ -83,7 +83,7 @@ for (const kind of ["override", "revised run"] as const) {
       const before = await getRunWorkspace(avery, fixture.runId);
       const outbound = await getPool().query("select * from outbound_messages where run_id = $1 order by id", [fixture.runId]);
       const approvals = await getPool().query("select * from sourcing_batch_approvals where run_id = $1 order by id", [fixture.runId]);
-      // Another tab switches the synthetic buyer while this form is open.
+      // Another tab switches the buyer while this form is open.
       await context.addCookies([{ name: "pier_local_identity", value: `${sam.userId}:${sam.orgId}`, url: E2E_ORIGIN }]);
       const post = page.waitForResponse((r) => r.request().method() === "POST" && new URL(r.url()).pathname === path);
       await page.getByRole("button", { name: kind === "override" ? "Save package override" : "Request revised run", exact: true }).click();

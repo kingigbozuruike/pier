@@ -22,16 +22,16 @@ const { rows: [actor] } = await db.query<Actor>(
 );
 assert.ok(actor, "Run db:reset to load the synthetic workspace first");
 const DEMO_LOTS = [
-  { code: "demo.wire", name: "Building wire (synthetic)", term: "demo copper conductor", vendors: ["Cedar", "Maple"] },
-  { code: "demo.lighting", name: "Lighting (synthetic)", term: "demo panel luminaire", vendors: ["Aspen", "Willow"] },
-  { code: "demo.devices", name: "Wiring devices (synthetic)", term: "demo outlet device", vendors: ["Hazel", "Rowan"] },
+  { code: "demo.wire", name: "Building wire", term: "demo copper conductor", vendors: ["Cedar", "Maple"] },
+  { code: "demo.lighting", name: "Lighting", term: "demo panel luminaire", vendors: ["Aspen", "Willow"] },
+  { code: "demo.devices", name: "Wiring devices", term: "demo outlet device", vendors: ["Hazel", "Rowan"] },
 ];
 /** The first vendor in each lot quotes 10 per unit, the second 12. */
 const LOWER_PRICED = new Set(DEMO_LOTS.map((lot) => lot.vendors[0]!.toLowerCase()));
 await importSupplierDirectory(actor, {
   categories: DEMO_LOTS.map(({ code, name, term }) => ({ code, name, terms: [term] })),
   suppliers: DEMO_LOTS.flatMap((lot) => lot.vendors.map((name) => ({
-    name: `${name} Electrical (synthetic)`, contacts: [{ name: `${name} RFQ desk`, email: `rfq@${name.toLowerCase()}-demo.example`, rfqDefault: true }],
+    name: `${name} Electrical`, contacts: [{ name: `${name} RFQ desk`, email: `rfq@${name.toLowerCase()}-demo.example`, rfqDefault: true }],
     capabilities: [{ category: lot.code }], servicePostalPrefixes: ["787"],
   }))),
 });

@@ -123,7 +123,7 @@ export function ReviewQueue({ run, linesInScope, packageHref, lots, scopeExcepti
       <RunRefresh />
     </> : <>
       {run.status === "needs_batch_approval" && !draft && <>
-        <Callout role="status" title="Preparing the exact batch">Review will be available once Pier prepares the synthetic requests.</Callout>
+        <Callout role="status" title="Preparing the exact batch">Review will be available once Pier prepares the requests.</Callout>
         <RunRefresh />
       </>}
       {run.status === "blocked" && <div className="card">
@@ -213,7 +213,7 @@ export function ReviewQueue({ run, linesInScope, packageHref, lots, scopeExcepti
         {scopeExceptions.map(decision)}
       </section>}
     </>}
-    <p className="flex items-center justify-center gap-1.5 text-center text-xs text-muted"><FlaskConical className="size-4" aria-hidden="true" />Synthetic workspace · No live emails or orders</p>
+    <p className="flex items-center justify-center gap-1.5 text-center text-xs text-muted"><FlaskConical className="size-4" aria-hidden="true" />Local workspace · No live emails or orders</p>
     {rules && <ReviewDialog title="How routing works" onClose={() => { setRules(false); restoreFocus(); }}>
       <div className="space-y-3 p-5 text-sm">
         <p>Pier uses the directory as it was when this run was planned. A supplier must cover the entire lot, serve the job’s delivery area when applicable, and have an unambiguous RFQ contact.</p>

@@ -30,7 +30,7 @@ test("saves, finalises and records an external RFQ, then keeps replies with the 
   test.setTimeout(120_000);
   await page.setViewportSize(DESKTOP);
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-  const project = `Riverside improvements (synthetic) ${randomUUID().slice(0, 6)}`;
+  const project = `Riverside improvements ${randomUUID().slice(0, 6)}`;
   await page.goto("/");
   await page.getByRole("button", { name: "New project" }).click();
   await page.getByLabel("Project name").fill(project);
@@ -72,7 +72,7 @@ test("saves, finalises and records an external RFQ, then keeps replies with the 
   await expect(supplier).toHaveAttribute("aria-invalid", "true");
   await expect(supplier).toHaveAccessibleDescription("Choose a supplier from the list");
   await expect(page.getByRole("alert").filter({ hasText: "Choose a supplier from the list" })).toBeVisible();
-  await page.getByLabel("Add a supplier to quote this package").selectOption({ label: "Cascade Rebar Supply (synthetic)" });
+  await page.getByLabel("Add a supplier to quote this package").selectOption({ label: "Cascade Rebar Supply" });
   await page.getByRole("button", { name: "Start RFQ draft" }).click();
   await expect(page.getByRole("heading", { name: /RFQ for Cascade/ })).toBeVisible();
   const rfqUrl = page.url();
@@ -175,7 +175,7 @@ test("saves, finalises and records an external RFQ, then keeps replies with the 
   const pasted = reply.getByLabel("Pasted text");
   await reply.getByRole("button", { name: "Record reply and enter quote" }).click();
   await expect(pasted).toHaveAccessibleDescription(/Paste the part of the supplier/);
-  await pasted.fill("Synthetic quotation: 1200 LF of Grade 60 rebar at $2.50/LF.");
+  await pasted.fill("Quotation: 1200 LF of Grade 60 rebar at $2.50/LF.");
   await checkThemes(page, "record-reply");
   await reply.getByRole("button", { name: "Record reply and enter quote" }).click();
   await expect(page.getByLabel("Pasted text from the supplier")).toContainText("$2.50/LF");
@@ -278,7 +278,7 @@ test("saves, finalises and records an external RFQ, then keeps replies with the 
   await expect(reply).toBeHidden();
   await checkThemes(page, "historical");
 
-  await page.getByRole("combobox", { name: "Synthetic buyer" }).selectOption({ label: "Sam Okafor · Southgate Construction (synthetic)" });
+  await page.getByRole("combobox", { name: "Buyer" }).selectOption({ label: "Sam Okafor · Southgate Construction" });
   await expect(page.getByRole("complementary", { name: "Workspace" }).getByText("Sam Okafor", { exact: true })).toBeVisible();
   const inaccessibleRfq = await page.goto(rfqUrl);
   expect(inaccessibleRfq?.status()).toBe(404);

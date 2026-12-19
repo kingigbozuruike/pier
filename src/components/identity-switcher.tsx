@@ -8,14 +8,14 @@ export interface IdentityOption {
   label: string;
 }
 
-/** Local-only: swaps between seeded synthetic buyers. Not a sign-in flow. */
+/** Local-only: swaps between seeded buyers. Not a sign-in flow. */
 export function IdentitySwitcher({ options, current }: { options: IdentityOption[]; current: string }) {
   const id = useId();
   const currentLabel = options.find((o) => o.value === current)?.label;
   return (
     <form action={switchLocalIdentity}>
       <label htmlFor={id} className="mb-1 block text-xs font-medium text-muted">
-        Synthetic buyer
+        Buyer
       </label>
       <select
         id={id}

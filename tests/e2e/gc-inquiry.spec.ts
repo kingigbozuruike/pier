@@ -42,7 +42,7 @@ for (const width of [1280, 390]) {
     await page.goto(`/gc-intake/${id}`);
     await page.getByRole("link", { name: "Review trade inquiry" }).click();
     await expect(page).toHaveURL(path(id));
-    const trigger = page.getByRole("button", { name: "Review simulated inquiry" });
+    const trigger = page.getByRole("button", { name: "Review inquiry" });
     await trigger.click();
     const dialog = page.getByRole("dialog");
     await expect(dialog.getByRole("heading", { name: "Review exact inquiry" })).toBeFocused();
@@ -62,14 +62,14 @@ for (const width of [1280, 390]) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     await capture("approval");
     await dialog.getByRole("checkbox").check();
-    await dialog.getByRole("button", { name: "Approve and queue simulation" }).click();
-    await expect(page.getByRole("heading", { name: "Queued for simulated dispatch" })).toBeFocused();
+    await dialog.getByRole("button", { name: "Approve and queue send" }).click();
+    await expect(page.getByRole("heading", { name: "Queued for dispatch" })).toBeFocused();
     await expect(page.getByText(/Approved by Morgan Ellis/)).toBeVisible();
     await capture("queued");
     expect(await dispatchNextInquiry(intakeDemoActor)).toMatchObject({ status: "provider_accepted" });
     await page.getByRole("link", { name: "Refresh status" }).click();
-    await expect(page.getByRole("heading", { name: "Accepted by simulator — no email delivered" })).toBeVisible();
-    await expect(page.getByText(/Awaiting simulated reply/)).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Accepted — no email delivered" })).toBeVisible();
+    await expect(page.getByText(/Awaiting reply/)).toBeVisible();
     await expect(page.getByRole("button", { name: /Retry|Resend/ })).toHaveCount(0);
     await capture("accepted");
     await context.close();
@@ -80,14 +80,14 @@ test("stale review cannot approve changed mailbox content, and other tenants can
   const id = await linkedRevision();
   await identify(context);
   await page.goto(path(id));
-  await page.getByRole("button", { name: "Review simulated inquiry" }).click();
+  await page.getByRole("button", { name: "Review inquiry" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("checkbox").check();
   const source = await getIntakeReview(intakeDemoActor, id);
   const { rows: [mailbox] } = await getPool().query<{ address: string }>("select address from sourcing_mailboxes where id = $1", [source.mailboxId]);
   try {
     await getPool().query("update sourcing_mailboxes set address = 'changed@gc.example.invalid' where id = $1", [source.mailboxId]);
-    await dialog.getByRole("button", { name: "Approve and queue simulation" }).click();
+    await dialog.getByRole("button", { name: "Approve and queue send" }).click();
     await expect(dialog.getByRole("alert")).toContainText("This inquiry changed. Review the current version before approving.");
     await expect(dialog.getByRole("link", { name: "Reload inquiry" })).toBeVisible();
     expect((await getInquiryReview(intakeDemoActor, id)).status).toBe("draft");
@@ -108,7 +108,7 @@ test("definitive simulation failure and unknown outcome remain distinct without 
     const adapter = new SyntheticMailAdapter<MailEnvelope>({ byMessage: { [`gc-inquiry:${approved}`]: status } });
     expect(await dispatchNextInquiry(intakeDemoActor, adapter)).toEqual({ id: approved, status });
     await page.goto(path(id));
-    await expect(page.getByRole("heading", { name: status === "failed" ? "Simulation failed" : "Simulation outcome unknown" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: status === "failed" ? "Send failed" : "Send outcome unknown" })).toBeVisible();
     await expect(page.getByText(/Attempt recorded/)).toBeVisible();
     await expect(page.getByRole("button", { name: /Retry|Resend|Approve/ })).toHaveCount(0);
     if (process.env.GC_INQUIRY_SCREENSHOTS) {

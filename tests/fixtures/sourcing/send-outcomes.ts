@@ -22,9 +22,9 @@ export async function openSendOutcomeScenario(actor: Actor, store: ObjectStore) 
   const vendors = ["Alder", "Birch", "Cedar", "Dogwood"].map((name) => ({ name, email: `rfq@${name.toLowerCase()}-${tag}.outcome.example` }));
   const adapter = new SyntheticMailAdapter({ byRecipient: { [vendors[2]!.email]: "failed", [vendors[3]!.email]: "uncertain" } });
   await importSupplierDirectory(actor, {
-    categories: [{ code: `ui.outcome.${tag}`, name: "Send outcome wire (synthetic)", terms: [`outcome test wire ${tag}`] }],
+    categories: [{ code: `ui.outcome.${tag}`, name: "Send outcome wire", terms: [`outcome test wire ${tag}`] }],
     suppliers: vendors.map((v) => ({
-      name: `${v.name} outcome ${tag} (synthetic)`, contacts: [{ name: `${v.name} desk`, email: v.email, rfqDefault: true }],
+      name: `${v.name} outcome ${tag}`, contacts: [{ name: `${v.name} desk`, email: v.email, rfqDefault: true }],
       capabilities: [{ category: `ui.outcome.${tag}` }], servicePostalPrefixes: ["787"],
     })),
   });

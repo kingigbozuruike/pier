@@ -37,7 +37,7 @@ for (const javaScriptEnabled of [true, false]) {
       await expect(hidden).toHaveCount(0);
       await oldest.click();
       await expect(page).toHaveURL(new RegExp(`/sourcing/${oldestId}$`));
-      await expect(page.getByText(/Local synthetic workspace/)).toBeVisible();
+      await expect(page.getByRole("note").filter({ hasText: "Local workspace" }).first()).toBeVisible();
       await page.goBack();
       await page.getByRole("link", { name: "Newest runs", exact: true }).click();
       await expect(page).toHaveURL(/\/sourcing$/);

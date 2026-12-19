@@ -5,7 +5,7 @@ import { SyntheticMailAdapter } from "../../src/server/mail/synthetic";
 import { classifyReply } from "../../src/server/sourcing/ingestion";
 
 const mailbox: Mailbox = {
-  id: "mailbox", orgId: "org", provider: "synthetic", address: "purchasing@example.com", displayName: "Synthetic buyer",
+  id: "mailbox", orgId: "org", provider: "synthetic", address: "purchasing@example.com", displayName: "Buyer",
   enabled: true, liveSendEnabled: false,
 };
 const request: SendRequest = {

@@ -14,13 +14,13 @@ import { getInquiryRegister } from "@/server/gc-intake/trade-replies";
 import { nativeNotFound } from "@/server/not-found";
 import { approveInquiryAction } from "./actions";
 
-export const metadata = { title: "Synthetic trade inquiry" };
+export const metadata = { title: "Trade inquiry" };
 
 const labels = {
-  draft: "Ready for review", blocked: "Not ready for approval", queued: "Queued for simulated dispatch",
-  sending: "Simulation attempt in progress", provider_accepted: "Accepted by simulator — no email delivered",
-  invalidated: "Approval invalidated — no dispatch", bounced: "Simulator rejected the message",
-  failed: "Simulation failed", uncertain: "Simulation outcome unknown",
+  draft: "Ready for review", blocked: "Not ready for approval", queued: "Queued for dispatch",
+  sending: "Send attempt in progress", provider_accepted: "Accepted — no email delivered",
+  invalidated: "Approval invalidated — no dispatch", bounced: "The local adapter rejected the message",
+  failed: "Send failed", uncertain: "Send outcome unknown",
 } as const;
 
 export default async function InquiryPage({ params, searchParams }: {
@@ -46,20 +46,20 @@ export default async function InquiryPage({ params, searchParams }: {
   return <article className="mx-auto max-w-3xl space-y-4">
     <Link href={`/gc-intake/${intakeId}`} className="btn btn-secondary">Back to intake evidence</Link>
     <h1 className="text-2xl font-semibold tracking-tight">Trade inquiry</h1>
-    <Callout title="Synthetic simulation — no connected mail">This uses a fictional trade address. Nothing is delivered by email.</Callout>
+    <Callout title="Local dispatch — no connected mail">This uses a test trade address. Nothing is delivered by email.</Callout>
     <Card>
       <div className="space-y-2 p-4">
         <IntakeHeading as="h2" focus={approvedNow} className="text-lg font-semibold">{heading}</IntakeHeading>
         <IntakeAnnouncement message={approvedNow ? `Approval recorded. ${heading}.`
-          : register ? "Simulated reply matched. Provisional register updated." : ""} />
+          : register ? "Reply matched. Provisional register updated." : ""} />
         {review.approvedAt ? <p className="wrap-anywhere text-sm text-muted">Approved by {review.approvedBy} · {formatDateTime(review.approvedAt)}</p> : null}
         {review.finishedAt ? <p className="text-sm text-muted">Attempt recorded · {formatDateTime(review.finishedAt)}</p> : null}
         {review.reason ? <p className="text-sm">{review.reason}</p> : null}
-        {review.status === "queued" ? <p className="text-sm">The simulator worker owns dispatch. No second approval is needed.</p> : null}
+        {review.status === "queued" ? <p className="text-sm">The local worker owns dispatch. No second approval is needed.</p> : null}
         {review.status === "provider_accepted" ? <>
-          <p className="wrap-anywhere text-sm">Simulator receipt: <code className="text-xs">{review.messageId}</code></p>
+          <p className="wrap-anywhere text-sm">Adapter receipt: <code className="text-xs">{review.messageId}</code></p>
           {register ? <a href="#reply-register" className="inline-flex min-h-8 items-center text-link underline pointer-coarse:min-h-11">Review matched reply</a>
-            : <p className="text-sm">Awaiting simulated reply.</p>}
+            : <p className="text-sm">Awaiting reply.</p>}
         </> : null}
         {review.status === "uncertain" ? <p className="text-sm">This is not a confirmed failure. Do not retry.</p> : null}
         {review.status === "draft" && review.sha256 ? <InquiryApproval href={href} sha256={review.sha256}

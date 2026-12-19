@@ -16,27 +16,27 @@ import { quoteText } from "./quote-evidence";
 export async function openSplitRecommendationScenario(actor: Actor, store: ObjectStore, options: { cedarQuote?: { validUntil?: string; deliveryBy?: string }; omitOakReply?: boolean; mixedTaxBases?: boolean } = {}) {
   let now = new Date("2099-01-01T12:00:00Z");
   const vendors = [
-    { name: "Birch split wire (synthetic)", slug: "birch", category: "ui.split.wire", price: 5 },
-    { name: "Cedar split wire (synthetic)", slug: "cedar", category: "ui.split.wire", price: 7 },
-    { name: "Maple split lighting (synthetic)", slug: "maple", category: "ui.split.lighting", price: 3 },
-    { name: "Oak split lighting (synthetic)", slug: "oak", category: "ui.split.lighting", price: 4 },
+    { name: "Birch split wire", slug: "birch", category: "ui.split.wire", price: 5 },
+    { name: "Cedar split wire", slug: "cedar", category: "ui.split.wire", price: 7 },
+    { name: "Maple split lighting", slug: "maple", category: "ui.split.lighting", price: 3 },
+    { name: "Oak split lighting", slug: "oak", category: "ui.split.lighting", price: 4 },
   ];
   await importSupplierDirectory(actor, {
     categories: [
-      { code: "ui.split.wire", name: "Split wire (synthetic)", terms: ["synthetic split copper"] },
-      { code: "ui.split.lighting", name: "Split lighting (synthetic)", terms: ["synthetic split luminaire"] },
+      { code: "ui.split.wire", name: "Split wire", terms: ["split copper"] },
+      { code: "ui.split.lighting", name: "Split lighting", terms: ["split luminaire"] },
     ],
     suppliers: vendors.map(({ name, slug, category }) => ({ name,
       contacts: [{ name: `${slug} desk`, email: `rfq@${slug}-split.example`, rfqDefault: true }],
       capabilities: [{ category }], servicePostalPrefixes: ["787"],
     })),
   });
-  const mailbox = await configureSourcingMailbox(actor, { address: `buyer-${randomUUID()}@split-fixture.example`, displayName: "Synthetic split fixture", enabled: true });
+  const mailbox = await configureSourcingMailbox(actor, { address: `buyer-${randomUUID()}@split-fixture.example`, displayName: "Split fixture", enabled: true });
   const adapter = new SyntheticMailAdapter();
   const cycle = (maxJobs?: number) => runSourcingWorkerCycle({ store, adapter, clock: () => now, maxJobs });
   const { runId, packageId } = await startSourcingFromTakeoff(store, actor,
     electricalJob({ jobReference: `SPLIT-${randomUUID()}`, needBy: day(now, 40), responseDue: day(now, 2) }),
-    { filename: "synthetic-split.csv", bytes: Buffer.from("Item,Description,Spec,Qty,UOM,Notes\nW-01,Synthetic split copper,UL 83,10,FT,Synthetic only\nL-01,Synthetic split luminaire,4000K,10,EA,Synthetic only\n") });
+    { filename: "synthetic-split.csv", bytes: Buffer.from("Item,Description,Spec,Qty,UOM,Notes\nW-01,Split copper,UL 83,10,FT,Sample only\nL-01,Split luminaire,4000K,10,EA,Synthetic only\n") });
   await cycle();
   const batch = await prepareApprovalBatch(actor, runId, { mailboxId: mailbox.id });
   await approveBatch(actor, runId, { approvalId: batch.approvalId, expectedBatchSha256: batch.batchSha256, mailboxId: mailbox.id, acknowledgedWarningIds: batch.coverageWarningIds });

@@ -12,7 +12,7 @@ test("desktop rail marks the current section and the skip link reaches main", as
   await expect(page.getByRole("button", { name: "Open navigation" })).toBeHidden();
   await expect(nav.getByRole("link", { name: "Projects" })).toHaveAttribute("aria-current", "page");
   await expect(nav.getByRole("link", { name: "Suppliers" })).not.toHaveAttribute("aria-current");
-  await expect(page.getByRole("note")).toContainText("Local synthetic workspace");
+  await expect(page.getByRole("note")).toContainText("Local workspace");
 
   await page.keyboard.press("Tab");
   await expect(page.getByRole("link", { name: "Skip to content" })).toBeFocused();
@@ -42,7 +42,7 @@ test("narrow screens use a keyboard-accessible navigation drawer", async ({ page
   await expect(drawer).toBeVisible();
   await expect(trigger).toHaveAttribute("aria-expanded", "true");
   await expect(drawer.getByRole("button", { name: "Close navigation" })).toBeFocused();
-  await expect(drawer.getByRole("combobox", { name: "Synthetic buyer" })).toBeVisible();
+  await expect(drawer.getByRole("combobox", { name: "Buyer" })).toBeVisible();
 
   await page.keyboard.press("Escape");
   await expect(drawer).toBeHidden();
@@ -55,16 +55,16 @@ test("narrow screens use a keyboard-accessible navigation drawer", async ({ page
   await expect(page.getByRole("banner")).toContainText("Suppliers");
 });
 
-test("switching the synthetic buyer updates the rail identity and workspace", async ({ page }) => {
+test("switching the buyer updates the rail identity and workspace", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/");
   const rail = page.getByRole("complementary", { name: "Workspace" });
   await expect(rail).toContainText("Avery Chen");
-  await expect(rail).toContainText("Northbank Builders (synthetic)");
+  await expect(rail).toContainText("Northbank Builders");
 
-  await rail.getByRole("combobox", { name: "Synthetic buyer" }).selectOption({ label: "Sam Okafor · Southgate Construction (synthetic)" });
+  await rail.getByRole("combobox", { name: "Buyer" }).selectOption({ label: "Sam Okafor · Southgate Construction" });
   await expect(rail.getByText("Sam Okafor", { exact: true })).toBeVisible();
-  await expect(rail.getByRole("link", { name: /Pier/ })).toContainText("Southgate Construction (synthetic)");
+  await expect(rail.getByRole("link", { name: /Pier/ })).toContainText("Southgate Construction");
 });
 
 test("not-found keeps the shell and offers a way back", async ({ page }) => {

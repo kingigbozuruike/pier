@@ -22,7 +22,7 @@ loadLocalEnv();
 async function revisedRfq() {
   const key = randomUUID();
   const store = getObjectStore();
-  const mailbox = await configureSourcingMailbox(avery, { address: `revision-${key}@round1a.example`, displayName: "Synthetic revision test", enabled: true });
+  const mailbox = await configureSourcingMailbox(avery, { address: `revision-${key}@round1a.example`, displayName: "Revision test desk", enabled: true });
   await importSupplierDirectory(avery, electricalDirectory());
   const { runId } = await startSourcingFromTakeoff(store, avery, electricalJob({ jobReference: `RFQ-${key}` }), electricalTakeoff(), { today: FIXTURE_TODAY });
   await drainJobs(JOB_DEFINITIONS);
@@ -86,7 +86,7 @@ for (const javaScriptEnabled of [true, false]) {
     test("late negative replies do not change the current reviewed quote badge", async ({ page }) => {
       const fixture = await revisedRfq();
       const { quoteId } = await recordReply(getObjectStore(), avery, fixture.rfqId, {
-        status: "received", repliedAt: fixture.sentAt, evidence: { sourceKind: "human_entry", sourceRef: "Synthetic reply to revision 2" },
+        status: "received", repliedAt: fixture.sentAt, evidence: { sourceKind: "human_entry", sourceRef: "Reply to revision 2" },
       });
       const view = await getQuoteView(avery, quoteId!);
       await saveQuoteRevision(avery, view.id, view.lockVersion, {
@@ -101,7 +101,7 @@ for (const javaScriptEnabled of [true, false]) {
       const cases = [
         ["no-bid", "No bid."],
         ["decline", "We decline to quote."],
-        ["bounce", "Synthetic delivery failure"],
+        ["bounce", "Delivery failure"],
       ] as const;
       for (const [index, [kind, body]] of cases.entries()) {
         const bounced = kind === "bounce";

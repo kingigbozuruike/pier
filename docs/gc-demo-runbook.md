@@ -4,7 +4,7 @@ One scripted operator run of the GC procurement loop against the dedicated Gmail
 
 **Pinned at:** `main` `866660b9` ("Record a live body-only intake from the pilot store (#73)"). Migration set applied through `0034_gc_gmail_live_intakes.sql`.
 
-**Fictional run.** The project is Summit Office Development, every counterparty address is fictional, the one real address is the founder-controlled test recipient, and the only durable writes outside the expiring pilot store are a `projects` row from a `create` intake decision.
+**Test run.** The project is Summit Office Development, every counterparty address is on a reserved `.invalid`/`.example` domain and never resolves, the one real address is the founder-controlled test recipient, and the only durable writes outside the expiring pilot store are a `projects` row from a `create` intake decision.
 
 ## What this run proves, and what it does not
 

@@ -180,16 +180,16 @@ for (const width of [1280, 390]) {
     // 4. The exact trade inquiry is reviewed and approved in the browser, then the simulator accepts it once.
     await page.getByRole("link", { name: "Review trade inquiry" }).click();
     await expect(page).toHaveURL(`${intakePath}/inquiry`);
-    await page.getByRole("button", { name: "Review simulated inquiry" }).click();
+    await page.getByRole("button", { name: "Review inquiry" }).click();
     const approval = page.getByRole("dialog");
     await expect(approval.getByRole("heading", { name: "Review exact inquiry" })).toBeFocused();
     expect((await getInquiryReview(actor, seeded.review.id)).status).toBe("draft");
     await approval.getByRole("checkbox").check();
-    await approval.getByRole("button", { name: "Approve and queue simulation" }).click();
-    await expect(page.getByRole("heading", { name: "Queued for simulated dispatch" })).toBeFocused();
+    await approval.getByRole("button", { name: "Approve and queue send" }).click();
+    await expect(page.getByRole("heading", { name: "Queued for dispatch" })).toBeFocused();
     expect(await dispatchNextInquiry(actor)).toMatchObject({ status: "provider_accepted" });
     await page.getByRole("link", { name: "Refresh status" }).click();
-    await expect(page.getByRole("heading", { name: "Accepted by simulator — no email delivered" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Accepted — no email delivered" })).toBeVisible();
     await expect(page.getByRole("button", { name: /Retry|Resend|Approve/ })).toHaveCount(0);
 
     // 5. The matched reply reaches the provisional register with its cited facts.
@@ -207,7 +207,7 @@ for (const width of [1280, 390]) {
     expect(initialRegister?.current).toBeTruthy();
     await page.goto(`${intakePath}/inquiry`);
     await page.getByRole("link", { name: "Review matched reply" }).click();
-    await expect(page.getByText("Simulated reply matched", { exact: true })).toBeVisible();
+    await expect(page.getByText("Reply matched", { exact: true })).toBeVisible();
     await expect(page.getByText("34 weeks", { exact: true })).toBeVisible();
     await expect(page.getByText("Installation excluded", { exact: true })).toBeVisible();
     await expect(page.getByText(/A reply does not close the inquiry/)).toBeVisible();
