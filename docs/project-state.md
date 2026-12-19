@@ -90,7 +90,7 @@ For the decision-approval candidate (pier#58), local Node 24 typecheck, lint, bu
 
 For the follow-through candidate, local Node 24 typecheck, lint, build and the full unit/integration suite were run against disposable Postgres; see its PR for the exact head and counts. Not verified: live transport, browser behavior.
 
-For the directory-counterparty candidate, `typecheck`, `lint`, `build` and all 65 files / 522 unit/integration tests passed on Node 24.13.0 against a disposable loopback Postgres (fresh migrate through 0038), and the four GC browser specs (gc-mvp-path, gc-intake, gc-inquiry, gc-trade-replies; 14 tests) passed against an isolated dev server on port 3104 with Chromium 1259. The directory cases read the merged `docs/demo/summit/trade-directory.csv` itself. Not verified: any two-contact comparison driven by real sends and replies, the rest of the browser suite, and the hosted jobs.
+For the directory-counterparty candidate, `typecheck`, `lint`, `build` and all 66 files / 531 unit/integration tests passed on Node 24.13.0 against a disposable loopback Postgres (fresh migrate through 0038), and the four GC browser specs (gc-mvp-path, gc-intake, gc-inquiry, gc-trade-replies; 14 tests) passed against an isolated dev server on port 3104 with Chromium 1259. The directory cases read the merged `docs/demo/summit/trade-directory.csv` itself. Not verified: any two-contact comparison driven by real sends and replies, the rest of the browser suite, and the hosted jobs.
 
 | Revision | Evidence |
 | --- | --- |
