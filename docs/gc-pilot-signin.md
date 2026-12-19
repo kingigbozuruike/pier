@@ -32,6 +32,24 @@ unset `PIER_SESSION_ADAPTER` leaves the pilot sign-in off.
 The database must be the dedicated loopback pilot store (`postgres://…@127.0.0.1/pier_gmail_local`
 with no query or fragment). Anything else, and any deployed mode, fails closed at start.
 
+## Before the first pairing
+
+Issuing a code writes to migration 0037's tables, so they must exist before pairing. Apply migrations
+only under separate explicit authorization for that database, from the exact pinned checkout:
+
+- Confirm `DATABASE_URL` is exactly `postgres://<protected credentials>@127.0.0.1:<port>/pier_gmail_local`
+  with no query or fragment, that it is the dedicated pilot store rather than the product or test
+  database, and that `PIER_MODE=local`.
+- Run `npm run db:migrate` and require that only the expected pending migrations apply — currently 0037,
+  or the still-pending 0032–0037 if the pilot has not been staged yet. Sign-in refuses every code and
+  session when the tables are missing or the URL is not the pilot store.
+- Never reset, recreate or seed the pilot database (`db:reset`, `db:seed`, `gc-workspace:demo`). Existing
+  bindings, checkpoints, evidence and ledger rows stay untouched.
+- Confirm `PIER_PILOT_ORIGIN` is exactly the origin the app will be started on before issuing a code; a
+  code issued for one origin cannot be used on another.
+- Keep `PIER_PILOT_PAIRING_FILE` outside the code checkout, for example under the protected pilot runtime
+  directory, and keep it mode 0600. It is never part of the repository and must be deleted after use.
+
 ## Signing in
 
 1. With the protected pilot environment loaded in the exact pinned checkout, run `npm run pilot:pair`.
@@ -76,3 +94,14 @@ adds the coverage in `tests/integration/migrations.test.ts`.
 
 Not verified in that evidence: a real browser exchange against the live pilot store, and the live
 operator run itself.
+
+## Limits
+
+- The session cookie travels over plain loopback HTTP, so it is deliberately not `Secure`. Anything that
+  can read this Mac's loopback traffic or its browser profile can observe or replay it while it is live.
+  It is scoped to one on-device origin and is not suitable for a shared, networked or multi-user machine;
+  sign out when the pilot step is done.
+- This is a browser convenience for one operator. It grants no provider, model, send or spend authority of
+  its own; every live action still needs its existing gate and its own approval.
+- Applying migrations, issuing codes and running the live workspace each need their own authorization.
+  This document is a runbook, not permission.
