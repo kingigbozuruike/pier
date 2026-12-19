@@ -85,12 +85,15 @@ const liveReplySystem = `Interpret the complete numbered, authored fictional rep
 const liveFollowupSystem = `${liveReplySystem} Supplier schedule and capacity assertions are qualitative claims by the supplier, not verified capacity, commitments, or numeric forecasts. Do not turn a qualitative schedule claim into a duration. A generic acknowledgement is not a schedule or capacity assertion.`;
 
 export interface AnthropicMessagesRequest {
-  readonly model: typeof model;
-  readonly max_tokens: typeof maxOutputTokens;
+  readonly model: string;
+  readonly max_tokens: number;
   readonly system: string;
   readonly messages: readonly [{ readonly role: "user"; readonly content: string }];
   readonly service_tier: "standard_only";
   readonly inference_geo: "global";
+  /** Research is the only caller allowed a tool: the provider's own server-side web search. */
+  readonly tools?: readonly [{ readonly type: "web_search_20250305"; readonly name: "web_search";
+    readonly max_uses: number }];
 }
 
 export interface AnthropicMessages {

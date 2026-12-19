@@ -8,6 +8,10 @@ import { liveWorkspaceConfigured } from "@/server/gc-intake/live-local";
 import { loadGcWorkspace } from "@/server/gc-intake/workspace-read-model";
 import { needsAttention } from "@/server/gc-intake/workspace-summary";
 import { nativeNotFound } from "@/server/not-found";
+import { listResearchNotes, researchEnabled } from "@/server/gc-intake/web-research";
+import { getPool } from "@/server/db/pool";
+import { runResearch, reviewResearch } from "./research-actions";
+import { remainingInterpretationMicros } from "@/server/gc-intake/interpretation-budget";
 
 export const metadata = { title: "GC procurement workspace" };
 
@@ -27,5 +31,14 @@ export default async function GcWorkspacePage({ params, searchParams }: {
       status: pkg.status, decision: pkg.decision?.status ?? null, followup: pkg.followup?.state ?? null })) }
     : workspace;
   const liveHref = liveWorkspaceConfigured() ? `/projects/${projectId}/gc/live` : undefined;
-  return <GcWorkspaceView workspace={filtered} attentionOnly={attentionOnly} liveHref={liveHref} />;
+  const gate = researchEnabled();
+  const ledgerMicros = async () => {
+    const client = await getPool().connect();
+    try { return await remainingInterpretationMicros(client); } catch { return null; } finally { client.release(); }
+  };
+  const notes = gate.enabled ? await listResearchNotes(getPool(), actor!.orgId, projectId).catch(() => []) : [];
+  return <GcWorkspaceView workspace={filtered} attentionOnly={attentionOnly} liveHref={liveHref}
+    research={{ notes, enabled: gate.enabled, reason: gate.reason, canAct: gate.enabled, projectId,
+      costMicros: await ledgerMicros(),
+      run: runResearch.bind(null, projectId), review: reviewResearch.bind(null, projectId) }} />;
 }

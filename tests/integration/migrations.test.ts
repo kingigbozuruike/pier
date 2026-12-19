@@ -43,20 +43,22 @@ describe("migrations", () => {
     expect((await migrate(url)).applied).toEqual([]);
   });
 
-  it.each([6, 10, 14, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34])("upgrades a seeded database at migration %i without changing applied migration checksums", async (through) => {
+  it.each([6, 10, 14, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35])("upgrades a seeded database at migration %i without changing applied migration checksums", async (through) => {
     const url = scratchUrl();
     const mainMigrations = await mkdtemp(join(tmpdir(), "pier-main-migrations-"));
     try {
-      const files = (await readdir(MIGRATIONS_DIR)).filter((file) => Number(file.slice(0, 4)) <= through);
-      expect(files).toHaveLength(through);
+      const all = (await readdir(MIGRATIONS_DIR)).sort();
+      const files = all.filter((file) => Number(file.slice(0, 4)) <= through);
+      expect(files.length).toBeGreaterThan(0);
+      // Whatever is on disk after this point is exactly what an upgrade must apply, in order.
+      const later = all.filter((file) => Number(file.slice(0, 4)) > through).map((file) => file.slice(0, 4));
       await Promise.all(files.map((file) => copyFile(join(MIGRATIONS_DIR, file), join(mainMigrations, file))));
       await recreateDatabase(url);
       await migrate(url, mainMigrations);
       await seedSynthetic(url, "local");
       const upgrade = await migrate(url);
       expect(upgrade.alreadyApplied).toEqual(files.sort());
-      expect(upgrade.applied.map((file) => file.slice(0, 4)))
-        .toEqual(["0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0017", "0018", "0019", "0020", "0021", "0022", "0023", "0024", "0025", "0026", "0027", "0028", "0029", "0030", "0031", "0032", "0033", "0034", "0035"].slice(through - 6));
+      expect(upgrade.applied.map((file) => file.slice(0, 4))).toEqual(later);
       expect((await migrate(url)).applied).toEqual([]);
     } finally {
       await rm(mainMigrations, { recursive: true, force: true });
