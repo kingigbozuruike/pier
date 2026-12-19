@@ -50,7 +50,7 @@ it("binds the package register, canonical forecast, decision, follow-through and
     expect(pkg).toMatchObject({ code: null, codeVerified: false, status: "not_interpreted", baseline: null, current: null, nextAction: "View source" });
     expect(pkg.needByWeek).toBeNull();
     expect(pkg.clock).toEqual({ returnBy: null, state: "not_requested", daysBeforeReturnBy: null,
-      text: "No return-by date recorded" });
+      replyReceivedAt: null, request: null, text: "No return-by date recorded" });
     expect(pkg.sourceLabel).toContain("synthetic fixture");
   }
 
@@ -68,9 +68,11 @@ it("binds the package register, canonical forecast, decision, follow-through and
     closure: { resolution: "resolved", closedByName: "Avery Chen" },
   });
   expect(steel.clock.state).toBe("received");
+  expect(steel.clock.request).toBe("followup");
   expect(steel.clock.returnBy).toMatch(/^\d{4}-\d{2}-\d{2}$/);
-  expect(steel.clock.text).toMatch(/^Reply received .* (before|after) the return-by date$/);
-  expect(roofing.clock).toMatchObject({ returnBy: "2027-01-15", state: "received" });
+  expect(steel.clock.text).toMatch(/^Follow-up: reply received .*(before|after) the return-by date$/);
+  expect(roofing.clock).toMatchObject({ returnBy: "2027-01-15", state: "received", request: "inquiry" });
+  expect(roofing.clock.text).toMatch(/^Initial inquiry: reply received .* the return-by date$/);
   expect(roofing.followup).toBeNull();
   expect(steel.followup!.forecastRevisionId).toBe(steel.current!.id);
   expect(steel.followup!.replyHref).toBe(`/gc-intake/replies/${steel.current!.replyId}`);
@@ -106,6 +108,7 @@ it("binds the package register, canonical forecast, decision, follow-through and
   expect(steelRow[header.indexOf("return_by")]).toBe(steel.clock.returnBy);
   expect(steelRow[header.indexOf("reply_clock")]).toBe(steel.clock.text);
   expect(steelRow[header.indexOf("days_before_return_by")]).toBe(String(steel.clock.daysBeforeReturnBy));
+  expect(steelRow[header.indexOf("days_before_return_by")]).not.toContain("'");
   expect(steelRow[header.indexOf("reply_received_at")]).toMatch(/^\d{4}-\d{2}-\d{2}T/);
   expect(steelRow[header.indexOf("next_action")]).toBe("Objective resolved; still 8 weeks past need");
   expect(steelRow[header.indexOf("scope")]).toBe("package_dependency_only");

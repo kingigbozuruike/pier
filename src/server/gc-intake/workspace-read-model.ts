@@ -232,6 +232,7 @@ interface BaselineRow {
   intake_id: string;
   inquiry_id: string;
   return_by: string | null;
+  inquiry_sent: boolean;
   package_code: PackageCode;
   baseline: ProcurementBaseline;
   reason: string;
@@ -391,7 +392,8 @@ async function readLatestFollowup(db: Db, actor: Actor, baselineId: string): Pro
 
 async function readBaselinePackage(db: Db, actor: Actor, projectId: string, baselineId: string) {
   const { rows: [row] } = await db.query<BaselineRow>(
-    `select b.id, o.intake_id, b.inquiry_id, o.envelope->>'returnBy' as return_by, b.package_code, b.baseline,
+    `select b.id, o.intake_id, b.inquiry_id, o.envelope->>'returnBy' as return_by,
+            o.status = 'provider_accepted' as inquiry_sent, b.package_code, b.baseline,
             b.reason, b.created_at, u.display_name as created_by_name
        from gc_forecast_baselines b
        join gc_inquiry_outbox o on o.org_id = b.org_id and o.project_id = b.project_id and o.id = b.inquiry_id
@@ -408,18 +410,21 @@ async function readBaselinePackage(db: Db, actor: Actor, projectId: string, base
   return {
     baseline: { id: row.id, baseline: row.baseline, reason: row.reason, createdAt: row.created_at,
       createdByName: row.created_by_name },
-    intakeId: row.intake_id, inquiryId: row.inquiry_id, returnBy: row.return_by,
+    intakeId: row.intake_id, inquiryId: row.inquiry_id, returnBy: row.return_by, inquirySent: row.inquiry_sent,
     revisions, current: revisions.at(-1) ?? null, prior: revisions.at(-2) ?? null, decision, followup,
   };
 }
 
-/** The latest request that is actually waiting on a reply, so the clock never describes an unsent draft. */
+/** The latest request that was actually sent, so the clock never describes an unsent draft. */
 function requestClock(data: BaselinePackage | null, now: Date): ReplyClock {
-  const followup = data?.followup;
+  if (!data) return replyClock({ now });
+  const followup = data.followup;
   if (followup?.status === "provider_accepted" && followup.returnBy) {
-    return replyClock({ returnBy: followup.returnBy, replyReceivedAt: followup.replyReceivedAt, now });
+    return replyClock({ request: "followup", returnBy: followup.returnBy, replyReceivedAt: followup.replyReceivedAt,
+      now, sent: true });
   }
-  return replyClock({ returnBy: data?.returnBy ?? null, replyReceivedAt: data?.current?.reply.receivedAt ?? null, now });
+  return replyClock({ request: "inquiry", returnBy: data.returnBy,
+    replyReceivedAt: data.current?.reply.receivedAt ?? null, now, sent: data.inquirySent });
 }
 
 type BaselinePackage = NonNullable<Awaited<ReturnType<typeof readBaselinePackage>>>;

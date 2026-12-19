@@ -10,6 +10,8 @@ const columns = ["project_id", "project_name", "package_code", "baseline_id", "i
   "change_from_previous_weeks", "unknowns", "rule_version", "scope", "accepted_at"] as const;
 
 export function csvCell(value: unknown) {
+  // A finite number is data, not text: a negative variance is exported as -72, never as a guarded '-72.
+  if (typeof value === "number" && Number.isFinite(value)) return String(value);
   let text = value === null || value === undefined ? "" : value instanceof Date ? value.toISOString() : String(value);
   if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
   return /[",\n\r]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;

@@ -33,7 +33,7 @@ function row(pkg: GcPackageView, transport: string) {
     forecast ? forecast.weeksBeyondNeed : "", varianceText(pkg),
     certainty?.state === "found" ? `Supplier claims ${certainty.value}` : "", sourceCount(pkg),
     pkg.clock.returnBy ?? "", pkg.clock.text, pkg.clock.daysBeforeReturnBy ?? "",
-    pkg.followup?.replyReceivedAt ?? pkg.current?.reply.receivedAt ?? "",
+    pkg.clock.replyReceivedAt ?? "",
     pkg.nextAction, pkg.decision?.payload.ownerName ?? "", pkg.decision?.status ?? "",
     pkg.decision?.payloadSha256 ?? "", pkg.decision ? transport : "", pkg.followup?.state ?? "",
     pkg.followup?.closure?.resolution ?? "", pkg.current?.id ?? "", pkg.current?.replyId ?? "",

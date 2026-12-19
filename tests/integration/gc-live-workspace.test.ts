@@ -7,6 +7,7 @@ import { liveActionPolicy } from "../../src/server/gc-intake/live-local";
 import { deriveProcurementForecast, type ProcurementBaseline } from "../../src/server/gc-intake/procurement-forecast";
 import type { ReplyPackageFacts } from "../../src/server/gc-intake/reply-facts";
 import { loadGcWorkspace } from "../../src/server/gc-intake/workspace-read-model";
+import { exportWorkspaceRegisterCsv } from "../../src/server/gc-intake/workspace-export";
 import { createLiveWorkspaceAdapter } from "../../src/server/gc-intake/workspace-live";
 import { canonicalHash } from "../../src/server/sourcing/canonical";
 import { anthropicPricing } from "../../src/server/gc-intake/model-interpretation";
@@ -200,12 +201,24 @@ it("shows a reply clock only for an inquiry the pilot actually delivered", async
   const byId = new Map(workspace.packages.map((pkg) => [pkg.id, pkg]));
   for (const id of [draftId, approvedId]) {
     const pkg = byId.get(id)!;
-    expect(pkg.clock).toEqual({ returnBy: null, state: "not_requested", daysBeforeReturnBy: null,
-      text: "No return-by date recorded" });
+    expect(pkg.clock).toEqual({ returnBy: null, state: "nothing_sent", daysBeforeReturnBy: null, replyReceivedAt: null,
+      request: "inquiry", text: "No return-by date: nothing sent" });
     expect(pkg.nextAction).not.toMatch(/Overdue|Awaiting/);
   }
   const sent = byId.get(sentId)!;
-  expect(sent.clock).toMatchObject({ returnBy: "2020-01-10", state: "overdue" });
+  expect(sent.clock).toMatchObject({ returnBy: "2020-01-10", state: "overdue", request: "inquiry", replyReceivedAt: null });
   expect(sent.clock.daysBeforeReturnBy).toBeLessThan(0);
-  expect(sent.clock.text).toMatch(/^Overdue by \d+ days$/);
+  expect(sent.clock.text).toMatch(/^Initial inquiry: overdue by \d+ days$/);
+
+  const csv = exportWorkspaceRegisterCsv(workspace).trimEnd().split("\r\n");
+  const header = csv[0]!.split(",");
+  const rowFor = (id: string) => csv.find((row) => row.startsWith(id))!.split(",");
+  const draftRow = rowFor(draftId);
+  expect(draftRow[header.indexOf("return_by")]).toBe("");
+  expect(draftRow[header.indexOf("reply_clock")]).toBe("No return-by date: nothing sent");
+  expect(draftRow[header.indexOf("reply_received_at")]).toBe("");
+  const sentRow = rowFor(sentId);
+  expect(sentRow[header.indexOf("days_before_return_by")]).toBe(String(sent.clock.daysBeforeReturnBy));
+  expect(sentRow[header.indexOf("days_before_return_by")]).not.toContain("'");
+  expect(sentRow[header.indexOf("reply_received_at")]).toBe("");
 });

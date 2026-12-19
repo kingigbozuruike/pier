@@ -34,16 +34,19 @@ The CSV is generated from the same read model the screen used (`exportWorkspaceR
 
 ## Reply clock
 
-Every inquiry and follow-up envelope now carries a **return-by date**: five working days (Monday to Friday, no holiday calendar) after the request's own recorded receipt, so it is derived from stored evidence rather than the current clock and stays stable if the draft is recomputed. On the live pilot path the inquiry draft stamps it from the draft instant and a follow-up stamps it when drafted, because the pilot store records no separate message receipt instant; both dates are stated in the approved body and frozen in the digest, and the follow-up's own clock reads as pending until its exact send is accepted. A draft, approved, sending or uncertain live inquiry carries no clock at all: nobody has been asked yet, so nothing can be awaiting or overdue. A canonical follow-up clock is derived from the recorded accepted send.
+Every inquiry and follow-up envelope now carries a **return-by date**: five working days (Monday to Friday, no holiday calendar) after the receipt time the source message records (`receivedAt` on the intake, UTC), so the clock starts at the event that started the request and the date is derived from stored evidence rather than the current clock, staying stable if the draft is recomputed. On the live pilot path the inquiry draft stamps it from the draft instant and a follow-up stamps it when drafted, because the pilot store records no separate message receipt instant; both dates are stated in the approved body and frozen in the digest, and the follow-up's own clock reads as pending until its exact send is accepted. A draft, approved, sending or uncertain live inquiry carries no clock at all: nobody has been asked yet, so nothing can be awaiting or overdue. A canonical follow-up clock is derived from the recorded accepted send.
 
 The register shows one clock line per package, and the CSV carries the same values:
 
 | Clock state | Meaning |
 | --- | --- |
-| Awaiting reply | No reply yet and the return-by date has not passed; the line names the date and the days left. |
-| Overdue | No reply yet and the return-by date has passed; the line states the days overdue and the next action becomes "Chase the counterpart reply". Overdue also raises the package into "Needs attention". |
-| Reply received | A matched reply is recorded; the line states how many days before or after the return-by date it arrived. |
-| No return-by date recorded | The request predates the field or the package has no request; nothing is inferred. |
+| Awaiting reply | No reply yet and the return-by date has not passed; the line names the request, the date and the days left. |
+| Overdue | No reply yet and the return-by date has passed; the line states the request and the days overdue, and the next action becomes "Chase the counterpart reply". Overdue also raises the package into "Needs attention". |
+| Reply received | A matched reply is recorded; the line states how many days before or after the return-by date it arrived. A reply after the date is labelled **Reply received late** in an amber pill, never the green on-time pill; the wording carries the meaning, the pill only repeats it. |
+| Nothing sent | A request exists but no send was recorded, so nobody was asked; the line reads "No return-by date: nothing sent" instead of a countdown. |
+| No return-by date recorded | The package has no request at all; nothing is inferred. |
+
+Every clock line names the request it measures ("Initial inquiry: …" or "Follow-up: …"), and dates are written as `YYYY-MM-DD` in the screen, the clock text and the CSV alike, so one date reads the same everywhere. The CSV exports `days_before_return_by` as a signed number and leaves `reply_received_at` empty whenever no reply answers the request the clock reads.
 
 The clock is presentation and wording only. Nothing is auto-sent, retried or reminded: an overdue line changes what the register says, never what Pier does. A resolved closure keeps its own wording; an unresolved closure carries the clock, so open work never loses its deadline.
 

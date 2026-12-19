@@ -337,16 +337,15 @@ export function createLiveWorkspaceAdapter(ctx: LiveWorkspaceSource): GcWorkspac
         };
         const steps = expired ? null : await stepsFor({ inquiry, followup, reply, binding: ctx.binding, db: ctx.db });
         // Only a request the counterpart actually received has a clock: a draft, approved, sending or
-        // uncertain inquiry asked nobody for anything, so it must not read as awaiting or overdue.
+        // uncertain inquiry asked nobody for anything, so it reads "nothing sent" instead of a countdown.
         const followupSent = followupView?.status === "provider_accepted" && !!followupView.returnBy;
+        const inquirySent = !expired && inquiry.status === "provider_accepted";
         // Pilot rows keep no separate reply receipt instant, so the clock uses the recorded acceptance instant.
-        const clock = replyClock({
-          returnBy: followupSent ? followupView.returnBy
-            : !expired && inquiry.status === "provider_accepted" ? inquiry.envelope.returnBy ?? null : null,
-          replyReceivedAt: (followupSent ? followupView.replyReceivedAt : null)
-            ?? (!expired && inquiry.status === "provider_accepted" ? current?.reply.receivedAt ?? null : null),
-          now,
-        });
+        const clock = followupSent
+          ? replyClock({ request: "followup", returnBy: followupView.returnBy, replyReceivedAt: followupView.replyReceivedAt,
+            now, sent: true })
+          : replyClock({ request: "inquiry", returnBy: inquirySent ? inquiry.envelope.returnBy ?? null : null,
+            replyReceivedAt: inquirySent ? current?.reply.receivedAt ?? null : null, now, sent: inquirySent });
         packages.push({
           id: inquiry.id, name: baselineRow ? packageNames[baselineRow.packageCode] : "Trade package (not yet interpreted)",
           code: baselineRow?.packageCode ?? null, codeVerified: !!baselineRow,

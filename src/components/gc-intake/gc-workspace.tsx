@@ -352,16 +352,22 @@ function BasisCell({ pkg }: { pkg: GcPackageView }) {
   </>;
 }
 
-const clockTone: Partial<Record<ReplyClock["state"], Tone>> = { overdue: "danger", awaiting: "info", received: "success" };
+function clockBadge(clock: ReplyClock): { label: string; tone: Tone } | null {
+  if (clock.state === "awaiting") return { label: "Awaiting reply", tone: "info" };
+  if (clock.state === "overdue") return { label: "Overdue", tone: "danger" };
+  if (clock.state === "received") {
+    // A reply that arrived after the return-by date is late, not on time; the text says by how much.
+    return clock.daysBeforeReturnBy !== null && clock.daysBeforeReturnBy < 0
+      ? { label: "Reply received late", tone: "warning" } : { label: "Reply received", tone: "success" };
+  }
+  return clock.state === "nothing_sent" ? { label: "Nothing sent", tone: "neutral" } : null;
+}
 
 function ClockCell({ pkg }: { pkg: GcPackageView }) {
-  if (pkg.clock.state === "not_requested") return <span className="text-muted">No return-by date recorded</span>;
-  const tone = clockTone[pkg.clock.state];
+  const badge = clockBadge(pkg.clock);
   return <>
-    {tone ? <Badge tone={tone}>{pkg.clock.state === "overdue" ? "Overdue" : pkg.clock.state === "received" ? "Reply received" : "Awaiting reply"}</Badge>
-      : null}
+    {badge ? <Badge tone={badge.tone}>{badge.label}</Badge> : null}
     <span className="block text-xs text-muted">{pkg.clock.text}</span>
-    {pkg.clock.returnBy ? <span className="block text-xs text-muted">Return by {pkg.clock.returnBy}</span> : null}
   </>;
 }
 
