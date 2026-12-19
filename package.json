@@ -33,7 +33,8 @@
     "test:unit": "vitest run tests/unit",
     "pretest:integration": "npm run predev",
     "test:integration": "vitest run tests/integration",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "demo:summit-documents": "tsx scripts/summit-demo-documents.ts"
   },
   "dependencies": {
     "decimal.js": "^10.6.0",

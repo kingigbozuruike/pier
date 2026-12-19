@@ -2,6 +2,7 @@
 
 Start with [current project state and handoff](project-state.md) for what's on `main`, what's in flight, and how each was verified. See [AGENTS.md](../AGENTS.md) for maintenance and approval rules.
 
+- [Summit demonstration document set](demo/summit/README.md): the owner program, architect narrative, milestone schedule, trade directory, project email and participant playbook the Summit run uses, and the generator that writes them.
 - [Summit Office demo runbook](gc-demo-runbook.md): the live operator script from project email to register CSV and audit, with gates, expected output, abort criteria, ledger and retention, and what is not built.
 - [Approval and synthetic RFQ delivery](round-1a-approval-outbox.md): exact-batch approval, outbox and ingestion test contracts.
 - [Dedicated local pilot sign-in](gc-pilot-signin.md): the default-off loopback pairing-code session for the exact binding owner, and what it never enables.

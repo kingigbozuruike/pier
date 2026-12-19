@@ -51,7 +51,7 @@ Each step names where it happens, what it needs, what a correct result looks lik
 ### 1. The project message arrives — live read
 
 - **Where:** terminal, then `/projects/<projectId>/gc/live` in the browser.
-- **Do:** the counterpart sends the Summit Office package email (subject naming the job, body holding the `package_code,project_name,job_reference,scope,need_by_week,depends_on` table) to the connected pilot mailbox. Then `npm run gc-gmail:local -- poll` (metadata only) and confirm the message is retained.
+- **Do:** the counterpart sends the Summit Office package email (subject naming the job, body holding the `package_code,project_name,job_reference,scope,need_by_week,depends_on` table) to the connected pilot mailbox. Then `npm run gc-gmail:local -- poll` (metadata only) and confirm the message is retained. The exact email body, its five attachments and every reply a participant sends are in [the demonstration set](demo/summit/participant-playbook.md).
 - **Gates:** live-test, read for the body in step 2.
 - **Expected:** `Gmail supervised metadata poll: advanced`. The message appears as retained evidence, with no body read yet and nothing written to the project.
 - **Abort if:** the poll reports anything but `advanced`, the lease is stale, or the message lands outside the policy's project/subject phrases — a message the policy does not admit cannot start the demo.
