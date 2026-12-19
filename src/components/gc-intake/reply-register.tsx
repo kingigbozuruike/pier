@@ -3,9 +3,9 @@ import { Badge, Callout, Card, CardHeader, formatDateTime } from "@/components/u
 import type { SourcePointer } from "@/server/gc-intake/proposal";
 import type { ReplyFact } from "@/server/gc-intake/reply-facts";
 import type { getInquiryRegister } from "@/server/gc-intake/trade-replies";
+import { packageLabel } from "@/server/gc-intake/workspace-summary";
 
 type Register = NonNullable<Awaited<ReturnType<typeof getInquiryRegister>>>;
-const labels = { steel: "Structural steel", metal_deck: "Metal deck" };
 
 export function ReplyRegister({ register }: { register: Register }) {
   const { current, project, sources } = register;
@@ -27,7 +27,7 @@ export function ReplyRegister({ register }: { register: Register }) {
         <p className="text-muted">A reply does not close the inquiry or authorize another action.</p>
       </div>
       {snapshot.packages.map((item) => <section key={item.code} className="rounded-lg border border-divider p-3">
-        <h3 className="font-semibold">{labels[item.code]}</h3>
+        <h3 className="font-semibold">{packageLabel(item.code)}</h3>
         <dl className="mt-2 grid gap-3 sm:grid-cols-2">
           <Fact label="Stated lead time" fact={item.leadWeeks} location={location} suffix=" weeks" />
           <Fact label="Lead-time basis" fact={item.basis} location={location} />

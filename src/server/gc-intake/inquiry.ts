@@ -11,10 +11,10 @@ import { lockSourcingMailbox, mailboxIdentity, mayUseMailbox } from "../sourcing
 import { canonicalHash } from "../sourcing/canonical";
 import type { IntakeProposal } from "./proposal";
 import { returnByDate } from "./reply-clock";
+import { packageLabel } from "./workspace-summary";
 import { getIntakeReview, lockIntakeWrites, requireFixtureOperator, type IntakeReview } from "./service";
 
-const counterpart = { name: "Fictional steel trade desk", email: "estimating@steel-trade.example.invalid" } as const;
-const scopeCodes = ["steel", "metal_deck"] as const;
+const counterpart = { name: "Fictional trade desk", email: "estimating@steel-trade.example.invalid" } as const;
 
 export interface InquiryEnvelope {
   purpose: "synthetic_availability";
@@ -64,17 +64,21 @@ async function currentDraft(tx: pg.PoolClient, actor: Actor, review: IntakeRevie
   if (!mayUseMailbox(mailbox) || !mailbox.address.endsWith(".invalid") || mailbox.liveSendEnabled) {
     return unavailable("An enabled fictional synthetic mailbox is required.");
   }
-  const scope = scopeCodes.flatMap((code) => review.proposal.packages.filter((item) => item.code === code));
-  if (scope.length !== scopeCodes.length || scope.some((item, i) => item.code !== scopeCodes[i])) {
-    return unavailable("The synthetic inquiry requires a provisional steel and metal deck scope.");
-  }
+  const scope = review.proposal.packages;
+  if (!scope.length) return unavailable("The synthetic inquiry requires at least one provisional package.");
+  // Sheet cells are untrusted text: keep them on one line and inside the header limit before they reach a message.
+  const oneLine = (value: string) => value.replace(/[\r\n\t]+/g, " ").replace(/\s{2,}/g, " ").trim();
+  const scopeText = scope.map((item) => item.scope.state === "found" ? oneLine(item.scope.value) : packageLabel(item.code))
+    .filter(Boolean);
+  if (!scopeText.length) return unavailable("The synthetic inquiry requires at least one readable package scope.");
+  const scopeNames = scopeText.join(", ").slice(0, 400);
   const returnBy = returnByDate(review.receivedAt);
   const envelope: InquiryEnvelope = {
     purpose: "synthetic_availability",
     sender: mailboxIdentity(mailbox),
     recipient: { ...counterpart },
-    subject: "Synthetic availability inquiry: structural steel and metal deck",
-    bodyText: "Fictional test inquiry only. Can you share preliminary lead times for structural steel and metal deck? "
+    subject: `Synthetic availability inquiry: ${scopeNames}`.slice(0, 180),
+    bodyText: `Fictional test inquiry only. Can you share preliminary lead times for ${scopeNames}? `
       + "Please distinguish indicative estimates from commitments, state what starts each lead time, "
       + "and flag any missing design information. This is not an RFQ, order or authorization to proceed. "
       + `Please reply by ${returnBy}, or say if you cannot respond by then.`,

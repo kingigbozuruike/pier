@@ -8,13 +8,11 @@ import type { PackageCode } from "./proposal";
 import { replyClock, returnByDate, type ReplyClock } from "./reply-clock";
 import type { ReplyPackageFacts } from "./reply-facts";
 import {
-  nextAction as summarizeNextAction, packageStatus, sortPackages,
+  nextAction as summarizeNextAction, packageLabel, packageStatus, sortPackages,
   type GcFollowupState, type GcPackageStatus,
 } from "./workspace-summary";
 
 export type ForecastResult = ReturnType<typeof deriveProcurementForecast>;
-
-export const packageNames: Record<PackageCode, string> = { steel: "Structural steel", metal_deck: "Metal deck" };
 
 export type GcTransport = "live" | "simulated";
 
@@ -495,7 +493,7 @@ export const canonicalGcWorkspace: GcWorkspaceAdapter = {
       sourceLabel: string; baselineId: string | null }[] = [
       ...registered.rows.map((row) => ({ id: row.id, name: row.label, code: row.package_code,
         codeVerified: row.code_verified, sourceLabel: row.source_label, baselineId: row.baseline_id })),
-      ...fallback.rows.map((row) => ({ id: row.id, name: packageNames[row.package_code], code: row.package_code,
+      ...fallback.rows.map((row) => ({ id: row.id, name: packageLabel(row.package_code), code: row.package_code,
         codeVerified: true, sourceLabel: "Canonical forecast baseline", baselineId: row.id })),
     ];
     const packages = sortPackages(await Promise.all(entries.map(async (entry) => buildPackage({

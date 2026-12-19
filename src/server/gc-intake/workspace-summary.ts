@@ -1,5 +1,14 @@
 import type { ReplyClock } from "./reply-clock";
 
+const knownPackageNames: Record<string, string> = { steel: "Structural steel", metal_deck: "Metal deck" };
+
+/** A package's display name from its own token, for a package the source never labelled. */
+export function packageLabel(code: string) {
+  const words = code.split(/[^a-z0-9]+/i).filter(Boolean)
+    .map((word) => word[0]!.toUpperCase() + word.slice(1)).join(" ");
+  return knownPackageNames[code] ?? (words || code);
+}
+
 export type GcPackageStatus = "exposed" | "unknown" | "conditional" | "on_time" | "not_interpreted" | "expired";
 
 export type GcFollowupState = "not_sent" | "open_send_failed_or_uncertain" | "awaiting_reply"

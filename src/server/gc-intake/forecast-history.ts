@@ -25,7 +25,7 @@ const baselineSchema = z.strictObject({
   leadTimeBasis: text,
 });
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
-const packageCode = z.enum(["steel", "metal_deck"]);
+const packageCode = z.string().regex(/^[a-z][a-z0-9_]{0,63}$/);
 const lock = (db: Db, actor: Actor) =>
   db.query("select pg_advisory_xact_lock(hashtext('gc_intake'), hashtext($1))", [actor.orgId]);
 
