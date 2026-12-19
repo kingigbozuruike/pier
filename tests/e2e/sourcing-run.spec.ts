@@ -18,14 +18,14 @@ test.afterAll(() => { worker?.kill("SIGTERM"); });
 
 async function upload(page: Page, unknown = false) {
   await page.goto("/sourcing");
-  await expect(page.getByText(/Local synthetic workspace/)).toBeVisible();
+  await expect(page.getByRole("note").filter({ hasText: "Local workspace" }).first()).toBeVisible();
   const [sample] = await Promise.all([page.waitForEvent("download"), page.getByRole("link", { name: "Download sample takeoff" }).click()]);
-  expect(sample.suggestedFilename()).toBe("synthetic-takeoff.csv");
+  expect(sample.suggestedFilename()).toBe("sample-takeoff.csv");
   await expect(page).toHaveURL(/\/sourcing$/);
   await page.getByLabel("Job reference").fill(`BROWSER-${Date.now()}-${unknown}`);
   await page.getByLabel("Need-by date").fill("2099-03-15");
   await page.getByLabel("Quotes due").fill("2099-03-01");
-  await page.getByLabel("Delivery location", { exact: true }).fill("100 Test Street (synthetic)");
+  await page.getByLabel("Delivery location", { exact: true }).fill("100 Test Street");
   await page.getByLabel("Delivery postal code").fill("78701");
   const sampleCsv = await readFile((await sample.path())!, "utf8");
   expect(sampleCsv.trim().split("\n")).toHaveLength(4);
@@ -74,7 +74,7 @@ for (const javaScriptEnabled of [true, false]) {
       }
     }
     await page.getByRole("checkbox", { name: /I reviewed every recipient/ }).check();
-    await batch.getByRole("button", { name: javaScriptEnabled ? "Approve 6 synthetic RFQs" : "Approve synthetic RFQ batch" }).click();
+    await batch.getByRole("button", { name: javaScriptEnabled ? "Approve 6 RFQs" : "Approve RFQ batch" }).click();
     if (javaScriptEnabled) {
       const receipt = page.getByRole("dialog", { name: "Approval recorded" });
       await expect(receipt.getByRole("status")).toContainText("6 RFQs were queued");
@@ -82,9 +82,9 @@ for (const javaScriptEnabled of [true, false]) {
       await expect(page.getByRole("button", { name: "View approval" })).toBeVisible();
     }
     await waitForBackground("Approved batch");
-    await expect(page.getByRole("button", { name: "Approve synthetic RFQ batch" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Approve RFQ batch" })).toHaveCount(0);
     await waitForBackground("Recommendation · version 1");
-    await expect(page.getByText(/Local synthetic workspace/)).toBeVisible();
+    await expect(page.getByRole("note").filter({ hasText: "Local workspace" }).first()).toBeVisible();
     await expect(page.getByRole("heading", { name: "What Pier has done" })).toBeVisible();
     const progress = page.locator("section").filter({ has: page.getByRole("heading", { name: "What Pier has done", exact: true }) });
     await expect(progress).toContainText("You approved the exact RFQ batch.");
@@ -106,7 +106,7 @@ for (const javaScriptEnabled of [true, false]) {
     await expect(page.getByText(/^Landed cost: \$?223\.00( USD)? · 3 suppliers/)).toBeVisible();
     const approved = page.getByRole("list").filter({ hasText: "rfq@rowan-demo.example" }).first();
     for (const vendor of ["cedar", "maple", "aspen", "willow", "hazel", "rowan"]) await expect(approved).toContainText(`rfq@${vendor}-demo.example`);
-    for (const selected of ["Cedar Electrical (synthetic)", "Aspen Electrical (synthetic)", "Hazel Electrical (synthetic)"]) {
+    for (const selected of ["Cedar Electrical", "Aspen Electrical", "Hazel Electrical"]) {
       await expect(page.getByRole("heading", { name: selected }).first()).toBeVisible();
     }
     const source = page.getByRole("link", { name: "Quote revision 1" }).first();
@@ -163,7 +163,7 @@ test("scopes unknown material exceptions and preserves failed upload details", a
   expect(exactMessages).toHaveLength(6);
   expect(exactMessages.every((body) => !body.includes("Unclassified widget"))).toBe(true);
   await batch.getByRole("checkbox", { name: /I reviewed every recipient/ }).check();
-  await batch.getByRole("button", { name: "Approve 6 synthetic RFQs" }).click();
+  await batch.getByRole("button", { name: "Approve 6 RFQs" }).click();
   await page.getByRole("dialog", { name: "Approval recorded" }).getByRole("button", { name: "Continue to run" }).click();
   const progress = page.locator("section").filter({ has: page.getByRole("heading", { name: "What Pier has done", exact: true }) });
   await expect(async () => {

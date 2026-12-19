@@ -110,14 +110,14 @@ export async function dispatchFollowupAttempt(actor: Actor, projectId: string, a
     }
     const { mailbox } = await lockSourcingMailbox(db as never, actor.orgId, inquiry.mailbox_id);
     if (!mayUseMailbox(mailbox) || mailbox.liveSendEnabled || !mailbox.address.endsWith(".invalid")) {
-      return finish(db, actor, row, projectId, { status: "invalidated", reason: "An enabled fictional synthetic mailbox is required." });
+      return finish(db, actor, row, projectId, { status: "invalidated", reason: "An enabled local mailbox is required." });
     }
     let outcome: TerminalOutcome;
     try {
       outcome = await adapter.send({ mailbox, idempotencyKey: `gc-followup:${row.id}`, recipientName: payload.participant.name,
         recipientEmail: payload.participant.email, subject: payload.subject, bodyText: payload.body });
     } catch {
-      outcome = { status: "uncertain", reason: "The synthetic adapter did not provide a definitive result. Do not resend." };
+      outcome = { status: "uncertain", reason: "The local adapter did not provide a definitive result. Do not resend." };
     }
     return finish(db, actor, row, projectId, outcome);
   });

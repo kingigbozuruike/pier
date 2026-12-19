@@ -23,7 +23,7 @@ it("replays one three-lot takeoff through one approval, scoped once-only sends, 
     { code: "golden.devices", term: "golden duplex devices", spec: "20A", qty: "8", unit: "EA", price: 4 },
   ];
   const vendors = lots.flatMap((lot) => [0, 1].map((i) => ({
-    lot, name: `${lot.code} supplier ${i + 1} (synthetic)`,
+    lot, name: `${lot.code} supplier ${i + 1}`,
     email: `supplier-${i + 1}@${lot.code}.example`, price: lot.price + i,
   })));
   await importSupplierDirectory(avery, {

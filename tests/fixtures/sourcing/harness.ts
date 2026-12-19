@@ -20,12 +20,12 @@ export const electricalDirectory = (): SupplierDirectory =>
 
 export const electricalJob = (overrides: Partial<JobContextInput> = {}): JobContextInput => ({
   jobReference: "NB-ELEC-0001",
-  projectName: "Riverside Medical Office (synthetic)",
+  projectName: "Riverside Medical Office",
   packageName: "Electrical rough-in",
   currency: "USD",
   needBy: "2027-03-15",
   deliveryBasis: "delivered_to_site",
-  deliveryLocation: "100 Congress Ave, Austin TX (synthetic)",
+  deliveryLocation: "100 Congress Ave, Austin TX",
   deliveryPostalCode: "78701",
   responseDue: "2027-02-20",
   ...overrides,
@@ -53,7 +53,7 @@ export function scaleFixture(rows = 100): { takeoff: { filename: string; bytes: 
     categories: SCALE_CATEGORIES.map((c) => ({ code: c.code, name: c.name, terms: [c.noun] })),
     suppliers: SCALE_CATEGORIES.flatMap((c) =>
       Array.from({ length: c.vendors }, (_, v) => ({
-        name: `${c.name} vendor ${v + 1} (synthetic)`,
+        name: `${c.name} vendor ${v + 1}`,
         contacts: [{ name: `Vendor ${v + 1}`, email: `rfq${v + 1}@${c.code.replace(".", "-")}.example`, rfqDefault: true }],
         capabilities: [{ category: c.code }],
         servicePostalPrefixes: ["787"],

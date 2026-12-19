@@ -5,9 +5,9 @@ Start with [current project state and handoff](project-state.md) for what's on `
 - [Project documents and candidate packages](project-documents.md): the GC project setup form and document intake, what each format reads as, the haiku reading and its gates, and how weeks are computed.
 - [Summit demonstration document set](demo/summit/README.md): the owner program, architect narrative, milestone schedule, trade directory, project email and participant playbook the Summit run uses, and the generator that writes them.
 - [Summit Office demo runbook](gc-demo-runbook.md): the live operator script from project email to register CSV and audit, with gates, expected output, abort criteria, ledger and retention, and what is not built.
-- [Approval and synthetic RFQ delivery](round-1a-approval-outbox.md): exact-batch approval, outbox and ingestion test contracts.
+- [Approval and RFQ delivery](round-1a-approval-outbox.md): exact-batch approval, outbox and ingestion test contracts.
 - [Dedicated local pilot sign-in](gc-pilot-signin.md): the default-off loopback pairing-code session for the exact binding owner, and what it never enables.
-- [Quote extraction](round-1a-quote-extraction.md): accepted quote format, evidence fallback and a synthetic replay.
+- [Quote extraction](round-1a-quote-extraction.md): accepted quote format, evidence fallback and a demo replay.
 - [UI redesign plan](ui/redesign-plan.md): design context, not a current feature inventory.
 
 The Round 1A slice documents describe their own scope, not the full current workflow. Do not add customer data.

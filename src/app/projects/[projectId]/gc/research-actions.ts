@@ -62,7 +62,7 @@ export async function runResearch(projectId: string, _state: ActionState, form: 
     const saved = await recordResearchRun(getPool(), actor, projectId, result);
     revalidatePath(`/projects/${projectId}/gc`);
     return { ok: true, data: { dropped: String(saved.dropped) }, message: saved.ids.length
-      ? `${saved.ids.length} unverified note${saved.ids.length === 1 ? "" : "s"} recorded`
+      ? `${saved.ids.length} note${saved.ids.length === 1 ? "" : "s"} recorded`
         + `${saved.dropped ? `, ${saved.dropped} dropped for missing or unusable sources` : ""}.`
         + `${saved.gaps.length ? ` Gaps: ${saved.gaps.join(" ")}` : ""}`
       : `No note survived validation${saved.gaps.length ? `. Gaps: ${saved.gaps.join(" ")}` : "."}` };
@@ -80,7 +80,7 @@ export async function reviewResearch(projectId: string, _state: ActionState, for
     await reviewResearchNote(getPool(), actor, projectId, noteId, state);
     revalidatePath(`/projects/${projectId}/gc`);
     return { ok: true, data: { noteId }, message: state === "accepted"
-      ? "Accepted as an unverified note. It still feeds no forecast." : "Dismissed." };
+      ? "Accepted. It still feeds no forecast." : "Dismissed." };
   } catch (error) {
     return failure(error);
   }

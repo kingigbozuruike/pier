@@ -6,7 +6,7 @@
 export const researchModes = { search: "Search the web", pasted: "Use pasted sources only" } as const;
 
 export const acceptNoteCopy =
-  "Marks this reviewed by you and keeps it as an unverified note until it expires; it feeds nothing.";
+  "Marks this reviewed by you and keeps it on this project until it expires; it feeds nothing.";
 
 export const modeChoiceCopy = "A run does one of these two things, and you pick which:";
 

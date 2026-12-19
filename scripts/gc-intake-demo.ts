@@ -11,7 +11,7 @@ export const intakeDemoActor: Actor = {
   userId: "4674172d-7125-4d8a-a373-1c6ed64ec1ed",
   role: "admin",
   displayName: "Morgan Ellis",
-  orgName: "Breakwater GC (synthetic)",
+  orgName: "Breakwater GC",
 };
 const mailbox = "31e8fc00-2baa-4aa0-b049-e29d9f15fb63";
 const harbor = "ba9992a9-6bfb-401d-aaac-8a62dc605063";

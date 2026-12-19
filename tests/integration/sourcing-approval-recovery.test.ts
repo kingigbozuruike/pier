@@ -19,7 +19,7 @@ it("invalidates a pending batch when its recipient is archived and only re-batch
   const tag = randomUUID().slice(0, 8);
   const code = `recovery.${tag}`;
   const term = `recovery conduit ${tag}`;
-  const vendors = [1, 2].map((i) => ({ name: `Recovery supplier ${i} ${tag} (synthetic)`, email: `desk-${i}@${tag}.recovery.example` }));
+  const vendors = [1, 2].map((i) => ({ name: `Recovery supplier ${i} ${tag}`, email: `desk-${i}@${tag}.recovery.example` }));
   await importSupplierDirectory(avery, {
     categories: [{ code, name: code, terms: [term] }],
     suppliers: vendors.map((v) => ({ name: v.name, contacts: [{ name: "Synthetic desk", email: v.email, rfqDefault: true }],

@@ -74,7 +74,7 @@ it("changes a split package choice with a required reason, keeps v1 intact, reco
     expect(view.run.recommendations).toEqual(original.run.recommendations);
     expect(view.inputs).toEqual(original.inputs);
     expect(view.reviews).toMatchObject([{ id, kind: "package_override", reason: data.reason, display_name: "Avery Chen", plan: { landedTotal: "102.00", supplierCount: 2 } }]);
-    expect(view.reviews[0]!.plan!.offers.map((o) => o.supplierName).sort()).toEqual(["Cedar split wire (synthetic)", "Maple split lighting (synthetic)"]);
+    expect(view.reviews[0]!.plan!.offers.map((o) => o.supplierName).sort()).toEqual(["Cedar split wire", "Maple split lighting"]);
     expect(view.reviews[0]!.plan!.offers.every((o) => o.evidence.artifactId && o.assignments.every((a) => a.quoteLine.sourceRef))).toBe(true);
     expect(view.touchpoints).toMatchObject([{ kind: "package_override", active_ms: 1200 }]);
     await expect(getPool().query("update sourcing_run_reviews set reason = 'rewrite' where id = $1", [id])).rejects.toThrow();

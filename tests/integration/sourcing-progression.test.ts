@@ -20,7 +20,7 @@ let mailbox: Mailbox;
 beforeAll(async () => {
   store = await tempStore();
   const directory = electricalDirectory();
-  const bundleSupplier = directory.suppliers.find((supplier) => supplier.name === "Metro Electric Supply (synthetic)")!;
+  const bundleSupplier = directory.suppliers.find((supplier) => supplier.name === "Metro Electric Supply")!;
   bundleSupplier.preferences = [{ category: "electrical.wire", preference: "preferred", reason: "Multi-lot fixture" }];
   await importSupplierDirectory(avery, directory);
   mailbox = await configureSourcingMailbox(avery, mailboxConfig);

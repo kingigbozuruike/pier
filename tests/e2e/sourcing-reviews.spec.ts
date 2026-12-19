@@ -46,7 +46,7 @@ for (const javaScriptEnabled of [true, false]) {
       const posts: string[] = [];
       page.on("request", (r) => { if (r.method() === "POST") posts.push(r.url()); });
       await page.goto(`/sourcing/${fixture.runId}`);
-      await expect(page.getByText(/Local synthetic workspace/)).toBeVisible();
+      await expect(page.getByRole("note").filter({ hasText: "Local workspace" }).first()).toBeVisible();
       const original = await (await page.request.get(`/sourcing/${fixture.runId}/replay`)).json();
       const outbound = async () => (await getPool().query("select * from outbound_messages where run_id = $1 order by id", [fixture.runId])).rows;
       const approval = async () => (await getPool().query("select * from sourcing_batch_approvals where run_id = $1 order by id", [fixture.runId])).rows;

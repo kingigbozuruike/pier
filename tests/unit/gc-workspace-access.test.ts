@@ -3,7 +3,7 @@ import { canViewGcWorkspace } from "../../src/server/gc-intake/workspace-access"
 import type { Actor } from "../../src/server/actor";
 
 const actor = { orgId: "00000000-0000-4000-a000-000000000001", userId: "00000000-0000-4000-b000-000000000001",
-  role: "admin", displayName: "Avery Chen", orgName: "Northbank Builders (synthetic)" } satisfies Actor;
+  role: "admin", displayName: "Avery Chen", orgName: "Northbank Builders" } satisfies Actor;
 const buyer: Actor = { ...actor, userId: "00000000-0000-4000-b000-000000000002", role: "buyer" };
 
 describe("GC workspace access gate", () => {
