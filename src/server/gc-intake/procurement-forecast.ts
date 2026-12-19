@@ -1,0 +1,76 @@
+import type { ReplyPackageFacts, ReplyFact } from "./reply-facts";
+import type { SourcePointer } from "./proposal";
+
+export type PlanningValue<T> =
+  | { kind: "evidence"; value: T; source: SourcePointer }
+  | { kind: "assumption"; value: T; rationale: string };
+
+export interface ProcurementBaseline {
+  timeBasis: { unit: "project_week"; origin: string };
+  startWeek: PlanningValue<number>;
+  requiredWeek: PlanningValue<number>;
+  originalLeadWeeks: PlanningValue<number>;
+  dependency:
+    | { kind: "sequential"; rationale: string }
+    | { kind: "overlap"; weeks: number; rationale: string }
+    | { kind: "unknown"; rationale: string };
+  leadTimeBasis: string;
+}
+
+export interface ProcurementForecastInput {
+  baseline: ProcurementBaseline;
+  current: ReplyPackageFacts;
+  previous?: ReplyPackageFacts;
+}
+
+function validWeek(value: number) {
+  return Number.isSafeInteger(value) && value >= 0;
+}
+
+function factValue<T>(fact: ReplyFact<T>): T | null {
+  return fact.state === "found" ? fact.value : null;
+}
+
+export function deriveProcurementForecast({ baseline, current, previous }: ProcurementForecastInput) {
+  const { startWeek, requiredWeek, originalLeadWeeks, dependency } = baseline;
+  if (![startWeek.value, requiredWeek.value, originalLeadWeeks.value].every(validWeek)
+    || originalLeadWeeks.value === 0 || !baseline.leadTimeBasis.trim() || !baseline.timeBasis.origin.trim()
+    || !dependency.rationale.trim() || (previous && previous.code !== current.code)
+    || (dependency.kind === "overlap" && (!validWeek(dependency.weeks) || dependency.weeks > startWeek.value))) {
+    throw new Error("Invalid procurement baseline");
+  }
+  for (const input of [startWeek, requiredWeek, originalLeadWeeks]) {
+    if (input.kind === "assumption" && !input.rationale.trim()) throw new Error("Assumption requires a rationale");
+  }
+  const overlap = dependency.kind === "overlap" ? dependency.weeks : 0;
+  const baselineWeek = dependency.kind === "unknown" ? null : startWeek.value + originalLeadWeeks.value - overlap;
+  const calculate = (evidence: ReplyPackageFacts) => {
+    const lead = factValue(evidence.leadWeeks);
+    const basis = factValue(evidence.basis);
+    const certainty = factValue(evidence.certainty);
+    const unknowns: string[] = [];
+    if (dependency.kind === "unknown") unknowns.push("Dependency relationship is unknown");
+    if (lead === null || !validWeek(lead) || lead === 0) unknowns.push("Current lead time is unavailable");
+    if (basis === null || basis.trim() !== baseline.leadTimeBasis.trim()) unknowns.push("Lead-time basis is missing or does not match the baseline trigger");
+    if (certainty === null) unknowns.push("Lead-time certainty is unavailable");
+    const week = unknowns.length ? null : startWeek.value + lead! - overlap;
+    return { evidence, unknowns, forecast: week === null ? null : {
+      week, classification: certainty,
+      exposure: week > requiredWeek.value ? "late" as const : "on_or_before_need" as const,
+      weeksBeyondNeed: Math.max(0, week - requiredWeek.value),
+      status: "conditional" as const,
+    } };
+  };
+  const result = calculate(current);
+  const prior = previous ? calculate(previous) : null;
+  return {
+    packageCode: current.code,
+    baseline,
+    baselineWeek,
+    ...result,
+    previous: prior,
+    changeFromPreviousWeeks: result.forecast && prior?.forecast ? result.forecast.week - prior.forecast.week : null,
+    ruleVersion: "package-week-v1" as const,
+    scope: "package_dependency_only" as const,
+  };
+}

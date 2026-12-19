@@ -4,6 +4,7 @@ import { demoTradeReply } from "../../scripts/gc-trade-reply-demo";
 import { getArtifact } from "../../src/server/artifacts/service";
 import { closePool, getPool } from "../../src/server/db/pool";
 import { approveInquiry, dispatchNextInquiry, getInquiryReview } from "../../src/server/gc-intake/inquiry";
+import { deriveProcurementForecast } from "../../src/server/gc-intake/procurement-forecast";
 import { decideIntake, ingestSyntheticFixture } from "../../src/server/gc-intake/service";
 import { getInquiryRegister, getTradeReply, ingestSyntheticTradeReply, type SyntheticTradeReply } from "../../src/server/gc-intake/trade-replies";
 import { gcFixture, packageSheet } from "../fixtures/gc-intake/mailbox";
@@ -61,6 +62,15 @@ it("matches the exact receipt, retains every original, and replays without dupli
         certainty: { value: "commitment" }, exclusions: { state: "missing" } },
     ],
   } });
+  const fact = register!.current.register_snapshot!.packages[0]!;
+  const assume = (value: number) => ({ kind: "assumption" as const, value, rationale: "Fixture plan" });
+  const forecast = deriveProcurementForecast({ current: fact, baseline: {
+    timeBasis: { unit: "project_week", origin: "Fixture project start" },
+    startWeek: assume(16), requiredWeek: assume(48), originalLeadWeeks: assume(34),
+    leadTimeBasis: "After approved submittals", dependency: { kind: "sequential", rationale: "Fixture assumption" },
+  } });
+  expect(forecast).toMatchObject({ baselineWeek: 50, forecast: { week: 28, classification: "estimate" },
+    evidence: { leadWeeks: { source: { providerSourceId: "trade-sheet", location: "Row 2, lead_weeks" } } } });
   expect(await x.outbox()).toEqual(before);
   const events = await getPool().query(`select event_type from audit_events where org_id = $1 and entity_id = $2 and entity_type = 'gc_trade_reply'`,
     [avery.orgId, id]);
