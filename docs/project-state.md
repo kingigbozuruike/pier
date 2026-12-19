@@ -39,6 +39,8 @@ Start in [sourcing](../src/server/sourcing/), [the worker entry point](../script
 
 The decision-approval candidate is based on main `a6cc516b7d742d83f025b5a77209f9db5fe9c3d9`; see its PR for its exact head and hosted checks. It records an admin-authorized fictional participant drawn only from a previously approved synthetic inquiry, an immutable decision draft pinned to the current accepted forecast and exact owner, selection, objective, recipient, subject and body, and an exact-digest synthetic approval. A newer reply, forecast revision or draft makes prior approval stale. This is not participant consent or authority to send: no transport, live recipient, option assessment integration, UI or external action is implemented.
 
+The follow-through result candidate builds on the merged decision approvals (pier#58). Migration 0028 adds one synthetic send attempt per approved decision (queued, sending, then a single provider result; a queued or sending attempt cannot be closed; an uncertain or expired attempt is never resent and a stale approval is invalidated before sending), a derived state (not sent, awaiting reply, reply matched but forecast not accepted, ready to close, closed) and an immutable human closure. Resolved closure requires the current matched reply received after the send and the accepted forecast revision made from it; otherwise the attempt stays open or is explicitly closed unresolved. `exportForecastRegisterCsv` returns one row per project baseline with the latest accepted revision, source artifact/location, reply and digest identifiers, forecast, unknowns and rule version, with spreadsheet-formula escaping. Synthetic adapter only: no live send, participant consent, UI or reply-text authority.
+
 On main the hosted `Playwright e2e` job is a successful, explicitly labelled pause step; its check name stays unchanged, but no browser test runs. Restore the original job when King authorizes the MVP end-to-end pass.
 
 The recovered operator stack (#31–#33) and sourcing redesign (#36–#39) are merged.
@@ -47,7 +49,9 @@ The recovered operator stack (#31–#33) and sourcing redesign (#36–#39) are m
 
 The [CI workflow](../.github/workflows/ci.yml) uses Node 24, `npm ci`, typecheck, lint, a production build and `npm test` (unit and Postgres integration). Hosted Playwright is paused as described above. Match results to the checked revision; do not carry green checks across a push or confuse a review status with an application test.
 
-For the decision-approval candidate, local Node 24 typecheck, lint, build and all 370 unit/integration tests passed against disposable Postgres, including upgrade from migration 0026; see its PR for the exact head and hosted results. No browser tests, live data, Gmail, model calls or deployment were run.
+For the decision-approval candidate (pier#58), local Node 24 typecheck, lint, build and all 370 unit/integration tests passed against disposable Postgres, including upgrade from migration 0026; see its PR for the exact head and hosted results. No browser tests, live data, Gmail, model calls or deployment were run.
+
+For the follow-through candidate, local Node 24 typecheck, lint, build and the full unit/integration suite were run against disposable Postgres; see its PR for the exact head and counts. Not verified: live transport, browser behavior.
 
 | Revision | Evidence |
 | --- | --- |

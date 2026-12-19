@@ -168,27 +168,31 @@ export async function approveDecisionDraft(actor: Actor, projectId: string, base
   });
 }
 
+export async function readDecisionDraft(db: Db, actor: Actor, projectId: string, baselineId: string, draftId: string) {
+  const { rows: [draft] } = await db.query<Draft & { has_successor: boolean; approved: boolean }>(
+    `select d.*,exists(select 1 from gc_decision_drafts n where n.org_id=d.org_id and n.baseline_id=d.baseline_id and n.prior_draft_id=d.id) as has_successor,
+      exists(select 1 from gc_decision_approvals a where a.org_id=d.org_id and a.baseline_id=d.baseline_id and a.draft_id=d.id and a.payload_sha256=d.payload_sha256) as approved
+     from gc_decision_drafts d where d.org_id=$1 and d.project_id=$2 and d.baseline_id=$3 and d.id=$4`,
+    [actor.orgId, projectId, baselineId, draftId]);
+  if (!draft) throw notFound("Decision draft");
+  let current = false;
+  try {
+    const forecast = await currentForecast(db, actor, projectId, baselineId);
+    const target = await participant(db, actor, projectId, draft.participant_id);
+    current = !draft.has_successor && forecast.revision_id === draft.forecast_revision_id
+      && target.inquiry_id === forecast.inquiry_id && canonicalHash(draft.payload) === draft.payload_sha256
+      && await ownerIsEligible(db, actor, projectId, draft.owner_id);
+  } catch (error) {
+    if (!(error instanceof Error) || error.name !== "AppError") throw error;
+  }
+  return { draft, status: !current ? "stale" as const : draft.approved ? "approved" as const : "draft" as const };
+}
+
 export async function getDecisionDraft(actor: Actor, projectId: string, baselineId: string, draftId: string) {
   if (![baselineId, draftId].every(isUuid)) throw notFound("Decision draft");
   return withTx(async (db) => {
     await requireProject(db, actor, projectId);
     await lock(db, actor);
-    const { rows: [draft] } = await db.query<Draft & { has_successor: boolean; approved: boolean }>(
-      `select d.*,exists(select 1 from gc_decision_drafts n where n.org_id=d.org_id and n.baseline_id=d.baseline_id and n.prior_draft_id=d.id) as has_successor,
-        exists(select 1 from gc_decision_approvals a where a.org_id=d.org_id and a.baseline_id=d.baseline_id and a.draft_id=d.id and a.payload_sha256=d.payload_sha256) as approved
-       from gc_decision_drafts d where d.org_id=$1 and d.project_id=$2 and d.baseline_id=$3 and d.id=$4`,
-      [actor.orgId, projectId, baselineId, draftId]);
-    if (!draft) throw notFound("Decision draft");
-    let current = false;
-    try {
-      const forecast = await currentForecast(db, actor, projectId, baselineId);
-      const target = await participant(db, actor, projectId, draft.participant_id);
-      current = !draft.has_successor && forecast.revision_id === draft.forecast_revision_id
-        && target.inquiry_id === forecast.inquiry_id && canonicalHash(draft.payload) === draft.payload_sha256
-        && await ownerIsEligible(db, actor, projectId, draft.owner_id);
-    } catch (error) {
-      if (!(error instanceof Error) || error.name !== "AppError") throw error;
-    }
-    return { draft, status: !current ? "stale" as const : draft.approved ? "approved" as const : "draft" as const };
+    return readDecisionDraft(db, actor, projectId, baselineId, draftId);
   });
 }

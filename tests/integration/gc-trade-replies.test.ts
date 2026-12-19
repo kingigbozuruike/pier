@@ -6,6 +6,10 @@ import { closePool, getPool } from "../../src/server/db/pool";
 import { approveInquiry, dispatchNextInquiry, getInquiryReview } from "../../src/server/gc-intake/inquiry";
 import { deriveProcurementForecast } from "../../src/server/gc-intake/procurement-forecast";
 import { appendForecastRevision, createForecastBaseline, getForecastHistory } from "../../src/server/gc-intake/forecast-history";
+import type { MailEnvelope } from "../../src/server/mail/adapter";
+import { SyntheticMailAdapter } from "../../src/server/mail/synthetic";
+import { closeFollowup, dispatchFollowupAttempt, getFollowupState, queueFollowupAttempt } from "../../src/server/gc-intake/followup-result";
+import { exportForecastRegisterCsv } from "../../src/server/gc-intake/register-export";
 import { approveDecisionDraft, authorizeSyntheticFollowupParticipant, createDecisionDraft, getDecisionDraft } from "../../src/server/gc-intake/decision-approval";
 import { canonicalHash } from "../../src/server/sourcing/canonical";
 import { decideIntake, ingestSyntheticFixture } from "../../src/server/gc-intake/service";
@@ -13,7 +17,7 @@ import { getInquiryRegister, getTradeReply, ingestSyntheticTradeReply, type Synt
 import { gcFixture, packageSheet } from "../fixtures/gc-intake/mailbox";
 import { avery, expectAppError, jordan, PROJECT_A, PROJECT_B, sam, tempStore } from "./helpers";
 
-async function scenario(dispatch = true) {
+async function scenario(dispatch = true, projectId = PROJECT_A) {
   const mailbox = randomUUID();
   await getPool().query(
     `insert into sourcing_mailboxes (id, org_id, provider, address, display_name, enabled, created_by)
@@ -24,7 +28,7 @@ async function scenario(dispatch = true) {
   const source = gcFixture(randomUUID());
   source.packageSheet.bytes = packageSheet("Riverside Medical Office Building", "NB-2611");
   const { review } = await ingestSyntheticFixture(store, avery, mailbox, source);
-  await decideIntake(avery, review.id, { kind: "link", projectId: PROJECT_A, proposalSha256: review.proposalSha256, reason: "Fictional source confirmed" });
+  await decideIntake(avery, review.id, { kind: "link", projectId, proposalSha256: review.proposalSha256, reason: "Fictional source confirmed" });
   const approval = await approveInquiry(avery, review.id, (await getInquiryReview(avery, review.id)).sha256!);
   if (dispatch) expect(await dispatchNextInquiry(avery)).toEqual({ id: approval, status: "provider_accepted" });
   return {
@@ -292,4 +296,85 @@ it("retains earlier evidence as historical and quarantines a late old-source rep
     await expectAppError(getArtifact(x.store, actor, evidence.sources[0]!.artifactId), "not_found");
     await expectAppError(ingestSyntheticTradeReply(x.store, actor, x.mailbox, fixture), "not_found");
   }
+});
+
+it("records the follow-up attempt, matched reply, new forecast revision and human closure without duplicate sends", async () => {
+  const prepare = async (pkg: "steel" | "metal_deck" = "steel") => {
+    const pid = randomUUID();
+    await getPool().query("insert into projects (id, org_id, name, job_reference, created_by) values ($1,$2,$3,$4,$5)",
+      [pid, avery.orgId, `Follow-up ${pid}`, "FU-1", avery.userId]);
+    const sheet = (weeks: number) => Buffer.from(["package_code,lead_weeks,lead_time_basis,certainty,exclusions",
+      `steel,${pkg === "steel" ? weeks : 34},After release,estimate,`, `metal_deck,${pkg === "metal_deck" ? weeks : 34},After release,estimate,`].join("\n"));
+    const x = await scenario(true, pid);
+    const fixture = await x.fixture();
+    const first = { ...fixture, attachments: [{ ...fixture.attachments[0]!, bytes: sheet(34) }] };
+    await x.ingest(first);
+    const reply = (await getInquiryRegister(avery, x.intakeId))!.current;
+    const assume = (value: number) => ({ kind: "assumption" as const, value, rationale: "Fixture" });
+    const base = await createForecastBaseline(avery, pid, { inquiryId: x.approval, packageCode: pkg, reason: "Fixture",
+      baseline: { timeBasis: { unit: "project_week", origin: "Project start" }, startWeek: assume(16), requiredWeek: assume(48),
+        originalLeadWeeks: assume(34), leadTimeBasis: "After release", dependency: { kind: "sequential", rationale: "Fixture" } } });
+    const forecast = await appendForecastRevision(avery, pid, base.id, { replyId: reply.id,
+      snapshotSha256: canonicalHash(reply.register_snapshot), priorRevisionId: null, reason: "Accept fixture" });
+    const target = await authorizeSyntheticFollowupParticipant(avery, pid, x.approval, (await x.outbox()).approval_sha256);
+    const draft = await createDecisionDraft(avery, pid, base.id, { forecastRevisionId: forecast.id, priorDraftId: null,
+      participantId: target.id, ownerId: avery.userId, selection: "Confirm lead", objective: "Confirm the 34-week estimate",
+      subject: "Fictional follow-up", body: "Please confirm the lead time." });
+    await approveDecisionDraft(avery, pid, base.id, draft.id, draft.sha256);
+    const revise = (weeks: number) => x.ingest({ ...first, providerMessageId: randomUUID(), priorProviderMessageId: first.providerMessageId,
+      inReplyTo: null, attachments: [{ ...first.attachments[0]!, bytes: sheet(weeks) }] });
+    return { x, base, forecast, draft, revise, pid };
+  };
+
+  const a = await prepare();
+  const queued = await queueFollowupAttempt(avery, a.pid, a.base.id, a.draft.id);
+  await expectAppError(queueFollowupAttempt(avery, a.pid, a.base.id, a.draft.id), "conflict");
+  await expectAppError(queueFollowupAttempt(jordan, a.pid, a.base.id, a.draft.id), "not_found");
+  expect((await getFollowupState(avery, a.pid, queued.id)).state).toBe("not_sent");
+  const adapter = new SyntheticMailAdapter<MailEnvelope>();
+  const dispatches = await Promise.all([dispatchFollowupAttempt(avery, a.pid, queued.id, adapter), dispatchFollowupAttempt(avery, a.pid, queued.id, adapter)]);
+  expect(dispatches.map((item) => item?.status)).toEqual(["provider_accepted", "provider_accepted"]);
+  expect(adapter.sends).toHaveLength(1);
+  expect(await dispatchFollowupAttempt(avery, a.pid, queued.id)).toEqual({ id: queued.id, status: "provider_accepted" });
+  expect((await getFollowupState(avery, a.pid, queued.id)).state).toBe("awaiting_reply");
+  await expectAppError(closeFollowup(avery, a.pid, queued.id, { resolution: "resolved", reason: "No evidence" }), "conflict");
+  await a.revise(40);
+  expect((await getFollowupState(avery, a.pid, queued.id)).state).toBe("reply_matched_forecast_unreviewed");
+  await expectAppError(closeFollowup(avery, a.pid, queued.id, { resolution: "resolved", reason: "Reply not accepted" }), "conflict");
+  const latest = (await getInquiryRegister(avery, a.x.intakeId))!.current;
+  const revision = await appendForecastRevision(avery, a.pid, a.base.id, { replyId: latest.id,
+    snapshotSha256: canonicalHash(latest.register_snapshot), priorRevisionId: a.forecast.id, reason: "Accept 40-week reply" });
+  await closePool();
+  const ready = await getFollowupState(avery, a.pid, queued.id);
+  expect(ready).toMatchObject({ state: "ready_to_close", reply: { id: latest.id }, revision: { id: revision.id } });
+  await expectAppError(closeFollowup(sam, PROJECT_B, queued.id, { resolution: "resolved", reason: "Cross tenant" }), "not_found");
+  await closeFollowup(avery, a.pid, queued.id, { resolution: "resolved", reason: "Revised lead evidenced" });
+  await expectAppError(closeFollowup(avery, a.pid, queued.id, { resolution: "unresolved", reason: "Again" }), "conflict");
+  expect(await getFollowupState(avery, a.pid, queued.id)).toMatchObject({ state: "closed",
+    closure: { resolution: "resolved", reply_id: latest.id, forecast_revision_id: revision.id, closed_by: avery.userId } });
+  const csv = await exportForecastRegisterCsv(avery, a.pid);
+  expect(csv.split("\r\n")[0]).toContain("source_artifact_id");
+  expect(csv).toContain(`${a.base.id},${a.x.approval}`);
+  expect(csv).toContain(",56,conditional,estimate,late,8,6,");
+  expect(csv).toContain(latest.id);
+
+  const b = await prepare("metal_deck");
+  const stale = await queueFollowupAttempt(avery, b.pid, b.base.id, b.draft.id);
+  await expectAppError(closeFollowup(avery, b.pid, stale.id, { resolution: "unresolved", reason: "Closing before send" }), "conflict");
+  await b.revise(40);
+  expect(await dispatchFollowupAttempt(avery, b.pid, stale.id)).toEqual({ id: stale.id, status: "invalidated" });
+  const failed = await getFollowupState(avery, b.pid, stale.id);
+  expect(failed.state).toBe("open_send_failed_or_uncertain");
+  await closeFollowup(avery, b.pid, stale.id, { resolution: "unresolved", reason: "Approval went stale before sending" });
+  expect((await getFollowupState(avery, b.pid, stale.id)).closure).toMatchObject({ resolution: "unresolved", reply_id: null });
+
+  const c = await prepare();
+  const racing = await queueFollowupAttempt(avery, c.pid, c.base.id, c.draft.id);
+  await getPool().query("update gc_followup_attempts set status='sending', attempt_id=$2, lease_until=clock_timestamp()+interval '2 minutes' where id=$1",
+    [racing.id, randomUUID()]);
+  await expectAppError(closeFollowup(avery, c.pid, racing.id, { resolution: "unresolved", reason: "Closing mid-send" }), "conflict");
+  const unsent = new SyntheticMailAdapter<MailEnvelope>();
+  expect(await dispatchFollowupAttempt(avery, c.pid, racing.id, unsent)).toEqual({ id: racing.id, status: "uncertain" });
+  expect(unsent.sends).toHaveLength(0);
+  expect((await getPool().query("select 1 from gc_followup_closures where attempt_id=$1", [racing.id])).rowCount).toBe(0);
 });
