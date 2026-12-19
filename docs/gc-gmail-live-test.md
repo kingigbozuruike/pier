@@ -29,6 +29,16 @@ The live-test transport allows only: the existing metadata calls, `messages/{id}
 9. `reply <draftId> <replyId> <counterpartSentMessageId> <bodySha256>`. Free-form facts come back `unresolved`.
 10. Check each quote against its source line, then `review <draftId> <registerSha256>` promotes the exact reviewed register. `show <draftId>` prints its state.
 
+## Live forecast (Scope 3, step 1)
+
+After `review`, three database-only commands (no Gmail read, send or model call; they need `PIER_GMAIL_LIVE_TEST=1` and a healthy retention lease) record the Scope 3 forecast **on the same inquiry row**, so it expires, cascades and is swept with the register and is never copied into the canonical register tables:
+
+- `forecast-baseline <draftId> <registerSha256> <planJsonFile>`: one immutable baseline of explicit assumptions (project-week unit/origin, start, need-by, original lead weeks, dependency kind and rationale, `packageCode`, `reason`). Its lead-time basis is copied from the reviewed register's single cited basis fact.
+- `forecast-accept <draftId> <registerSha256> <priorRevisionId|none> <reason>`: appends one revision pinned to the exact reviewed register digest and reply message. It rejects a stale prior, a duplicate digest and an unreviewed or changed register. A basis that differs from the baseline, or any missing, conflicting or uncertain fact, leaves the forecast unknown with its reason. Qualifications such as "subject to demand volatility" are kept verbatim beside the facts and an estimate is never promoted to a commitment.
+- `forecast-show <draftId>` and `forecast-export <draftId>` (one CSV row with source message, span, digest and expiry).
+
+A database trigger makes the baseline immutable and the revision array append-only. Next steps (options proposal, exact follow-up approval and send, reply, closure) are not implemented here.
+
 ## Correlation and identifiers
 
 Pier generates the RFC `Message-ID` in the MIME it sends and stores three distinct values: the Gmail message id, the Gmail thread id, and the RFC Message-ID **read back** from the sent copy (it must carry the `SENT` label, be on the same thread, and have exactly one Message-ID). A reply reaches the model only when all of these hold: it is retained, on that exact thread, from the approved counterpart, to the mailbox, with matching `In-Reply-To`/`References` and no excluded label, **and** the operator attests the counterpart's Sent-copy Message-ID and the body digest. From/To, thread and references alone are never treated as sender proof. Anything else is `Reply quarantined: <reason>` and nothing is stored. The register write itself rechecks, in the same statement, that the reply is still retained and unexpired and that the cleanup lease is fresh; otherwise nothing is written. Every full-content read first rejects a message whose fresh metadata carries `SPAM`, `TRASH`, `SENT` or `DRAFT`.
