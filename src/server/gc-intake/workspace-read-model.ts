@@ -1,0 +1,402 @@
+import { requireProject, type ProjectRef } from "../access";
+import type { Actor } from "../actor";
+import { getPool, type Db } from "../db/pool";
+import { readDecisionDraft } from "./decision-approval";
+import { readFollowupState } from "./followup-result";
+import { deriveProcurementForecast, type ProcurementBaseline } from "./procurement-forecast";
+import type { PackageCode } from "./proposal";
+import type { ReplyPackageFacts } from "./reply-facts";
+import {
+  nextAction as summarizeNextAction, packageStatus, sortPackages,
+  type GcFollowupState, type GcPackageStatus,
+} from "./workspace-summary";
+
+export type ForecastResult = ReturnType<typeof deriveProcurementForecast>;
+
+export const packageNames: Record<PackageCode, string> = { steel: "Structural steel", metal_deck: "Metal deck" };
+
+export type GcTransport = "live" | "simulated";
+
+export interface GcSourceLink {
+  role: "email" | "attachment";
+  artifactId: string;
+  providerSourceId: string;
+  filename: string;
+  sha256: string;
+}
+
+export interface GcReplyRef {
+  id: string;
+  receivedAt: Date;
+  senderAddress: string;
+  href: string;
+}
+
+export interface GcRevisionView {
+  id: string;
+  ordinal: number;
+  replyId: string;
+  snapshotSha256: string;
+  reason: string;
+  acceptedAt: Date;
+  acceptedByName: string;
+  result: ForecastResult;
+  evidence: ReplyPackageFacts;
+  reply: GcReplyRef;
+  sources: GcSourceLink[];
+}
+
+export interface GcDecisionPayload {
+  selection: string;
+  objective: string;
+  subject: string;
+  body: string;
+  ownerName: string;
+  participant: { name: string; email: string };
+  attachments: number;
+}
+
+export interface GcDecisionView {
+  id: string;
+  status: "draft" | "approved" | "stale";
+  payloadSha256: string;
+  createdAt: Date;
+  createdByName: string;
+  approvedAt: Date | null;
+  approvedByName: string | null;
+  payload: GcDecisionPayload;
+}
+
+export interface GcFollowupView {
+  attemptId: string;
+  status: string;
+  state: GcFollowupState;
+  transport: GcTransport;
+  queuedAt: Date;
+  queuedByName: string;
+  finishedAt: Date | null;
+  providerMessageId: string | null;
+  providerThreadId: string | null;
+  outcomeReason: string | null;
+  replyHref: string | null;
+  forecastRevisionId: string | null;
+  closure: { resolution: "resolved" | "unresolved"; note: string; closedAt: Date; closedByName: string } | null;
+}
+
+export interface GcPackageView {
+  /** Stable register identity, not a package code. */
+  id: string;
+  name: string;
+  code: PackageCode | null;
+  sourceLabel: string;
+  status: GcPackageStatus;
+  needByWeek: number | null;
+  nextAction: string;
+  baseline: { id: string; baseline: ProcurementBaseline; reason: string; createdAt: Date; createdByName: string } | null;
+  revisions: GcRevisionView[];
+  current: GcRevisionView | null;
+  prior: GcRevisionView | null;
+  decision: GcDecisionView | null;
+  followup: GcFollowupView | null;
+  audit: GcAuditEntry[];
+}
+
+export interface GcAuditEntry {
+  id: string;
+  eventType: string;
+  entityType: string;
+  entityId: string;
+  actorName: string;
+  occurredAt: Date;
+  metadata: Record<string, unknown>;
+}
+
+export interface GcWorkspace {
+  label: string;
+  transport: GcTransport;
+  project: ProjectRef;
+  packages: GcPackageView[];
+  audit: GcAuditEntry[];
+  /** Null when the source records never expire (canonical tables). */
+  expiresAt: Date | null;
+  asOf: Date;
+}
+
+/**
+ * Read-only source of the GC workspace. The canonical adapter binds the immutable
+ * forecast, decision, follow-through and audit records in this database. A later
+ * slice can add a live adapter over the expiring pilot store without changing the
+ * workspace screen or its view types; such an adapter reports its own transport
+ * mode and expiry so the screen can render "Live" and "Expired" states.
+ */
+export interface GcWorkspaceAdapter {
+  readonly label: string;
+  readonly transport: GcTransport;
+  load(actor: Actor, projectId: string): Promise<GcWorkspace>;
+}
+
+interface RegisteredPackage {
+  id: string;
+  label: string;
+  package_code: PackageCode | null;
+  source_label: string;
+  baseline_id: string | null;
+}
+
+interface BaselineRow {
+  id: string;
+  intake_id: string;
+  inquiry_id: string;
+  package_code: PackageCode;
+  baseline: ProcurementBaseline;
+  reason: string;
+  created_at: Date;
+  created_by_name: string;
+}
+
+interface RevisionRow {
+  id: string;
+  ordinal: number;
+  reply_id: string;
+  reply_sha256: string;
+  evidence: ReplyPackageFacts;
+  result: ForecastResult;
+  reason: string;
+  accepted_at: Date;
+  accepted_by_name: string;
+}
+
+interface ReplyRow {
+  id: string;
+  received_at: Date;
+  sender_address: string;
+}
+
+interface SourceRow extends GcSourceLink {
+  reply_id: string;
+}
+
+const CANONICAL_LABEL = "Canonical synthetic records";
+
+async function readAudit(db: Db, actor: Actor, projectId: string): Promise<GcAuditEntry[]> {
+  const { rows } = await db.query<{ id: string; event_type: string; entity_type: string; entity_id: string;
+    actor_name: string; occurred_at: Date; metadata: Record<string, unknown> }>(
+    `select e.id::text, e.event_type, e.entity_type, e.entity_id, u.display_name as actor_name,
+            e.occurred_at, e.metadata
+       from audit_events e join users u on u.id = e.actor_user_id
+      where e.org_id = $1 and e.project_id = $2 and e.event_type like 'gc!_%' escape '!'
+      order by e.occurred_at desc, e.id desc limit 100`,
+    [actor.orgId, projectId],
+  );
+  return rows.map((row) => ({ id: row.id, eventType: row.event_type, entityType: row.entity_type,
+    entityId: row.entity_id, actorName: row.actor_name, occurredAt: row.occurred_at, metadata: row.metadata }));
+}
+
+async function readRevisions(db: Db, actor: Actor, baselineId: string) {
+  const { rows } = await db.query<RevisionRow>(
+    `with recursive chain as (
+       select r.*, 0 as ordinal from gc_forecast_revisions r
+        where r.org_id = $1 and r.baseline_id = $2 and r.prior_revision_id is null
+       union all
+       select r.*, c.ordinal + 1 from gc_forecast_revisions r
+         join chain c on r.org_id = c.org_id and r.baseline_id = c.baseline_id and r.prior_revision_id = c.id
+     )
+     select c.id, c.ordinal, c.reply_id, c.reply_sha256, c.evidence, c.result, c.reason, c.accepted_at,
+            u.display_name as accepted_by_name
+       from chain c join users u on u.id = c.accepted_by order by c.ordinal`,
+    [actor.orgId, baselineId],
+  );
+  if (!rows.length) return [] as GcRevisionView[];
+  const replyIds = rows.map((row) => row.reply_id);
+  const [replies, sources] = await Promise.all([
+    db.query<ReplyRow>(
+      `select r.id, r.received_at, r.sender_address from gc_trade_replies r
+        where r.org_id = $1 and r.id = any($2::uuid[])`, [actor.orgId, replyIds]),
+    db.query<SourceRow>(
+      `select s.reply_id, s.role, s.artifact_id as "artifactId", s.provider_source_id as "providerSourceId",
+              a.original_filename as "filename", a.sha256
+         from gc_trade_reply_sources s join artifacts a on a.org_id = s.org_id and a.id = s.artifact_id
+        where s.org_id = $1 and s.reply_id = any($2::uuid[]) order by s.reply_id, s.role desc, s.provider_source_id`,
+      [actor.orgId, replyIds]),
+  ]);
+  const replyById = new Map(replies.rows.map((row) => [row.id, row]));
+  return rows.flatMap((row) => {
+    const reply = replyById.get(row.reply_id);
+    if (!reply) return [];
+    return [{
+      id: row.id, ordinal: row.ordinal, replyId: row.reply_id, snapshotSha256: row.reply_sha256,
+      reason: row.reason, acceptedAt: row.accepted_at, acceptedByName: row.accepted_by_name,
+      result: row.result, evidence: row.evidence,
+      reply: { id: reply.id, receivedAt: reply.received_at, senderAddress: reply.sender_address,
+        href: `/gc-intake/replies/${reply.id}` },
+      sources: sources.rows.filter((source) => source.reply_id === row.reply_id).map((source) => ({
+        role: source.role, artifactId: source.artifactId, providerSourceId: source.providerSourceId,
+        filename: source.filename, sha256: source.sha256 })),
+    }];
+  });
+}
+
+async function readLatestDecision(db: Db, actor: Actor, projectId: string, baselineId: string): Promise<GcDecisionView | null> {
+  const { rows } = await db.query<{ id: string }>(
+    `select d.id from gc_decision_drafts d where d.org_id = $1 and d.project_id = $2 and d.baseline_id = $3
+       and not exists (select 1 from gc_decision_drafts n
+                        where n.org_id = d.org_id and n.baseline_id = d.baseline_id and n.prior_draft_id = d.id)`,
+    [actor.orgId, projectId, baselineId],
+  );
+  const draftId = rows[0]?.id;
+  if (!draftId) return null;
+  const { draft, status } = await readDecisionDraft(db, actor, projectId, baselineId, draftId);
+  const stored = draft as typeof draft & { created_at: Date; created_by: string };
+  const payload = draft.payload as { selection: string; objective: string; subject: string; body: string;
+    ownerId: string; participant: { name: string; email: string }; attachments: unknown[] };
+  const [approval, people] = await Promise.all([
+    db.query<{ approvedByName: string; approvedAt: Date }>(
+      `select u.display_name as "approvedByName", a.approved_at as "approvedAt"
+         from gc_decision_approvals a join users u on u.id = a.approved_by
+        where a.org_id = $1 and a.baseline_id = $2 and a.draft_id = $3 and a.payload_sha256 = $4`,
+      [actor.orgId, baselineId, draftId, draft.payload_sha256]),
+    db.query<{ id: string; displayName: string }>(
+      `select u.id, u.display_name as "displayName" from users u where u.id = any($1::uuid[])`,
+      [[stored.owner_id, stored.created_by]]),
+  ]);
+  const owner = people.rows.find((person) => person.id === stored.owner_id);
+  const creator = people.rows.find((person) => person.id === stored.created_by);
+  return {
+    id: draft.id, status, payloadSha256: draft.payload_sha256, createdAt: stored.created_at,
+    createdByName: creator?.displayName ?? "Recorded operator",
+    approvedAt: approval.rows[0]?.approvedAt ?? null, approvedByName: approval.rows[0]?.approvedByName ?? null,
+    payload: { selection: payload.selection, objective: payload.objective, subject: payload.subject, body: payload.body,
+      ownerName: owner?.displayName ?? "Recorded owner", participant: payload.participant,
+      attachments: Array.isArray(payload.attachments) ? payload.attachments.length : 0 },
+  };
+}
+
+async function readLatestFollowup(db: Db, actor: Actor, baselineId: string): Promise<GcFollowupView | null> {
+  const { rows } = await db.query<{ id: string; queued_at: Date; queued_by_name: string; project_id: string }>(
+    `select a.id, a.queued_at, a.project_id, u.display_name as queued_by_name
+       from gc_followup_attempts a join users u on u.id = a.queued_by
+      where a.org_id = $1 and a.baseline_id = $2 order by a.queued_at desc, a.id limit 1`,
+    [actor.orgId, baselineId],
+  );
+  const attempt = rows[0];
+  if (!attempt) return null;
+  const state = await readFollowupState(db, actor, attempt.project_id, attempt.id);
+  const closure = state.closure
+    ? (await db.query<{ resolution: "resolved" | "unresolved"; note: string; closed_at: Date; closed_by_name: string }>(
+      `select c.resolution, c.note, c.closed_at, u.display_name as closed_by_name
+         from gc_followup_closures c join users u on u.id = c.closed_by
+        where c.org_id = $1 and c.attempt_id = $2`, [actor.orgId, attempt.id])).rows[0] ?? null
+    : null;
+  return {
+    attemptId: attempt.id, status: state.attempt.status, state: state.state as GcFollowupState,
+    transport: "simulated",
+    queuedAt: attempt.queued_at, queuedByName: attempt.queued_by_name,
+    finishedAt: state.attempt.finished_at, providerMessageId: state.attempt.provider_message_id,
+    providerThreadId: state.attempt.provider_thread_id, outcomeReason: state.attempt.outcome_reason,
+    replyHref: state.reply ? `/gc-intake/replies/${state.reply.id}` : null,
+    forecastRevisionId: state.revision?.id ?? null,
+    closure: closure ? { resolution: closure.resolution, note: closure.note, closedAt: closure.closed_at,
+      closedByName: closure.closed_by_name } : null,
+  };
+}
+
+async function readBaselinePackage(db: Db, actor: Actor, projectId: string, baselineId: string) {
+  const { rows: [row] } = await db.query<BaselineRow>(
+    `select b.id, o.intake_id, b.inquiry_id, b.package_code, b.baseline, b.reason, b.created_at,
+            u.display_name as created_by_name
+       from gc_forecast_baselines b
+       join gc_inquiry_outbox o on o.org_id = b.org_id and o.project_id = b.project_id and o.id = b.inquiry_id
+       join users u on u.id = b.created_by
+      where b.org_id = $1 and b.project_id = $2 and b.id = $3`,
+    [actor.orgId, projectId, baselineId],
+  );
+  if (!row) return null;
+  const revisions = await readRevisions(db, actor, row.id);
+  const [decision, followup] = await Promise.all([
+    readLatestDecision(db, actor, projectId, row.id),
+    readLatestFollowup(db, actor, row.id),
+  ]);
+  return {
+    baseline: { id: row.id, baseline: row.baseline, reason: row.reason, createdAt: row.created_at,
+      createdByName: row.created_by_name },
+    intakeId: row.intake_id, inquiryId: row.inquiry_id,
+    revisions, current: revisions.at(-1) ?? null, prior: revisions.at(-2) ?? null, decision, followup,
+  };
+}
+
+type BaselinePackage = NonNullable<Awaited<ReturnType<typeof readBaselinePackage>>>;
+
+function buildPackage(input: {
+  id: string; name: string; code: PackageCode | null; sourceLabel: string;
+  data: BaselinePackage | null; expiresAt: Date | null; now: Date; audit: GcAuditEntry[];
+}): GcPackageView {
+  const { data } = input;
+  const forecast = data?.current?.result.forecast ?? null;
+  const status = packageStatus({
+    hasBaseline: !!data,
+    forecast: forecast ? { week: forecast.week, weeksBeyondNeed: forecast.weeksBeyondNeed } : null,
+    dependency: data?.baseline.baseline.dependency.kind ?? null,
+    expiresAt: input.expiresAt, now: input.now,
+  });
+  const action = summarizeNextAction({ status, decision: data?.decision?.status ?? null, followup: data?.followup?.state ?? null });
+  const ids = new Set<string>([input.id]);
+  if (data) {
+    for (const item of [data.baseline.id, data.intakeId, data.inquiryId, data.decision?.id, data.followup?.attemptId]) {
+      if (item) ids.add(item);
+    }
+    for (const revision of data.revisions) ids.add(revision.id);
+  }
+  return {
+    id: input.id, name: input.name, code: input.code, sourceLabel: input.sourceLabel,
+    status, needByWeek: data?.baseline.baseline.requiredWeek.value ?? null, nextAction: action,
+    baseline: data?.baseline ?? null, revisions: data?.revisions ?? [], current: data?.current ?? null,
+    prior: data?.prior ?? null, decision: data?.decision ?? null, followup: data?.followup ?? null,
+    audit: input.audit.filter((entry) => ids.has(entry.entityId)
+      || (data && (entry.metadata.baselineId === data.baseline.id || entry.metadata.inquiryId === data.inquiryId))),
+  };
+}
+
+export const canonicalGcWorkspace: GcWorkspaceAdapter = {
+  label: CANONICAL_LABEL,
+  transport: "simulated",
+  async load(actor, projectId) {
+    const db = getPool();
+    const project = await requireProject(db, actor, projectId);
+    const now = new Date();
+    const [registered, audit] = await Promise.all([
+      db.query<RegisteredPackage>(
+        `select r.id, r.label, r.package_code, r.source_label, b.id as baseline_id
+           from gc_package_register r
+           left join gc_forecast_baselines b on b.org_id = r.org_id and b.project_id = r.project_id
+             and b.package_code = r.package_code
+          where r.org_id = $1 and r.project_id = $2 order by r.label`,
+        [actor.orgId, projectId]),
+      readAudit(db, actor, projectId),
+    ]);
+    const fallback = await db.query<{ id: string; package_code: PackageCode }>(
+      `select b.id, b.package_code from gc_forecast_baselines b
+        where b.org_id = $1 and b.project_id = $2
+          and not exists (select 1 from gc_package_register r
+                           where r.org_id = b.org_id and r.project_id = b.project_id and r.package_code = b.package_code)
+        order by b.package_code`,
+      [actor.orgId, projectId],
+    );
+    const entries: { id: string; name: string; code: PackageCode | null; sourceLabel: string; baselineId: string | null }[] = [
+      ...registered.rows.map((row) => ({ id: row.id, name: row.label, code: row.package_code,
+        sourceLabel: row.source_label, baselineId: row.baseline_id })),
+      ...fallback.rows.map((row) => ({ id: row.id, name: packageNames[row.package_code], code: row.package_code,
+        sourceLabel: "Canonical forecast baseline", baselineId: row.id })),
+    ];
+    const packages = sortPackages(await Promise.all(entries.map(async (entry) => buildPackage({
+      id: entry.id, name: entry.name, code: entry.code, sourceLabel: entry.sourceLabel,
+      data: entry.baselineId ? await readBaselinePackage(db, actor, projectId, entry.baselineId) : null,
+      expiresAt: null, now, audit,
+    }))));
+    return { label: CANONICAL_LABEL, transport: "simulated", project, packages, audit, expiresAt: null, asOf: now };
+  },
+};
+
+export async function loadGcWorkspace(actor: Actor, projectId: string,
+  adapter: GcWorkspaceAdapter = canonicalGcWorkspace): Promise<GcWorkspace> {
+  return adapter.load(actor, projectId);
+}

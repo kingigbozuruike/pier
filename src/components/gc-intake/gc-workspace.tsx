@@ -1,0 +1,526 @@
+import { AlertTriangle, ArrowLeft, Ban, CircleCheck, Clock, Download, FileText, ShieldAlert } from "lucide-react";
+import Link from "next/link";
+import type { ReactNode } from "react";
+import { Badge, Callout, Card, CardHeader, EmptyState, formatDateTime, PageHeader, type Tone } from "@/components/ui";
+import { assessRecordedAlternatives } from "@/server/gc-intake/workspace-alternatives";
+import { packageCountLine } from "@/server/gc-intake/workspace-summary";
+import type {
+  GcAuditEntry, GcPackageView, GcRevisionView, GcWorkspace,
+} from "@/server/gc-intake/workspace-read-model";
+import type { GcFollowupState, GcPackageStatus } from "@/server/gc-intake/workspace-summary";
+import type { ReplyFact } from "@/server/gc-intake/reply-facts";
+import type { SourcePointer } from "@/server/gc-intake/proposal";
+
+const week = (value: number) => `week ${value}`;
+const weeks = (value: number) => `${value} ${value === 1 ? "week" : "weeks"}`;
+const shortDigest = (value: string) => `${value.slice(0, 8)}…${value.slice(-8)}`;
+
+const statusMeta: Record<GcPackageStatus, { label: string; tone: Tone; Icon: typeof AlertTriangle }> = {
+  exposed: { label: "Exposed", tone: "danger", Icon: AlertTriangle },
+  unknown: { label: "Unknown", tone: "warning", Icon: ShieldAlert },
+  conditional: { label: "Conditional", tone: "info", Icon: Clock },
+  on_time: { label: "On time", tone: "success", Icon: CircleCheck },
+  not_interpreted: { label: "Not yet interpreted", tone: "neutral", Icon: FileText },
+  expired: { label: "Expired", tone: "neutral", Icon: Ban },
+};
+
+const followupStageLabels: Record<GcFollowupState, string> = {
+  not_sent: "Not sent — attempt queued or in progress",
+  open_send_failed_or_uncertain: "Send failed or outcome unknown — do not resend",
+  awaiting_reply: "Awaiting reply",
+  reply_matched_forecast_unreviewed: "Reply matched — forecast not accepted",
+  ready_to_close: "Evidence suggests ready to close",
+  closed: "Closed",
+};
+
+const auditLabels: Record<string, string> = {
+  "gc_inquiry.approved": "Inquiry approved",
+  "gc_inquiry.provider_accepted": "Inquiry transport-confirmed",
+  "gc_trade_reply.matched": "Reply matched",
+  "gc_forecast.baseline_created": "Forecast baseline recorded",
+  "gc_forecast.revision_accepted": "Forecast revision accepted",
+  "gc_followup.test_participant_authorized": "Follow-up participant authorized",
+  "gc_decision.drafted": "Follow-up decision drafted",
+  "gc_decision.approved": "Follow-up decision approved",
+  "gc_followup.queued": "Follow-up attempt queued",
+  "gc_followup.provider_accepted": "Follow-up transport-confirmed",
+  "gc_followup.invalidated": "Follow-up attempt invalidated",
+  "gc_followup.uncertain": "Follow-up delivery unknown",
+  "gc_followup.closed": "Follow-up closed",
+};
+
+function StatusBadge({ status }: { status: GcPackageStatus }) {
+  const { label, tone, Icon } = statusMeta[status];
+  return <Badge tone={tone}><Icon aria-hidden="true" className="mr-1 size-3" />{label}</Badge>;
+}
+
+function Digests({ entries }: { entries: { label: string; value: string }[] }) {
+  if (!entries.length) return null;
+  return <details className="mt-1 text-xs text-muted">
+    <summary className="cursor-pointer text-link">Show full digests</summary>
+    <ul className="mt-1 space-y-1">{entries.map((entry) => <li key={`${entry.label}:${entry.value}`}>
+      {entry.label}: <code className="break-all">{entry.value}</code>
+    </li>)}</ul>
+  </details>;
+}
+
+export function GcWorkspaceView({ workspace, attentionOnly }: { workspace: GcWorkspace; attentionOnly: boolean }) {
+  const base = `/projects/${workspace.project.id}/gc`;
+  const anchor = workspace.packages.find((pkg) => pkg.baseline)?.baseline?.baseline.timeBasis.origin;
+  const decisionPackages = workspace.packages.filter((pkg) => pkg.baseline);
+  return (
+    <div className="space-y-5">
+      <PageHeader
+        eyebrow={<Link href={`/projects/${workspace.project.id}`} className="mb-2 inline-flex items-center gap-1.5 rounded-sm font-medium text-link hover:underline">
+          <ArrowLeft aria-hidden="true" className="size-3.5" /> Project
+        </Link>}
+        title="GC procurement workspace"
+        description={<>{workspace.project.name}{workspace.project.jobReference ? <> · Job <span className="font-mono break-all">{workspace.project.jobReference}</span></> : null}</>}
+        actions={workspace.packages.length ? <a className="btn btn-secondary" download href={`${base}/register`}>
+          <Download aria-hidden="true" className="size-4" /> Export CSV
+        </a> : undefined}
+      />
+      <Callout tone="warning" title="Synthetic workspace">
+        Every record below is fictional demo data. Transport is <strong>{workspace.transport === "live" ? "Live" : "Simulated"}</strong> —
+        no email is delivered and no supplier, spend or purchase is connected. Supplier statements are unverified assertions,
+        not commitments or confirmed capacity.
+        {workspace.label ? ` Source: ${workspace.label}.` : null}
+      </Callout>
+      <section id="register" aria-labelledby="register-heading" className="space-y-3 scroll-mt-24">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 id="register-heading" className="text-lg font-semibold">Register</h2>
+            <p className="text-sm text-muted">{packageCountLine(workspace.packages)}</p>
+            {anchor ? <p className="text-xs text-muted">Project weeks · Project week 1 = {anchor} (fictional fixture).</p> : null}
+          </div>
+          <Link href={attentionOnly ? base : `${base}?filter=attention`} className="btn btn-secondary" scroll={false}>
+            {attentionOnly ? "Show all packages" : "Needs attention"}
+          </Link>
+        </div>
+        {workspace.packages.length ? <>
+          <PackageTable packages={workspace.packages} />
+          <PackageCards packages={workspace.packages} />
+        </> : <Card><EmptyState title="No packages in the register">
+          {attentionOnly ? "No package needs attention right now." : "Run the synthetic workspace demo to seed a fictional project, its package register and its procurement records."}
+        </EmptyState></Card>}
+      </section>
+      {decisionPackages.map((pkg) => <DecisionDetail key={pkg.id} pkg={pkg} transport={workspace.transport} />)}
+      <ProjectAudit audit={workspace.audit} />
+    </div>
+  );
+}
+
+function PackageTable({ packages }: { packages: GcPackageView[] }) {
+  return <div className="hidden min-[960px]:block">
+    <table className="w-full border-collapse text-sm">
+      <caption className="sr-only">Package register: baseline, need-by and current forecast stay separate</caption>
+      <thead>
+        <tr className="border-b border-divider text-left text-xs text-muted">
+          <th scope="col" className="py-2 pr-3 font-medium">Package</th>
+          <th scope="col" className="py-2 pr-3 font-medium">Status</th>
+          <th scope="col" className="py-2 pr-3 font-medium">Assumed baseline</th>
+          <th scope="col" className="py-2 pr-3 font-medium">Need-by</th>
+          <th scope="col" className="py-2 pr-3 font-medium">Current forecast</th>
+          <th scope="col" className="py-2 pr-3 font-medium">Variance to need-by</th>
+          <th scope="col" className="py-2 pr-3 font-medium">Basis</th>
+          <th scope="col" className="py-2 pr-3 font-medium">Next action and owner</th>
+          <th scope="col" className="py-2 font-medium"><span className="sr-only">Decision detail</span></th>
+        </tr>
+      </thead>
+      <tbody className="divide-y divide-divider">
+        {packages.map((pkg) => <tr key={pkg.id} className="align-top">
+          <th scope="row" className="py-3 pr-3 text-left font-medium">
+            <span className="block">{pkg.name}</span>
+            <span className="block text-xs font-normal text-muted">{pkg.code ?? "No package code"}</span>
+            <span className="block text-xs font-normal text-muted">{pkg.sourceLabel}</span>
+          </th>
+          <td className="py-3 pr-3"><StatusBadge status={pkg.status} /></td>
+          <td className="py-3 pr-3"><BaselineCell pkg={pkg} /></td>
+          <td className="py-3 pr-3">{pkg.needByWeek != null ? week(pkg.needByWeek) : "Not recorded"}</td>
+          <td className="py-3 pr-3"><ForecastCell pkg={pkg} /></td>
+          <td className="py-3 pr-3"><VarianceCell pkg={pkg} /></td>
+          <td className="py-3 pr-3"><BasisCell pkg={pkg} /></td>
+          <td className="py-3 pr-3"><NextActionCell pkg={pkg} /></td>
+          <td className="py-3">{pkg.baseline ? <Link href={`#decision-${pkg.id}`}
+            className="inline-flex min-h-11 items-center text-link underline underline-offset-2 pointer-coarse:min-h-11">View decision</Link>
+            : <span className="text-xs text-muted">No decision</span>}</td>
+        </tr>)}
+      </tbody>
+    </table>
+  </div>;
+}
+
+function PackageCards({ packages }: { packages: GcPackageView[] }) {
+  return <ul className="space-y-3 min-[960px]:hidden">
+    {packages.map((pkg) => <li key={pkg.id}>
+      <Card>
+        <div className="flex flex-wrap items-start justify-between gap-2 border-b border-divider px-4 py-3">
+          <div className="min-w-0">
+            <h3 className="font-semibold wrap-anywhere">{pkg.name}</h3>
+            <p className="text-xs text-muted">{pkg.code ?? "No package code"} · {pkg.sourceLabel}</p>
+          </div>
+          <StatusBadge status={pkg.status} />
+        </div>
+        <dl className="grid grid-cols-1 gap-3 p-4 text-sm">
+          <CardCell label="Assumed baseline"><BaselineCell pkg={pkg} /></CardCell>
+          <CardCell label="Need-by">{pkg.needByWeek != null ? week(pkg.needByWeek) : "Not recorded"}</CardCell>
+          <CardCell label="Current forecast"><ForecastCell pkg={pkg} /></CardCell>
+          <CardCell label="Variance to need-by"><VarianceCell pkg={pkg} /></CardCell>
+          <CardCell label="Basis"><BasisCell pkg={pkg} /></CardCell>
+          <CardCell label="Next action and owner"><NextActionCell pkg={pkg} /></CardCell>
+        </dl>
+        {pkg.baseline ? <div className="px-4 pb-4">
+          <Link href={`#decision-${pkg.id}`} className="inline-flex min-h-11 items-center text-link underline underline-offset-2">View decision</Link>
+        </div> : null}
+      </Card>
+    </li>)}
+  </ul>;
+}
+
+function CardCell({ label, children }: { label: string; children: ReactNode }) {
+  return <div className="min-w-0"><dt className="text-xs text-muted">{label}</dt><dd className="wrap-anywhere">{children}</dd></div>;
+}
+
+function BaselineCell({ pkg }: { pkg: GcPackageView }) {
+  if (!pkg.baseline) return <span className="text-muted">Not interpreted</span>;
+  const baseline = pkg.baseline.baseline;
+  return <>
+    <span className="font-medium">{pkg.current?.result.baselineWeek != null ? week(pkg.current.result.baselineWeek) : "Not calculated"}</span>
+    <span className="block text-xs text-muted">{weeks(baseline.originalLeadWeeks.value)} lead · calculated from original inputs</span>
+  </>;
+}
+
+function ForecastCell({ pkg }: { pkg: GcPackageView }) {
+  if (pkg.status === "not_interpreted") return <span className="text-muted">Not yet interpreted</span>;
+  if (pkg.status === "expired") return <span className="text-muted">Expired — source evidence unavailable</span>;
+  const forecast = pkg.current?.result.forecast;
+  if (!forecast) {
+    const reason = pkg.current?.result.unknowns[0];
+    return <>
+      <span className="font-medium">Unknown</span>
+      {reason ? <span className="block text-xs text-muted">needs {reason.charAt(0).toLowerCase()}{reason.slice(1)}</span> : null}
+    </>;
+  }
+  const dependency = pkg.baseline?.baseline.dependency;
+  return <>
+    <span className="font-medium">{week(forecast.week)}{pkg.status === "conditional" && dependency?.kind === "overlap" ? ` if ${weeks(dependency.weeks)} overlap` : ""}</span>
+    <span className="block text-xs text-muted">Calculated from selected inputs</span>
+  </>;
+}
+
+function VarianceCell({ pkg }: { pkg: GcPackageView }) {
+  const forecast = pkg.current?.result.forecast;
+  if (!forecast) return pkg.status === "not_interpreted" ? <span className="text-muted">Not interpreted</span> : <span className="text-muted">Unknown</span>;
+  if (forecast.weeksBeyondNeed === 0) return <>
+    <span className="font-medium">0 weeks</span>
+    <span className="block text-xs text-muted">on or before need</span>
+  </>;
+  return <>
+    <span className="font-medium">+{forecast.weeksBeyondNeed} weeks</span>
+    <span className="block text-xs text-muted">{weeks(forecast.weeksBeyondNeed)} past need</span>
+  </>;
+}
+
+function BasisCell({ pkg }: { pkg: GcPackageView }) {
+  if (!pkg.current) return <span className="text-muted">{pkg.status === "not_interpreted" ? "No source-backed facts" : "No accepted evidence"}</span>;
+  const certainty = pkg.current.evidence.certainty;
+  const attachments = pkg.current.sources.filter((source) => source.role === "attachment").length;
+  return <>
+    <span>{certainty.state === "found" ? (certainty.value === "commitment" ? "Commitment" : "Estimate") : "Certainty not provided"}</span>
+    <span className="block text-xs text-muted">{attachments} {attachments === 1 ? "source" : "sources"} · unverified</span>
+  </>;
+}
+
+function NextActionCell({ pkg }: { pkg: GcPackageView }) {
+  return <>
+    <span>{pkg.nextAction}</span>
+    <span className="block text-xs text-muted">{pkg.decision?.payload.ownerName ?? "No owner recorded"}</span>
+  </>;
+}
+
+function DecisionDetail({ pkg, transport }: { pkg: GcPackageView; transport: GcWorkspace["transport"] }) {
+  const { baseline, current, prior } = pkg;
+  if (!baseline) return null;
+  const basis = baseline.baseline;
+  const alternatives = assessRecordedAlternatives(basis, pkg.revisions.map((revision, index) => ({
+    id: revision.id,
+    label: index === pkg.revisions.length - 1 ? "Current supplier statement" : "Earlier supplier statement",
+    evidence: revision.evidence,
+  })));
+  const forecast = current?.result.forecast ?? null;
+  return <section id={`decision-${pkg.id}`} aria-labelledby={`decision-heading-${pkg.id}`} className="space-y-3 scroll-mt-24">
+    <Link href="#register" className="inline-flex min-h-11 items-center text-link underline underline-offset-2">Back to register</Link>
+    <div className="flex flex-wrap items-center gap-2">
+      <h2 id={`decision-heading-${pkg.id}`} className="text-lg font-semibold wrap-anywhere">{pkg.name} · Decision detail</h2>
+      <StatusBadge status={pkg.status} />
+    </div>
+    <Card>
+      <CardHeader title="What changed" description="The accepted reply and its effect, against need-by." />
+      <div className="space-y-2 p-4 text-sm">
+        {current ? <p>
+          Reply received {formatDateTime(current.reply.receivedAt)} from {current.reply.senderAddress} ·{" "}
+          <Link className="text-link underline underline-offset-2" href={current.reply.href}>View the source reply and attachments</Link>{" "}
+          · reply <code className="text-xs">{current.replyId.slice(0, 8)}</code>
+        </p> : <p className="text-muted">No accepted supplier evidence for this package.</p>}
+        <p className="font-medium">
+          {prior?.result.forecast ? week(prior.result.forecast.week) : prior ? "Unknown" : "No prior forecast"} →{" "}
+          {forecast ? week(forecast.week) : "Unknown"}{" "}
+          · {forecast ? (forecast.weeksBeyondNeed ? `${weeks(forecast.weeksBeyondNeed)} past need` : "on or before need") : "no variance shown"}
+          {current?.result.changeFromPreviousWeeks != null
+            ? ` · ${weeks(Math.abs(current.result.changeFromPreviousWeeks))} ${current.result.changeFromPreviousWeeks > 0 ? "later" : "earlier"} than before`
+            : ""}
+        </p>
+        {current?.result.unknowns.length ? <div>
+          <h3 className="text-sm font-semibold">Unknown, still open</h3>
+          <ul className="mt-1 list-disc pl-5 text-sm">{current.result.unknowns.map((unknown) => <li key={unknown}>{unknown}</li>)}</ul>
+        </div> : null}
+      </div>
+    </Card>
+    <Card>
+      <details className="group">
+        <summary className="cursor-pointer list-none border-b border-divider px-4 py-4 text-base font-semibold">
+          Calculation <span className="text-sm font-normal text-muted">· inputs, relationship and assumptions</span>
+        </summary>
+        <div className="space-y-3 p-4 text-sm">
+          <dl className="grid gap-3 min-[640px]:grid-cols-2">
+            <CalculationInput label="Start" value={basis.startWeek} kind={basis.startWeek.kind} source={null} suffix="week" />
+            <CalculationInput label="Need-by" value={basis.requiredWeek} kind={basis.requiredWeek.kind} source={null} suffix="week" />
+            <CalculationInput label="Original lead time" value={basis.originalLeadWeeks} kind={basis.originalLeadWeeks.kind} source={null} suffix="weeks" />
+            <div>
+              <dt className="text-xs text-muted">Relationship</dt>
+              <dd>{basis.dependency.kind === "overlap" ? `Overlap ${weeks(basis.dependency.weeks)}` : basis.dependency.kind === "unknown" ? "Unknown" : "Sequential"}
+                <span className="block text-xs text-muted">{basis.dependency.rationale}</span></dd>
+            </div>
+          </dl>
+          <p className="text-xs text-muted">Lead-time trigger: {basis.leadTimeBasis}. Rule {current?.result.ruleVersion ?? "package-week-v1"}.
+            Package dependencies only, not a full project critical path. Baseline week is calculated from original inputs, not an approved milestone.</p>
+        </div>
+      </details>
+    </Card>
+    <SupplierAssertions revision={current} />
+    <Card>
+      <CardHeader title="Options evaluated from recorded evidence"
+        description="Only supplier statements already accepted into forecast revisions are compared. Unrecorded facts stay unknown." />
+      <div className="p-4">
+        {alternatives ? <ul className="space-y-3 text-sm">
+          {alternatives.assessments.map((option) => <li key={option.id} className="rounded-lg border border-divider p-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-medium">{option.name}</span>
+              {option.id === alternatives.referenceOptionId ? <Badge tone="info">Current statement</Badge> : null}
+              {option.viability !== "conditionally_viable" ? <Badge tone="warning">Not a commitment</Badge> : null}
+            </div>
+            {option.gaps.length ? <p className="mt-1 text-xs text-warning">Not a commitment: missing {option.gaps.map((gap) => gap.field).join(", ")}.</p> : null}
+            <ul className="mt-1 list-disc pl-5 text-xs text-muted">
+              {option.gaps.map((gap) => <li key={gap.field}>{gap.field}: {gap.reason}</li>)}
+              {option.tradeoffs.filter((tradeoff) => tradeoff.difference !== 0).map((tradeoff) => <li key={tradeoff.kind}>
+                {tradeoff.kind === "schedule"
+                  ? `${weeks(Math.abs(tradeoff.difference))} ${tradeoff.difference > 0 ? "later" : "earlier"} than the current statement`
+                  : `Cost difference ${tradeoff.difference} ${tradeoff.unit}`}
+              </li>)}
+            </ul>
+          </li>)}
+        </ul> : <p className="text-sm text-muted">Fewer than two complete cited supplier statements are recorded, so no option comparison is shown.</p>}
+        <p className="mt-2 text-xs text-muted">Assessment only — nothing is recommended, selected or priced, and no option creates a commitment.</p>
+      </div>
+    </Card>
+    <FollowThrough pkg={pkg} transport={transport} />
+    <Card>
+      <details className="group">
+        <summary className="cursor-pointer list-none border-b border-divider px-4 py-4 text-base font-semibold">
+          Audit history <span className="text-sm font-normal text-muted">· {pkg.audit.length} recorded actions</span>
+        </summary>
+        <div className="p-4"><AuditList audit={pkg.audit} empty="No audit events recorded for this package." /></div>
+      </details>
+    </Card>
+  </section>;
+}
+
+function CalculationInput({ label, value, kind, source, suffix }: {
+  label: string; value: { value: number; rationale?: string }; kind: "evidence" | "assumption";
+  source: SourcePointer | null; suffix: string;
+}) {
+  return <div>
+    <dt className="text-xs text-muted">{label}</dt>
+    <dd>{value.value} {suffix} <Badge tone={kind === "evidence" ? "info" : "neutral"}>{kind === "evidence" ? "From source" : "Assumption"}</Badge>
+      {value.rationale ? <span className="block text-xs text-muted">{value.rationale}</span> : null}
+      {source ? <span className="block text-xs text-muted">{source.location}</span> : null}</dd>
+  </div>;
+}
+
+function SupplierAssertions({ revision }: { revision: GcRevisionView | null }) {
+  if (!revision) return null;
+  const facts: [string, ReplyFact<string | number>, string][] = [
+    ["Lead time", revision.evidence.leadWeeks, " weeks"],
+    ["Lead-time basis", revision.evidence.basis, ""],
+    ["Certainty", revision.evidence.certainty, ""],
+    ["Exclusions", revision.evidence.exclusions, ""],
+  ];
+  const assertLabel = (label: string, fact: ReplyFact<string | number>) => {
+    if (fact.state !== "found") return fact.state === "conflicting" ? "Conflicting" : fact.state === "missing" ? "Not provided" : "Unreadable";
+    if (fact.value === "commitment") return "Supplier claims commitment";
+    if (fact.value === "estimate") return "Supplier claims estimate";
+    return label === "Lead time" ? "Supplier stated lead" : String(fact.value);
+  };
+  const location = (source: SourcePointer) => {
+    const file = revision.sources.find((item) => item.artifactId === source.artifactId);
+    return [file?.filename ?? source.providerSourceId, source.location].filter(Boolean).join(" · ");
+  };
+  return <Card>
+    <CardHeader title="Supplier assertions, unverified"
+      description="Typed supplier claims recorded from the reply. They never become a confirmed fact, date or recommendation on their own." />
+    <div className="space-y-3 p-4 text-sm">
+      <p><Badge tone="warning">Unverified supplier assertion</Badge>
+        <span className="ml-2 text-xs text-muted">Reply {revision.reply.id.slice(0, 8)} · received {formatDateTime(revision.reply.receivedAt)} ·{" "}
+          <Link className="text-link underline underline-offset-2" href={revision.reply.href}>source</Link></span></p>
+      <dl className="grid gap-3 min-[640px]:grid-cols-2">
+        {facts.map(([label, fact, suffix]) => <div key={label} className="min-w-0">
+          <dt className="text-xs text-muted">{label}</dt>
+          <dd className="wrap-anywhere">
+            {fact.state === "found" ? <>
+              <q className="italic">{String(fact.value)}{label === "Lead time" ? suffix : ""}</q>
+              <span className="block text-xs text-muted">{assertLabel(label, fact)} · {location(fact.source)}</span>
+            </> : fact.state === "conflicting" ? <>
+              <span className="text-warning">Conflicting — unresolved</span>
+              <ul>{fact.alternatives.map((item) => <li key={`${item.source.artifactId}:${item.source.location}`}>
+                <q>{item.value}</q> · <span className="text-xs text-muted">{location(item.source)}</span>
+              </li>)}</ul>
+            </> : <>
+              <span>{fact.state === "missing" ? "Not provided" : "Unreadable"}</span>
+              <span className="block text-xs text-muted">{assertLabel(label, fact)} · {location(fact.source)}</span>
+            </>}
+          </dd>
+        </div>)}
+      </dl>
+    </div>
+  </Card>;
+}
+
+function FollowThrough({ pkg, transport }: { pkg: GcPackageView; transport: GcWorkspace["transport"] }) {
+  const { decision, followup, current } = pkg;
+  const stages = [
+    ["Proposed", !!decision],
+    ["Approved", !!decision?.approvedAt],
+    ["Queued", !!followup],
+    ["Accepted / confirmed", followup?.status === "provider_accepted"],
+    ["Reply", !!followup?.replyHref],
+    ["Closed", !!followup?.closure],
+  ] as const;
+  const lastDone = stages.reduce((last, stage, index) => stage[1] ? index : last, -1);
+  return <section id={`follow-through-${pkg.id}`} aria-label="Follow-through" className="scroll-mt-24"><Card>
+    <CardHeader title="Follow-through"
+      description={decision ? "The next question, owner and status chain. Approval is authority to communicate, not to award or approve design." : "No follow-up decision recorded."} />
+    <div className="space-y-3 p-4 text-sm">
+      {decision ? <dl className="grid gap-3 min-[640px]:grid-cols-2">
+        <CardCell label="Next question">{decision.payload.selection}</CardCell>
+        <CardCell label="Objective">{decision.payload.objective}</CardCell>
+        <CardCell label="Owner">{decision.payload.ownerName}</CardCell>
+        <CardCell label="Due date">Not recorded</CardCell>
+      </dl> : null}
+      <div>
+        <h3 className="text-sm font-semibold">Status chain</h3>
+        <ol className="mt-1 flex flex-wrap gap-x-2 gap-y-1 text-xs">
+          {stages.map(([label, done], index) => <li key={label}
+            aria-current={index === lastDone ? "step" : undefined}
+            className={index === lastDone ? "font-semibold text-fg" : done ? "text-muted" : "text-muted/60"}>
+            {index ? <span aria-hidden="true">→ </span> : null}{label}{done ? " ✓" : ""}
+          </li>)}
+        </ol>
+        <p className="mt-1 text-xs text-muted">
+          {followup ? followupStageLabels[followup.state] : decision?.status === "approved" ? "Approved — no send attempt recorded yet." : "Not approved — nothing can be sent."}
+        </p>
+      </div>
+      {followup ? <>
+        <dl className="grid gap-3 min-[640px]:grid-cols-2">
+          <CardCell label="Attempt">Queued {formatDateTime(followup.queuedAt)} by {followup.queuedByName}</CardCell>
+          <CardCell label="Receipt">
+            {followup.status === "provider_accepted" ? "Transport-confirmed by the simulated adapter"
+              : followup.status === "uncertain" ? "Delivery unknown — not a failure"
+              : followup.status === "invalidated" ? "Invalidated before dispatch" : followup.status.replaceAll("_", " ")}
+            <span className="block text-xs text-muted">{followup.providerMessageId ? `Receipt ${followup.providerMessageId}` : "No provider receipt"}</span>
+          </CardCell>
+        </dl>
+        {followup.outcomeReason ? <p className="text-xs text-warning">{followup.outcomeReason}</p> : null}
+        {followup.replyHref ? <p>
+          After the reply:{" "}
+          {current?.result.changeFromPreviousWeeks != null
+            ? `${weeks(Math.abs(current.result.changeFromPreviousWeeks))} ${current.result.changeFromPreviousWeeks > 0 ? "later" : "earlier"} than the previous forecast`
+            : "the current forecast stayed unknown"}.{" "}
+          <Link className="text-link underline underline-offset-2" href={followup.replyHref}>View the reply that changed it</Link>
+          {followup.forecastRevisionId ? " and its accepted forecast revision." : "; its forecast revision is not accepted yet, so the objective stays open."}
+        </p> : null}
+        {followup.state === "ready_to_close" ? <p className="text-sm">
+          Ready to close — evidence: the matched reply and its accepted forecast revision. Only an authorized person can close this item.
+        </p> : null}
+        {followup.closure ? <div className="rounded-lg bg-success-fill p-3 text-success">
+          <p className="font-semibold">{followup.closure.resolution === "resolved" ? "Closed by an operator — objective resolved" : "Closed by an operator — objective unresolved"}</p>
+          <p className="mt-1">{followup.closure.note}</p>
+          <p className="mt-1 text-xs">{followup.closure.closedByName} · {formatDateTime(followup.closure.closedAt)}. Closure is not trade or design approval.</p>
+        </div> : null}
+      </> : null}
+      {decision ? <div className="rounded-lg border border-divider p-3">
+        <h3 className="text-sm font-semibold">Exact approval</h3>
+        <dl className="mt-1 grid gap-2 min-[640px]:grid-cols-2">
+          <CardCell label="Recipient">{decision.payload.participant.name} · {decision.payload.participant.email}</CardCell>
+          <CardCell label="Attachments">{decision.payload.attachments ? `${decision.payload.attachments} files` : "None"}</CardCell>
+          <CardCell label="Transport mode">{transport === "live" ? "Live" : "Simulated"}</CardCell>
+          <CardCell label="Pinned source revision">{pkg.current ? `Reply ${pkg.current.replyId.slice(0, 8)} · ${shortDigest(pkg.current.snapshotSha256)}` : "Not recorded"}</CardCell>
+        </dl>
+        <p className="mt-2"><span className="text-xs text-muted">Subject</span><br /><span className="font-medium wrap-anywhere">{decision.payload.subject}</span></p>
+        <p className="mt-1 whitespace-pre-wrap wrap-anywhere rounded bg-rail p-3 text-xs">{decision.payload.body}</p>
+        <p className="mt-2 text-sm">
+          {decision.status === "approved" ? <Badge tone="success">Approved (synthetic)</Badge>
+            : decision.status === "stale" ? <Badge tone={decision.approvedAt ? "warning" : "danger"}>
+              {decision.approvedAt ? "Approved, then superseded" : "Stale — superseded"}</Badge>
+            : <Badge tone="warning">Draft — awaiting approval</Badge>}
+          <span className="ml-2 text-xs text-muted">
+            {decision.approvedAt
+              ? `${decision.approvedByName ?? "Recorded approver"} · ${formatDateTime(decision.approvedAt)}. `
+              : decision.status === "draft" ? "This is not authority to send. " : ""}
+            {decision.status === "stale"
+              ? "A later reply changed the pinned evidence, so any further send needs a fresh exact approval. The digest below stays as recorded."
+              : "The approved digest for this decision is frozen."}
+          </span>
+        </p>
+        <Digests entries={[{ label: "Decision payload", value: decision.payloadSha256 }]} />
+        <p className="mt-1 text-xs text-muted">Read-only view: the approval was recorded through the existing exact-approval flow. This screen cannot approve or send.</p>
+      </div> : null}
+    </div>
+  </Card></section>;
+}
+
+function ProjectAudit({ audit }: { audit: GcAuditEntry[] }) {
+  return <Card>
+    <details>
+      <summary className="cursor-pointer list-none border-b border-divider px-4 py-4 text-base font-semibold">
+        Audit history <span className="text-sm font-normal text-muted">· {audit.length} recorded actions for this project</span>
+      </summary>
+      <div className="p-4"><AuditList audit={audit} empty="No audit events recorded for this project." /></div>
+    </details>
+  </Card>;
+}
+
+function AuditList({ audit, empty }: { audit: GcAuditEntry[]; empty: string }) {
+  if (!audit.length) return <p className="text-sm text-muted">{empty}</p>;
+  const digestOf = (entry: GcAuditEntry) => {
+    for (const key of ["payloadSha256", "approvalSha256", "snapshotSha256", "envelopeSha256"]) {
+      const value = entry.metadata[key];
+      if (typeof value === "string" && /^[a-f0-9]{64}$/.test(value)) return { label: key, value };
+    }
+    return null;
+  };
+  return <ol className="space-y-2 text-sm">
+    {audit.map((entry) => {
+      const digest = digestOf(entry);
+      return <li key={entry.id} className="border-b border-divider pb-2 last:border-0">
+        <p className="flex flex-wrap items-baseline gap-2">
+          <span className="font-medium">{auditLabels[entry.eventType] ?? entry.eventType}</span>
+          <time className="text-xs text-muted" dateTime={entry.occurredAt.toISOString()}>{formatDateTime(entry.occurredAt)}</time>
+          <span className="text-xs text-muted">{entry.actorName}</span>
+        </p>
+        <p className="text-xs text-muted wrap-anywhere">{entry.entityType} · {entry.entityId.slice(0, 8)}
+          {digest ? <> · {digest.label} {shortDigest(digest.value)}</> : null}</p>
+        {digest ? <Digests entries={[digest]} /> : null}
+      </li>;
+    })}
+  </ol>;
+}

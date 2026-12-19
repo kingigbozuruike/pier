@@ -9,7 +9,7 @@ const columns = ["project_id", "project_name", "package_code", "baseline_id", "i
   "source_location", "forecast_week", "forecast_status", "certainty", "exposure", "weeks_beyond_need",
   "change_from_previous_weeks", "unknowns", "rule_version", "scope", "accepted_at"] as const;
 
-function cell(value: unknown) {
+export function csvCell(value: unknown) {
   let text = value === null || value === undefined ? "" : value instanceof Date ? value.toISOString() : String(value);
   if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
   return /[",\n\r]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
@@ -39,7 +39,7 @@ export async function exportForecastRegisterCsv(actor: Actor, projectId: string)
       source?.location, result?.forecast?.week, result?.forecast ? result.forecast.status : row.revision_id ? "unknown" : "no_evidence",
       result?.forecast?.classification, result?.forecast?.exposure, result?.forecast?.weeksBeyondNeed,
       result?.changeFromPreviousWeeks, (result?.unknowns ?? []).join("; "), result?.ruleVersion, result?.scope,
-      row.accepted_at].map(cell).join(","));
+      row.accepted_at].map(csvCell).join(","));
   }
   return `${lines.join("\r\n")}\r\n`;
 }
