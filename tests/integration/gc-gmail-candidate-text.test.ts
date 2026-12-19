@@ -96,7 +96,7 @@ it("reads only a retained candidate, reclassifies the exact project and returns 
   await expect(f.review()).resolves.toEqual({ text: "Fictional project line" });
   const request = { orgId: ORG_A, bindingId: f.bindingId, userId: avery.userId, messageId: "candidate" };
   expect(f.source.metadata).toHaveBeenCalledExactlyOnceWith(request);
-  expect(f.source.plainText).toHaveBeenCalledExactlyOnceWith({ ...request, threadId: "new", maxDecodedBytes: 4096 });
+  expect(f.source.plainText).toHaveBeenCalledExactlyOnceWith({ ...request, threadId: "new", maxDecodedBytes: 4096 }, expect.any(Function));
   expect(await f.snapshot()).toEqual(before);
   const fetch = vi.fn();
   const liveMetadataOnly = googleGmailMetadataTransport(fetch, async () => undefined);

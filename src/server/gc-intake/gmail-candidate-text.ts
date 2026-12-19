@@ -42,7 +42,8 @@ export interface CandidateRequest {
 export interface GmailCandidateTextSource {
   readonly kind: "gmail-candidate-text";
   metadata(request: CandidateRequest): Promise<unknown>;
-  plainText(request: CandidateRequest & { readonly threadId: string; readonly maxDecodedBytes: number }): Promise<unknown>;
+  plainText(request: CandidateRequest & { readonly threadId: string; readonly maxDecodedBytes: number },
+    recheck: () => Promise<void>): Promise<unknown>;
 }
 
 interface CandidateRow {
@@ -131,7 +132,7 @@ export async function openGmailCandidateTextReview(
     await recheck();
     const body = bodySchema.parse(await source.plainText(Object.freeze({
       ...request, threadId: metadata.threadId, maxDecodedBytes: textBytes,
-    })));
+    }), recheck));
     if (body.id !== messageId || body.threadId !== metadata.threadId ||
         body.labelIds.some((label) => excludedLabels.includes(label))) {
       throw new Error("Candidate text mismatch");

@@ -5,12 +5,14 @@ import pg from "pg";
 import { z } from "zod";
 import { closePool, isUuid } from "../src/server/db/pool";
 import {
-  approveLiveInquiry, inspectLiveMessage, proposeLiveInquiry, recordLiveReply, reviewLiveRegister, sendLiveInquiry,
+  approveLiveInquiry, inspectLiveMessage, proposeLiveInquiry, recordLiveFollowupReply, recordLiveReply,
+  reviewLiveFollowupReply, reviewLiveRegister, sendLiveInquiry,
   showLiveInquiry, type LiveContext,
 } from "../src/server/gc-intake/gmail-live-test";
-import { approveLiveFollowup, draftLiveFollowup, sendLiveFollowup, showLiveFollowup } from "../src/server/gc-intake/gmail-live-followup";
+import { approveLiveFollowup, draftLiveFollowup, liveKnownThreads, sendLiveFollowup, showLiveFollowup } from "../src/server/gc-intake/gmail-live-followup";
 import {
-  acceptLiveForecastRevision, createLiveForecastBaseline, exportLiveForecastCsv, showLiveForecast,
+  acceptLiveFollowupForecast, acceptLiveForecastRevision, closeLiveFollowup, createLiveForecastBaseline,
+  exportLiveFollowupRegisterCsv, exportLiveForecastCsv, showLiveFollowupAssessment, showLiveForecast,
 } from "../src/server/gc-intake/gmail-live-forecast";
 import { anthropicPricing } from "../src/server/gc-intake/model-interpretation";
 import { anthropicMessages } from "../src/server/model/anthropic";
@@ -65,21 +67,15 @@ const arity: Record<string, number> = {
   connect: 0, disconnect: 0, poll: 0, inspect: 1, propose: 3, approve: 2, send: 1, reply: 4, review: 2, show: 1,
   "forecast-baseline": 3, "forecast-accept": 4, "forecast-show": 1, "forecast-export": 1,
   "followup-draft": 5, "followup-approve": 2, "followup-send": 1, "followup-show": 1,
+  "followup-reply": 4, "followup-review": 2, "followup-forecast": 4, "followup-assess": 1,
+  "followup-close": 5, "followup-export": 1,
 };
 const live = new Set(["inspect", "propose", "approve", "send", "reply", "review", "show",
   "forecast-baseline", "forecast-accept", "forecast-show", "forecast-export",
-  "followup-draft", "followup-approve", "followup-send", "followup-show"]);
-const reads = new Set(["poll", "inspect", "propose", "send", "reply", "followup-send"]);
-const models = new Set(["propose", "reply"]);
-
-async function knownThreads(db: pg.Pool, orgId: string, bindingId: string) {
-  const { rows } = await db.query<{ project_id: string; provider_thread_id: string; recipient: string; rfc_message_id: string }>(
-    `select project_id, provider_thread_id, envelope->>'to' as recipient, rfc_message_id from gc_gmail_test_inquiries
-      where (org_id,binding_id) = ($1,$2) and status = 'provider_accepted' and rfc_message_id is not null
-        and expires_at > clock_timestamp()`, [orgId, bindingId]);
-  return rows.map((row) => ({ projectId: row.project_id, threadId: row.provider_thread_id, sender: row.recipient,
-    referenceIds: [row.rfc_message_id] }));
-}
+  "followup-draft", "followup-approve", "followup-send", "followup-show",
+  "followup-reply", "followup-review", "followup-forecast", "followup-assess", "followup-close", "followup-export"]);
+const reads = new Set(["poll", "inspect", "propose", "send", "reply", "followup-send", "followup-reply"]);
+const models = new Set(["propose", "reply", "followup-reply"]);
 
 async function main() {
   const [action = "", ...args] = process.argv.slice(2);
@@ -136,7 +132,7 @@ async function main() {
     const binding = { orgId, bindingId, email: mailboxAddress };
     const policy = {
       mailboxAddress, projects, excludedLabels: ["SPAM", "TRASH", "DRAFT", "SENT"],
-      knownThreads: liveTest && action === "poll" ? await knownThreads(db, orgId, bindingId) : [],
+      knownThreads: liveTest && action === "poll" ? await liveKnownThreads(db, orgId, bindingId) : [],
     };
     const pilot = new GmailReadOnlyPilot(db, {
       operator, binding, clientId, clientSecret, encryptionKey, ...(liveTest ? { testSendGrant: true as const } : {}),
@@ -190,6 +186,20 @@ async function main() {
       print(await sendLiveFollowup(ctx, args[0]!, required("PIER_GMAIL_TEST_RECIPIENT")));
     } else if (action === "followup-show") {
       print(await showLiveFollowup(ctx, args[0]!));
+    } else if (action === "followup-reply") {
+      print(await recordLiveFollowupReply(ctx, args[0]!, args[1]!,
+        { counterpartSentMessageId: args[2]!, bodySha256: args[3]! }, model()));
+    } else if (action === "followup-review") {
+      print(await reviewLiveFollowupReply(ctx, args[0]!, args[1]!));
+    } else if (action === "followup-forecast") {
+      print(await acceptLiveFollowupForecast(ctx, args[0]!, { reviewedSha256: args[1]!, priorRevisionId: args[2]!, reason: args[3]! }));
+    } else if (action === "followup-assess") {
+      print(await showLiveFollowupAssessment(ctx, args[0]!));
+    } else if (action === "followup-close") {
+      print(await closeLiveFollowup(ctx, args[0]!, { forecastRevisionId: args[1]!, assessmentSha256: args[2]!,
+        resolution: z.enum(["resolved", "unresolved"]).parse(args[3]), note: args[4]! }));
+    } else if (action === "followup-export") {
+      process.stdout.write(await exportLiveFollowupRegisterCsv(ctx, args[0]!));
     } else if (action === "forecast-export") {
       process.stdout.write(await exportLiveForecastCsv(ctx, args[0]!));
     } else {

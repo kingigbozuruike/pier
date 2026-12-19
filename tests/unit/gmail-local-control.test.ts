@@ -3,6 +3,7 @@ import { Server } from "node:net";
 import { describe, expect, it, vi } from "vitest";
 import { connectLocalGmail, gmailCallbackOutcome, gmailLocalCallbackRequest } from "../../src/server/mail/gmail-local-control";
 import { googleGmailAccountTransport, googleGmailLiveTestTransport, googleGmailMetadataTransport } from "../../src/server/mail/gmail-google-transport";
+import { gmailTextFields } from "../../src/server/mail/gmail-readonly";
 
 describe("local Gmail account setup boundary", () => {
   it("waits for an active callback to reconcile cancellation before reporting the connection", async () => {
@@ -159,5 +160,19 @@ describe("local Gmail account setup boundary", () => {
       await expect(live(url, { method: "POST", body })).rejects.toThrow();
     }
     expect(http).toHaveBeenCalledTimes(2);
+  });
+
+  it("requires the per-message gate after transport readiness and immediately before a full-body fetch", async () => {
+    const events: string[] = [];
+    const http = vi.fn<typeof globalThis.fetch>().mockImplementation(async () => { events.push("fetch"); return Response.json({}); });
+    const live = googleGmailLiveTestTransport(http, async () => { events.push("ready"); });
+    const url = new URL("https://gmail.googleapis.com/gmail/v1/users/me/messages/fixture");
+    url.searchParams.set("format", "full");
+    url.searchParams.set("fields", gmailTextFields);
+    await expect(live(url, { method: "GET" })).rejects.toThrow("requires retained-message eligibility");
+    expect(http).not.toHaveBeenCalled();
+    events.length = 0;
+    await live(url, { method: "GET" }, async () => { events.push("eligible"); });
+    expect(events).toEqual(["ready", "eligible", "fetch"]);
   });
 });

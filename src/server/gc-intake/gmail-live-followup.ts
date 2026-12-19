@@ -61,6 +61,20 @@ async function load(ctx: LiveContext, followupId: string, db: pg.Pool | pg.PoolC
   return rows[0];
 }
 
+export async function liveKnownThreads(db: pg.Pool, orgId: string, bindingId: string) {
+  const { rows } = await db.query<{ project_id: string; provider_thread_id: string; recipient: string; rfc_message_id: string;
+    followup_rfc_message_id: string | null }>(
+    `select q.project_id, q.provider_thread_id, q.envelope->>'to' as recipient, q.rfc_message_id,
+            f.rfc_message_id as followup_rfc_message_id
+       from gc_gmail_test_inquiries q
+       left join gc_gmail_test_followups f on f.inquiry_id = q.id and f.status = 'provider_accepted'
+         and f.provider_thread_id = q.provider_thread_id
+      where (q.org_id,q.binding_id) = ($1,$2) and q.status = 'provider_accepted' and q.rfc_message_id is not null
+        and q.expires_at > clock_timestamp()`, [orgId, bindingId]);
+  return rows.map((row) => ({ projectId: row.project_id, threadId: row.provider_thread_id, sender: row.recipient,
+    referenceIds: [row.rfc_message_id, ...(row.followup_rfc_message_id ? [row.followup_rfc_message_id] : [])] }));
+}
+
 export async function draftLiveFollowup(ctx: LiveContext, inquiryId: string, input: {
   forecastRevisionId: string; objective: string; selection: string; bodyText: string;
 }) {
@@ -215,6 +229,12 @@ export async function sendLiveFollowup(ctx: LiveContext, followupId: string, all
 
 export async function showLiveFollowup(ctx: LiveContext, followupId: string) {
   const row = await load(ctx, followupId);
+  await inquiryState(ctx, row.inquiry_id, ctx.db, false);
+  const { rows } = await ctx.db.query(
+    `select r.reply, r.reply_sha256, v.reviewed_register, v.reviewed_sha256, v.reviewed_by
+       from gc_gmail_followup_replies r left join gc_gmail_followup_reviews v on v.reply_id = r.id
+      where r.followup_id = $1`, [row.id]);
   return { id: row.id, status: row.status, envelope: row.envelope, sha256: row.envelope_sha256,
-    sent: row.provider_message_id ? { threadId: row.provider_thread_id, rfcMessageId: row.rfc_message_id } : null };
+    sent: row.provider_message_id ? { threadId: row.provider_thread_id, rfcMessageId: row.rfc_message_id } : null,
+    reply: rows[0] ?? null };
 }
