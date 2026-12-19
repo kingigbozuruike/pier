@@ -1,0 +1,14 @@
+Morgan,
+
+Lead weeks: 30
+Lead basis: from release of the approved single-line diagram and receipt of the utility fault current letter
+Certainty: estimate
+Exclusions: installation labor; conduit and wire; generator and its paralleling gear; commissioning by the electrical contractor
+
+We can hold a 30-week position on a 2 x 2,500 kVA service with a dual-ended main-tie-main lineup. What we
+cannot do is release the continuous bus rating yet. It follows the utility fault current letter (gap
+EL-05) and the mechanical equipment loads (gap ME-04), because both move the rating we would order. If
+either changes after release we re-sequence the lineup and the 30 weeks restarts.
+
+Greta Sollen
+Senior Estimator, Loomis Electric and Switchgear
