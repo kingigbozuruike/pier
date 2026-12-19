@@ -240,7 +240,27 @@ async function stepsFor({ inquiry, followup, reply, binding, db }: {
     recordInquiryReply, recordFollowupReply, reviewInquiryReply, reviewFollowupReply };
 }
 
-function toLiveIntakeView(row: Awaited<ReturnType<typeof listLiveIntakes>>[number]): GcLiveIntakeView {
+type LiveAttachmentRow = { intake_id: string; filename: string; mime_type: string; size_bytes: number;
+  sha256: string; read_state: string; extracted_text: string | null };
+
+/** Attachment evidence for the intakes this workspace shows, keyed by intake. Text only, never bytes. */
+async function attachmentRows(db: pg.Pool, binding: { orgId: string; bindingId: string }, projectId: string) {
+  const { rows } = await db.query<LiveAttachmentRow>(
+    `select a.intake_id, a.filename, a.mime_type, a.size_bytes, a.sha256, a.read_state, a.extracted_text
+       from gc_gmail_live_intake_attachments a join gc_gmail_live_intakes i on i.id = a.intake_id
+      where (a.org_id,a.binding_id) = ($1,$2) and a.expires_at > clock_timestamp()
+        and i.expires_at > clock_timestamp()
+        and (i.decision is null or i.decision <> 'reject' and i.project_id = $3)
+      order by a.intake_id, a.position`,
+    [binding.orgId, binding.bindingId, projectId],
+  );
+  const grouped = new Map<string, LiveAttachmentRow[]>();
+  for (const row of rows) grouped.set(row.intake_id, [...(grouped.get(row.intake_id) ?? []), row]);
+  return grouped;
+}
+
+function toLiveIntakeView(row: Awaited<ReturnType<typeof listLiveIntakes>>[number],
+  attachments: LiveAttachmentRow[] = []): GcLiveIntakeView {
   return {
     id: row.id,
     source: { messageId: row.source_message_id, threadId: row.headers.threadId, from: row.headers.from,
@@ -251,6 +271,12 @@ function toLiveIntakeView(row: Awaited<ReturnType<typeof listLiveIntakes>>[numbe
       quote: item.quote, location: `${item.source.providerSourceId} · ${item.source.location}` }))),
     packages: { state: row.packages.state, reason: row.packages.state === "not_read" ? row.packages.reason : null,
       items: row.packages.state === "found" ? row.packages.packages : [] },
+    attachments: attachments.map((item) => ({ filename: item.filename, mimeType: item.mime_type,
+      sizeBytes: item.size_bytes, sha256: item.sha256,
+      state: item.read_state === "text_read" ? "text_read" : item.read_state === "unsupported_type"
+        ? "unsupported_type" : "unreadable",
+      text: item.extracted_text, reason: item.extracted_text ? null
+        : item.read_state === "text_read" ? null : `No text read from this ${item.mime_type} file` })),
     decision: row.decision ? { kind: row.decision, projectId: row.project_id, reason: row.decision_reason ?? "",
       decidedByName: row.decided_by_name ?? "Recorded operator", decidedAt: row.decided_at ?? new Date() } : null,
     expiresAt: row.expires_at,
@@ -379,11 +405,14 @@ export function createLiveWorkspaceAdapter(ctx: LiveWorkspaceSource): GcWorkspac
       }
       const project = await requireProject(ctx.db, actor, projectId);
       const intakeCtx = { db: ctx.db, binding: ctx.binding } as never;
+      const attachments = leaseHealthy ? await attachmentRows(ctx.db, ctx.binding, projectId) : new Map();
       const liveIntakes: GcLiveIntakeView[] = leaseHealthy
-        ? (await listLiveIntakes(intakeCtx, projectId)).map(toLiveIntakeView) : [];
+        ? (await listLiveIntakes(intakeCtx, projectId)).map((row) => toLiveIntakeView(row, attachments.get(row.id) ?? []))
+        : [];
       // A rejected intake belongs to no project, so its one-line audit record is shared by the workspace.
       const rejectedIntakes = leaseHealthy
-        ? (await listRejectedLiveIntakes(intakeCtx)).map(toLiveIntakeView) : [];
+        ? (await listRejectedLiveIntakes(intakeCtx)).map((row) => toLiveIntakeView(row, attachments.get(row.id) ?? []))
+        : [];
       const label = leaseHealthy ? "Live Gmail test pilot (expires ≤168h)"
         : "Live Gmail test pilot (content withheld: retention lease unavailable)";
       return {

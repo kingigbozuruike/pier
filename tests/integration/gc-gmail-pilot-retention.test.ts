@@ -47,6 +47,52 @@ describe("Gmail pilot retention, with no provider access", () => {
     void now;
   });
 
+  it("keeps attachment text inside the same retention window as its intake", async () => {
+    const { db, binding } = await fixture();
+    const { rows: [intake] } = await db.query<{ id: string }>(`insert into gc_gmail_live_intakes
+      (org_id,binding_id,source_message_key,source_message_id,headers,body_sha256,proposal,proposal_sha256,
+       packages,packages_sha256,attachment_count,attachments_sha256,created_by,expires_at)
+      values ($1,$2,$3,'msg-2',$4,$5,$6,$7,$8,$9,1,$10,$11, now() + interval '168 hours') returning id`,
+    [ORG_A, binding.bindingId, "e".repeat(64), { from: "a@example.invalid", subject: "s", messageId: "msg-2", threadId: "t" },
+      "f".repeat(64), { messageId: "msg-2", facts: [] }, "1".repeat(64),
+      { state: "not_read", reason: "No explicit package table in the message body" }, "2".repeat(64),
+      "3".repeat(64), avery.userId]);
+
+    const attachment = (expiresAt?: Date) => db.query(`insert into gc_gmail_live_intake_attachments
+      (org_id,binding_id,intake_id,position,filename,mime_type,size_bytes,sha256,read_state,text_sha256,
+       extracted_text,expires_at)
+      values ($1,$2,$3,1,'packages.csv','text/csv',64,$4,'text_read',$5,'package_code', $6)`,
+    [ORG_A, binding.bindingId, intake!.id, "4".repeat(64), "5".repeat(64), expiresAt ?? new Date(Date.now() + hour)]);
+
+    await attachment();
+    // Evidence is immutable, and it never outlives its intake.
+    await expect(db.query("update gc_gmail_live_intake_attachments set extracted_text = 'changed' where intake_id = $1",
+      [intake!.id])).rejects.toThrow(/immutable/);
+    await db.query("delete from gc_gmail_live_intakes where id = $1", [intake!.id]);
+    const { rowCount } = await db.query("select 1 from gc_gmail_live_intake_attachments where intake_id = $1",
+      [intake!.id]);
+    expect(rowCount).toBe(0);
+
+    // An overdue attachment with no overdue intake still blocks live reads and is swept.
+    const { rows: [second] } = await db.query<{ id: string }>(`insert into gc_gmail_live_intakes
+      (org_id,binding_id,source_message_key,source_message_id,headers,body_sha256,proposal,proposal_sha256,
+       packages,packages_sha256,created_by,expires_at)
+      values ($1,$2,$3,'msg-3',$4,$5,$6,$7,$8,$9,$10, now() + interval '168 hours') returning id`,
+    [ORG_A, binding.bindingId, "6".repeat(64), { from: "a@example.invalid", subject: "s", messageId: "msg-3", threadId: "t" },
+      "7".repeat(64), { messageId: "msg-3", facts: [] }, "8".repeat(64),
+      { state: "not_read", reason: "No explicit package table in the message body" }, "9".repeat(64), avery.userId]);
+    await db.query(`insert into gc_gmail_live_intake_attachments
+      (org_id,binding_id,intake_id,position,filename,mime_type,size_bytes,sha256,read_state,created_at,expires_at)
+      values ($1,$2,$3,1,'drawing.pdf','application/pdf',32,$4,'unreadable',
+              now() - interval '2 hours', now() - interval '1 hour')`,
+    [ORG_A, binding.bindingId, second!.id, "a".repeat(64)]);
+    await expect(requireGmailRetentionHealthy(db)).rejects.toThrow(/retention is not healthy/);
+    await purgeExpiredGmailPilotData(db, new Date());
+    expect((await db.query("select 1 from gc_gmail_live_intake_attachments where intake_id = $1", [second!.id])).rowCount)
+      .toBe(0);
+    expect((await db.query("select 1 from gc_gmail_live_intakes where id = $1", [second!.id])).rowCount).toBe(1);
+  });
+
   it("expires pointers, evidence and excluded markers across process exit, then purges them on restart", async () => {
     const { db, store, now, setHours, rows, binding } = await fixture();
     const privateBytes = Buffer.from("synthetic matched evidence; not a log line");

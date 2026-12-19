@@ -49,10 +49,11 @@ export async function inspectIntakeMessageFromWorkspace(ctx: LiveContext, messag
  * evaluates the read gate; the intake record itself stays unlinked until the operator decides.
  */
 export async function recordIntakeFromWorkspace(ctx: LiveContext, projectId: string,
-  input: { messageId: string; bodySha256: string }, apiKey: string) {
+  input: { messageId: string; bodySha256: string; attachments?: boolean }, apiKey: string) {
   if (!apiKey) throw new Error("The model key is not configured, so an intake cannot be recorded.");
   requireDigest(input.bodySha256);
   void projectId;
+  if (input.attachments) ctx.attachments = true;
   // One record at a time per message: two tabs must not both pay for an interpretation of the same body.
   const client = await ctx.db.connect();
   try {

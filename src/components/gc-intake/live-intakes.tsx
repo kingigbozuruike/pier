@@ -133,6 +133,23 @@ function IntakeCard({ intake, projects, canAct, reason, action }: { intake: GcLi
         <li className="text-muted">Provisional: read from the body table, not verified against a drawing or sheet.</li>
       </ul> : <p className="mt-1 text-xs text-muted">{intake.packages.reason ?? "Packages not read from this message"}.</p>}
     </div>
+    {intake.attachments.length ? <div className="space-y-1">
+      <h4 className="text-sm font-semibold">{intakeCopy.attachmentsHeading}</h4>
+      <p className="text-xs text-muted">{intakeCopy.attachmentsNote}</p>
+      <ul className="space-y-2 text-xs">
+        {intake.attachments.map((file) => <li key={file.filename}>
+          <p className="wrap-anywhere">
+            <span className="font-medium">{file.filename}</span> · {file.mimeType} · {Math.ceil(file.sizeBytes / 1024)} KB
+            {" · "}<code className="break-all">{shortDigest(file.sha256)}</code>
+            {file.state === "text_read" ? "" : ` · ${file.reason ?? intakeCopy.attachmentsUnread}`}
+          </p>
+          {file.text ? <details className="mt-1">
+            <summary className="cursor-pointer text-link">Show the text read from this file</summary>
+            <pre className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded bg-rail p-2">{file.text}</pre>
+          </details> : null}
+        </li>)}
+      </ul>
+    </div> : null}
     <p className="text-xs text-muted">Expires {formatDateTime(intake.expiresAt)}</p>
     <Digests entries={[
       { label: "Proposal digest", value: intake.proposalSha256 },

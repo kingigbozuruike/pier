@@ -38,6 +38,13 @@ it("keeps the decision honest: a digest attestation, an empty reason and an edit
   expect(intakeCopy.reasons.reason).toBe("Give the reason you decided this way.");
 });
 
+it("says what an attachment read is and is not", () => {
+  expect(intakeCopy.attachmentsHeading).toBe("Attachments from the same message");
+  expect(intakeCopy.attachmentsNote)
+    .toBe("Read for text only, from this exact message, at the same 168-hour retention. The original file is not stored and no attachment is interpreted by the model.");
+  expect(intakeCopy.attachmentsUnread).toBe("No text could be read from this file; its name, type, size and digest are kept.");
+});
+
 it("says a reject leaves a line and what the expiring store keeps", () => {
   expect(intakeCopy.rejectedHeading).toBe("Rejected intakes");
   expect(intakeCopy.rejectedDescription)

@@ -8,7 +8,8 @@ import { createProjectInTx } from "../projects/service";
 import { canonicalHash } from "../sourcing/canonical";
 import { admissionHeaders } from "./gmail-admission";
 import { interpretGmailText } from "./model-interpretation";
-import { readBodyPackageTable, type BodyPackageTable } from "./body-packages";
+import { readPackageTableFromSources, type BodyPackageTable } from "./body-packages";
+import { readLiveAttachments, type LiveAttachment } from "./live-attachments";
 import type { LiveContext } from "./gmail-live-test";
 
 type Proposal = Awaited<ReturnType<typeof interpretGmailText>>;
@@ -69,33 +70,57 @@ export async function recordLiveIntake(ctx: LiveContext, target: { messageId: st
     if (createHash("sha256").update(Buffer.from(text, "utf8")).digest("hex") !== attested) {
       throw new Error("Intake quarantined: body digest does not match the retained message");
     }
+    // Attachments only when their own enablement gate is on; the body-only record is unchanged otherwise.
+    const attachments: LiveAttachment[] = ctx.attachments ? await readLiveAttachments(connector, ctx, metadata) : [];
     const proposal = await interpretGmailText(ctx.actor, "project", { messageId: selected, text }, model,
       async () => { await requireGmailRetentionHealthy(ctx.db); });
     const identity = proposal.facts.filter((fact) => fact.field === "project_name" || fact.field === "job_reference");
     if (!identity.some((fact) => fact.state === "provisional")) {
       throw new Error("Intake has no source-backed project identity");
     }
-    return { headers, text, proposal, threadId: metadata.threadId };
+    return { headers, text, proposal, threadId: metadata.threadId, attachments };
   });
   const httpHeaders = {
     from: recorded.headers.from, subject: recorded.headers.subject, messageId: selected,
     threadId: recorded.threadId,
   };
-  const packages = readBodyPackageTable(recorded.text);
+  const packages = readPackageTableFromSources([
+    { artifact: "Message body", text: recorded.text },
+    ...recorded.attachments.flatMap((item) => item.state === "text_read"
+      ? [{ artifact: `Attachment ${item.filename}`, text: item.text }] : []),
+  ]);
   const proposalSha256 = canonicalHash(recorded.proposal);
   const packagesSha256 = canonicalHash(packages);
-  const { rows } = await ctx.db.query<{ id: string }>(
-    `insert into gc_gmail_live_intakes
-       (org_id, binding_id, source_message_key, source_message_id, headers, body_sha256, proposal, proposal_sha256,
-        packages, packages_sha256, created_by, expires_at)
-     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11, now() + interval '168 hours') returning id`,
-    [...scope(ctx), gmailPilotMessageKey(selected), selected, httpHeaders, attested, recorded.proposal, proposalSha256,
-      packages, packagesSha256, ctx.actor.userId],
-  ).catch((error: { code?: string }) => {
-    if (error.code === "23505") throw new Error("This message is already recorded as a live intake");
-    throw error;
+  const attachmentsSha256 = recorded.attachments.length
+    ? canonicalHash(recorded.attachments.map((item) => ({ filename: item.filename, sha256: item.sha256 }))) : null;
+  const id = await withTx(async (tx) => {
+    const { rows } = await tx.query<{ id: string }>(
+      `insert into gc_gmail_live_intakes
+         (org_id, binding_id, source_message_key, source_message_id, headers, body_sha256, proposal, proposal_sha256,
+          packages, packages_sha256, attachment_count, attachments_sha256, created_by, expires_at)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13, now() + interval '168 hours') returning id`,
+      [...scope(ctx), gmailPilotMessageKey(selected), selected, httpHeaders, attested, recorded.proposal,
+        proposalSha256, packages, packagesSha256, recorded.attachments.length, attachmentsSha256, ctx.actor.userId],
+    ).catch((error: { code?: string }) => {
+      if (error.code === "23505") throw new Error("This message is already recorded as a live intake");
+      throw error;
+    });
+    const intakeId = rows[0]!.id;
+    for (const [index, item] of recorded.attachments.entries()) {
+      await tx.query(
+        `insert into gc_gmail_live_intake_attachments
+           (org_id, binding_id, intake_id, position, filename, mime_type, size_bytes, sha256, read_state,
+            text_sha256, extracted_text, expires_at)
+         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11, now() + interval '168 hours')`,
+        [...scope(ctx), intakeId, index + 1, item.filename, item.mimeType, item.sizeBytes, item.sha256, item.state,
+          item.state === "text_read" ? item.textSha256 : null,
+          item.state === "text_read" ? item.text : null],
+      );
+    }
+    return intakeId;
   });
-  return { id: rows[0]!.id, proposal: recorded.proposal, packages, sha256: proposalSha256, packagesSha256 };
+  return { id, proposal: recorded.proposal, packages, sha256: proposalSha256, packagesSha256,
+    attachmentCount: recorded.attachments.length, attachmentsSha256 };
 }
 
 const decisionSchema = z.discriminatedUnion("kind", [

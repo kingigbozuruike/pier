@@ -97,6 +97,31 @@ const textMessage = listing.extend({
   payload: textPart.extend({ parts: z.array(textPart).max(2).optional() }),
 });
 export const gmailTextFields = "id,threadId,labelIds,payload(mimeType,filename,body,parts(mimeType,filename,body))";
+export const gmailAttachmentFields = "id,threadId,labelIds,payload(parts(mimeType,filename,body(attachmentId,size)))";
+/** The attachment parts a message declares, without reading any of their bytes. */
+const attachmentPart = z.strictObject({
+  mimeType: z.string().min(3).max(120),
+  filename: z.string().min(1).max(200),
+  body: z.strictObject({
+    attachmentId: z.string().min(16).max(2048).regex(/^[A-Za-z0-9_-]+={0,2}$/),
+    size: z.int().min(1).max(2 * 1024 * 1024),
+  }),
+});
+const attachmentParts = listing.extend({
+  labelIds: z.array(z.string().max(128)).max(100).optional(),
+  payload: z.strictObject({ parts: z.array(attachmentPart).max(20).optional() }),
+});
+const attachmentBytes = z.strictObject({
+  size: z.int().min(1).max(2 * 1024 * 1024),
+  data: z.string().max(2_796_203).regex(base64url),
+});
+
+export interface GmailAttachmentPart {
+  filename: string;
+  mimeType: string;
+  size: number;
+  attachmentId: string;
+}
 
 function plainPart(payload: z.infer<typeof textMessage>["payload"]) {
   const parts = payload.parts ?? [];
@@ -301,6 +326,53 @@ export class GmailReadOnlyConnector {
       return code < 32 && char !== "\n" && char !== "\t" || code === 127;
     })) throw new Error("Invalid Gmail test text");
     return text;
+  }
+
+  /**
+   * The attachment parts the retained message declares. No bytes are read here: the caller gets the
+   * names, types, sizes and provider attachment IDs, and reads each one deliberately afterwards.
+   */
+  async listTestAttachments(operator: GmailOperator, selected: GmailHeaderPage[number], ready: () => Promise<void>,
+    eligible: () => Promise<void>): Promise<GmailAttachmentPart[]> {
+    if (!this.config.testSendGrant) throw new Error("Gmail test session disabled");
+    if (selected.labelIds.some((label) => ["SENT", "SPAM", "TRASH", "DRAFT"].includes(label))) {
+      throw new Error("Gmail test message is excluded");
+    }
+    const message = new URL(`${api}/messages/${providerId.parse(selected.messageId)}`);
+    message.searchParams.set("format", "full");
+    message.searchParams.set("fields", gmailAttachmentFields);
+    await ready();
+    const { auth } = await this.access(operator);
+    await ready();
+    await eligible();
+    const body = await this.decode(await this.call(message, auth, eligible), attachmentParts);
+    if (body.id !== selected.messageId || body.threadId !== selected.threadId ||
+        (body.labelIds ?? []).some((label) => ["SENT", "SPAM", "TRASH", "DRAFT"].includes(label))) {
+      throw new Error("Gmail test attachment identity changed");
+    }
+    return (body.payload.parts ?? []).map(({ filename, mimeType, body: part }) => ({
+      filename, mimeType, size: part.size, attachmentId: part.attachmentId,
+    }));
+  }
+
+  /** Read one attachment's bytes, bounded to the same size the message declared. */
+  async readTestAttachment(operator: GmailOperator, selected: GmailHeaderPage[number], part: GmailAttachmentPart,
+    ready: () => Promise<void>, eligible: () => Promise<void>): Promise<Buffer> {
+    if (!this.config.testSendGrant) throw new Error("Gmail test session disabled");
+    const url = new URL(`${api}/messages/${providerId.parse(selected.messageId)}/attachments/` +
+      encodeURIComponent(providerId.parse(part.attachmentId)));
+    url.searchParams.set("fields", "data,size");
+    await ready();
+    const { auth } = await this.access(operator);
+    await ready();
+    await eligible();
+    const payload = await this.decode(await this.call(url, auth, eligible), attachmentBytes);
+    if (payload.size !== part.size) throw new Error("Invalid Gmail test attachment");
+    const bytes = Buffer.from(payload.data, "base64url");
+    if (bytes.length !== payload.size || bytes.toString("base64url") !== payload.data.replace(/=+$/, "")) {
+      throw new Error("Invalid Gmail test attachment");
+    }
+    return bytes;
   }
 
   async sendTestMime(operator: GmailOperator, raw: string, ready: () => Promise<void>, dispatchable: () => Promise<void>, threadId?: string) {

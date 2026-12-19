@@ -34,6 +34,25 @@ function hasCycle(packages: BodyPackage[]) {
 }
 
 /**
+ * Read the one package table out of the readable artifacts of a message: the body and, when they
+ * were read, its attachments. Each artifact is scanned by the same deterministic reader; two tables
+ * in one message is reported as not read rather than picking one.
+ */
+export function readPackageTableFromSources(sources: { artifact: string; text: string }[]): BodyPackageTable {
+  const found: BodyPackage[][] = [];
+  let reason: string | null = null;
+  for (const source of sources) {
+    const table = readBodyPackageTable(source.text);
+    if (table.state === "found") {
+      found.push(table.packages.map((row) => ({ ...row, location: `${source.artifact} · ${row.location}` })));
+    } else if (reason === null) reason = `${source.artifact}: ${table.reason}`;
+  }
+  if (found.length > 1) return { state: "not_read", reason: "More than one artifact carries a package table" };
+  return found.length ? { state: "found", packages: found[0]! }
+    : { state: "not_read", reason: reason ?? "No explicit package table in the message body" };
+}
+
+/**
  * Read a package table out of a message body, deterministically: the exact six-column header,
  * then consecutive rows with a valid package token and a whole number of weeks. Anything else —
  * no header, a malformed row, a duplicate code, a dependency loop — is reported as not read

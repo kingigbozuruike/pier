@@ -206,6 +206,9 @@ export interface GcLiveIntakeView {
     reason: string | null;
     items: { code: string; scope: string | null; needByWeek: number | null; dependsOn: string | null; location: string }[];
   };
+  /** The message's own attachment parts, reduced to text or an explicit reason; never the bytes. */
+  attachments: { filename: string; mimeType: string; sizeBytes: number; sha256: string;
+    state: "text_read" | "unsupported_type" | "unreadable"; text: string | null; reason: string | null }[];
   decision: { kind: "create" | "link" | "reject"; projectId: string | null; reason: string;
     decidedByName: string; decidedAt: Date } | null;
   expiresAt: Date;
