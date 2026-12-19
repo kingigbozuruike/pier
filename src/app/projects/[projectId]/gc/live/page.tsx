@@ -10,7 +10,8 @@ import { canViewGcWorkspace } from "@/server/gc-intake/workspace-access";
 import { loadGcWorkspace } from "@/server/gc-intake/workspace-read-model";
 import { createLiveWorkspaceAdapter } from "@/server/gc-intake/workspace-live";
 import { nativeNotFound } from "@/server/not-found";
-import { approveLiveDraft, inspectLiveReply, submitLiveDraft, submitLiveStep } from "./actions";
+import { approveLiveDraft, decideLiveIntake, inspectLiveIntake, inspectLiveReply, recordLiveIntake, submitLiveDraft,
+  submitLiveStep } from "./actions";
 
 export const metadata = { title: "Live GC workspace" };
 
@@ -34,6 +35,8 @@ export default async function LiveGcWorkspacePage({ params }: { params: Promise<
   return <GcWorkspaceView workspace={workspace} attentionOnly={false}
     liveHref={`/projects/${projectId}/gc`}
     liveActions={{ approve: approveLiveDraft.bind(null, projectId), send: submitLiveDraft.bind(null, projectId),
-      step: submitLiveStep.bind(null, projectId), inspect: inspectLiveReply.bind(null, projectId), policy,
+      step: submitLiveStep.bind(null, projectId), inspect: inspectLiveReply.bind(null, projectId),
+      intake: { inspect: inspectLiveIntake.bind(null, projectId), record: recordLiveIntake.bind(null, projectId),
+        decide: decideLiveIntake.bind(null, projectId) }, policy,
       readEnabled: policy.read, model: { enabled: policy.interpret, reason: policy.modelReason, ledgerMicros } }} />;
 }

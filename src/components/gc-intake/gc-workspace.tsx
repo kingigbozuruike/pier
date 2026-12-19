@@ -3,6 +3,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { Badge, Callout, Card, CardHeader, EmptyState, formatDateTime, PageHeader, type Tone } from "@/components/ui";
 import { LiveDraftActions, type LiveActionPolicyView, type LiveDraft } from "@/components/gc-intake/live-actions";
+import { LiveIntakes } from "@/components/gc-intake/live-intakes";
 import { LiveReplyStepRows } from "@/components/gc-intake/live-replies";
 import { LiveSteps } from "@/components/gc-intake/live-steps";
 import type { ActionState } from "@/server/action-state";
@@ -161,6 +162,12 @@ export interface GcLiveActionSet {
   send: (state: ActionState, form: FormData) => Promise<ActionState>;
   step?: (state: ActionState, form: FormData) => Promise<ActionState>;
   inspect?: (state: ActionState, form: FormData) => Promise<ActionState>;
+  /** Body-only live intake: inspect a retained message, record it, then decide create/link/reject. */
+  intake?: {
+    inspect: (state: ActionState, form: FormData) => Promise<ActionState>;
+    record: (state: ActionState, form: FormData) => Promise<ActionState>;
+    decide: (state: ActionState, form: FormData) => Promise<ActionState>;
+  };
   model: { enabled: boolean; reason: string; ledgerMicros: number | null };
   readEnabled: boolean;
   policy: LiveActionPolicyView;
@@ -222,6 +229,11 @@ export function GcWorkspaceView({ workspace, attentionOnly, liveActions, liveHre
         </EmptyState></Card>}
       </section>
       {decisionPackages.map((pkg) => <DecisionDetail key={pkg.id} pkg={pkg} transport={workspace.transport} />)}
+      {liveActions?.intake ? <LiveIntakes intakes={workspace.liveIntakes ?? []}
+        canAct={liveActions.policy.approve} canRecord={liveActions.policy.interpret && liveActions.readEnabled}
+        reason={liveActions.policy.reason} recordReason={liveActions.model.reason}
+        ledgerMicros={liveActions.model.ledgerMicros} inspect={liveActions.intake.inspect}
+        record={liveActions.intake.record} decide={liveActions.intake.decide} /> : null}
       {liveActions ? workspace.packages.filter((pkg) => pkg.inquiry || pkg.decision).map((pkg) =>
         <LivePilotCard key={`live-${pkg.id}`} pkg={pkg} actions={liveActions} expiresAt={workspace.expiresAt} asOf={workspace.asOf} />) : null}
       <ProjectAudit audit={workspace.audit} />
