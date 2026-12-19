@@ -6,6 +6,7 @@ import { readFollowupState } from "./followup-result";
 import { deriveProcurementForecast, type ProcurementBaseline } from "./procurement-forecast";
 import type { PackageCode } from "./proposal";
 import { replyClock, returnByDate, type ReplyClock } from "./reply-clock";
+import type { SupplierComparison } from "./supplier-comparison";
 import type { ReplyPackageFacts } from "./reply-facts";
 import {
   nextAction as summarizeNextAction, packageLabel, packageStatus, sortPackages,
@@ -168,6 +169,8 @@ export interface GcPackageView {
   needByWeek: number | null;
   /** Where the package's current request stands against its own return-by date. */
   clock: ReplyClock;
+  /** Live pilot only: prices across independent counterparties, or why they cannot be compared. */
+  comparison?: SupplierComparison;
   nextAction: string;
   baseline: { id: string; baseline: ProcurementBaseline; reason: string; createdAt: Date; createdByName: string } | null;
   revisions: GcRevisionView[];
