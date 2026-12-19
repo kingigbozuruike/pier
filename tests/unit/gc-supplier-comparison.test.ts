@@ -115,4 +115,13 @@ it("matches an amount only as a whole number inside the quoted text", () => {
   expect(containsWholeNumber("steel at 1200.50 per tonne", "1200")).toBe(false);
   expect(containsWholeNumber("steel at 1200 per tonne", "1200.50")).toBe(false);
   expect(containsWholeNumber("at 1200", "1200")).toBe(true);
+  // Sentence punctuation next to a price is not part of the number.
+  expect(containsWholeNumber("Our price is USD 1200.", "1200")).toBe(true);
+  expect(containsWholeNumber("USD 1200, ex works", "1200")).toBe(true);
+  expect(containsWholeNumber("The price, 1200, is firm.", "1200")).toBe(true);
+  // A unit letter or another digit touching the amount is refused.
+  expect(containsWholeNumber("USD 1200x", "1200")).toBe(false);
+  expect(containsWholeNumber("USD 1200.50", "1200")).toBe(false);
+  expect(containsWholeNumber("USD 12,000", "1200")).toBe(false);
+  expect(containsWholeNumber("USD 120", "12")).toBe(false);
 });

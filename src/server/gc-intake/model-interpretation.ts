@@ -254,11 +254,17 @@ function anchorLiveReply(parsed: unknown, lines: (string | undefined)[], allowed
   });
 }
 
-/** True when the amount appears in the quote as its own number, never as part of a longer one. */
+/**
+ * True when the amount appears in the quote as its own number. Thousands separators are normalised
+ * first, then the amount must not touch another digit: `1200` matches "USD 1200." and "USD 1200, ex
+ * works", but not "12,000", "1200.50", "1200x" or "12" inside "120". Sentence punctuation next to a
+ * price is allowed, a decimal point or a unit letter is not.
+ */
 export function containsWholeNumber(quote: string, amount: string) {
   const digits = amount.replace(/\.0+$/, "");
   const normalised = quote.replace(/(?<=\d)[,\u00a0 ](?=\d{3}(?!\d))/g, "");
-  const pattern = new RegExp(`(?:^|[^\\d.,])${digits.replace(".", "\\.")}(?![\\d.,])`);
+  const boundary = "(?:(?<![\\d.,])|(?<=[^\\d][.,]))";
+  const pattern = new RegExp(`${boundary}${digits.replace(".", "\\.")}(?![\\dA-Za-z])(?![.,]\\d)`);
   return pattern.test(normalised);
 }
 
