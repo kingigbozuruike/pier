@@ -132,6 +132,7 @@ function LivePilotCard({ pkg, actions, expiresAt, asOf }: { pkg: GcPackageView; 
               <span className="font-medium">{offer.amount} {offer.currency}</span> {offer.basis}
               {" · "}{offer.senderDomain}{offer.leadWeeks === null ? "" : ` · lead ${offer.leadWeeks} weeks`}
               {" · "}<span className="text-muted">inquiry {offer.inquiryId.slice(0, 8)}</span>
+              {offer.quote ? <span className="block text-muted">“{offer.quote}”{offer.location ? ` · ${offer.location}` : ""}</span> : null}
             </li>)}
           </ul>
           <p className="mt-1 text-xs text-muted">Lowest is {pkg.comparison.lowest.amount} {pkg.comparison.currency}

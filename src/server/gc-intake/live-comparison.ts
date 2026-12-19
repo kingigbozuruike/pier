@@ -4,7 +4,7 @@ import { compareOffers, type CounterpartyOffer, type SupplierComparison } from "
 interface Fact {
   field: string;
   state: string;
-  evidence: { value?: string | number }[];
+  evidence: { value?: string | number; quote?: string; source?: { location?: string } }[];
 }
 
 interface ReviewedInquiry {
@@ -19,6 +19,13 @@ const claimed = (facts: Fact[], field: string) => {
   if (!fact || fact.state === "unknown" || fact.state === "conflicting") return null;
   const value = fact.evidence[0]?.value;
   return value === undefined ? null : String(value).trim() || null;
+};
+
+const cited = (facts: Fact[], field: string) => {
+  const fact = facts.find((item) => item.field === field);
+  const evidence = fact?.evidence[0];
+  if (!fact || fact.state === "unknown" || fact.state === "conflicting" || !evidence) return {};
+  return { quote: evidence.quote ?? null, location: evidence.source?.location ?? null };
 };
 
 const domainOf = (address: string) => address.trim().toLowerCase().split("@")[1] ?? address.trim().toLowerCase();
@@ -37,7 +44,7 @@ export function offersForPackage(inquiries: ReviewedInquiry[]): CounterpartyOffe
     return {
       inquiryId: inquiry.id,
       senderDomain: domainOf(inquiry.recipient),
-      price: amount && currency && basis ? { amount, currency, basis } : null,
+      price: amount && currency && basis ? { amount, currency, basis, ...cited(inquiry.facts, "unit_price") } : null,
       exclusions: claimed(inquiry.facts, "exclusions"),
       leadWeeks: lead && /^\d{1,3}$/.test(lead) ? Number(lead) : null,
       reviewed: inquiry.reviewed,

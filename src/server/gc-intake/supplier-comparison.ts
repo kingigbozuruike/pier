@@ -16,7 +16,7 @@ export interface CounterpartyOffer {
   /** The counterparty's sender domain, lowercased. */
   senderDomain: string;
   /** Null when the reply carried no usable price, with the reason kept beside it. */
-  price: { amount: string; currency: string; basis: string } | null;
+  price: { amount: string; currency: string; basis: string; quote?: string | null; location?: string | null } | null;
   /** The exclusions the reply stated, if any. They decide comparability, not the price. */
   exclusions: string | null;
   leadWeeks: number | null;
@@ -31,6 +31,10 @@ export interface ComparedOffer {
   currency: string;
   basis: string;
   leadWeeks: number | null;
+  /** The exact words the counterparty used, so a price is never shown without its source. */
+  quote: string | null;
+  /** Which stored fact the amount came from, e.g. `Body lines 4–5`. */
+  location: string | null;
 }
 
 export type SupplierComparison =
@@ -65,7 +69,8 @@ export function compareOffers(offers: CounterpartyOffer[]): SupplierComparison {
 
   const shown: ComparedOffer[] = priced.map((offer) => ({ inquiryId: offer.inquiryId,
     senderDomain: offer.senderDomain, amount: offer.price.amount, currency: offer.price.currency,
-    basis: offer.price.basis, leadWeeks: offer.leadWeeks }));
+    basis: offer.price.basis, leadWeeks: offer.leadWeeks, quote: offer.price.quote ?? null,
+    location: offer.price.location ?? null }));
   const shape = comparableShape(shown);
   const shapes = new Set(shown.map((offer) => `${offer.currency} · ${normalise(offer.basis)}`));
   if (shapes.size > 1) {
