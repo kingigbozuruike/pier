@@ -4,6 +4,7 @@ import { getSessionProvider } from "@/server/auth/session";
 import { getConfig } from "@/server/config";
 import { getPool } from "@/server/db/pool";
 import { AppError } from "@/server/errors";
+import { remainingInterpretationMicros } from "@/server/gc-intake/interpretation-budget";
 import { liveActionPolicy, liveWorkspaceConfigured, localLiveConfig } from "@/server/gc-intake/live-local";
 import { canViewGcWorkspace } from "@/server/gc-intake/workspace-access";
 import { loadGcWorkspace } from "@/server/gc-intake/workspace-read-model";
@@ -26,9 +27,13 @@ export default async function LiveGcWorkspacePage({ params }: { params: Promise<
     throw error;
   });
   const policy = liveActionPolicy();
+  const ledgerMicros = policy.interpret && policy.read
+    ? await (async () => { const client = await getPool().connect();
+      try { return await remainingInterpretationMicros(client); } finally { client.release(); } })().catch(() => null)
+    : null;
   return <GcWorkspaceView workspace={workspace} attentionOnly={false}
     liveHref={`/projects/${projectId}/gc`}
     liveActions={{ approve: approveLiveDraft.bind(null, projectId), send: submitLiveDraft.bind(null, projectId),
       step: submitLiveStep.bind(null, projectId), inspect: inspectLiveReply.bind(null, projectId), policy,
-      model: { enabled: policy.interpret, reason: policy.modelReason } }} />;
+      readEnabled: policy.read, model: { enabled: policy.interpret, reason: policy.modelReason, ledgerMicros } }} />;
 }

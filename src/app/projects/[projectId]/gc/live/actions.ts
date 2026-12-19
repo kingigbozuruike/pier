@@ -116,6 +116,7 @@ export async function submitLiveStep(projectId: string, _state: ActionState, for
       return { ok: true, message: "Reply reviewed against that exact digest." };
     }
     if (kind === "record-reply") {
+      if (!policy.read) return failure(new Error("Recording a reply needs the mail read gate."));
       if (!policy.interpret) return failure(new Error(policy.modelReason));
       const target = form.get("target");
       if (target !== "inquiry" && target !== "followup") throw new Error("Choose which reply to record.");
@@ -136,6 +137,7 @@ export async function inspectLiveReply(projectId: string, _state: ActionState, f
   try {
     const policy = liveActionPolicy();
     if (!policy.approve) return failure(new Error(policy.reason));
+    if (!policy.read) return failure(new Error("Inspecting a retained reply needs the mail read gate."));
     const target = form.get("target");
     if (target !== "inquiry" && target !== "followup") return failure(new Error("Choose which reply to inspect."));
     const actor = await authorized();

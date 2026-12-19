@@ -30,6 +30,12 @@ export async function haltInterpretationBudget(actor: Actor) {
   });
 }
 
+/** Micros still available on the pilot ledger, for a UI that must say so before it spends. */
+export async function remainingInterpretationMicros(db: Db) {
+  const { reserved, halted } = await readLedger(db);
+  return halted ? 0 : Math.max(0, capMicros - reserved);
+}
+
 async function insertReservation(db: Db, actor: Actor, worstCaseMicros: number) {
   const reservationId = randomUUID();
   await recordAudit(db, actor, {

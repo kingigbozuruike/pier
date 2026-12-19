@@ -34,10 +34,22 @@ export async function recordReplyFromWorkspace(ctx: LiveContext, projectId: stri
   await requireRowOfProject(ctx, target, refId, projectId);
   const attestation = { counterpartSentMessageId: input.counterpartSentMessageId, bodySha256: input.bodySha256 };
   const model = { enabled: true as const, provider: anthropicMessages(apiKey) };
-  const recorded = target === "inquiry"
-    ? await recordLiveReply(ctx, refId, input.messageId.trim(), attestation, model)
-    : await recordLiveFollowupReply(ctx, refId, input.messageId.trim(), attestation, model);
-  return { sha256: recorded.sha256 };
+  // One record at a time per row: two tabs must not both reserve an interpretation before the single slot is written.
+  const client = await ctx.db.connect();
+  try {
+    const { rows } = await client.query<{ locked: boolean }>("select pg_try_advisory_lock(hashtext($1)) as locked", [`gc_reply:${refId}`]);
+    if (rows[0]?.locked !== true) throw new Error("Another tab is already recording this reply.");
+    try {
+      const recorded = target === "inquiry"
+        ? await recordLiveReply(ctx, refId, input.messageId.trim(), attestation, model)
+        : await recordLiveFollowupReply(ctx, refId, input.messageId.trim(), attestation, model);
+      return { sha256: recorded.sha256 };
+    } finally {
+      await client.query("select pg_advisory_unlock(hashtext($1))", [`gc_reply:${refId}`]).catch(() => undefined);
+    }
+  } finally {
+    client.release();
+  }
 }
 
 export async function reviewReplyFromWorkspace(ctx: LiveContext, projectId: string, target: ReplyTarget, refId: string,

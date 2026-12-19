@@ -228,9 +228,10 @@ async function stepsFor({ inquiry, followup, reply, binding, db }: {
   }
   const recordInquiryReply = inquiry.status === "provider_accepted" && !inquiry.has_register ? { refId: inquiry.id } : null;
   const reviewInquiryReply = inquiry.has_register && inquiry.register_sha256 && !inquiry.register_reviewed_by
-    ? { registerSha256: inquiry.register_sha256 } : null;
+    ? { refId: inquiry.id, registerSha256: inquiry.register_sha256 } : null;
   const recordFollowupReply = followup?.status === "provider_accepted" && !reply ? { refId: followup.id } : null;
-  const reviewFollowupReply = reply && !reply.reviewed_by ? { replySha256: reply.reply_sha256 } : null;
+  const reviewFollowupReply = reply && !reply.reviewed_by && followup
+    ? { refId: followup.id, replySha256: reply.reply_sha256 } : null;
   return { draftFollowup, acceptInquiryRevision, acceptFollowupRevision, closeFollowup,
     recordInquiryReply, recordFollowupReply, reviewInquiryReply, reviewFollowupReply };
 }

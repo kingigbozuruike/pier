@@ -118,9 +118,9 @@ export interface GcLiveStepsView {
   /** Record the correlated reply that has not been read yet (needs the read and model gates). */
   recordInquiryReply: { refId: string } | null;
   recordFollowupReply: { refId: string } | null;
-  /** Review a recorded reply against its exact digest. */
-  reviewInquiryReply: { registerSha256: string } | null;
-  reviewFollowupReply: { replySha256: string } | null;
+  /** Review a recorded reply against its exact digest; the row id travels with it. */
+  reviewInquiryReply: { refId: string; registerSha256: string } | null;
+  reviewFollowupReply: { refId: string; replySha256: string } | null;
 }
 
 /** What an exact acceptance would apply, so the dialog can show the evidence and its effect. */

@@ -125,8 +125,10 @@ function LivePilotCard({ pkg, actions, expiresAt, asOf }: { pkg: GcPackageView; 
       {pkg.steps && actions.step ? <LiveSteps steps={pkg.steps} refId={pkg.inquiry?.id ?? pkg.id}
         enabled={!expired && actions.policy.approve} reason={actions.policy.reason} action={actions.step} /> : null}
       {pkg.steps && actions.step && actions.inspect ? <LiveReplyStepRows steps={pkg.steps}
-        canReview={!expired && actions.policy.approve} canRecord={!expired && actions.policy.interpret}
-        reviewReason={actions.policy.reason} recordReason={actions.model.reason}
+        canReview={!expired && actions.policy.approve} canRecord={!expired && actions.policy.interpret && actions.readEnabled}
+        reviewReason={actions.policy.reason}
+        recordReason={!actions.readEnabled ? "Recording a reply needs the mail read gate as well." : actions.model.reason}
+        ledgerMicros={actions.model.ledgerMicros}
         action={actions.step} inspect={actions.inspect} /> : null}
       {expired ? null : !actions.policy.approve ? <p className="text-xs text-muted">
         Nothing here is enabled: the operator has not opened the local Gmail live-test gate for this workspace.
@@ -158,7 +160,8 @@ export interface GcLiveActionSet {
   send: (state: ActionState, form: FormData) => Promise<ActionState>;
   step?: (state: ActionState, form: FormData) => Promise<ActionState>;
   inspect?: (state: ActionState, form: FormData) => Promise<ActionState>;
-  model: { enabled: boolean; reason: string };
+  model: { enabled: boolean; reason: string; ledgerMicros: number | null };
+  readEnabled: boolean;
   policy: LiveActionPolicyView;
 }
 

@@ -19,32 +19,32 @@ function replySteps(steps: GcLiveStepsView): ReplyStep[] {
   const list: ReplyStep[] = [];
   if (steps.recordInquiryReply) list.push({ target: "inquiry", refId: steps.recordInquiryReply.refId, mode: "record" });
   if (steps.recordFollowupReply) list.push({ target: "followup", refId: steps.recordFollowupReply.refId, mode: "record" });
-  if (steps.reviewInquiryReply) list.push({ target: "inquiry", refId: steps.recordInquiryReply?.refId ?? "", mode: "review",
+  if (steps.reviewInquiryReply) list.push({ target: "inquiry", refId: steps.reviewInquiryReply.refId, mode: "review",
     sha256: steps.reviewInquiryReply.registerSha256 });
-  if (steps.reviewFollowupReply) list.push({ target: "followup", refId: steps.recordFollowupReply?.refId ?? "", mode: "review",
+  if (steps.reviewFollowupReply) list.push({ target: "followup", refId: steps.reviewFollowupReply.refId, mode: "review",
     sha256: steps.reviewFollowupReply.replySha256 });
   return list;
 }
 
-export function LiveReplyStepRows({ steps, canReview, canRecord, reviewReason, recordReason, action, inspect }: {
+export function LiveReplyStepRows({ steps, canReview, canRecord, reviewReason, recordReason, ledgerMicros, action, inspect }: {
   steps: GcLiveStepsView; canReview: boolean; canRecord: boolean; reviewReason: string; recordReason: string;
-  action: Action; inspect: Action;
+  ledgerMicros: number | null; action: Action; inspect: Action;
 }) {
   const list = replySteps(steps);
   if (!list.length) return null;
   return <div className="space-y-3 border-t border-divider pt-3">
-    <h3 className="font-semibold">Correlated replies</h3>
+    <h3 className="font-semibold">Replies to this inquiry</h3>
     <p className="text-xs text-muted">
       Recording reads this reply&apos;s retained text and runs one metered interpretation against the durable $6 ledger.
       Review is a separate exact-digest attestation; nothing feeds a forecast before it is reviewed.
     </p>
     {list.map((step) => <ReplyRow key={`${step.target}:${step.mode}`} step={step} enabled={step.mode === "record" ? canRecord : canReview}
-      reason={step.mode === "record" ? recordReason : reviewReason} action={action} inspect={inspect} />)}
+      reason={step.mode === "record" ? recordReason : reviewReason} ledgerMicros={ledgerMicros} action={action} inspect={inspect} />)}
   </div>;
 }
 
-function ReplyRow({ step, enabled, reason, action, inspect }: {
-  step: ReplyStep; enabled: boolean; reason: string; action: Action; inspect: Action;
+function ReplyRow({ step, enabled, reason, ledgerMicros, action, inspect }: {
+  step: ReplyStep; enabled: boolean; reason: string; ledgerMicros: number | null; action: Action; inspect: Action;
 }) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -64,13 +64,13 @@ function ReplyRow({ step, enabled, reason, action, inspect }: {
     </button>
     {!enabled ? <p className="mt-1 text-xs text-muted">{reason}</p> : null}
     {open ? step.mode === "record"
-      ? <RecordDialog step={step} label={label} action={action} inspect={inspect} close={close} />
+      ? <RecordDialog step={step} label={label} ledgerMicros={ledgerMicros} action={action} inspect={inspect} close={close} />
       : <ReviewReplyDialog step={step} label={label} action={action} close={close} /> : null}
   </div>;
 }
 
-function RecordDialog({ step, label, action, inspect, close }: {
-  step: ReplyStep; label: string; action: Action; inspect: Action; close: () => void;
+function RecordDialog({ step, label, ledgerMicros, action, inspect, close }: {
+  step: ReplyStep; label: string; ledgerMicros: number | null; action: Action; inspect: Action; close: () => void;
 }) {
   const [inspected, inspectAction, inspecting] = useActionState(inspect, INITIAL_ACTION_STATE);
   const [state, submit, pending] = useActionState(action, INITIAL_ACTION_STATE);
@@ -90,11 +90,19 @@ function RecordDialog({ step, label, action, inspect, close }: {
           <span className="text-xs text-muted">Gmail message ID of the reply</span>
           <input name="messageId" required value={messageId} onChange={(event) => setMessageId(event.target.value)}
             className="mt-1 w-full rounded border border-divider bg-panel p-2" />
+          <span className="mt-1 block text-xs text-muted">
+            Open the reply in the pilot mailbox and copy the id from the address bar after <code>/mail/u/0/#all/</code>.
+            A wrong id, or a reply from another thread, is refused before anything is interpreted.
+          </span>
         </label>
         <button type="submit" className="btn btn-secondary" disabled={inspecting}>
           {inspecting ? "Reading…" : "Inspect the retained text"}
         </button>
-        {inspected.message && !inspected.ok ? <Callout role="alert" tone="danger">{inspected.message}</Callout> : null}
+        {inspected.message && !inspected.ok ? <Callout role="alert" tone={inspected.conflict ? "warning" : "danger"}>
+          {inspected.message}{/not retained|not found|thread|unavailable|candidate/i.test(inspected.message)
+            ? " Check that the id is the reply inside this pilot thread and that the pilot retention lease is healthy."
+            : ""}
+        </Callout> : null}
       </form>
       {evidence ? <>
         <dl className="grid gap-3 text-sm">
@@ -116,8 +124,12 @@ function RecordDialog({ step, label, action, inspect, close }: {
             <input name="counterpartSentMessageId" required placeholder="<id@supplier.example>"
               className="mt-1 w-full rounded border border-divider bg-panel p-2" />
           </label>
-          <Callout tone="info">The record rechecks the thread, sender, recipient, references, labels and this exact body digest
-            before it interprets once. A failed recheck records nothing.</Callout>
+          <Callout tone="warning" title="Runs one metered interpretation">
+            Recording interprets this reply once against the pilot ledger — $6 cap
+            {ledgerMicros === null ? "" : `, $${(ledgerMicros / 1_000_000).toFixed(2)} left`}. It reads the reply text and
+            sends nothing. The record also rechecks the thread, sender, recipient, references, labels and this exact body
+            digest first, and a failed recheck records nothing.
+          </Callout>
           <label className="flex min-h-11 items-center gap-3 text-sm">
             <input type="checkbox" name="confirmed" value="on" className="size-5 shrink-0 accent-primary" required />
             I compared this body digest with the counterpart&apos;s Sent copy and attest that Message-ID.

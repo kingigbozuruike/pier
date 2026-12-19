@@ -154,9 +154,9 @@ it("keeps approval, send and reply interpretation behind the local live gates", 
   expect(liveActionPolicy({ PIER_GMAIL_LOCAL_ENABLE: "1", PIER_GMAIL_LIVE_TEST: "1", PIER_GMAIL_READ_ENABLE: "1",
     PIER_GMAIL_SEND_ENABLE: "1", PIER_GMAIL_TEST_RECIPIENT: "trade@example.invalid" }))
     .toMatchObject({ approve: true, send: true, interpret: false });
-  const gated = { PIER_GMAIL_LOCAL_ENABLE: "1", PIER_GMAIL_LIVE_TEST: "1", PIER_GMAIL_MODEL_ENABLE: "1",
-    ANTHROPIC_API_KEY: "test-key" };
-  expect(liveActionPolicy(gated)).toMatchObject({ interpret: false });
-  expect(liveActionPolicy({ ...gated, PIER_ANTHROPIC_PRICING_CONFIRMED: anthropicPricing }))
-    .toMatchObject({ interpret: true, modelReason: "" });
+  expect(liveActionPolicy({ PIER_GMAIL_LOCAL_ENABLE: "1", PIER_GMAIL_LIVE_TEST: "1", PIER_GMAIL_MODEL_ENABLE: "1",
+    ANTHROPIC_API_KEY: "test-key", PIER_ANTHROPIC_PRICING_CONFIRMED: anthropicPricing }))
+    .toMatchObject({ interpret: true, read: false });
+  expect(liveActionPolicy({ PIER_GMAIL_LOCAL_ENABLE: "1", PIER_GMAIL_LIVE_TEST: "1", PIER_GMAIL_READ_ENABLE: "1" }))
+    .toMatchObject({ read: true, interpret: false });
 });
