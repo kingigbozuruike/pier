@@ -7,7 +7,8 @@ const batchSize = 100;
 const noOverdue = `not exists (select 1 from gc_gmail_pilot_items where expires_at <= clock_timestamp())
   and not exists (select 1 from gc_gmail_admission_markers where expires_at <= clock_timestamp())
   and not exists (select 1 from gc_gmail_test_inquiries where expires_at <= clock_timestamp())
-  and not exists (select 1 from gc_gmail_live_intakes where expires_at <= clock_timestamp())`;
+  and not exists (select 1 from gc_gmail_live_intakes where expires_at <= clock_timestamp())
+  and not exists (select 1 from gc_gmail_live_intake_attachments where expires_at <= clock_timestamp())`;
 
 export async function requireGmailRetentionHealthy(db: Db) {
   const { rows } = await db.query<{ healthy: boolean }>(
@@ -33,7 +34,7 @@ export async function purgeExpiredGmailPilotData(db: pg.Pool, now = new Date(), 
       return false;
     }
     const { rows } = await client.query<{ pilot_count: number; marker_count: number; inquiry_count: number;
-      intake_count: number }>(
+      intake_count: number; attachment_count: number }>(
       `with pilot as (
          select org_id,binding_id,message_key from gc_gmail_pilot_items
          where expires_at <= $1 order by expires_at limit $2 for update skip locked
@@ -46,8 +47,13 @@ export async function purgeExpiredGmailPilotData(db: pg.Pool, now = new Date(), 
        ), intakes as (
          select id from gc_gmail_live_intakes
          where expires_at <= $1 order by expires_at limit $2 for update skip locked
+       ), attachments as (
+         select id from gc_gmail_live_intake_attachments
+         where expires_at <= $1 order by expires_at limit $2 for update skip locked
        ), removed_inquiries as (
          delete from gc_gmail_test_inquiries i using inquiries p where i.id = p.id returning 1
+       ), removed_attachments as (
+         delete from gc_gmail_live_intake_attachments i using attachments p where i.id = p.id returning 1
        ), removed_intakes as (
          delete from gc_gmail_live_intakes i using intakes p where i.id = p.id returning 1
        ), removed_pilot as (
@@ -61,12 +67,14 @@ export async function purgeExpiredGmailPilotData(db: pg.Pool, now = new Date(), 
        ) select (select count(*)::int from removed_pilot) as pilot_count,
                 (select count(*)::int from removed_markers) as marker_count,
                 (select count(*)::int from removed_inquiries) as inquiry_count,
-                (select count(*)::int from removed_intakes) as intake_count`,
+                (select count(*)::int from removed_intakes) as intake_count,
+                (select count(*)::int from removed_attachments) as attachment_count`,
       [now, batchSize],
     );
     await client.query("commit");
     return rows[0]?.pilot_count === batchSize || rows[0]?.marker_count === batchSize
-      || rows[0]?.inquiry_count === batchSize || rows[0]?.intake_count === batchSize;
+      || rows[0]?.inquiry_count === batchSize || rows[0]?.intake_count === batchSize
+      || rows[0]?.attachment_count === batchSize;
   } catch {
     if (!discard) await client.query("rollback").catch(() => { discard = true; });
     throw new Error("Gmail pilot retention sweep failed");

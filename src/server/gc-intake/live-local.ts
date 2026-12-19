@@ -21,6 +21,8 @@ export interface LiveActionPolicy {
   read: boolean;
   /** Recording a reply runs one metered model interpretation against the durable $6 ledger. */
   interpret: boolean;
+  /** Reading the attachment parts of a retained message is a separate, explicit consent step. */
+  attachments: boolean;
   reason: string;
   modelReason: string;
 }
@@ -54,20 +56,21 @@ export function liveWorkspaceConfigured(): boolean {
  */
 export function liveActionPolicy(env: Record<string, string | undefined> = process.env): LiveActionPolicy {
   const read = env.PIER_GMAIL_READ_ENABLE === "1";
+  const attachments = read && env.PIER_GMAIL_ATTACHMENT_ENABLE === "1";
   const interpret = env.PIER_GMAIL_MODEL_ENABLE === "1" && env.PIER_ANTHROPIC_PRICING_CONFIRMED === anthropicPricing
     && !!env.ANTHROPIC_API_KEY;
   const modelReason = interpret ? ""
     : "Recording a reply needs the model gate, the confirmed Anthropic pricing line and an API key.";
   if (env.PIER_GMAIL_LOCAL_ENABLE !== "1" || env.PIER_GMAIL_LIVE_TEST !== "1") {
-    return { approve: false, send: false, read, interpret: false, modelReason,
+    return { approve: false, send: false, read, interpret: false, attachments, modelReason,
       reason: "The local Gmail live-test gate is not enabled for this workspace." };
   }
   if (env.PIER_GMAIL_READ_ENABLE !== "1" || env.PIER_GMAIL_SEND_ENABLE !== "1" || !env.PIER_GMAIL_TEST_RECIPIENT) {
-    return { approve: true, send: false, read, interpret,
+    return { approve: true, send: false, read, interpret, attachments,
       reason: "Approval is available, but a live send needs the read gate, the send gate and the allowed test recipient.",
       modelReason };
   }
-  return { approve: true, send: true, read, interpret, reason: "", modelReason };
+  return { approve: true, send: true, read, interpret, attachments, reason: "", modelReason };
 }
 
 export async function createLiveContext(actor: Actor, projectId: string): Promise<LiveContext> {

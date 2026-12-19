@@ -203,9 +203,17 @@ export interface GcLiveIntakeView {
   facts: { field: string; state: string; value: string | null; quote: string; location: string }[];
   packages: {
     state: "found" | "not_read";
+    /** The artifact the table came from, so the card can name it instead of saying "the body". */
+    source: string | null;
     reason: string | null;
     items: { code: string; scope: string | null; needByWeek: number | null; dependsOn: string | null; location: string }[];
   };
+  /** The message's own attachment parts, reduced to text or an explicit reason; never the bytes. */
+  attachments: { filename: string; mimeType: string; sizeBytes: number; sha256: string;
+    state: "text_read" | "unsupported_type" | "unreadable"; text: string | null; reason: string | null;
+    truncated: boolean }[];
+  /** How many attachment parts the message declared, so a capped read is never silently short. */
+  attachmentDeclared: number;
   decision: { kind: "create" | "link" | "reject"; projectId: string | null; reason: string;
     decidedByName: string; decidedAt: Date } | null;
   expiresAt: Date;

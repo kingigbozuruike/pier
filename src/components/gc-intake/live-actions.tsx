@@ -21,6 +21,7 @@ export interface LiveActionPolicyView {
   approve: boolean;
   send: boolean;
   interpret: boolean;
+  attachments: boolean;
   reason: string;
   modelReason: string;
 }

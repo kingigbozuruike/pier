@@ -52,6 +52,8 @@ Start in [sourcing](../src/server/sourcing/), [the worker entry point](../script
 
 ## In flight
 
+Live attachment intake (open PR, migration 0035) extends the live intake: behind `PIER_GMAIL_ATTACHMENT_ENABLE=1` it reads the attachment parts of the message the operator already attested — at most five files, 2 MiB each — and keeps only their text (plain text and CSV as written, PDF page by page, a workbook's first worksheet), with unsupported or unreadable files recorded by name, type, size and digest. No original bytes are stored, the model still reads the body only, and the deterministic package-table scan runs over the body plus every readable attachment with `Attachment <name> · line N` locations. The Google grant is unchanged (`gmail.readonly` already covers attachment parts); the change is Pier's request allowlist plus the new flag. See [the workspace doc](gc-workspace.md#live-gmail-pilot-bridge).
+
 Slices F, P and the live body-only intake are merged (rows above). The next deliverable is the [Summit Office demo runbook](gc-demo-runbook.md): a scripted operator run from project email to register CSV and audit history, with each step's gate, expected output, abort criteria, ledger charge and retention clock. It is a script, not authorization — every live step still needs King's approval for that run.
 
 The qualitative follow-up assertions are merged (#65, `5e65d28`). They remain supplier claims with fixture-level validation: the live fictional follow-up reported a post-model generic error, and the exact failing gate and persisted state from that output were not established. Rerun it on the current head before relying on the live path.

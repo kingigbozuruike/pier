@@ -20,6 +20,8 @@ export type LiveContext = {
   actor: Actor;
   policy: AdmissionPolicy;
   ready: () => Promise<void>;
+  /** Reading the message's attachment parts needs its own gate, on top of the read and model gates. */
+  attachments?: boolean;
 };
 type ModelOptions = { enabled: true; provider: AnthropicMessages };
 type Proposal = Awaited<ReturnType<typeof interpretGmailText>>;

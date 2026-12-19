@@ -1,4 +1,4 @@
-import { gmailTextFields, type GmailProviderRequest } from "./gmail-readonly";
+import { gmailAttachmentFields, gmailTextFields, type GmailProviderRequest } from "./gmail-readonly";
 
 function allowed(url: URL, method: string) {
   if (url.username || url.password || url.hash || url.search) return false;
@@ -99,17 +99,27 @@ export function googleGmailLiveTestTransport(
       /^\/gmail\/v1\/users\/me\/messages\/[A-Za-z0-9_-]{1,128}$/.test(url.pathname) &&
       [...params.keys()].length === 2 && params.getAll("format").length === 1 && params.get("format") === "full" &&
       params.getAll("fields").length === 1 && params.get("fields") === gmailTextFields;
+    const attachmentParts = method === "GET" && url.origin === "https://gmail.googleapis.com" && !url.username &&
+      !url.password && !url.hash &&
+      /^\/gmail\/v1\/users\/me\/messages\/[A-Za-z0-9_-]{1,128}$/.test(url.pathname) &&
+      [...params.keys()].length === 2 && params.getAll("format").length === 1 && params.get("format") === "full" &&
+      params.getAll("fields").length === 1 && params.get("fields") === gmailAttachmentFields;
+    const attachmentBytes = method === "GET" && url.origin === "https://gmail.googleapis.com" && !url.username &&
+      !url.password && !url.hash &&
+      /^\/gmail\/v1\/users\/me\/messages\/[A-Za-z0-9_-]{1,128}\/attachments\/[A-Za-z0-9_%\-]{1,2048}$/.test(url.pathname) &&
+      [...params.keys()].length === 1 && params.getAll("fields").length === 1 && params.get("fields") === "data,size";
+    const attachment = attachmentParts || attachmentBytes;
     const outbound = method === "POST" && url.href === "https://gmail.googleapis.com/gmail/v1/users/me/messages/send" &&
       typeof init.body === "string" && init.body.length <= 9000 &&
       /^\{"raw":"[A-Za-z0-9_-]{1,8192}"(?:,"threadId":"[A-Za-z0-9_-]{1,128}")?\}$/.test(init.body);
-    if (!text && !outbound) return metadata(url, init);
+    if (!text && !attachment && !outbound) return metadata(url, init);
     await ready();
-    if (text) {
-      if (!beforeTextFetch) throw new Error("Gmail text request requires retained-message eligibility");
+    if (text || attachment) {
+      if (!beforeTextFetch) throw new Error("Gmail evidence request requires retained-message eligibility");
       await beforeTextFetch();
     }
     return boundedResponse(await send(url, {
       ...init, redirect: "error", cache: "no-store", signal: init.signal ?? AbortSignal.timeout(10_000),
-    }), text ? 256 * 1024 : 16 * 1024);
+    }), text ? 256 * 1024 : attachmentBytes ? 4 * 1024 * 1024 : attachmentParts ? 128 * 1024 : 16 * 1024);
   };
 }
