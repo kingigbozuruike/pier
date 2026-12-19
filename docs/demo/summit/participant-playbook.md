@@ -29,10 +29,10 @@ mailbox; the suffix is what makes the sender a different counterparty.
 
 1. **Send as each identity.** Gmail does not let you send from a `+` alias out of the box. Add each
    address above, except the GC's own, as a "Send mail as" address in the Gmail account settings, using the
-   account's own SMTP credentials and an app password, and verify each one. Every reply must leave from
-   the alias that received the inquiry; a reply from the plain address is a different counterparty and
-   will not match the request it answers. This is the one setup step that has to be right before you send
-   anything.
+   account's own SMTP credentials and an app password, and verify each one. Every reply should leave from
+   the alias that received the inquiry. A reply that does go out from the plain
+   `kingparamount101@gmail.com` address still matches: Pier attributes a base-mailbox reply to the contact
+   whose inquiry thread it answers, and the register keeps the address it was actually sent from.
 2. **Label each identity.** A label or filter per alias keeps the inbox readable while six parties talk to
    you. Do not pre-sort or archive messages, and do not delete anything during the run.
 3. **Reply, never compose.** For every reply below, use Gmail's Reply on the message you received. Do not

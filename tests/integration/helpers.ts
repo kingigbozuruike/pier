@@ -16,7 +16,7 @@ export const avery: Actor = {
   userId: "00000000-0000-4000-b000-000000000001",
   role: "admin",
   displayName: "Avery Chen",
-  orgName: "Northbank Builders (synthetic)",
+  orgName: "Northbank Builders",
 };
 /** Org A buyer who is not a member of the seeded project. */
 export const jordan: Actor = {
@@ -24,14 +24,14 @@ export const jordan: Actor = {
   userId: "00000000-0000-4000-b000-000000000002",
   role: "buyer",
   displayName: "Jordan Reyes",
-  orgName: "Northbank Builders (synthetic)",
+  orgName: "Northbank Builders",
 };
 export const sam: Actor = {
   orgId: ORG_B,
   userId: "00000000-0000-4000-b000-000000000003",
   role: "admin",
   displayName: "Sam Okafor",
-  orgName: "Southgate Construction (synthetic)",
+  orgName: "Southgate Construction",
 };
 
 export async function tempStore(): Promise<LocalFileStore> {

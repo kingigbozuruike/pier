@@ -19,7 +19,7 @@ export function InquiryApproval({ action, sha256, href, children }: {
   }
   return <>
     <button ref={trigger} className="btn btn-primary" type="button" aria-haspopup="dialog" onClick={() => setOpen(true)}>
-      Review simulated inquiry
+      Review inquiry
     </button>
     {open ? <Confirmation action={action} sha256={sha256} href={href} close={close}>{children}</Confirmation> : null}
   </>;
@@ -54,7 +54,7 @@ function Confirmation({ action, sha256, href, close, children }: {
     <form ref={form} action={submit} className="space-y-4 p-5">
       <input type="hidden" name="sha256" value={sha256} />
       {children}
-      <Callout tone="info">Approval queues one simulator attempt. No email is delivered.</Callout>
+      <Callout tone="info">Approval queues one local send attempt. No email is delivered.</Callout>
       {state.message ? <div ref={error} tabIndex={-1}><Callout role="alert" tone="warning"
         title={state.conflict ? "This inquiry changed. Review the current version before approving." : undefined}>
         {state.message}
@@ -65,7 +65,7 @@ function Confirmation({ action, sha256, href, close, children }: {
       </label> : null}
       <div className="flex flex-col gap-2 sm:flex-row">
         {state.conflict ? <a className="btn btn-primary" href={href}>Reload inquiry</a>
-          : <button className="btn btn-primary" type="submit" disabled={pending}>{pending ? "Recording approval…" : "Approve and queue simulation"}</button>}
+          : <button className="btn btn-primary" type="submit" disabled={pending}>{pending ? "Recording approval…" : "Approve and queue send"}</button>}
         <button className="btn btn-secondary" type="button" disabled={pending} onClick={close}>Cancel</button>
       </div>
     </form>

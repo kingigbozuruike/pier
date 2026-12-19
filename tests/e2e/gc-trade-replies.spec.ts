@@ -44,11 +44,11 @@ for (const width of [1280, 390]) {
     const path = `/gc-intake/${inquiry.source.id}/inquiry`;
     const store = getObjectStore();
     await page.goto(path);
-    await expect(page.getByText("Awaiting simulated reply.", { exact: true })).toBeVisible();
+    await expect(page.getByText("Awaiting reply.", { exact: true })).toBeVisible();
     const quarantined = await ingestSyntheticTradeReply(store, intakeDemoActor, mailboxId, demoTradeReply(inquiry, true));
     expect(quarantined.quarantineReason).toBe("sender_mismatch");
     await page.reload();
-    await expect(page.getByText("Awaiting simulated reply.", { exact: true })).toBeVisible();
+    await expect(page.getByText("Awaiting reply.", { exact: true })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Provisional reply register" })).toHaveCount(0);
     await page.goto(`/gc-intake/replies/${quarantined.id}`);
     await expect(page.getByText("Reply not linked", { exact: true })).toBeVisible();
@@ -62,10 +62,10 @@ for (const width of [1280, 390]) {
     const matched = await ingestSyntheticTradeReply(store, intakeDemoActor, mailboxId, demoTradeReply(inquiry));
     expect(matched.quarantineReason).toBeNull();
     await page.goto(path);
-    await expect(page.getByRole("heading", { name: "Accepted by simulator — no email delivered" })).toBeVisible();
-    await expect(page.getByText("Awaiting simulated reply.", { exact: true })).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "Accepted — no email delivered" })).toBeVisible();
+    await expect(page.getByText("Awaiting reply.", { exact: true })).toHaveCount(0);
     await page.getByRole("link", { name: "Review matched reply" }).click();
-    await expect(page.getByText("Simulated reply matched", { exact: true })).toBeVisible();
+    await expect(page.getByText("Reply matched", { exact: true })).toBeVisible();
     await expect(page.getByText("Harbor Market Hall · BW-210", { exact: true })).toBeVisible();
     await expect(page.getByText("12 weeks", { exact: true })).toBeVisible();
     await expect(page.getByText("After approved submittals", { exact: true })).toBeVisible();
@@ -76,7 +76,7 @@ for (const width of [1280, 390]) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     await capture("register");
     await page.getByRole("link", { name: "View original reply and attachments" }).click();
-    await expect(page.getByRole("heading", { name: "Synthetic reply evidence" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Reply evidence" })).toBeVisible();
     await expect(page.getByRole("link", { name: "lead-times.csv" })).toBeVisible();
     await capture("matched-evidence");
     const original = (await getTradeReply(intakeDemoActor, matched.id)).sources.find((item) => item.role === "email")!;

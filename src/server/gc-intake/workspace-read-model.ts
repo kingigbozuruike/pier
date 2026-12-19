@@ -297,7 +297,7 @@ interface SourceRow extends GcSourceLink {
   reply_id: string;
 }
 
-const CANONICAL_LABEL = "Canonical synthetic records";
+const CANONICAL_LABEL = "Canonical project records";
 
 async function readAudit(db: Db, actor: Actor, projectId: string): Promise<GcAuditEntry[]> {
   const { rows } = await db.query<{ id: string; event_type: string; entity_type: string; entity_id: string;

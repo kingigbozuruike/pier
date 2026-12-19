@@ -71,7 +71,7 @@ export async function IntakePage({ selected, recorded = false, focusInbox = fals
             <InboxGroup title="Needs you" items={needs} current={activeId} explicitlySelected={!!selected} />
             <InboxGroup title="Resolved" items={resolved} current={activeId} explicitlySelected={!!selected} />
           </div>
-        ) : <Card><EmptyState title="No inbound project emails waiting">Fictional project messages appear here when the local intake demo is seeded.</EmptyState></Card>}
+        ) : <Card><EmptyState title="No inbound project emails waiting">Project messages appear here when the local intake demo is seeded.</EmptyState></Card>}
       </section>
       {detail && status ? (
         <div className={`min-w-0 ${selected ? "" : "hidden min-[1200px]:block"}`}>
@@ -146,7 +146,7 @@ function IntakeDetail({ detail, status, projects, focus, recorded }: {
   return (
     <article className="space-y-4">
       <header className="min-w-0">
-        <p className="mb-1 text-xs text-muted">Intake · Synthetic fixture · Received {formatDateTime(review.receivedAt)}</p>
+        <p className="mb-1 text-xs text-muted">Intake · Local fixture · Received {formatDateTime(review.receivedAt)}</p>
         <IntakeHeading as="h1" focus={focus && !showReceipt} className={titleClass}>{email.subject}</IntakeHeading>
         <div className="mt-2 flex flex-wrap gap-2"><Status status={status} /><Badge>{attachments.length} attachments</Badge></div>
       </header>
@@ -223,7 +223,7 @@ function IntakeDetail({ detail, status, projects, focus, recorded }: {
       <Card>
         <CardHeader title="Source message" description="Original evidence, stored unchanged." />
         <div className="space-y-4 p-4">
-          <Badge>Synthetic test sender</Badge>
+          <Badge>Test sender</Badge>
           <dl className="grid min-w-0 grid-cols-1 gap-3 text-sm min-[480px]:grid-cols-2">
             <Meta label="From">{review.senderAddress}</Meta>
             <Meta label="To">{email.to ?? "Not provided"}</Meta>

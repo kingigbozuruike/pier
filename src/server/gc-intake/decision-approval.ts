@@ -53,7 +53,7 @@ async function approvedInquiry(db: Db, actor: Actor, projectId: string, inquiryI
     .safeParse(row?.envelope?.recipient);
   if (!row || !recipient.success || row.envelope.purpose !== "synthetic_availability"
     || row.envelope.projectId !== projectId || canonicalHash(row.envelope) !== row.approval_sha256) {
-    throw conflict("Approved synthetic inquiry is unavailable or stale");
+    throw conflict("Approved inquiry is unavailable or stale");
   }
   return { recipient: recipient.data, sha256: row.approval_sha256 };
 }

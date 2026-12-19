@@ -69,8 +69,8 @@ export function RunBoundaryForm({ action: serverAction, requestId, batch, recomm
     <Timing requestId={requestId} /><FormMessage state={state} />
     {recommendationId && <input type="hidden" name="recommendationId" value={recommendationId} />}
     {batch && warnings.map((w) => <label key={w.id} className="flex gap-2 text-sm"><input type="checkbox" name="acknowledgedWarningId" value={w.id} required />{w.label}</label>)}
-    {batch && <><input type="hidden" name="approvalId" value={batch.id} /><input type="hidden" name="batchSha256" value={batch.hash} /><label className="flex gap-2 text-sm"><input type="checkbox" name="confirmed" required />I reviewed every recipient, scope and exact message in this synthetic batch.</label></>}
-    <button className="btn btn-primary" disabled={pending || state.ok}>{batch ? "Approve synthetic RFQ batch" : "Finish review"}</button>
+    {batch && <><input type="hidden" name="approvalId" value={batch.id} /><input type="hidden" name="batchSha256" value={batch.hash} /><label className="flex gap-2 text-sm"><input type="checkbox" name="confirmed" required />I reviewed every recipient, scope and exact message in this batch.</label></>}
+    <button className="btn btn-primary" disabled={pending || state.ok}>{batch ? "Approve RFQ batch" : "Finish review"}</button>
   </form>;
 }
 

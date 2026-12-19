@@ -3,8 +3,8 @@
 -- Idempotent: safe to run more than once.
 
 insert into orgs (id, name) values
-  ('00000000-0000-4000-a000-000000000001', 'Northbank Builders (synthetic)'),
-  ('00000000-0000-4000-a000-000000000002', 'Southgate Construction (synthetic)')
+  ('00000000-0000-4000-a000-000000000001', 'Northbank Builders'),
+  ('00000000-0000-4000-a000-000000000002', 'Southgate Construction')
 on conflict (id) do nothing;
 
 insert into users (id, email, display_name, is_synthetic) values
@@ -33,10 +33,10 @@ on conflict (project_id, user_id) do nothing;
 
 -- Invented suppliers and contacts. Supplier contacts belong to the buyer's org.
 insert into suppliers (id, org_id, name, created_by) values
-  ('00000000-0000-4000-d000-000000000001', '00000000-0000-4000-a000-000000000001', 'Cascade Rebar Supply (synthetic)', '00000000-0000-4000-b000-000000000001'),
-  ('00000000-0000-4000-d000-000000000002', '00000000-0000-4000-a000-000000000001', 'Ironline Building Materials (synthetic)', '00000000-0000-4000-b000-000000000001'),
-  ('00000000-0000-4000-d000-000000000003', '00000000-0000-4000-a000-000000000001', 'Summit Concrete Accessories (synthetic)', '00000000-0000-4000-b000-000000000001'),
-  ('00000000-0000-4000-d000-000000000004', '00000000-0000-4000-a000-000000000002', 'Tidewater Steel (synthetic)', '00000000-0000-4000-b000-000000000003')
+  ('00000000-0000-4000-d000-000000000001', '00000000-0000-4000-a000-000000000001', 'Cascade Rebar Supply', '00000000-0000-4000-b000-000000000001'),
+  ('00000000-0000-4000-d000-000000000002', '00000000-0000-4000-a000-000000000001', 'Ironline Building Materials', '00000000-0000-4000-b000-000000000001'),
+  ('00000000-0000-4000-d000-000000000003', '00000000-0000-4000-a000-000000000001', 'Summit Concrete Accessories', '00000000-0000-4000-b000-000000000001'),
+  ('00000000-0000-4000-d000-000000000004', '00000000-0000-4000-a000-000000000002', 'Tidewater Steel', '00000000-0000-4000-b000-000000000003')
 on conflict (id) do nothing;
 
 insert into supplier_contacts (id, org_id, supplier_id, name, email, phone, role_title, created_by) values

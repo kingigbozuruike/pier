@@ -145,7 +145,7 @@ describe("golden path: one package, three RFQs, three quotes, reviewed export", 
     expect(snap.asOf.toISOString()).toBe(input.evaluatedAt);
     expect(snap.asOf.toISOString()).toBe(snap.result.sourcingPlan?.evaluatedAt);
     expect(solveSourcingPlan(snap.input, snap.input.sourcingPlanPolicy)).toEqual(snap.result.sourcingPlan);
-    expect(snap.recommendation).toMatchObject({ outcome: "override", selectedSupplierName: "Ironline Building Materials (synthetic)", reviewedByName: "Avery Chen", staleReasons: [] });
+    expect(snap.recommendation).toMatchObject({ outcome: "override", selectedSupplierName: "Ironline Building Materials", reviewedByName: "Avery Chen", staleReasons: [] });
     expect(snap.result).toEqual(result);
 
     const exported = await downloadReviewedSnapshot(avery, first.snapshotId);
@@ -161,7 +161,7 @@ describe("golden path: one package, three RFQs, three quotes, reviewed export", 
       '"Status","no_complete_plan"',
       '"Manual single-supplier decision","Supplier chosen as an override"',
       '"Awaiting delivery commitments","',
-      '"Chosen supplier","Ironline Building Materials (synthetic)"',
+      '"Chosen supplier","Ironline Building Materials"',
       '"Reviewed by","Avery Chen"',
       '"Comparable","1766.50","1616.50","150.00","Does not apply"',
       '"Not ranked","","708.50","Not stated"',
@@ -169,7 +169,7 @@ describe("golden path: one package, three RFQs, three quotes, reviewed export", 
     ]) {
       expect(csv).toContain(part);
     }
-    const legacyWinner = '"Ironline Building Materials (synthetic) has the lowest landed total, at 1766.50 USD."';
+    const legacyWinner = '"Ironline Building Materials has the lowest landed total, at 1766.50 USD."';
     expect(csv).not.toContain(legacyWinner);
     expect(csv).not.toContain('"SUMMARY"');
     expect(renderSnapshotCsv({ ...snap, result: { ...snap.result, sourcingPlan: undefined } })).toContain(legacyWinner);
@@ -185,7 +185,7 @@ describe("golden path: one package, three RFQs, three quotes, reviewed export", 
     expect(later.comparison!.inputVersion).not.toBe(inputVersion);
     expect(later.comparison!.result.summary).toMatchObject({ kind: "lowest_cost", suggestedRfqId: cascade });
     expect(later.recommendations).toHaveLength(1);
-    expect(later.recommendations[0]!.staleReasons).toEqual(["Cascade Rebar Supply (synthetic): a different quote revision has been reviewed since."]);
+    expect(later.recommendations[0]!.staleReasons).toEqual(["Cascade Rebar Supply: a different quote revision has been reviewed since."]);
     await expectAppError(reviewRecommendation(avery, pkg, inputVersion, { decision: "choose", rfqId: ironline, rationale: "x" }), "conflict");
     expect((await getQuoteView(avery, cascadeQuote)).status).toBe("superseded");
     const stale = await getSnapshot(avery, first.snapshotId);
@@ -201,8 +201,8 @@ describe("golden path: one package, three RFQs, three quotes, reviewed export", 
     const all = (await previewComparison(avery, pkg)).recommendations;
     expect(all.map((r) => [r.outcome, r.selectedSupplierName, r.staleReasons.length])).toEqual([
       ["insufficient_evidence", null, 0],
-      ["override", "Ironline Building Materials (synthetic)", 0],
-      ["override", "Ironline Building Materials (synthetic)", 1],
+      ["override", "Ironline Building Materials", 0],
+      ["override", "Ironline Building Materials", 1],
     ]);
     expect((await getSnapshot(avery, first.snapshotId)).replaced).toBe(true);
 
@@ -248,7 +248,7 @@ it("marks a reviewed split plan stale after a component quote expires without a 
   expect((await getSnapshot(avery, snapshotId)).recommendation).toMatchObject({ selectedRfqId: null, staleReasons: [] });
 
   vi.setSystemTime(now.getTime() + 24 * 60 * 60 * 1000);
-  const reason = `Cascade Rebar Supply (synthetic): a package-plan quote expired on ${validUntil}.`;
+  const reason = `Cascade Rebar Supply: a package-plan quote expired on ${validUntil}.`;
   const saved = await getSnapshot(avery, snapshotId);
   expect(saved.recommendation.staleReasons).toEqual([reason]);
   expect(saved.result).toEqual(comparison!.result);

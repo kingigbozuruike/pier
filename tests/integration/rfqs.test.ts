@@ -91,8 +91,8 @@ describe("supplier contacts", () => {
   });
 
   it("validates supplier and contact input", async () => {
-    const { id } = await createSupplier(avery, { name: "Delta Fasteners (synthetic)" });
-    await expect(createSupplier(avery, { name: " delta fasteners (SYNTHETIC) " })).rejects.toMatchObject({
+    const { id } = await createSupplier(avery, { name: "Delta Fasteners" });
+    await expect(createSupplier(avery, { name: " delta fasteners " })).rejects.toMatchObject({
       fieldErrors: { name: expect.stringMatching(/already/) },
     });
     for (const email of ["", "not-an-email", "a@b.example, c@d.example", "Name <a@b.example>"]) {
@@ -151,8 +151,8 @@ describe("RFQ drafts", () => {
       expect(textB).toContain(term);
     }
     expect((await listRfqs(avery, pkg)).map((r) => [r.supplierName, r.status, r.lineCount])).toEqual([
-      ["Cascade Rebar Supply (synthetic)", "draft", 1],
-      ["Ironline Building Materials (synthetic)", "draft", 4],
+      ["Cascade Rebar Supply", "draft", 1],
+      ["Ironline Building Materials", "draft", 4],
     ]);
   });
 

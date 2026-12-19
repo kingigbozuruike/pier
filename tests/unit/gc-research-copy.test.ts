@@ -26,7 +26,7 @@ it("says how many notes a run dropped when the card comes back empty", () => {
 
 it("says what accepting a note does, and that it still feeds nothing", () => {
   expect(acceptNoteCopy).toBe(
-    "Marks this reviewed by you and keeps it as an unverified note until it expires; it feeds nothing.");
+    "Marks this reviewed by you and keeps it on this project until it expires; it feeds nothing.");
 });
 
 it("keeps a citation readable at 390: host and path start visible, full URL behind the link", () => {

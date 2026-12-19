@@ -67,7 +67,7 @@ function ReviewApproval({ action, requestId, batch, job, context, coverageWarnin
             <FlaskConical className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
             <span className="[overflow-wrap:anywhere]">{batch.mailbox.provider} · {batch.mailbox.address}</span>
           </p>
-          <p className="mt-1 text-muted">Synthetic messages are recorded, not delivered. Each recipient sees only its own request.</p>
+          <p className="mt-1 text-muted">Messages are recorded, not delivered. Each recipient sees only its own request.</p>
         </div>
         {blockers.length > 0 && <Callout title="Not in this batch" tone="warning">
           <p>Pier will report this scope as a gap. Approval only queues the requests listed below.</p>
@@ -93,7 +93,7 @@ function ReviewApproval({ action, requestId, batch, job, context, coverageWarnin
         </div>
         <label className="flex items-start gap-2 text-sm">
           <input className="mt-0.5" type="checkbox" name="confirmed" required checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} />
-          I reviewed every recipient, scope and exact message in this synthetic batch.
+          I reviewed every recipient, scope and exact message in this batch.
         </label>
       </div>
       {message && !pending && <div ref={alert} tabIndex={-1} role="alert" className="rounded-lg bg-danger-fill p-3 text-sm text-danger">
@@ -105,10 +105,10 @@ function ReviewApproval({ action, requestId, batch, job, context, coverageWarnin
         {message && !pending
           ? <button key="reload" type="button" className="btn btn-primary" onClick={onReload}>Reload batch</button>
           : <button key="approve" type="submit" className="btn btn-primary" disabled={pending || !confirmed || remaining.length > 0}>
-            {pending ? "Approving…" : <>Approve {count} synthetic {count === 1 ? "RFQ" : "RFQs"} <ArrowRight className="size-4" aria-hidden="true" /></>}
+            {pending ? "Approving…" : <>Approve {count} {count === 1 ? "RFQ" : "RFQs"} <ArrowRight className="size-4" aria-hidden="true" /></>}
           </button>}
       </div>
-      {pending && <p className="sr-only" role="status">Approving the exact synthetic batch.</p>}
+      {pending && <p className="sr-only" role="status">Approving the exact batch.</p>}
     </form>
   </ReviewDialog>;
 }
@@ -163,7 +163,7 @@ export function ApprovalReceipt({ count, initiallyOpen }: { count: number; initi
       <div className="space-y-4 p-5">
         <Callout title="Exact batch approved" tone="success" role="status">
           <p className="flex gap-2"><CheckCircle2 className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-            {count} {count === 1 ? "RFQ was" : "RFQs were"} queued for the synthetic adapter. Messages are recorded, not delivered.
+            {count} {count === 1 ? "RFQ was" : "RFQs were"} queued for the local adapter. Messages are recorded, not delivered.
           </p>
         </Callout>
         <button type="button" className="btn btn-primary" onClick={close}>Continue to run</button>

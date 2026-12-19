@@ -19,7 +19,7 @@ import { approveQueueAction, approveRunAction, changeRunAction, reviewRunAction 
 const STATUS: Record<RunStatus, [string, string]> = {
   planning: ["Planning the sourcing run", "Pier is validating scope, grouping lots and selecting qualified contacts. No approval or external contact yet."],
   needs_batch_approval: ["Waiting for your batch approval", "Review all recipients and exact requests below. Pier will queue only this frozen batch after approval."],
-  dispatching: ["Pier is dispatching the approved batch", "Waiting on the synthetic mail adapter. Provider acceptance is not delivery confirmation."],
+  dispatching: ["Pier is dispatching the approved batch", "Waiting on the local mail adapter. Provider acceptance is not delivery confirmation."],
   awaiting_quotes: ["Waiting for supplier replies", "Pier ingests replies and compares offers automatically. A recommendation is issued when each lot has sufficient evidence or the quote deadline passes."],
   recommendation_ready: ["Recommendation ready", "Review the source-linked result below. This is internal advice, not a commitment."],
   blocked: ["This run needs attention", "Review the scoped exceptions below. Blocked scope has not been sent."],
@@ -107,7 +107,7 @@ export default async function RunPage({ params, searchParams }: { params: Promis
         <p className="mt-2">{SEND_PROBLEM_NEXT_STEP}</p>
       </>}<p className="mt-2">{run.job.currency} · Need by {run.job.needBy} · Quotes due {run.job.responseDue ?? "not configured"} · {DELIVERY_BASES[run.job.deliveryBasis]} {run.job.deliveryLocation}</p>
       {replyNeedsAttention && <p className="mt-2">A supplier reply was received but needs processing attention. Pier is retrying; the recommendation uses only successfully processed evidence.</p>}
-      <p className="mt-2">Synthetic mail only. No award, purchase order, negotiation or live send is available.</p>
+      <p className="mt-2">Local mail only. No award, purchase order, negotiation or live send is available.</p>
       {autoRefresh && <RunRefresh />}
       {run.supersededBy && <Link className="underline" href={`/sourcing/${run.supersededBy}`}>Open replacement run</Link>}
     </Callout></section>
@@ -160,7 +160,7 @@ export default async function RunPage({ params, searchParams }: { params: Promis
 
     {run.plan && <Card><CardHeader title="Scope and supplier selection" description={`${run.plan.summary.linesInLots} lines in ${run.plan.summary.lots} lots. Unknown or blocked lines remain exceptions.`} /><div className="space-y-3 px-5 py-4 text-sm">{run.plan.lots.map((lot) => <details key={lot.lotNo}><summary className="cursor-pointer font-medium">{lot.categoryName} · {lot.coverage} · {lot.invitedCount} invited</summary><ul className="mt-2 space-y-2">{lot.candidates.map((c) => <li key={c.supplierId}>{c.supplierName}: {c.decision.replaceAll("_", " ")} — {c.reasons.map((r) => REASON_TEXT[r]).join("; ")}</li>)}</ul></details>)}</div></Card>}
 
-    {batch && <Card><CardHeader title={batch.status === "draft" ? "One batch approval" : "Approved batch"} description={`Version ${batch.batch_version} · From ${batch.mailbox_snapshot.address} · synthetic adapter. Each recipient sees only its own request.`} />
+    {batch && <Card><CardHeader title={batch.status === "draft" ? "One batch approval" : "Approved batch"} description={`Version ${batch.batch_version} · From ${batch.mailbox_snapshot.address} · local adapter. Each recipient sees only its own request.`} />
       <div className="space-y-4 px-5 py-4">{batch.items.map((item) => <details key={item.contact_email} open={batch.status === "draft"}><summary className="cursor-pointer text-sm font-medium">{item.contact_name} &lt;{item.contact_email}&gt;</summary><h3 className="mt-2 text-sm font-semibold">{item.subject}</h3><pre className="mt-2 whitespace-pre-wrap break-words rounded bg-hover p-3 text-xs">{item.body_text}</pre></details>)}</div>
       {batch.status === "draft" && run.status === "needs_batch_approval" && batch.mailbox_snapshot.provider === "synthetic" && <RunBoundaryForm action={approveRunAction.bind(null, runId)} requestId={randomUUID()} batch={{ id: batch.id, hash: batch.batch_sha256 }} warnings={coverageWarnings} />}
     </Card>}
@@ -173,7 +173,7 @@ export default async function RunPage({ params, searchParams }: { params: Promis
       </li>)}</ol>
     </Card>}
 
-    <Card><CardHeader title="Human replay" description="Client-measured focused, visible time; idle periods beyond 30 seconds and background waiting are excluded. Synthetic timing is not a savings claim." actions={<a className="text-sm text-link underline" href={`/sourcing/${runId}/replay`}>Download replay</a>} /><div className="space-y-2 px-5 py-4 text-sm">
+    <Card><CardHeader title="Human replay" description="Client-measured focused, visible time; idle periods beyond 30 seconds and background waiting are excluded. Client-measured timing is not a savings claim." actions={<a className="text-sm text-link underline" href={`/sourcing/${runId}/replay`}>Download replay</a>} /><div className="space-y-2 px-5 py-4 text-sm">
       <p>{touchpoints.length} human touchpoints · {measuredTouchpoints.length ? <>{Math.round(measuredTouchpoints.reduce((sum, t) => sum + t.active_ms!, 0) / 1000)} seconds measured hands-on time{measuredTouchpoints.length < touchpoints.length ? " (partial: total hands-on time is unknown)" : ""}</> : "total hands-on time not measured"}.</p>
       <ol className="space-y-2">{touchpoints.map((t, i) => <li key={i}>{HUMAN[t.kind]} · {t.display_name} · {t.active_ms === null ? "time not measured (JavaScript unavailable)" : `${(t.active_ms / 1000).toFixed(1)} seconds`} · {t.occurred_at.toISOString()}</li>)}</ol>
     </div></Card>

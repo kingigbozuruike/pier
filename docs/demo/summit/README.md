@@ -1,6 +1,6 @@
 # Summit Office Development demonstration set
 
-The source documents for one fictional awarded job, the Summit Office Development. They are the inputs a
+The source documents for one awarded job, the Summit Office Development, in a workspace with no customer data. They are the inputs a
 GC would receive and the records its own office would hold: an owner program, an architect's schematic
 design narrative, a preliminary schedule, an approved trade directory with procurement rules, the project
 email that starts the job, and a participant playbook with the replies test participants send.

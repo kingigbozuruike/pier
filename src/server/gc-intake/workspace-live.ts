@@ -122,7 +122,7 @@ function decisionFor(row: FollowupRow, tipRevisionId: string | null, reviewerNam
       selection: row.envelope.selection, objective: row.envelope.objective,
       subject: row.envelope.subject, body: row.envelope.bodyText,
       ownerName: reviewerName ?? "Recorded owner",
-      participant: { name: "Fictional trade counterpart", email: row.envelope.to },
+      participant: { name: "Trade counterpart", email: row.envelope.to },
       attachments: 0,
     },
   };
