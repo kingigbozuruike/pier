@@ -43,7 +43,7 @@ export type GmailConnectorConfig = {
   operator: GmailOperator;
   testSendGrant?: true;
 };
-export type GmailProviderRequest = (url: URL, init: RequestInit) => Promise<Response>;
+export type GmailProviderRequest = (url: URL, init: RequestInit, beforeTextFetch?: () => Promise<void>) => Promise<Response>;
 
 const email = (address: string) => address.trim().toLowerCase();
 const aad = (binding: GmailBinding, userId: string, subject: string) =>
@@ -154,9 +154,10 @@ export class GmailReadOnlyConnector {
     return url;
   }
 
-  private async call(url: string | URL, init: RequestInit) {
+  private async call(url: string | URL, init: RequestInit, beforeTextFetch?: () => Promise<void>) {
     try {
-      return await this.request(new URL(url), { ...init, redirect: "error", cache: "no-store", signal: AbortSignal.timeout(5000) });
+      const options = { ...init, redirect: "error" as const, cache: "no-store" as const, signal: AbortSignal.timeout(5000) };
+      return await (beforeTextFetch ? this.request(new URL(url), options, beforeTextFetch) : this.request(new URL(url), options));
     } catch {
       throw new Error("Gmail provider unavailable");
     }
@@ -284,7 +285,7 @@ export class GmailReadOnlyConnector {
     const { auth } = await this.access(operator);
     await ready();
     await eligible();
-    const body = await this.decode(await this.call(message, auth), textMessage);
+    const body = await this.decode(await this.call(message, auth, eligible), textMessage);
     if (body.id !== selected.messageId || body.threadId !== selected.threadId ||
         (body.labelIds ?? []).some((label) => ["SENT", "SPAM", "TRASH", "DRAFT"].includes(label))) {
       throw new Error("Gmail test text identity changed");

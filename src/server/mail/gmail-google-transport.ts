@@ -92,7 +92,7 @@ export function googleGmailLiveTestTransport(
   send: typeof globalThis.fetch, ready: () => Promise<void>,
 ): GmailProviderRequest {
   const metadata = googleGmailMetadataTransport(send, ready);
-  return async (url, init) => {
+  return async (url, init, beforeTextFetch) => {
     const method = init.method ?? "GET";
     const params = url.searchParams;
     const text = method === "GET" && url.origin === "https://gmail.googleapis.com" && !url.username && !url.password && !url.hash &&
@@ -104,6 +104,10 @@ export function googleGmailLiveTestTransport(
       /^\{"raw":"[A-Za-z0-9_-]{1,8192}"(?:,"threadId":"[A-Za-z0-9_-]{1,128}")?\}$/.test(init.body);
     if (!text && !outbound) return metadata(url, init);
     await ready();
+    if (text) {
+      if (!beforeTextFetch) throw new Error("Gmail text request requires retained-message eligibility");
+      await beforeTextFetch();
+    }
     return boundedResponse(await send(url, {
       ...init, redirect: "error", cache: "no-store", signal: init.signal ?? AbortSignal.timeout(10_000),
     }), text ? 256 * 1024 : 16 * 1024);

@@ -370,6 +370,24 @@ it("runs Gmail candidate text, model proposal, exact approval, Gmail send and an
   await db.query(`insert into gc_gmail_pilot_items (org_id,binding_id,message_key,disposition,review_message_id,recorded_at,expires_at)
     values ($1,$2,$3,$4,$5,$6,$7)`, [removedPointer!.org_id, removedPointer!.binding_id, removedPointer!.message_key,
     removedPointer!.disposition, removedPointer!.review_message_id, removedPointer!.recorded_at, removedPointer!.expires_at]);
+  let transportChecks = 0;
+  const transportRace = new GmailReadOnlyPilot(db, config, { ...policy, knownThreads: followThreads },
+    googleGmailLiveTestTransport(gmail, async () => {
+      await ready();
+      if (++transportChecks === 4) {
+        removedPointer = (await db.query(`delete from gc_gmail_pilot_items
+          where org_id = $1 and binding_id = $2 and review_message_id = 'reply2' returning *`, [ORG_A, bindingId])).rows[0];
+      }
+    }));
+  await expect(recordLiveFollowupReply({ ...ctx, pilot: transportRace }, follow.id, "reply2", followAttested, options))
+    .rejects.toThrow("Gmail provider unavailable");
+  expect(transportChecks).toBe(4);
+  expect(removedPointer).toBeDefined();
+  expect((await db.query("select 1 from gc_gmail_retention_health where healthy_at > clock_timestamp() - interval '90 seconds'")).rowCount).toBe(1);
+  expect(gmail.mock.calls.filter(([url]) => new URL(String(url)).searchParams.get("format") === "full")).toHaveLength(fullReadsBefore);
+  await db.query(`insert into gc_gmail_pilot_items (org_id,binding_id,message_key,disposition,review_message_id,recorded_at,expires_at)
+    values ($1,$2,$3,$4,$5,$6,$7)`, [removedPointer!.org_id, removedPointer!.binding_id, removedPointer!.message_key,
+    removedPointer!.disposition, removedPointer!.review_message_id, removedPointer!.recorded_at, removedPointer!.expires_at]);
   const beforeModel = model.mock.calls.length;
   metadata.reply2!.threadId = "t-wrong";
   await expect(recordLiveFollowupReply(followCtx, follow.id, "reply2", followAttested, options)).rejects.toThrow("thread_mismatch");
