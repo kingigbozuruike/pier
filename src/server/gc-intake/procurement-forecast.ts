@@ -23,8 +23,26 @@ export interface ProcurementForecastInput {
   previous?: ReplyPackageFacts;
 }
 
+type DeepReadonly<T> = T extends object ? { readonly [K in keyof T]: DeepReadonly<T[K]> } : T;
+
+const MAX_PROJECT_WEEK = 10_000;
+
 function validWeek(value: number) {
-  return Number.isSafeInteger(value) && value >= 0;
+  return Number.isSafeInteger(value) && value >= 0 && value <= MAX_PROJECT_WEEK;
+}
+
+function freezeSnapshot<T>(value: T): DeepReadonly<T> {
+  if (value !== null && typeof value === "object") {
+    for (const nested of Object.values(value)) freezeSnapshot(nested);
+    Object.freeze(value);
+  }
+  return value as DeepReadonly<T>;
+}
+
+function projectedWeek(start: number, lead: number, overlap: number) {
+  const week = start + lead - overlap;
+  if (!validWeek(week)) throw new Error("Projection exceeds the project-week horizon");
+  return week;
 }
 
 function factValue<T>(fact: ReplyFact<T>): T | null {
@@ -32,6 +50,7 @@ function factValue<T>(fact: ReplyFact<T>): T | null {
 }
 
 export function deriveProcurementForecast({ baseline, current, previous }: ProcurementForecastInput) {
+  ({ baseline, current, previous } = structuredClone({ baseline, current, previous }));
   const { startWeek, requiredWeek, originalLeadWeeks, dependency } = baseline;
   if (![startWeek.value, requiredWeek.value, originalLeadWeeks.value].every(validWeek)
     || originalLeadWeeks.value === 0 || !baseline.leadTimeBasis.trim() || !baseline.timeBasis.origin.trim()
@@ -43,17 +62,18 @@ export function deriveProcurementForecast({ baseline, current, previous }: Procu
     if (input.kind === "assumption" && !input.rationale.trim()) throw new Error("Assumption requires a rationale");
   }
   const overlap = dependency.kind === "overlap" ? dependency.weeks : 0;
-  const baselineWeek = dependency.kind === "unknown" ? null : startWeek.value + originalLeadWeeks.value - overlap;
+  const baselineWeek = dependency.kind === "unknown" ? null : projectedWeek(startWeek.value, originalLeadWeeks.value, overlap);
   const calculate = (evidence: ReplyPackageFacts) => {
     const lead = factValue(evidence.leadWeeks);
     const basis = factValue(evidence.basis);
     const certainty = factValue(evidence.certainty);
     const unknowns: string[] = [];
     if (dependency.kind === "unknown") unknowns.push("Dependency relationship is unknown");
-    if (lead === null || !validWeek(lead) || lead === 0) unknowns.push("Current lead time is unavailable");
+    if (lead !== null && (!validWeek(lead) || lead === 0)) throw new Error("Invalid current lead time");
+    if (lead === null) unknowns.push("Current lead time is unavailable");
     if (basis === null || basis.trim() !== baseline.leadTimeBasis.trim()) unknowns.push("Lead-time basis is missing or does not match the baseline trigger");
     if (certainty === null) unknowns.push("Lead-time certainty is unavailable");
-    const week = unknowns.length ? null : startWeek.value + lead! - overlap;
+    const week = unknowns.length ? null : projectedWeek(startWeek.value, lead!, overlap);
     return { evidence, unknowns, forecast: week === null ? null : {
       week, classification: certainty,
       exposure: week > requiredWeek.value ? "late" as const : "on_or_before_need" as const,
@@ -63,7 +83,7 @@ export function deriveProcurementForecast({ baseline, current, previous }: Procu
   };
   const result = calculate(current);
   const prior = previous ? calculate(previous) : null;
-  return {
+  return freezeSnapshot({
     packageCode: current.code,
     baseline,
     baselineWeek,
@@ -72,5 +92,5 @@ export function deriveProcurementForecast({ baseline, current, previous }: Procu
     changeFromPreviousWeeks: result.forecast && prior?.forecast ? result.forecast.week - prior.forecast.week : null,
     ruleVersion: "package-week-v1" as const,
     scope: "package_dependency_only" as const,
-  };
+  });
 }

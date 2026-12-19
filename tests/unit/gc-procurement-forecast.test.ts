@@ -41,4 +41,32 @@ describe("package procurement forecast", () => {
     expect(deriveProcurementForecast({ baseline, current })).toMatchObject({ forecast: null, evidence: current,
       unknowns: ["Current lead time is unavailable", "Lead-time basis is missing or does not match the baseline trigger"] });
   });
+
+  it("detaches and freezes nested baseline and evidence snapshots", () => {
+    const inputBaseline = structuredClone(baseline);
+    const current = structuredClone(facts(40));
+    const previous = structuredClone(facts(34));
+    const result = deriveProcurementForecast({ baseline: inputBaseline, current, previous });
+    inputBaseline.startWeek.value = 99;
+    if (current.leadWeeks.state === "found") {
+      current.leadWeeks.value = 1;
+      current.leadWeeks.source.location = "changed";
+    }
+    if (previous.leadWeeks.state === "found") previous.leadWeeks.value = 2;
+    expect(result).toMatchObject({ baseline: { startWeek: { value: 16 } }, forecast: { week: 56 },
+      evidence: { leadWeeks: { value: 40, source: { location: "Row 2" } } },
+      previous: { evidence: { leadWeeks: { value: 34 } }, forecast: { week: 50 } } });
+    expect(Object.isFrozen(result.baseline.startWeek)).toBe(true);
+    expect(Object.isFrozen(result.evidence.leadWeeks)).toBe(true);
+    expect(Object.isFrozen(result.previous!.evidence.leadWeeks)).toBe(true);
+  });
+
+  it("rejects unsafe inputs and projections beyond the project-week horizon", () => {
+    for (const value of [Number.MAX_SAFE_INTEGER, 10001, 1.5, -1, Infinity]) {
+      expect(() => deriveProcurementForecast({ baseline: { ...baseline, startWeek: assumption(value) }, current: facts(34) })).toThrow();
+      expect(() => deriveProcurementForecast({ baseline, current: facts(value) })).toThrow();
+    }
+    expect(() => deriveProcurementForecast({ baseline: { ...baseline, startWeek: assumption(9990) }, current: facts(34) })).toThrow();
+    expect(() => deriveProcurementForecast({ baseline: { ...baseline, startWeek: assumption(9960) }, current: facts(50) })).toThrow();
+  });
 });
