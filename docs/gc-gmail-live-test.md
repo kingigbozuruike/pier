@@ -35,7 +35,7 @@ Pier generates the RFC `Message-ID` in the MIME it sends and stores three distin
 
 ## Facts
 
-Pier checks the digest of the full normalized reply, then strips the Gmail quoted history before sending text to the model or validating citations. For a labelled field, the model nominates the starting line and Pier derives the value and exact evidence locally. Labelled lead weeks accept a whole number with an optional `week` or `weeks` suffix. Wrapped lead-basis text and estimate qualifications stay in the evidence with their original line numbers. Qualified estimates and free-form quotes remain `unresolved` until `review` on the exact register digest. Negated text cannot support a commitment.
+Pier checks the digest of the full normalized reply, then strips clearly quoted Gmail history before sending the authored text to the model or validating citations. The model interprets both prose and labels, proposes typed values and qualifications, and cites original line ranges. Pier copies the exact text of those ranges into the register without reinterpreting it. Proposed values remain `unresolved` until a human checks them against their evidence and runs `review` with the exact register digest. Facts marked `uncertain`, `conflicting` or `unknown` stay open even after that review.
 
 ## Model call and $3 cap
 

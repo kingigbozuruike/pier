@@ -34,7 +34,7 @@ Start in [sourcing](../src/server/sourcing/), [the worker entry point](../script
 
 ## In flight
 
-The dedicated live pilot advanced through proposal, approved send and reply correlation after pier#53. The live reply then failed citation validation: the old labelled parser could not accept `30 weeks` or a qualified `estimate.` line. The reply-grounding candidate replays the exact authored reply with fixture transports, excludes quoted history while preserving the full attested digest, and derives all four facts from the original labelled spans. The live reply/register step has not been rerun; one full reservation remains. Pier#51 stays on hold.
+The dedicated live pilot advanced through proposal, approved send and reply correlation after pier#53. The live reply then failed citation validation: the old labelled parser could not accept `30 weeks` or a qualified `estimate.` line. The pier#54 candidate lets the model interpret authored replies, anchors evidence to exact original line ranges, and requires human review before promotion. The focused fixture replays the exact reply and an unlabeled variant; the live reply/register step has not been rerun. One full reservation remains. Pier#51 stays on hold.
 
 The recovered operator stack (#31–#33) and sourcing redesign (#36–#39) are merged.
 

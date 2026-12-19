@@ -78,10 +78,12 @@ it("runs Gmail candidate text, model proposal, exact approval, Gmail send and an
   const reply = [...authored, "", "On Fri, Dec 18, Pier",
     "<pier@example.invalid> wrote:", "> Lead weeks: 2", "> Certainty: commitment"].join("\n");
   const replyFacts = [
-    { field: "lead_weeks", citations: [{ line: 1 }] },
-    { field: "lead_basis", citations: [{ line: 2 }] },
-    { field: "certainty", citations: [{ line: 4 }] },
-    { field: "exclusions", citations: [{ line: 6 }] },
+    { field: "lead_weeks", state: "proposed", value: 30, citations: [{ line: 1 }] },
+    { field: "lead_basis", state: "proposed", value: "After we sign the subcontract", citations: [{ line: 2, endLine: 3 }] },
+    { field: "certainty", state: "proposed", value: "estimate", qualification: "Subject to mill supply and high-season demand volatility.",
+      citations: [{ line: 4, endLine: 5 }] },
+    { field: "exclusions", state: "proposed", value: "None", citations: [{ line: 6 }] },
+    { field: "scope", state: "unknown", citations: [] },
   ];
   let raw = "";
   const metadata: Record<string, { threadId: string; labelIds?: string[]; headers: { name: string; value: string }[] }> = {
@@ -121,7 +123,7 @@ it("runs Gmail candidate text, model proposal, exact approval, Gmail send and an
     ], 0, true))
     .mockRejectedValueOnce(new TypeError("fetch failed"))
     .mockResolvedValueOnce(anthropic([], 5))
-    .mockResolvedValueOnce(anthropic([{ field: "lead_weeks", citations: [{ line: 13 }] }]))
+    .mockResolvedValueOnce(anthropic([{ field: "lead_weeks", state: "proposed", value: 2, citations: [{ line: 13 }] }]))
     .mockResolvedValueOnce(anthropic(replyFacts))
     .mockResolvedValueOnce(anthropic(replyFacts));
   const options = { enabled: true as const, provider: anthropicMessages("sk-ant-fixture-key-000000", model) };
@@ -191,15 +193,17 @@ it("runs Gmail candidate text, model proposal, exact approval, Gmail send and an
   expect(input.body.slice(0, authored.length)).toEqual(authored.map((text, index) => ({ line: index + 1, text })));
   expect(input.body.slice(authored.length)).toEqual([{ line: 10, text: "" }]);
   expect(register.proposal.facts).toMatchObject([
-    { field: "lead_weeks", evidence: [{ value: 30, quote: authored[0], source: { providerSourceId: "reply1", location: "Body line 1" } }] },
-    { field: "lead_basis", evidence: [{ value: `${authored[1]!.slice("Lead basis: ".length)}\n${authored[2]}`, quote: authored.slice(1, 3).join("\n"), source: { location: "Body lines 2–3" } }] },
-    { field: "certainty", state: "unresolved", evidence: [{ value: "estimate", quote: authored.slice(3, 5).join("\n"), source: { location: "Body lines 4–5" } }] },
-    { field: "exclusions", evidence: [{ value: "none.", quote: authored[5], source: { location: "Body line 6" } }] },
+    { field: "lead_weeks", state: "unresolved", evidence: [{ value: 30, quote: authored[0], source: { providerSourceId: "reply1", location: "Body line 1" } }] },
+    { field: "lead_basis", state: "unresolved", evidence: [{ value: "After we sign the subcontract", quote: authored.slice(1, 3).join("\n"), source: { location: "Body lines 2–3" } }] },
+    { field: "certainty", state: "unresolved", qualification: "Subject to mill supply and high-season demand volatility.",
+      evidence: [{ value: "estimate", quote: authored.slice(3, 5).join("\n"), source: { location: "Body lines 4–5" } }] },
+    { field: "exclusions", state: "unresolved", evidence: [{ value: "None", quote: authored[5], source: { location: "Body line 6" } }] },
+    { field: "scope", state: "unknown", evidence: [] },
   ]);
   expect(model).toHaveBeenCalledTimes(6);
   await expect(reviewLiveRegister(ctx, draft.id, "0".repeat(64))).rejects.toThrow("not reviewable");
   const reviewed = await reviewLiveRegister(ctx, draft.id, sha256);
-  expect(reviewed.proposal.facts.map((fact) => fact.state)).toEqual(Array(4).fill("provisional"));
+  expect(reviewed.proposal.facts.map((fact) => fact.state)).toEqual([...Array(4).fill("provisional"), "unknown"]);
   await expect(reviewLiveRegister(ctx, draft.id, sha256)).rejects.toThrow("not reviewable");
   expect((await db.query("select status, register is not null as registered from gc_gmail_test_inquiries where id=$1", [draft.id])).rows)
     .toEqual([{ status: "provider_accepted", registered: true }]);
@@ -208,10 +212,18 @@ it("runs Gmail candidate text, model proposal, exact approval, Gmail send and an
   expect(JSON.parse(String(model.mock.calls[0]![1]!.body))).toMatchObject({ service_tier: "standard_only", inference_geo: "global" });
   expect(usage.rows.at(-1)!.metadata).toMatchObject({ inputTokens: 400, outputTokens: 80, actualMicros: 2400, reservedMicros: 615360 });
 
-  model.mockResolvedValueOnce(anthropic([{ field: "lead_weeks", citations: [{ line: 1, quote: "about 14 weeks", value: 14 }] }]))
-    .mockResolvedValueOnce(anthropic([{ field: "certainty", citations: [{ line: 1 }] }]));
-  await expect(interpretGmailText(avery, "reply", { messageId: "freeform", text: "Steel is about 14 weeks." }, options, async () => {}))
-    .resolves.toMatchObject({ facts: [{ state: "unresolved" }] });
-  await expect(interpretGmailText(avery, "reply", { messageId: "notcommitment", text: "Certainty: not a commitment." }, options, async () => {}))
-    .rejects.toMatchObject({ diagnostic: "output_validation: Unsupported citation" });
+  const freeform = "Figure about three months after your shop drawing sign-off.\nNot a promise; it's too early to tell whether freight is included.\nThe other mill insists on six months.";
+  model.mockResolvedValueOnce(anthropic([
+    { field: "lead_basis", state: "proposed", value: "After approval of shop drawings", citations: [{ line: 1 }] },
+    { field: "certainty", state: "proposed", value: "estimate", citations: [{ line: 1, endLine: 2 }] },
+    { field: "exclusions", state: "uncertain", citations: [{ line: 2 }] },
+    { field: "lead_weeks", state: "conflicting", citations: [{ line: 1 }, { line: 3 }] },
+  ]));
+  await expect(interpretGmailText(avery, "reply", { messageId: "freeform", text: freeform }, options, async () => {}))
+    .resolves.toMatchObject({ facts: [
+      { field: "lead_basis", state: "unresolved", evidence: [{ value: "After approval of shop drawings" }] },
+      { field: "certainty", state: "unresolved", evidence: [{ value: "estimate", quote: freeform.split("\n").slice(0, 2).join("\n") }] },
+      { field: "exclusions", state: "uncertain" },
+      { field: "lead_weeks", state: "conflicting" },
+    ] });
 });
