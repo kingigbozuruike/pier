@@ -4,7 +4,7 @@ The new product direction is commercial GC preconstruction: project email → pr
 
 ## On main
 
-Baseline verified against `origin/main` at [`ffe062d`](https://github.com/kingigbozuruike/pier/commit/ffe062d24f6d6658994537c24f7e04ef387d22a8). “On main” means integrated into the repository, not deployed to a live environment.
+Baseline verified against `origin/main` at [`1754a2e`](https://github.com/kingigbozuruike/pier/commit/1754a2efbd72b734be266c0b49e04ceff9102efd). “On main” means integrated into the repository, not deployed to a live environment.
 
 | Scope | Integrated behavior |
 | --- | --- |
@@ -29,22 +29,23 @@ Baseline verified against `origin/main` at [`ffe062d`](https://github.com/kingig
 | Offline interpretation ([pier#49](https://github.com/kingigbozuruike/pier/pull/49)) | Literal, source-linked proposals from admitted fictional email with duplicate-key rejection and one durable aggregate $3 reservation ledger. |
 | Gmail candidate text gate ([pier#50](https://github.com/kingigbozuruike/pier/pull/50)) | One locked retained-candidate check per phase before bounded plain text can be released. |
 | Scope 2 live Gmail test path ([pier#52](https://github.com/kingigbozuruike/pier/pull/52), migration 0025) | Opt-in local [live run](gc-gmail-live-test.md): operator-attested Gmail text, Anthropic proposal under the $3 ledger, exact approval, one revalidated send, attested reply and reviewed register. Default-off. |
+| Package forecast logic ([pier#55](https://github.com/kingigbozuruike/pier/pull/55)) | Pure conditional project-week calculation over caller-selected source-bearing facts, with original baseline, explicit dependency assumptions and unknowns. No durable baseline or evidence acceptance on main. Hosted Playwright is temporarily paused while retaining the check name. |
 
 Start in [sourcing](../src/server/sourcing/), [the worker entry point](../scripts/worker.ts), [the package solver](../src/server/comparison/sourcing-plan.ts), or [SQL migrations](../db/migrations/). The [operator golden test](../tests/integration/sourcing-golden.test.ts) exercises three lots, zero sends before approval, the exact unfiltered set of six approved requests with no duplicate sends across a restart, email and text-PDF replies, and an automatic USD 95 internal plan without buyer entry after approval. The [buyer browser replay](../tests/e2e/sourcing-run.spec.ts) uses a different fixture and reaches a USD 223 plan after one approval and six invented replies.
 
 ## In flight
 
-The Scope 3 forecast candidate is based on main `e445ee397a0fd0a3bccc927f43e40a666cea8bb2`; see its PR for the exact candidate head and hosted checks. It adds a pure, package-only calculation over caller-selected source-linked `ReplyPackageFacts`, reusing the existing synthetic inquiry register snapshot and history, not the local Gmail pilot vault. The caller supplies and retains the original baseline, project-week origin, dependency assumption and selected current/previous snapshots; this slice does not persist them, select or approve evidence, or expose a UI. The returned snapshot is detached and deeply frozen; inputs and computed weeks are bounded to project week 10,000. Unknown or mismatched inputs block a projection; computed forecasts are conditional and retain estimate/commitment classification and source pointers. A prior projection is recalculated against the supplied baseline, not a persisted historical forecast. No project critical path, calendar conversion, communication, export or decision workflow is implemented.
+The forecast-history candidate is based on main `1754a2efbd72b734be266c0b49e04ceff9102efd`; see its PR for exact head and hosted checks. Migration 0026 and server services create one immutable, explicitly assumed baseline per project/package, and append audited, human-accepted revisions pinned to the correlated synthetic register reply ID and snapshot digest. Revisions retain the exact package facts, sources, result, prior revision and acceptance reason; stale replies, concurrent/duplicate writes and cross-project links are rejected. The service uses current matched inquiry reply lineages, not the local pilot vault. It cannot yet consume other evidence sources, skip an intervening reply, rebase a superseded inquiry, or accept evidence-backed baseline values. No UI, project critical path, export or follow-through is included.
 
-The same candidate temporarily replaces the hosted `Playwright e2e` job with a successful, explicitly labelled pause step; its check name stays unchanged, but no browser test runs. Restore the original job when King authorizes the MVP end-to-end pass. Other jobs are unchanged; existing workflow runs are unaffected.
+On main the hosted `Playwright e2e` job is a successful, explicitly labelled pause step; its check name stays unchanged, but no browser test runs. Restore the original job when King authorizes the MVP end-to-end pass.
 
 The recovered operator stack (#31–#33) and sourcing redesign (#36–#39) are merged.
 
 ## Validation
 
-The [CI workflow](../.github/workflows/ci.yml) on main uses Node 24, `npm ci`, typecheck, lint, a production build, `npm test` (unit and Postgres integration), and Chromium Playwright. The in-flight candidate pauses hosted Playwright as described above. Match results to the checked revision; do not carry green checks across a push or confuse a review status with an application test.
+The [CI workflow](../.github/workflows/ci.yml) uses Node 24, `npm ci`, typecheck, lint, a production build and `npm test` (unit and Postgres integration). Hosted Playwright is paused as described above. Match results to the checked revision; do not carry green checks across a push or confuse a review status with an application test.
 
-For the initial Scope 3 candidate, local Node 24 verification passed typecheck, lint, build, and all 364 unit/integration tests against a disposable Postgres, including the synthetic register seam and week 50/56, overlap and unknown cases. Subsequent snapshot and arithmetic hardening passed local typecheck, lint and five focused forecast tests. No browser tests, live data, Gmail, model calls or deployment were run. The final PR head and its hosted results are tracked in the PR.
+For the forecast-history candidate, local Node 24 typecheck, lint, build and all 368 unit/integration tests passed against disposable Postgres, including migration from 0025 and baseline/revision replay. No browser tests, live data, Gmail, model calls or deployment were run. The PR head and its hosted results are tracked in the PR.
 
 | Revision | Evidence |
 | --- | --- |
