@@ -1,4 +1,5 @@
 import type { Actor } from "../actor";
+import { isPilotDatabaseUrl } from "../auth/pilot-signin";
 import { getConfig } from "../config";
 import { getPool } from "../db/pool";
 import { requireGmailRetentionHealthy } from "../mail/gmail-pilot-retention";
@@ -38,12 +39,7 @@ export function localLiveConfig(): LiveLocalConfig | null {
 
 /** The pilot store is a dedicated loopback database (`pier_gmail_local`), never the product database. */
 export function pilotDatabaseConfigured(): boolean {
-  try {
-    const url = new URL(getConfig().databaseUrl);
-    return url.protocol === "postgres:" && url.hostname === "127.0.0.1" && url.pathname === "/pier_gmail_local" && !url.search;
-  } catch {
-    return false;
-  }
+  return isPilotDatabaseUrl(getConfig().databaseUrl);
 }
 
 export function liveWorkspaceConfigured(): boolean {

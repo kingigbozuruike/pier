@@ -11,8 +11,8 @@ export interface AppConfig {
   localUserEmail: string | null;
 }
 
-/** Adapters that exist only for local synthetic development. */
-export const LOCAL_ONLY_SESSION_ADAPTERS = new Set(["local-seeded"]);
+/** Adapters that exist only on this machine: synthetic development and the loopback pilot. */
+export const LOCAL_ONLY_SESSION_ADAPTERS = new Set(["local-seeded", "local-pilot"]);
 export const LOCAL_ONLY_STORAGE_ADAPTERS = new Set(["local-file"]);
 
 export class ConfigError extends Error {}

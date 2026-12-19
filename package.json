@@ -12,6 +12,7 @@
     "gc-workspace:demo": "tsx scripts/gc-workspace-demo.ts",
     "gc-gmail:local": "tsx scripts/gc-gmail-local.ts",
     "gc-gmail:retention": "tsx scripts/gc-gmail-retention.ts",
+    "pilot:pair": "tsx scripts/pilot-pair.ts",
     "sourcing:ui-demo": "tsx scripts/sourcing-ui-demo.ts",
     "predev": "npm run build:comparison-worker -- --outfile=node_modules/.cache/pier/comparison-worker.cjs",
     "dev": "next dev",

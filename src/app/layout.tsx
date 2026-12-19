@@ -1,14 +1,17 @@
 import { GeistMono } from "geist/font/mono";
 import { GeistSans } from "geist/font/sans";
-import { UserRoundX } from "lucide-react";
+import { KeyRound, UserRoundX } from "lucide-react";
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
+import { signInWithPairingCode, signOutOfPilot } from "@/app/pilot-signin/actions";
+import { PilotSignIn } from "@/components/auth/pilot-sign-in";
 import { IdentitySwitcher } from "@/components/identity-switcher";
 import { AppearanceSelect } from "@/components/theme/appearance-select";
 import { ThemeProvider } from "@/components/theme/provider";
 import { IdentitySummary } from "@/components/workspace/identity";
 import { WorkspaceShell } from "@/components/workspace/shell";
 import { StatusPage } from "@/components/workspace/status-page";
+import { PILOT_SESSION_ADAPTER, pilotSignInConfig } from "@/server/auth/pilot-signin";
 import { getSessionProvider, listLocalIdentities } from "@/server/auth/session";
 import { getConfig } from "@/server/config";
 import { hasIntakeReceipts } from "@/server/gc-intake/review-workspace";
@@ -24,14 +27,17 @@ export const dynamic = "force-dynamic";
 export default async function RootLayout({ children }: { children: ReactNode }) {
   const config = getConfig();
   const local = config.mode === "local";
+  const pilot = config.sessionAdapter === PILOT_SESSION_ADAPTER;
   const actor = await getSessionProvider().getActor();
-  const identities = local ? await listLocalIdentities() : [];
-  const intakeReview = local && actor?.role === "admin" && await hasIntakeReceipts(actor);
+  const identities = local && !pilot ? await listLocalIdentities() : [];
+  // GC intake review is part of the synthetic preview; it needs the fixture operator, so the pilot
+  // owner never runs it.
+  const intakeReview = local && !pilot && actor?.role === "admin" && await hasIntakeReceipts(actor);
 
   const railFooter = (
     <>
       {actor ? <IdentitySummary name={actor.displayName} role={actor.role} /> : null}
-      {local && actor ? (
+      {local && !pilot && actor ? (
         <IdentitySwitcher
           current={`${actor.userId}:${actor.orgId}`}
           options={identities.map((i) => ({
@@ -39,6 +45,13 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
             label: `${i.displayName} · ${i.orgName}`,
           }))}
         />
+      ) : null}
+      {pilot && actor ? (
+        <form action={signOutOfPilot}>
+          <button type="submit" className="btn btn-secondary btn-sm w-full">
+            Sign out
+          </button>
+        </form>
       ) : null}
       <AppearanceSelect />
     </>
@@ -63,6 +76,15 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
           >
             {actor ? (
               children
+            ) : pilot ? (
+              <StatusPage
+                icon={KeyRound}
+                title="Pilot sign-in"
+                action={<PilotSignIn action={signInWithPairingCode} origin={pilotSignInConfig().origin} />}
+              >
+                This is the dedicated local pilot workspace. Ask the operator for a one-time pairing code from the
+                protected local file.
+              </StatusPage>
             ) : (
               <StatusPage icon={UserRoundX} title="No buyer identity">
                 {local && process.env.NODE_ENV !== "production" ? (
