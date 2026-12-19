@@ -1,0 +1,84 @@
+# Project documents and candidate packages
+
+A GC opens a project from a short form and the documents it already has, and Pier turns those documents
+into a provisional, fully cited register. This is the MVP's project-discovery path
+([MVP 5.2 and 5.3](../docs/project-state.md)): the GC never adds a takeoff, never maps a column and never
+types a package. The project email path lands in the same project record.
+
+## What the GC does
+
+1. On **Projects**, **New project** takes the project name and, optionally, job reference, location,
+   owner, architect, project type and design phase, plus up to eight documents.
+2. If documents are attached, Pier keeps each original and opens `/projects/[projectId]/intake`; without
+   them it opens the project as before. An owner or architect email goes through **Intake review** and
+   its create or link decision attaches that message and its attachments to the same project record.
+3. **Read documents** classifies each document and proposes candidate packages. Every value shows the
+   quote and the document line it came from. Documents that disagree, values that are absent and
+   dependencies no document names are listed for review.
+
+Nothing on this path approves a specification, commits a quantity, maps a trade contact or authorises an
+inquiry. A package is a proposal until somebody uses it.
+
+## Formats and reading
+
+| Format | Read as |
+| --- | --- |
+| CSV, TSV, text, Markdown | UTF-8 text, as written |
+| PDF | page by page, up to 20 pages |
+| XLSX | the first worksheet, in sheet order |
+
+The bytes decide the type and the file name must agree, so a renamed binary is refused instead of stored.
+A file whose text cannot be read is kept and recorded as unreadable with the reason; it never becomes an
+empty reading. Text is bounded at 32 768 characters per document, and a document larger than 10 MB is
+refused at upload.
+
+The reader is the same deterministic reader the live attachment intake uses
+([gc-workspace.md](gc-workspace.md#live-gmail-pilot-bridge)); extraction is one model call per document.
+
+## The model call
+
+- Model: `claude-haiku-4-5`, output bounded to 2 048 tokens.
+- Classification: `program`, `schematic`, `specification`, `schedule`, `procurement_register`,
+  `package_list`, `correspondence` or `other`.
+- Extraction: project name, job reference, location, owner, architect and start date, and candidate
+  packages with scope, estimated quantity and unit, required-on-site date, dependency and design
+  readiness — each only where the document states it.
+- Deterministic validation refuses the whole reading when any quote is not on the line it cites, a
+  quantity is not the number in its quote, a date is not in its quote or is not a real calendar date, a
+  package code repeats, or the output is malformed. A refused reading is stored as unreadable with the
+  reason and contributes no package.
+- Column names are the GC's own: a workbook with `Package, Description, Estimated quantity, Unit,
+  Required on site, Depends on` and a schedule with `row_type, id, name, …, required_on_site_week,
+  required_on_site_date, depends_on` both reach the same register.
+
+Project weeks are computed only from a cited start date: week 1 begins on that date and a date before it
+has no week. No document start date means need-by dates stay calendar dates and the ambiguity is listed.
+
+## Gates and spend
+
+Reading is off unless all three hold in the environment:
+
+| Variable | Value |
+| --- | --- |
+| `PIER_DOCUMENT_MODEL_ENABLE` | `1` |
+| `PIER_DOCUMENT_PRICING_CONFIRMED` | the exact pricing line below |
+| `ANTHROPIC_API_KEY` | the workspace key |
+
+```
+claude-haiku-4-5 input=1 output=5 cache_write_5m=1.25 cache_write_1h=2 cache_read=0.10 USD/MTok inference_geo=global service_tier=standard_only
+```
+
+One reservation per document is taken on the existing aggregate interpretation ledger before the call and
+settled to its actual cost afterwards; a rejected or mismatched response halts the ledger rather than
+guessing. With the gate off, documents stay unread and the page says so — nothing is fabricated.
+
+## Storage
+
+| Table | Holds |
+| --- | --- |
+| `projects` | the short form's own fields: `location`, `owner_name`, `architect_name`, `project_type`, `design_phase` |
+| `artifacts` | the original bytes, `kind = 'project_document'` |
+| `gc_project_documents` | one row per document per project, `source` `upload` or `email`, immutable |
+| `gc_document_readings` | one immutable row per document: the classification and cited proposals, or the reason it could not be read |
+
+The merged register is derived from the readings on every read; there is no second copy of a fact to drift.

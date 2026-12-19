@@ -329,6 +329,19 @@ export async function decideIntake(actor: Actor, id: string, input: IntakeDecisi
         projectId = (await createProjectInTx(tx, actor, { name: decision.name, jobReference: decision.jobReference })).id;
       }
     }
+    if (projectId) {
+      // The message and its attachments are the project's source documents, whether Pier created
+      // the project here or linked to an existing one. They arrive unread, like an uploaded set.
+      await tx.query(
+        `insert into gc_project_documents (org_id, project_id, artifact_id, source, created_by, received_at)
+         select $1, $2, s.artifact_id, 'email', $3,
+                now() + make_interval(secs => case s.role when 'email' then 0 when 'package_sheet' then 0.001 else 0.002 end)
+           from gc_intake_sources s
+          where s.org_id = $1 and s.intake_id = $4
+         on conflict (org_id, artifact_id) do nothing`,
+        [actor.orgId, projectId, actor.userId, id],
+      );
+    }
     await tx.query(
       `insert into gc_intake_decisions (org_id, intake_id, kind, project_id, reason, proposal_sha256, decided_by)
        values ($1, $2, $3, $4, $5, $6, $7)`,
