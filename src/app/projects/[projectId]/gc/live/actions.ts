@@ -162,9 +162,13 @@ export async function inspectLiveIntake(projectId: string, _state: ActionState, 
       throw new Error("Use the Gmail message ID, not a subject, link or search text.");
     }
     const actor = await authorized();
-    const inspected = await inspectIntakeMessageFromWorkspace(await createLiveContext(actor, projectId), requested);
+    const ctx = await createLiveContext(actor, projectId);
+    if (policy.attachments) ctx.attachments = true;
+    const inspected = await inspectIntakeMessageFromWorkspace(ctx, requested);
     return { ok: true, data: { messageId: inspected.messageId, threadId: inspected.threadId, sha256: inspected.bodySha256,
-      from: inspected.from || "Not recorded", subject: inspected.subject || "Not recorded", text: inspected.text } };
+      from: inspected.from || "Not recorded", subject: inspected.subject || "Not recorded", text: inspected.text,
+      attachments: inspected.attachments.map((file) =>
+        `${file.filename} · ${file.mimeType} · ${Math.ceil(file.sizeBytes / 1024)} KB`).join("\n") } };
   } catch (error) {
     return failure(error);
   }
@@ -179,13 +183,16 @@ export async function recordLiveIntake(projectId: string, _state: ActionState, f
     if (form.get("confirmed") !== "on") throw new Error("Attest the exact retained message and digest first.");
     const actor = await authorized();
     const recorded = await recordIntakeFromWorkspace(await createLiveContext(actor, projectId), projectId, {
-      messageId: text(form, "messageId"), bodySha256: text(form, "sha256"),
+      messageId: text(form, "messageId"), bodySha256: text(form, "sha256"), attachments: policy.attachments,
     }, process.env.ANTHROPIC_API_KEY?.trim() ?? "");
     revalidatePath(`/projects/${projectId}/gc/live`);
     const read = recorded.packages.state === "found"
-      ? `${recorded.packages.packages.length} provisional package${recorded.packages.packages.length === 1 ? "" : "s"} read from the body`
+      ? `${recorded.packages.packages.length} provisional package${recorded.packages.packages.length === 1 ? "" : "s"} read from the message`
       : "packages not read from this message";
-    return { ok: true, message: `Intake recorded ${recorded.sha256.slice(0, 8)} — ${read}. Nothing was sent and nothing was attached.` };
+    const files = recorded.attachmentCount
+      ? ` ${recorded.attachmentCount} attachment${recorded.attachmentCount === 1 ? "" : "s"} read for text only`
+      : "";
+    return { ok: true, message: `Intake recorded ${recorded.sha256.slice(0, 8)} — ${read}.${files} Nothing was sent.` };
   } catch (error) {
     return failure(error);
   }

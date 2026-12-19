@@ -26,6 +26,9 @@ it("pins the attestation copy, its cost line and that nothing is sent", () => {
       + "It reads the body only, fetches no attachment and sends nothing.");
   expect(intakeNotice(null)).toContain("reads the body only, fetches no attachment and sends nothing");
   expect(intakeNotice(null)).not.toContain("left");
+  expect(intakeNotice(6_000_000, true))
+    .toBe("Recording interprets this message once against the pilot ledger — $6 cap, $6.00 left. "
+      + "It reads the body and this message's attachments as text only, and sends nothing.");
 });
 
 it("keeps the decision honest: a digest attestation, an empty reason and an editable identity", () => {
@@ -36,6 +39,22 @@ it("keeps the decision honest: a digest attestation, an empty reason and an edit
   expect(intakeCopy.reasons.attestation).toBe("Review the exact proposal digest before deciding.");
   expect(intakeCopy.reasons.wrongMessageId).toBe("Use the Gmail message ID, not a subject, link or search text.");
   expect(intakeCopy.reasons.reason).toBe("Give the reason you decided this way.");
+});
+
+it("says what an attachment read is and is not", () => {
+  expect(intakeCopy.attachmentsHeading).toBe("Attachments from the same message");
+  expect(intakeCopy.attachmentsNote)
+    .toBe("Read for text only, from this exact message, at the same 168-hour retention. The original file is not stored and no attachment is interpreted by the model.");
+  expect(intakeCopy.attachmentsUnread).toBe("No text could be read from this file; its name, type, size and digest are kept.");
+});
+
+it("never hides a short, cut or switched-off attachment read", () => {
+  expect(intakeCopy.attachmentsOff)
+    .toBe("Attachments are not read for this workspace: the attachment gate is off, so only the message body is read.");
+  expect(intakeCopy.attachmentsCapped(5, 7))
+    .toBe("Pier read 5 of the 7 attachments on this message; the rest were not read and are not recorded.");
+  expect(intakeCopy.attachmentsTruncated(32768))
+    .toBe("Text cut at 32,768 characters; the rest of this file was not read.");
 });
 
 it("says a reject leaves a line and what the expiring store keeps", () => {

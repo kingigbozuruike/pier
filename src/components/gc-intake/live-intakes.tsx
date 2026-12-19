@@ -13,20 +13,21 @@ type Action = (state: ActionState, form: FormData) => Promise<ActionState>;
  * from its body, and the operator's exact create/link/reject decision. No attachment is fetched,
  * nothing is sent, and the record stays in the expiring pilot store.
  */
-export function LiveIntakes({ intakes, rejected, projects, canAct, canRecord, reason, recordReason, ledgerMicros,
-  inspect, record, decide }: {
-  intakes: GcLiveIntakeView[]; rejected: GcLiveIntakeView[];
+export function LiveIntakes({ intakes, rejected, attachmentsEnabled, projects, canAct, canRecord, reason,
+  recordReason, ledgerMicros, inspect, record, decide }: {
+  intakes: GcLiveIntakeView[]; rejected: GcLiveIntakeView[]; attachmentsEnabled: boolean;
   projects: { id: string; name: string; jobReference: string | null }[];
   canAct: boolean; canRecord: boolean; reason: string; recordReason: string;
   ledgerMicros: number | null; inspect: Action; record: Action; decide: Action;
 }) {
   return <Card>
     <CardHeader title="Live intake"
-      description="One project message, interpreted once under the read and model gates. Attachments are not read and nothing is sent." />
+      description="One project message, interpreted once under the read and model gates. Nothing is sent." />
     <div className="space-y-4 p-4 text-sm">
       {!canRecord ? <p className="text-xs text-muted">
         {recordReason || "Recording an intake needs the mail read gate and the model gate."}
-      </p> : <RecordIntakeForm action={record} inspect={inspect} notice={intakeNotice(ledgerMicros)} />}
+      </p> : <RecordIntakeForm action={record} inspect={inspect} notice={intakeNotice(ledgerMicros, attachmentsEnabled)}
+        attachmentsEnabled={attachmentsEnabled} />}
       {intakes.length ? intakes.map((intake) => <IntakeCard key={intake.id} intake={intake} projects={projects}
         canAct={canAct} reason={reason} action={decide} />) : <p className="text-xs text-muted">
         No live intake recorded for this workspace yet.
@@ -46,11 +47,12 @@ export function LiveIntakes({ intakes, rejected, projects, canAct, canRecord, re
   </Card>;
 }
 
-function RecordIntakeForm({ action, inspect, notice }: { action: Action; inspect: Action; notice: string }) {
+function RecordIntakeForm({ action, inspect, notice, attachmentsEnabled }: { action: Action; inspect: Action;
+  notice: string; attachmentsEnabled: boolean }) {
   const [state, submit, pending] = useActionState(action, INITIAL_ACTION_STATE);
   const [inspectState, submitInspect, inspecting] = useActionState(inspect, INITIAL_ACTION_STATE);
   const details = inspectState.data as { messageId?: string; threadId?: string; sha256?: string; from?: string;
-    subject?: string; text?: string } | undefined;
+    subject?: string; text?: string; attachments?: string } | undefined;
   const [captured, setCaptured] = useState<string | null>(null);
   const digest = captured ?? (typeof details?.sha256 === "string" ? details.sha256 : "");
   const [opened, setOpened] = useState(false);
@@ -65,6 +67,7 @@ function RecordIntakeForm({ action, inspect, notice }: { action: Action; inspect
         Inspect a message
       </button>
     </div>
+    {attachmentsEnabled ? null : <p className="text-xs text-muted">{intakeCopy.attachmentsOff}</p>}
     {state.message ? <p className={state.ok ? "text-xs text-success" : "text-xs text-warning"} role="status">{state.message}</p> : null}
     {opened ? <form action={submitInspect} className="flex flex-wrap items-end gap-2">
       <label className="text-xs text-muted">Gmail message ID
@@ -78,6 +81,11 @@ function RecordIntakeForm({ action, inspect, notice }: { action: Action; inspect
       <p>{intakeCopy.messageIdLabel} <code className="break-all">{details.messageId}</code> · {intakeCopy.threadLabel}{" "}
         <code className="break-all">{details.threadId}</code></p>
       <p>{intakeCopy.bodyDigestLabel} <code className="break-all">{details.sha256}</code></p>
+      {details.attachments ? <div>
+        <p className="font-medium">Attachments on this message</p>
+        <ul className="space-y-0.5">{details.attachments.split("\n").map((line) => <li key={line}>{line}</li>)}</ul>
+        <p className="text-muted">{intakeCopy.attachmentsInspectNote}</p>
+      </div> : null}
       <p className="whitespace-pre-wrap break-words">{details.text}</p>
       <p>{intakeCopy.attestSentence}</p>
       <button type="button" className="btn btn-secondary" onClick={() => { setCaptured(details.sha256 ?? ""); }}>
@@ -123,16 +131,40 @@ function IntakeCard({ intake, projects, canAct, reason, action }: { intake: GcLi
       </div>)}
     </dl>
     <div>
-      <h4 className="text-sm font-semibold">Packages from the body</h4>
+      <h4 className="text-sm font-semibold">Packages found</h4>
       {intake.packages.state === "found" ? <ul className="mt-1 space-y-1 text-xs">
         {intake.packages.items.map((item) => <li key={item.code}>
           <span className="font-medium">{item.code}</span> · {item.scope ?? "scope not stated"}
           {item.needByWeek !== null ? ` · need-by week ${item.needByWeek}` : ""}
           {item.dependsOn ? ` · depends on ${item.dependsOn}` : ""} <span className="text-muted">· {item.location}</span>
         </li>)}
-        <li className="text-muted">Provisional: read from the body table, not verified against a drawing or sheet.</li>
+        <li className="text-muted">{intakeCopy.packagesCaveat(
+          // The artifact each row was read from is the first part of its location.
+          intake.packages.source ?? intake.packages.items[0]?.location.split(" · ")[0] ?? null)}</li>
       </ul> : <p className="mt-1 text-xs text-muted">{intake.packages.reason ?? "Packages not read from this message"}.</p>}
     </div>
+    {intake.attachments.length ? <div className="space-y-1">
+      <h4 className="text-sm font-semibold">{intakeCopy.attachmentsHeading}</h4>
+      <p className="text-xs text-muted">{intakeCopy.attachmentsNote}</p>
+      {intake.attachmentDeclared > intake.attachments.length ? <p className="text-xs text-warning">
+        {intakeCopy.attachmentsCapped(intake.attachments.length, intake.attachmentDeclared)}
+      </p> : null}
+      <ul className="space-y-2 text-xs">
+        {intake.attachments.map((file) => <li key={file.filename}>
+          <p className="wrap-anywhere">
+            <span className="font-medium">{file.filename}</span> · {file.mimeType} · {Math.ceil(file.sizeBytes / 1024)} KB
+            {" · "}<code className="break-all">{shortDigest(file.sha256)}</code>
+            {file.state === "text_read" ? "" : <span className="ml-1 font-medium">Not read</span>}
+            {file.state === "text_read" ? "" : ` · ${file.reason ?? intakeCopy.attachmentsUnread}`}
+          </p>
+          {file.truncated ? <p className="text-xs text-warning">{intakeCopy.attachmentsTruncated(32768)}</p> : null}
+          {file.text ? <details className="mt-1">
+            <summary className="cursor-pointer text-link">Show the text read from this file</summary>
+            <pre className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded bg-rail p-2">{file.text}</pre>
+          </details> : null}
+        </li>)}
+      </ul>
+    </div> : null}
     <p className="text-xs text-muted">Expires {formatDateTime(intake.expiresAt)}</p>
     <Digests entries={[
       { label: "Proposal digest", value: intake.proposalSha256 },

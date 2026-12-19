@@ -251,7 +251,8 @@ export function GcWorkspaceView({ workspace, attentionOnly, liveActions, liveHre
       </section>
       {decisionPackages.map((pkg) => <DecisionDetail key={pkg.id} pkg={pkg} transport={workspace.transport} />)}
       {liveActions?.intake ? <LiveIntakes intakes={workspace.liveIntakes ?? []}
-        rejected={workspace.rejectedIntakes ?? []} projects={liveActions.linkableProjects ?? []}
+        rejected={workspace.rejectedIntakes ?? []} attachmentsEnabled={liveActions.policy.attachments}
+        projects={liveActions.linkableProjects ?? []}
         canAct={liveActions.policy.approve} canRecord={liveActions.policy.interpret && liveActions.readEnabled}
         reason={liveActions.policy.reason} recordReason={liveActions.model.reason}
         ledgerMicros={liveActions.model.ledgerMicros} inspect={liveActions.intake.inspect}

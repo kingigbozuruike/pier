@@ -41,7 +41,7 @@ export async function deliverDraftFromWorkspace(ctx: LiveContext, projectId: str
 export async function inspectIntakeMessageFromWorkspace(ctx: LiveContext, messageId: string) {
   const inspected = await inspectLiveIntakeMessage(ctx, messageId.trim());
   return { messageId: inspected.messageId, threadId: inspected.threadId, bodySha256: inspected.sha256,
-    from: inspected.from, subject: inspected.subject, text: inspected.text };
+    from: inspected.from, subject: inspected.subject, text: inspected.text, attachments: inspected.attachments };
 }
 
 /**
@@ -49,10 +49,11 @@ export async function inspectIntakeMessageFromWorkspace(ctx: LiveContext, messag
  * evaluates the read gate; the intake record itself stays unlinked until the operator decides.
  */
 export async function recordIntakeFromWorkspace(ctx: LiveContext, projectId: string,
-  input: { messageId: string; bodySha256: string }, apiKey: string) {
+  input: { messageId: string; bodySha256: string; attachments?: boolean }, apiKey: string) {
   if (!apiKey) throw new Error("The model key is not configured, so an intake cannot be recorded.");
   requireDigest(input.bodySha256);
   void projectId;
+  if (input.attachments) ctx.attachments = true;
   // One record at a time per message: two tabs must not both pay for an interpretation of the same body.
   const client = await ctx.db.connect();
   try {
