@@ -233,19 +233,33 @@ function anchorLiveReply(parsed: unknown, lines: (string | undefined)[], allowed
       if (span.some((text) => text === undefined)) throw new Error("Unsupported citation");
       const quote = span.join("\n");
       if (!quote.trim()) throw new Error("Unsupported citation");
-      // A price is only ever copied from the text: the digits or the currency code must be in the quote.
-      if (field === "unit_price" && typeof value === "string" &&
-          !quote.replaceAll(",", "").includes(value.replace(/\.0+$/, ""))) {
+      // A price is only ever copied from the text, as a whole number: "12" must not match "1200" or
+      // "12,000", and the basis must be the words the counterparty actually used.
+      if (field === "unit_price" && typeof value === "string" && !containsWholeNumber(quote, value)) {
         throw new Error("Unsupported citation");
       }
       if (field === "price_currency" && typeof value === "string"
-        && !quote.toUpperCase().includes(value)) throw new Error("Unsupported citation");
+        && !new RegExp(`(?:^|[^A-Za-z])${value}(?:$|[^A-Za-z])`).test(quote.toUpperCase())) {
+        throw new Error("Unsupported citation");
+      }
+      if (field === "price_basis" && typeof value === "string" &&
+          !quote.toLowerCase().includes(value.toLowerCase())) {
+        throw new Error("Unsupported citation");
+      }
       return { ...(value === undefined ? {} : { value }), quote, basis: "source_span" as const,
         source: { ...source, location: `Body ${line === endLine ? `line ${line}` : `lines ${line}–${endLine}`}` } };
     });
     return { field, state: state === "proposed" ? "unresolved" as const : state,
       ...(qualification === undefined ? {} : { qualification }), evidence };
   });
+}
+
+/** True when the amount appears in the quote as its own number, never as part of a longer one. */
+export function containsWholeNumber(quote: string, amount: string) {
+  const digits = amount.replace(/\.0+$/, "");
+  const normalised = quote.replace(/(?<=\d)[,\u00a0 ](?=\d{3}(?!\d))/g, "");
+  const pattern = new RegExp(`(?:^|[^\\d.,])${digits.replace(".", "\\.")}(?![\\d.,])`);
+  return pattern.test(normalised);
 }
 
 function requireProvider(options?: { enabled?: boolean; provider?: AnthropicMessages }) {

@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import { compareOffers, comparisonNote, type CounterpartyOffer } from "../../src/server/gc-intake/supplier-comparison";
 import { offersForPackage, comparePackage } from "../../src/server/gc-intake/live-comparison";
+import { containsWholeNumber } from "../../src/server/gc-intake/model-interpretation";
 
 const offer = (overrides: Partial<CounterpartyOffer> & { senderDomain: string }): CounterpartyOffer => ({
   inquiryId: overrides.inquiryId ?? `inquiry-${overrides.senderDomain}`,
@@ -58,9 +59,9 @@ it("will not call one counterparty a comparison, or compare an unreviewed or unp
 it("reads offers off stored reply facts and keeps an unpriced reply unpriced", () => {
   const offers = offersForPackage([
     { id: "a", recipient: "sales@Alpha.Example", reviewed: true, facts: [
-      { field: "unit_price", state: "proposed", evidence: [{ value: "1240.50" }] },
-      { field: "price_currency", state: "proposed", evidence: [{ value: "USD" }] },
-      { field: "price_basis", state: "proposed", evidence: [{ value: "per tonne" }] },
+      { field: "unit_price", state: "unresolved", evidence: [{ value: "1240.50" }] },
+      { field: "price_currency", state: "unresolved", evidence: [{ value: "USD" }] },
+      { field: "price_basis", state: "unresolved", evidence: [{ value: "per tonne" }] },
       { field: "lead_weeks", state: "proposed", evidence: [{ value: 34 }] },
     ] },
     { id: "b", recipient: "sales@beta.example", reviewed: true, facts: [
@@ -74,14 +75,44 @@ it("reads offers off stored reply facts and keeps an unpriced reply unpriced", (
     exclusions: "Excludes delivery" });
   expect(comparePackage([
     { id: "a", recipient: "sales@alpha.example", reviewed: true, facts: [
-      { field: "unit_price", state: "proposed", evidence: [{ value: "1240.50" }] },
-      { field: "price_currency", state: "proposed", evidence: [{ value: "USD" }] },
-      { field: "price_basis", state: "proposed", evidence: [{ value: "per tonne" }] },
+      { field: "unit_price", state: "unresolved", evidence: [{ value: "1240.50" }] },
+      { field: "price_currency", state: "unresolved", evidence: [{ value: "USD" }] },
+      { field: "price_basis", state: "unresolved", evidence: [{ value: "per tonne" }] },
     ] },
     { id: "b", recipient: "sales@beta.example", reviewed: true, facts: [
-      { field: "unit_price", state: "proposed", evidence: [{ value: "1180.00" }] },
-      { field: "price_currency", state: "proposed", evidence: [{ value: "USD" }] },
-      { field: "price_basis", state: "proposed", evidence: [{ value: "per tonne" }] },
+      { field: "unit_price", state: "unresolved", evidence: [{ value: "1180.00" }] },
+      { field: "price_currency", state: "unresolved", evidence: [{ value: "USD" }] },
+      { field: "price_basis", state: "unresolved", evidence: [{ value: "per tonne" }] },
     ] },
   ])).toMatchObject({ state: "comparable", lowest: { senderDomain: "beta.example" } });
+});
+
+it("counts only a reviewed, cited price: an uncertain or unreviewed amount is not a price", () => {
+  const facts = (state: string) => [{ field: "unit_price", state, evidence: [{ value: "1240.50" }] },
+    { field: "price_currency", state, evidence: [{ value: "USD" }] },
+    { field: "price_basis", state, evidence: [{ value: "per tonne" }] }];
+  const offers = offersForPackage([
+    { id: "a", recipient: "sales@alpha.example", reviewed: true, facts: facts("unresolved") },
+    { id: "b", recipient: "sales@beta.example", reviewed: true, facts: facts("uncertain") },
+    { id: "c", recipient: "sales@gamma.example", reviewed: true, facts: facts("proposed") },
+  ]);
+  expect(offers[0]!.price).not.toBeNull();
+  expect(offers[1]!.price).toBeNull();
+  expect(offers[2]!.price).toBeNull();
+  // With one real price left, there is nothing to compare.
+  expect(comparePackage([
+    { id: "a", recipient: "sales@alpha.example", reviewed: true, facts: facts("unresolved") },
+    { id: "b", recipient: "sales@beta.example", reviewed: true, facts: facts("uncertain") },
+  ])).toMatchObject({ state: "single", senderDomain: "alpha.example" });
+});
+
+it("matches an amount only as a whole number inside the quoted text", () => {
+  expect(containsWholeNumber("steel at 1200 per tonne", "1200")).toBe(true);
+  expect(containsWholeNumber("steel at 1,200 per tonne", "1200")).toBe(true);
+  expect(containsWholeNumber("steel at 12,000 per tonne", "1200")).toBe(false);
+  expect(containsWholeNumber("steel at 1200 per tonne", "12")).toBe(false);
+  expect(containsWholeNumber("steel at 120 per tonne", "12")).toBe(false);
+  expect(containsWholeNumber("steel at 1200.50 per tonne", "1200")).toBe(false);
+  expect(containsWholeNumber("steel at 1200 per tonne", "1200.50")).toBe(false);
+  expect(containsWholeNumber("at 1200", "1200")).toBe(true);
 });

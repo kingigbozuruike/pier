@@ -14,7 +14,19 @@ interface ReviewedInquiry {
   facts: Fact[];
 }
 
+/**
+ * A price fact counts only when a human reviewed a cited value: the interpreter marks a cited reply
+ * value `unresolved` (it becomes `provisional` only once decided), and `uncertain` or `unknown` mean
+ * the text was ambiguous, which is not a price to compare.
+ */
 const claimed = (facts: Fact[], field: string) => {
+  const fact = facts.find((item) => item.field === field);
+  if (!fact || fact.state !== "unresolved") return null;
+  const value = fact.evidence[0]?.value;
+  return value === undefined ? null : String(value).trim() || null;
+};
+
+const claimedAny = (facts: Fact[], field: string) => {
   const fact = facts.find((item) => item.field === field);
   if (!fact || fact.state === "unknown" || fact.state === "conflicting") return null;
   const value = fact.evidence[0]?.value;
@@ -40,12 +52,12 @@ export function offersForPackage(inquiries: ReviewedInquiry[]): CounterpartyOffe
     const amount = claimed(inquiry.facts, "unit_price");
     const currency = claimed(inquiry.facts, "price_currency");
     const basis = claimed(inquiry.facts, "price_basis");
-    const lead = claimed(inquiry.facts, "lead_weeks");
+    const lead = claimedAny(inquiry.facts, "lead_weeks");
     return {
       inquiryId: inquiry.id,
       senderDomain: domainOf(inquiry.recipient),
       price: amount && currency && basis ? { amount, currency, basis, ...cited(inquiry.facts, "unit_price") } : null,
-      exclusions: claimed(inquiry.facts, "exclusions"),
+      exclusions: claimedAny(inquiry.facts, "exclusions"),
       leadWeeks: lead && /^\d{1,3}$/.test(lead) ? Number(lead) : null,
       reviewed: inquiry.reviewed,
     };
