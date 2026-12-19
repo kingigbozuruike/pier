@@ -10,8 +10,8 @@ Code: [live flow](../src/server/gc-intake/gmail-live-test.ts), [Anthropic adapte
 | --- | --- |
 | `PIER_GMAIL_LOCAL_ENABLE=1` | Any local Gmail command (macOS only, loopback `pier_gmail_local` DB only). |
 | `PIER_GMAIL_LIVE_TEST=1` | `inspect`, `propose`, `approve`, `send`, `reply`, `review`, `show`; requests `gmail.send` at consent and requires it on every grant; uses the live-test transport allowlist. |
-| `PIER_GMAIL_READ_ENABLE=1` | `poll`, `inspect`, `propose`, `send` (Sent read-back), `reply`. |
-| `PIER_GMAIL_MODEL_ENABLE=1`, `ANTHROPIC_API_KEY`, `PIER_ANTHROPIC_PRICING_CONFIRMED` | `propose`, `reply`. The confirmation must equal `anthropicPricing` in [interpretation](../src/server/gc-intake/model-interpretation.ts) exactly, after the operator rechecks the official pricing page. |
+| `PIER_GMAIL_READ_ENABLE=1` | `poll`, `inspect`, `propose`, `send` (Sent read-back), `reply`, `followup-send`, `followup-reply`. |
+| `PIER_GMAIL_MODEL_ENABLE=1`, `ANTHROPIC_API_KEY`, `PIER_ANTHROPIC_PRICING_CONFIRMED` | `propose`, `reply`, `followup-reply`. The confirmation must equal `anthropicPricing` in [interpretation](../src/server/gc-intake/model-interpretation.ts) exactly, after the operator rechecks the official pricing page. |
 | `PIER_GMAIL_SEND_ENABLE=1` + `PIER_GMAIL_TEST_RECIPIENT` | `send`, only to that exact recipient, which must equal the approved envelope's `to`. |
 
 The live-test transport allows only: the existing metadata calls, `messages/{id}?format=full` with the fixed text field mask, and `POST messages/send` with a `{"raw"}` body or `{"raw","threadId"}` with a validated thread ID. No attachment, modify, label or settings calls.
@@ -37,7 +37,7 @@ After `review`, three database-only commands (no Gmail read, send or model call;
 - `forecast-accept <draftId> <registerSha256> <priorRevisionId|none> <reason>`: appends one revision pinned to the exact reviewed register digest and reply message. It rejects a stale prior, a duplicate digest and an unreviewed or changed register. A basis that differs from the baseline, or any missing, conflicting or uncertain fact, leaves the forecast unknown with its reason. Qualifications such as "subject to demand volatility" are kept verbatim beside the facts and an estimate is never promoted to a commitment.
 - `forecast-show <draftId>` and `forecast-export <draftId>` (one CSV row with source message, span, digest and expiry).
 
-A database trigger makes the baseline immutable and the revision array append-only. Next steps (options proposal, exact follow-up approval and send, reply, closure) are not implemented here.
+A database trigger makes the baseline immutable and the revision array append-only.
 
 ## Live follow-up (Scope 3, step 2)
 
@@ -48,7 +48,18 @@ One threaded follow-up per inquiry, to the same approved counterpart only. Migra
 - `followup-send <followupId>` (needs read and send gates and `PIER_GMAIL_TEST_RECIPIENT`, which must equal the envelope's `to`): rechecks digest, recipient, thread, reference and that the pinned revision is still the tip, again just before submission with the lease. It sends Gmail the pinned `threadId` along with the MIME references. Failure before submission returns the draft to `approved`; a provider error or missing acceptance write is `uncertain` and is never resent. A provider response on a different thread is recorded as `thread_mismatch` and never resent; the Sent copy must also confirm the inquiry thread and one Message-ID.
 - `followup-show <followupId>`.
 
-Interpreting the reply to the follow-up, the new forecast revision and closure are not implemented yet.
+## Follow-up reply and closeout (candidate, migration 0031)
+
+These commands are a candidate until their PR is merged. Do not run them on the pilot until the exact candidate is reviewed, approved and deployed to that isolated runtime. None authorizes a send, order, award, design approval or spend. The pre-existing separate approval for the exact follow-up send and confirmation of participant consent still apply. Confirm the Anthropic workspace limit and model pricing before any model call.
+
+1. After the exact-approved follow-up was accepted on the original thread and its Sent-copy RFC Message-ID recorded, the participant replies. `poll` includes both the original and follow-up RFC IDs in one known-thread entry. `inspect <replyId>` shows the retained reply text and digest. Compare the **counterpart's Sent copy** Message-ID and body against it.
+2. `followup-reply <followupId> <replyId> <counterpartSentMessageId> <bodySha256>` needs the read and model gates and the shared $6 ledger. It verifies the exact accepted follow-up thread, counterpart, recipient, references, excluded labels and attestation before interpretation. The retained item and fresh cleanup lease are checked again atomically when the separate follow-up proposal is saved; the original register is unchanged. Mismatched or missing evidence remains quarantined.
+3. Inspect every proposed source span with `followup-show <followupId>`, then `followup-review <followupId> <replySha256>` approves that exact proposal. It returns the reviewed digest; uncertain, conflicting and unknown facts remain open.
+4. `followup-forecast <followupId> <reviewedSha256> <priorRevisionId> <reason>` appends the reviewed reply revision only if the prior revision is still the one pinned by the approved follow-up. The original baseline and revision are retained.
+5. `followup-assess <followupId>` prints the exact assessment digest and revision ID. It compares **two historical responses from the same supplier**, not two independent sourcing alternatives. The existing deterministic assessment reports the cited schedule change and keeps compliance, capacity, specification, approval and cost unknown; it makes no selection or commitment. The current interpretation schema cannot establish those option facts. Additional supplier alternatives and their source-backed facts are not implemented.
+6. Review the assessment and `followup-close <followupId> <forecastRevisionId> <assessmentSha256> <note>`. Only an admin can record this exact, still-current human closure. `followup-export <followupId>` outputs a CSV containing the reply evidence, qualifications, forecast, assessment and closure. Protect and delete the export according to the pilot retention plan; unlike database rows, a CSV file is not automatically swept.
+
+The separate follow-up reply, review and closure rows cascade with the inquiry on expiry. No live Gmail or model call has verified this candidate.
 
 ## Correlation and identifiers
 

@@ -4,7 +4,7 @@ The new product direction is commercial GC preconstruction: project email → pr
 
 ## On main
 
-Baseline verified against `origin/main` at [`a6cc516`](https://github.com/kingigbozuruike/pier/commit/a6cc516b7d742d83f025b5a77209f9db5fe9c3d9). “On main” means integrated into the repository, not deployed to a live environment.
+Baseline verified against `origin/main` at [`56202bd`](https://github.com/kingigbozuruike/pier/commit/56202bdb1ebf463b2ec209481a630f72061e5749). “On main” means integrated into the repository, not deployed to a live environment.
 
 | Scope | Integrated behavior |
 | --- | --- |
@@ -35,14 +35,14 @@ Baseline verified against `origin/main` at [`a6cc516`](https://github.com/kingig
 | Decision approvals ([pier#58](https://github.com/kingigbozuruike/pier/pull/58), migration 0027) | Admin-authorized fictional participant drawn only from an approved synthetic inquiry; immutable decision drafts pinned to the current accepted forecast; exact-digest synthetic approval; a newer reply, revision or draft makes approval stale. Not consent or authority to send. |
 | Follow-through result and CSV ([pier#59](https://github.com/kingigbozuruike/pier/pull/59), migration 0028) | One synthetic send attempt per approved decision, derived reply/forecast state, an immutable human closure (resolved requires the matched reply and its accepted forecast revision; unsent attempts cannot be closed) and a source-identified register CSV. Synthetic adapter only. |
 | Live pilot forecast ([pier#60](https://github.com/kingigbozuruike/pier/pull/60), migration 0029) | Immutable assumed baseline and append-only revisions as jsonb on the Gmail pilot inquiry row, pinned to the exact reviewed register digest and reply message; shares its 168h expiry, cascade and retention sweep. Local CLI `forecast-baseline\|accept\|show\|export`; database only, never applied to the real pilot database from CI. |
+| Interpretation budget ([pier#61](https://github.com/kingigbozuruike/pier/pull/61)) | Owner-approved $6 aggregate ceiling, tight per-call reservations settled to actual, no call-count limit, preserved legacy reservations and sticky halt. Before pilot use, confirm the existing ledger and Anthropic workspace limit separately. |
+| Live threaded follow-up ([pier#62](https://github.com/kingigbozuruike/pier/pull/62), migration 0030) | Exact forecast-pinned approval and send to the original counterpart, Gmail thread and reference pinning, uncertain-never-resent and Sent-copy confirmation. Mismatched returned threads are recorded and never resent. Not verified with real Gmail. |
 
 Start in [sourcing](../src/server/sourcing/), [the worker entry point](../scripts/worker.ts), [the package solver](../src/server/comparison/sourcing-plan.ts), or [SQL migrations](../db/migrations/). The [operator golden test](../tests/integration/sourcing-golden.test.ts) exercises three lots, zero sends before approval, the exact unfiltered set of six approved requests with no duplicate sends across a restart, email and text-PDF replies, and an automatic USD 95 internal plan without buyer entry after approval. The [buyer browser replay](../tests/e2e/sourcing-run.spec.ts) uses a different fixture and reaches a USD 223 plan after one approval and six invented replies.
 
 ## In flight
 
-The Anthropic cap candidate raises the aggregate ceiling from $3 to $6 by owner approval, drops the fixed 615,360 µ$ per-call reservation for a tight per-call bound settled to actual usage (no call-count limit), keeps the four earlier reservations counted in full, and makes a halt sticky. No ledger row is edited. Before use on the pilot database, verify that the existing ledger sums to at most 2,461,440 µ$ with no halt (see [interpretation](gc-interpretation.md)); this was not verified from CI.
-
-The live follow-up candidate (migration 0030) adds one exact, threaded Gmail follow-up per pilot inquiry: draft pinned to the current accepted forecast revision, exact-digest approval, send to the original approved counterpart only with Gmail `threadId` and `In-Reply-To`/`References`, uncertain-never-resent, Sent-copy thread confirmation. A mismatched returned thread is recorded and never resent. Local CLI `followup-*`; the row shares the inquiry's expiry and retention. It uses no model. Not verified against real Gmail; reply interpretation, revision and closure are not implemented.
+The closeout candidate (migration 0031) admits references to the accepted follow-up, captures an attested, source-span-interpreted reply separately from the original reviewed register, requires exact human review, appends a forecast revision and supports an exact human closure and CSV. Assessment compares the earlier and follow-up responses as historical scenarios; unsupported compliance, capacity, specification, approval and cost remain unknown, and no independent supplier option is invented. See [operator gates](gc-gmail-live-test.md#follow-up-reply-and-closeout-candidate-migration-0031). Candidate head and its exact checks are recorded in the PR; the closeout is not shipped until merged. No real follow-up reply, model call or closeout has been run on this code.
 
 On main the hosted `Playwright e2e` job is a successful, explicitly labelled pause step; its check name stays unchanged, but no browser test runs. Restore the original job when King authorizes the MVP end-to-end pass.
 

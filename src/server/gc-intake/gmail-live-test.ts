@@ -393,6 +393,131 @@ export async function reviewLiveRegister(ctx: LiveContext, id: string, sha256: s
   return reviewed;
 }
 
+function requireLiveAdmin(ctx: LiveContext) {
+  if (ctx.actor.role !== "admin" || ctx.actor.orgId !== ctx.binding.orgId || ctx.actor.userId !== ctx.operator.userId) {
+    throw new Error("Live follow-up requires the authorized administrator");
+  }
+}
+
+interface FollowupReplyTarget {
+  id: string; inquiry_id: string; envelope: { from: string; to: string; source: { threadId: string } };
+  envelope_sha256: string; provider_thread_id: string; rfc_message_id: string; inquiry_rfc_message_id: string;
+}
+
+async function followupReplyTarget(ctx: LiveContext, id: string) {
+  const { rows } = await ctx.db.query<FollowupReplyTarget>(
+    `select f.id, f.inquiry_id, f.envelope, f.envelope_sha256, f.provider_thread_id, f.rfc_message_id,
+            i.rfc_message_id as inquiry_rfc_message_id
+       from gc_gmail_test_followups f join gc_gmail_test_inquiries i on i.id = f.inquiry_id
+      where f.id = $1 and (f.org_id,f.binding_id) = ($2,$3) and f.status = 'provider_accepted'
+        and f.rfc_message_id is not null and i.rfc_message_id is not null and f.provider_thread_id = i.provider_thread_id
+        and i.expires_at > clock_timestamp() + interval '10 minutes'
+        and not exists (select 1 from gc_gmail_followup_replies r where r.followup_id = f.id)`,
+    [z.uuid().parse(id), ...scope(ctx)]);
+  const row = rows[0];
+  if (!row || canonicalHash(row.envelope) !== row.envelope_sha256 || row.envelope.source.threadId !== row.provider_thread_id ||
+      row.envelope.from !== ctx.binding.email.trim().toLowerCase()) {
+    throw new Error("Follow-up is not awaiting a correlated reply");
+  }
+  return row;
+}
+
+export async function recordLiveFollowupReply(
+  ctx: LiveContext, followupId: string, messageId: string,
+  attestation: { counterpartSentMessageId: string; bodySha256: string }, model: ModelOptions,
+) {
+  requireLiveAdmin(ctx);
+  const attestedBody = z.string().regex(digest).parse(attestation.bodySha256);
+  const attestedId = z.string().regex(/^<[^<>\s]{1,500}>$/).parse(attestation.counterpartSentMessageId.trim());
+  const row = await followupReplyTarget(ctx, followupId);
+  const reply = await ctx.pilot.liveTest(async (connector) => {
+    await retainedPointer(ctx, messageId);
+    const selected = await connector.inspectTestMessage(ctx.operator, messageId, ctx.ready);
+    const headers = admissionHeaders(selected);
+    const replyIds = header(selected, "Message-ID");
+    const reason = headers.invalid ? "invalid_metadata"
+      : selected.threadId !== row.provider_thread_id ? "thread_mismatch"
+        : headers.from.toLowerCase() !== row.envelope.to ? "sender_mismatch"
+          : headers.to.length !== 1 || headers.to[0]!.toLowerCase() !== row.envelope.from ? "recipient_mismatch"
+            : headers.inReplyTo !== row.rfc_message_id || !headers.references?.includes(row.rfc_message_id) ||
+              headers.references.some((ref) => ref !== row.rfc_message_id && ref !== row.inquiry_rfc_message_id) ? "reference_mismatch"
+              : selected.labelIds.some((label) => blockedLabels.includes(label)) ? "excluded_label"
+                : replyIds.length !== 1 || replyIds[0] !== attestedId ? "counterpart_unattested" : null;
+    if (reason) throw new Error(`Reply quarantined: ${reason}`);
+    await retainedPointer(ctx, messageId);
+    const text = await connector.readTestText(ctx.operator, selected, ctx.ready);
+    if (bodySha256(text) !== attestedBody) throw new Error("Reply quarantined: counterpart_unattested");
+    const proposal = await interpretGmailText(ctx.actor, "reply", { messageId, text }, model, async () => {
+      await retainedPointer(ctx, messageId);
+      const current = await followupReplyTarget(ctx, row.id);
+      if (current.envelope_sha256 !== row.envelope_sha256 || current.provider_thread_id !== row.provider_thread_id ||
+          current.rfc_message_id !== row.rfc_message_id || current.inquiry_rfc_message_id !== row.inquiry_rfc_message_id) {
+        throw new Error("Follow-up reply target changed");
+      }
+    });
+    if (!proposal.facts.length) throw new Error("Reply has no source-backed facts");
+    return { messageId, threadId: selected.threadId, correlatedTo: row.rfc_message_id,
+      attestation: { counterpartSentMessageId: attestedId, bodySha256: attestedBody, attestedBy: ctx.actor.userId }, proposal } satisfies Register;
+  });
+  const sha256 = canonicalHash(reply);
+  const { rowCount } = await ctx.db.query(
+    `with target as materialized (
+       select f.id, i.expires_at from gc_gmail_test_followups f join gc_gmail_test_inquiries i on i.id = f.inquiry_id
+        where f.id = $1 and (f.org_id,f.binding_id) = ($2,$3) and f.status = 'provider_accepted'
+          and f.envelope_sha256 = $4 and f.provider_thread_id = $5 and f.provider_thread_id = i.provider_thread_id
+          and f.rfc_message_id = $6 and i.rfc_message_id = $11 for share of f, i nowait
+     ), item as materialized (
+       select p.expires_at from gc_gmail_pilot_items p
+        where (p.org_id,p.binding_id,p.message_key,p.review_message_id) = ($2,$3,$7,$8)
+          and p.disposition in ('candidate','ambiguous') for share of p nowait
+     ), lease as materialized (
+       select h.healthy_at from gc_gmail_retention_health h where exists (select 1 from item) for share of h nowait
+     ), checked as materialized (
+       select target.id, target.expires_at as inquiry_expires, item.expires_at as item_expires, lease.healthy_at,
+         clock_timestamp() as at, least((select min(expires_at) from gc_gmail_pilot_items),
+           (select min(expires_at) from gc_gmail_admission_markers),
+           (select min(expires_at) from gc_gmail_test_inquiries)) as earliest
+       from target cross join item cross join lease
+     )
+     insert into gc_gmail_followup_replies (followup_id,message_key,reply,reply_sha256)
+       select id,$7,$9,$10 from checked where inquiry_expires > at and item_expires > at
+         and healthy_at > at - interval '90 seconds' and earliest > at
+       on conflict (followup_id) do nothing`,
+    [row.id, ...scope(ctx), row.envelope_sha256, row.provider_thread_id, row.rfc_message_id,
+      gmailPilotMessageKey(messageId), messageId, reply, sha256, row.inquiry_rfc_message_id]);
+  if (rowCount !== 1) throw new Error("Follow-up reply was not recorded");
+  return { reply, sha256, reviewed: false };
+}
+
+export async function reviewLiveFollowupReply(ctx: LiveContext, followupId: string, sha256: string) {
+  requireLiveAdmin(ctx);
+  const parsed = z.string().regex(digest).parse(sha256);
+  await requireGmailRetentionHealthy(ctx.db);
+  const { rows } = await ctx.db.query<{ id: string; reply: Register; reply_sha256: string }>(
+    `select r.id, r.reply, r.reply_sha256 from gc_gmail_followup_replies r
+      join gc_gmail_test_followups f on f.id = r.followup_id join gc_gmail_test_inquiries i on i.id = f.inquiry_id
+     where f.id = $1 and (f.org_id,f.binding_id) = ($2,$3) and i.expires_at > clock_timestamp() + interval '10 minutes'`,
+    [z.uuid().parse(followupId), ...scope(ctx)]);
+  const row = rows[0];
+  if (!row || row.reply_sha256 !== parsed || canonicalHash(row.reply) !== parsed) {
+    throw new Error("Follow-up reply is not reviewable with that exact digest");
+  }
+  const reviewed = { ...row.reply, proposal: { ...row.reply.proposal, facts: row.reply.proposal.facts.map((fact) =>
+    fact.state === "unresolved" ? { ...fact, state: "provisional" as const, reviewedBy: ctx.actor.userId } : fact) } };
+  const reviewedSha256 = canonicalHash(reviewed);
+  const { rowCount } = await ctx.db.query(
+    `insert into gc_gmail_followup_reviews (reply_id,reviewed_register,reviewed_sha256,reviewed_by)
+     select r.id,$5,$6,$7 from gc_gmail_followup_replies r join gc_gmail_test_followups f on f.id = r.followup_id
+       join gc_gmail_test_inquiries i on i.id = f.inquiry_id
+      where f.id = $1 and (f.org_id,f.binding_id) = ($2,$3) and r.reply_sha256 = $4
+        and i.expires_at > clock_timestamp() + interval '10 minutes'
+        and exists (select 1 from gc_gmail_retention_health h where h.healthy_at > clock_timestamp() - interval '90 seconds')
+     on conflict (reply_id) do nothing`,
+    [followupId, ...scope(ctx), parsed, reviewed, reviewedSha256, ctx.actor.userId]);
+  if (rowCount !== 1) throw new Error("Follow-up reply review was not recorded");
+  return { reviewed, sha256: reviewedSha256 };
+}
+
 export async function showLiveInquiry(ctx: LiveContext, id: string) {
   const row = await loadInquiry(ctx, id);
   return { id: row.id, status: row.status, envelope: row.envelope, sha256: row.envelope_sha256,
