@@ -50,7 +50,8 @@ export function liveWorkspaceConfigured(): boolean {
 
 /**
  * Approval writes only the pilot row and needs the live-test gate. Sending additionally needs the
- * read gate (Sent-copy read-back), the send gate and the one allowed recipient. Nothing else opens them.
+ * read gate (Sent-copy read-back), the send gate and the approved directory, which is the only source
+ * of a recipient. Nothing else opens them.
  */
 export function liveActionPolicy(env: Record<string, string | undefined> = process.env): LiveActionPolicy {
   const read = env.PIER_GMAIL_READ_ENABLE === "1";
@@ -73,12 +74,23 @@ export function liveActionPolicy(env: Record<string, string | undefined> = proce
 }
 
 /**
+ * The page's copy of the gates. A send that the environment would allow is still shown closed when the
+ * protected directory cannot be read, with the read failure as the reason — the screen never offers a
+ * send it would then refuse, and the operator sees why.
+ */
+export async function livePagePolicy(env: Record<string, string | undefined> = process.env): Promise<LiveActionPolicy> {
+  const policy = liveActionPolicy(env);
+  if (!policy.send) return policy;
+  const { error } = await liveDirectory(env.PIER_GMAIL_POLICY_FILE?.trim() ?? "");
+  return error ? { ...policy, send: false, reason: error } : policy;
+}
+
+/**
  * The approved trade directory comes only from the protected policy file. It never falls back to a
  * default contact or to "any address the mailbox can reach": an unreadable file leaves the directory
  * empty and a live send refuses.
  */
-async function liveDirectory(): Promise<{ directory: TradeDirectoryContact[]; error: string | null }> {
-  const path = read("PIER_GMAIL_POLICY_FILE");
+async function liveDirectory(path = read("PIER_GMAIL_POLICY_FILE")): Promise<{ directory: TradeDirectoryContact[]; error: string | null }> {
   if (!path) {
     return { directory: [], error: "The protected trade directory is not configured, so no test recipient is approved." };
   }

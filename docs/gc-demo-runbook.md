@@ -43,7 +43,7 @@ Not built, and therefore not in this run: public-source research, and any compar
 
 **Ledger.** One durable $6.00 cap (`interpretationCapMicros`) covers every interpretation in this run: the intake, one charge per proposed inquiry (the steel package's two trades are two proposals), the reply, and the follow-up reply. Each call reserves its worst case before the provider call and refuses rather than overspending, so check the remaining balance in the intake card's ledger line before starting and expect six charges: the intake, two inquiry proposals, two replies and the follow-up reply.
 
-**The approved directory.** Before the run, the operator's protected policy file names the projects and the trade directory: one entry per counterparty with a stable `id`, its `trade`, `company`, an allowlisted `address` and the `packages` it may quote. For the pilot, the addresses are plus-addressed variants of the founder-controlled inbox (for example `pilot+steel@…` and `pilot+fabrication@…`), each mapped to a different fictional steel trade, so two trades can answer the same package from one real mailbox. Both the CLI and the browser read that one file; see [the live test doc](gc-gmail-live-test.md#counterparties-and-the-approved-trade-directory).
+**The approved directory.** Before the run, the operator's protected policy file names the projects and the directory artifact — `{"projects": [...], "directoryFile": "docs/demo/summit/trade-directory.csv"}`. The [directory](demo/summit/trade-directory.csv) is the one the GC imported: seven firms keyed by `trade_code`, six `approved` and one `pending`, each on a plus-addressed alias of the founder-controlled inbox, so two approved steel firms (`steel-a` Kestrel Iron Works, `steel-b` Ridgeline Steel) can answer the same package from one real mailbox. `status` is the eligibility rule and the approved addresses are the whole send allowlist. Both the CLI and the browser read that one policy and artifact; see [the live test doc](gc-gmail-live-test.md#counterparties-and-the-approved-trade-directory).
 
 **Retention clock.** Every pilot row expires 168 hours after it is written, so a run started on 2026-12-19 is gone on 2026-12-26 unless King approves a longer retention. Expiry is enforced on read even if the sweeper is down, and a lapsed row makes the retention lease unhealthy, which blocks the next live step. Finish and export evidence in the same week.
 
@@ -82,14 +82,14 @@ Each step names where it happens, what it needs, what a correct result looks lik
 - **Where:** CLI `propose`, then the workspace.
 
 ```sh
-npm run gc-gmail:local -- propose <messageId> <projectId> steel steelworks-mills <bodySha256>
-npm run gc-gmail:local -- propose <messageId> <projectId> steel harbor-fabrication <bodySha256>
+npm run gc-gmail:local -- propose <messageId> <projectId> steel steel-a <bodySha256>
+npm run gc-gmail:local -- propose <messageId> <projectId> steel steel-b <bodySha256>
 ```
 
-One command per package per approved contact: the steel package asks two directory contacts, which is what makes a like-for-like comparison possible; no other package needs a second.
+One command per package per approved contact: the steel package asks both approved steel firms (`steel-a` preferred, `steel-b` the alternate, invited deliberately), which is what makes a like-for-like comparison possible; no other package needs a second. `rebar` is `pending` in the directory and cannot be invited at all.
 
 - **Gates:** live-test, read, model; the protected directory.
-- **Expected:** the proposed envelope names the package (with the scope and need-by week copied from the message's own body table), the approved contact's id, company, trade and allowlisted address, the subject, body and no attachments, and the live transport mode. The register shows each request with "No return-by date: nothing sent". The return-by date is five working days after the draft instant and is frozen in the approved body and digest. A second proposal for the same package and the same contact is refused; a different contact is a separate inquiry with its own approval and digest.
+- **Expected:** the proposed envelope names the package (with the scope and need-by week copied from the message's own body table), the approved contact's trade code, company, trade and allowlisted address, the subject, body and no attachments, and the live transport mode. The register shows each request with "No return-by date: nothing sent". The return-by date is five working days after the draft instant and is frozen in the approved body and digest. A second proposal for the same package and the same contact is refused; a different contact is a separate inquiry with its own approval and digest.
 - **Then approve in the UI:** **Review exact inquiry** → **Approve** (nothing is sent) → the digest is written to the row.
 - **Abort if:** the recipient is not an approved directory address, the envelope names no package or contact, the body carries an attachment, or the page shows a stale digest — approving a stale digest is refused by design and is a stop signal, not a retry.
 - **Live.** One charge against the $6 cap.

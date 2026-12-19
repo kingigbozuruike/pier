@@ -67,26 +67,23 @@ Pier generates the RFC `Message-ID` in the MIME it sends and stores three distin
 
 ## Counterparties and the approved trade directory
 
-A counterparty is a contact in the approved trade directory, not a mail domain. The protected policy file (`PIER_GMAIL_POLICY_FILE`, mode `0600`) holds `projects` and `directory`; each directory entry is `{ "id", "trade", "company", "address", "packages" }`:
+A counterparty is a contact in the approved trade directory, not a mail domain. The protected policy file (`PIER_GMAIL_POLICY_FILE`, mode `0600`) names the project policy and the directory artifact both the CLI and the workspace load:
 
 ```json
 {
   "projects": [{ "projectId": "…", "jobIds": ["SUM-104"], "subjectPhrases": ["Summit Office"] }],
-  "directory": [
-    { "id": "steelworks-mills", "trade": "structural steel", "company": "Steelworks Mills (fictional)",
-      "address": "pilot+steelworks@example.test", "packages": ["steel"] },
-    { "id": "harbor-fabrication", "trade": "structural steel", "company": "Harbor Fabrication (fictional)",
-      "address": "pilot+fabrication@example.test", "packages": ["steel"] }
-  ]
+  "directoryFile": "docs/demo/summit/trade-directory.csv"
 }
 ```
 
-- The id is stable and unique; the address is unique and is the whole pilot allowlist — `send` and `followup-send` resolve the envelope's `to` against it and refuse anything else. There is no free-form recipient and no default contact.
-- `packages` lists the package codes (the source's own tokens) that contact is approved to quote. Selection is an exact token match, in id order; there is no fuzzy trade matching and no model choice.
-- Two replies are **independent** when they come from two distinct directory contacts for the same package. A shared domain decides nothing: plus-addressed variants of one pilot inbox are two approved contacts and compare, and one supplier writing from two addresses is still one contact. A row recorded before contacts were pinned is not compared, because Pier cannot prove independence for it.
-- The live workspace reads the same file, so the page's enabled state and the CLI agree: without it, approval still works and every send refuses with the reason shown.
+The artifact is the demonstration directory the GC imported — [trade-directory.csv](demo/summit/trade-directory.csv), with `trade_code,trade_name,package_codes,company,contact_name,contact_title,email,phone,city,relationship,status,notes`. Its own columns are the rules:
 
-Pier checks the digest of the full normalized reply, then strips clearly quoted Gmail history before sending the authored text to the model or validating citations. Authored lines after inline quotes keep their original line numbers; a citation cannot cross a quoted gap. The model interprets both prose and labels, proposes typed values and qualifications, and cites original line ranges. Pier copies the exact text of those ranges into the register without reinterpreting it. Proposed values remain `unresolved` until a human checks them against their evidence and runs `review` with the exact register digest. Facts marked `uncertain`, `conflicting` or `unknown` stay open even after that review.
+- `trade_code` is the stable contact id and `email` is the one address Pier may write to. The id must be unique and one address may not belong to two firms; a repeated code, a shared address or a repeated package refuses the whole file.
+- `package_codes` lists the package tokens that contact may be invited on. Selection is an exact token match, with a `Preferred` relationship ordered first — but nothing is chosen automatically: `propose` takes the contact id, so a human invites the alternate deliberately.
+- `status` is the eligibility rule: `approved` may be invited, `pending` may not. A pending firm stays in the directory so a refusal can name it (`Trade directory contact rebar is pending, so it may not be invited`), and its address is not on the allowlist.
+- The approved rows' addresses are the whole pilot allowlist — `send` and `followup-send` resolve the envelope's `to` against it and refuse anything else. There is no free-form recipient and no fallback contact.
+- Two replies are **independent** when they come from two distinct approved contacts for the same package. A shared domain decides nothing: plus-addressed variants of one pilot inbox are two approved contacts and compare, while one supplier writing from two addresses is still one contact. A row recorded before contacts were pinned is not compared, because Pier cannot prove independence for it.
+- The live workspace reads the same policy and artifact, so the page's enabled state and the CLI agree: without a readable policy, approval still works and every send refuses with the reason shown.
 
 ## Model call and $6 cap
 

@@ -3,7 +3,7 @@ import { afterEach, expect, it } from "vitest";
 import { closePool, getPool } from "../../src/server/db/pool";
 import type { LiveContext } from "../../src/server/gc-intake/gmail-live-test";
 import { approveDraftFromWorkspace } from "../../src/server/gc-intake/live-workspace-actions";
-import { liveActionPolicy } from "../../src/server/gc-intake/live-local";
+import { liveActionPolicy, livePagePolicy } from "../../src/server/gc-intake/live-local";
 import { deriveProcurementForecast, type ProcurementBaseline } from "../../src/server/gc-intake/procurement-forecast";
 import type { ReplyPackageFacts } from "../../src/server/gc-intake/reply-facts";
 import { loadGcWorkspace } from "../../src/server/gc-intake/workspace-read-model";
@@ -160,6 +160,13 @@ it("keeps approval, send and reply interpretation behind the local live gates", 
     .toMatchObject({ interpret: true, read: false });
   expect(liveActionPolicy({ PIER_GMAIL_LOCAL_ENABLE: "1", PIER_GMAIL_LIVE_TEST: "1", PIER_GMAIL_READ_ENABLE: "1" }))
     .toMatchObject({ read: true, interpret: false });
+  const gates = { PIER_GMAIL_LOCAL_ENABLE: "1", PIER_GMAIL_LIVE_TEST: "1", PIER_GMAIL_READ_ENABLE: "1",
+    PIER_GMAIL_SEND_ENABLE: "1" };
+  // The page never offers a send the protected directory cannot back: an unset file is a gate,
+  // an unreadable one is a stated read failure rather than a send the action would then refuse.
+  await expect(livePagePolicy(gates)).resolves.toMatchObject({ send: false });
+  await expect(livePagePolicy({ ...gates, PIER_GMAIL_POLICY_FILE: "/nonexistent/pier-policy.json" }))
+    .resolves.toMatchObject({ send: false, reason: "The protected trade directory could not be read, so no test recipient is approved." });
 });
 
 it("shows a reply clock only for an inquiry the pilot actually delivered", async () => {

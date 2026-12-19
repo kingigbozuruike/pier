@@ -108,7 +108,10 @@ async function main() {
          join orgs o on o.id = m.org_id where m.org_id = $1 and m.user_id = $2 and m.role = 'admin'`, [orgId, userId],
     );
     if (!member) throw new Error("Local Gmail operator is not authorized");
-    const { projects, directory } = reads.has(action) ? await loadReviewPolicy(db, orgId) : { projects: [], directory: [] };
+    const { projects: policyProjects, directory } = reads.has(action) ? await loadReviewPolicy(db, orgId)
+      : { projects: [], directory: [] };
+    // The admission signal expects a sender list; the pilot policy has none, so the filter stays empty.
+    const projects = policyProjects.map((project) => ({ ...project, expectedSenders: [] }));
     const ready = async () => {
       if (stopped.signal.aborted) throw new Error("Gmail operation stopped");
       await requireGmailRetentionHealthy(db);

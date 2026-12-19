@@ -56,9 +56,14 @@ it("runs Gmail candidate text, model proposal, exact approval, Gmail send and an
   const counterpart = "pilot+trade@example.invalid";
   // Two approved directory contacts for one package: plus-addressed variants of the one pilot inbox.
   const directory = parseTradeDirectory([
-    { id: "trade-desk", trade: "structural steel", company: "Trade Desk", address: counterpart, packages: ["steel"] },
+    { id: "trade-desk", trade: "structural steel", company: "Trade Desk", address: counterpart, packages: ["steel"],
+      status: "approved", contactName: "Dana Trade", relationship: "Preferred" },
     { id: "second-desk", trade: "structural steel", company: "Second Desk",
-      address: "pilot+second@example.invalid", packages: ["steel"] },
+      address: "pilot+second@example.invalid", packages: ["steel"], status: "approved", contactName: "Sam Second",
+      relationship: "Approved alternate" },
+    { id: "pending-desk", trade: "structural steel", company: "Pending Desk",
+      address: "pilot+pending@example.invalid", packages: ["steel"], status: "pending", contactName: "Pat Pending",
+      relationship: "Prospect" },
   ]);
   const allowlist = approvedAddresses(directory);
   const binding = { orgId: ORG_A, bindingId, email };
@@ -179,6 +184,10 @@ it("runs Gmail candidate text, model proposal, exact approval, Gmail send and an
     bodySha256: inspected.bodySha256 }, options)).rejects.toThrow("not approved for package roofing");
   await expect(proposeLiveInquiry(ctx, { ...target, contactId: "no-such-contact", bodySha256: inspected.bodySha256 }, options))
     .rejects.toThrow("No approved trade directory contact has the id no-such-contact");
+  await expect(proposeLiveInquiry(ctx, { ...target, contactId: "pending-desk", bodySha256: inspected.bodySha256 }, options))
+    .rejects.toThrow("pending, so it may not be invited");
+  // A pending firm's address is not on the pilot allowlist, even though the row exists in the directory.
+  expect(allowlist).not.toContain("pilot+pending@example.invalid");
   expect(model).not.toHaveBeenCalled();
   const draft = await proposeLiveInquiry(ctx, { ...target, bodySha256: inspected.bodySha256 }, options);
   expect(draft.envelope).toMatchObject({ to: counterpart, from: email,
