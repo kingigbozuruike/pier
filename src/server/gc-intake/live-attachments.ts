@@ -1,0 +1,44 @@
+import { createHash } from "node:crypto";
+import { requireGmailRetentionHealthy } from "../mail/gmail-pilot-retention";
+import type { GmailAttachmentPart, GmailHeaderPage, GmailReadOnlyConnector } from "../mail/gmail-readonly";
+import { readAttachmentText } from "./attachment-text";
+import type { LiveContext } from "./gmail-live-test";
+
+/** A message can carry at most this many readable attachment parts, and no file above 2 MiB. */
+export const maxAttachments = 5;
+export const maxAttachmentBytes = 2 * 1024 * 1024;
+
+export type LiveAttachment =
+  | { state: "text_read"; filename: string; mimeType: string; sizeBytes: number; sha256: string;
+    text: string; textSha256: string; truncated: boolean }
+  | { state: "unsupported_type" | "unreadable"; filename: string; mimeType: string; sizeBytes: number;
+    sha256: string; reason: string };
+
+export interface LiveAttachmentRead { attachments: LiveAttachment[]; declared: number }
+
+const readable = (part: GmailAttachmentPart) => part.size >= 1 && part.size <= maxAttachmentBytes;
+
+/**
+ * Read the attachment parts of the message that was just attested. The body digest already pins the
+ * message, so these are that message's own parts; each file is bounded, digested over the exact
+ * bytes read, and reduced to text or an explicit reason. Nothing is interpreted here.
+ */
+export async function readLiveAttachments(
+  connector: GmailReadOnlyConnector, ctx: LiveContext, metadata: GmailHeaderPage[number],
+): Promise<LiveAttachmentRead> {
+  const eligible = async () => { await requireGmailRetentionHealthy(ctx.db); };
+  const declared = await connector.listTestAttachments(ctx.operator, metadata, ctx.ready, eligible);
+  const parts = declared.filter(readable).slice(0, maxAttachments);
+  const out: LiveAttachment[] = [];
+  for (const part of parts) {
+    const bytes = await connector.readTestAttachment(ctx.operator, metadata, part, ctx.ready, eligible);
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    const read = await readAttachmentText({ mimeType: part.mimeType, bytes });
+    out.push(read.state === "text_read"
+      ? { state: "text_read", filename: part.filename, mimeType: part.mimeType, sizeBytes: part.size, sha256,
+        text: read.text, textSha256: read.textSha256, truncated: read.truncated }
+      : { state: read.state, filename: part.filename, mimeType: part.mimeType, sizeBytes: part.size, sha256,
+        reason: read.reason });
+  }
+  return { attachments: out, declared: declared.length };
+}

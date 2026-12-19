@@ -12,6 +12,8 @@ Migration 0023 adds a separate **deletable** pilot table owned by the existing t
 | Candidate or ambiguous | Minimal provider message pointer and disposition; no raw headers or body | 24 hours |
 | Matched test evidence | Bounded fixture byte capture encrypted at rest; no raw provider ID | 168 hours (7 days) |
 
+A live intake may keep the text it read from its message's attachment parts in `gc_gmail_live_intake_attachments`: no original bytes, a digest over the exact bytes read, and the same 168-hour expiry as its intake row, which cascades on delete. An overdue attachment row blocks live reads and is swept like any other pilot row.
+
 Evidence uses a key separated from the vault encryption key by derivation, with per-record authenticated encryption tied to tenant, owner, binding, mailbox, message hash and expiry. Replay checks use a keyed digest and never extend retention. A future transport must separately establish the exact expected participant/reference chain and address-level sender provenance before allowing matched evidence. An arbitrary new sender may qualify for review from independent project signals, not as a verified reply or a project association. A fixture byte capture is not evidence of production MIME/attachment handling.
 
 The store accepts up to 50 dispositions, at most 2 MiB per matched byte capture and 8 MiB per page. It checks cursor compare-and-set and commits records and checkpoint together in one transaction. A failure rolls back both; a retry after committed success cannot advance the old checkpoint. Repeated identical items preserve their first expiry; contradictory replay rolls back the entire page. An expired Gmail history cursor does not trigger a backfill. Explicit rebaseline is still a separate operator decision.

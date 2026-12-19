@@ -36,6 +36,7 @@ Not built, and therefore not in this run: attachments (the live transport cannot
 | `PIER_GMAIL_LIVE_TEST=1` | live-test transport, the workspace approve/send and the pilot write steps | 1–13 |
 | `PIER_GMAIL_READ_ENABLE=1` | retained text reads and Sent-copy read-back | 2, 4, 6, 10 |
 | `PIER_GMAIL_MODEL_ENABLE=1` **and** `PIER_ANTHROPIC_PRICING_CONFIRMED` equal to the pinned Anthropic line **and** `ANTHROPIC_API_KEY` | the one metered interpretation per message | 2, 6, 10 |
+| `PIER_GMAIL_ATTACHMENT_ENABLE=1` (on top of the read gate) | reading the attachments of the attested message: text only, five files, 2 MiB each | 2 |
 | `PIER_GMAIL_SEND_ENABLE=1` **and** `PIER_GMAIL_TEST_RECIPIENT` | any send, to that one address only | 5, 9 |
 | `PIER_GMAIL_RETENTION_ENABLE=1` | the expiry sweep | the whole run |
 
@@ -61,7 +62,7 @@ Each step names where it happens, what it needs, what a correct result looks lik
 - **Where:** `/projects/<projectId>/gc/live`, the **Live intake** card.
 - **Do:** paste the Gmail message ID, **Inspect a message** (reads the retained body behind the read gate and shows From, Subject, Message-ID, thread and body digest), **Attest this exact body**, then **Record intake**.
 - **Gates:** live-test, read, model.
-- **Expected:** the card shows the ledger line with the remaining balance before recording; after recording, the interpreted facts (project name, job reference) with their quotes and `artifact · location`, the packages read from the body table, and the three digests under "Show full digests". The decision then offers **Create a project** (name and job reference prefilled from the interpretation and editable), **Link an existing project** (a project picker by name and job reference) and **Reject**; each needs a reason and the exact-digest attestation.
+- **Expected:** the card shows the ledger line with the remaining balance before recording; after recording, the interpreted facts (project name, job reference) with their quotes and `artifact · location`, the packages read from the body table (or from a readable attachment, located `Attachment <name> · line N`), any attachments with their type, size, digest and the text read from them, and the three digests under "Show full digests". The decision then offers **Create a project** (name and job reference prefilled from the interpretation and editable), **Link an existing project** (a project picker by name and job reference) and **Reject**; each needs a reason and the exact-digest attestation.
 - **Abort if:** the digest shown is not the digest attested, the ledger refuses the call, or the model returns facts the body does not carry — stop and keep the row undecided rather than approving a guess.
 - **Live.** One charge against the $6 cap. A `create` decision is the only canonical write in the whole run; a `reject` leaves an audit line and nothing else.
 
@@ -198,7 +199,7 @@ npm run gc-gmail:local -- followup-export <followupId> > followup-register.csv
 
 | Item | State | What the demo says instead |
 | --- | --- | --- |
-| Attachments | Not read, not stored. The live transport has no attachment scope and the pilot row holds none. | Say so; the body table is the only package source. |
+| Attachments | Text only, on the attested message: five files, 2 MiB each, no original bytes stored, and the model does not interpret them — only the deterministic package scan does. | Say that the file's text was read and that no attachment reached the model. |
 | Second counterparty / price comparison | Not built. One inquiry and one counterpart per package, and register facts carry no price. | No like-for-like set exists, so no comparison is shown. |
 | Public-source research | Not built. There is no web client in `src/server/` and the model call sends no tools. | Explicitly state that no public evidence was retrieved. |
 | Verified package codes | A package code is a source token from the body table; nothing verifies it against a drawing or sheet. | Packages stay "Provisional". |

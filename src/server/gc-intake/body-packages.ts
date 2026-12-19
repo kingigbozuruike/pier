@@ -13,7 +13,8 @@ export interface BodyPackage {
 }
 
 export type BodyPackageTable =
-  | { state: "found"; packages: BodyPackage[] }
+  | { state: "found"; /** The one artifact the rows came from, named for the operator. */ source?: string;
+      packages: BodyPackage[] }
   | { state: "not_read"; reason: string };
 
 const cells = (line: string) => line.split(",").map((cell) => cell.trim());
@@ -31,6 +32,30 @@ function hasCycle(packages: BodyPackage[]) {
     }
   }
   return false;
+}
+
+/**
+ * Read the one package table out of the readable artifacts of a message: the body and, when they
+ * were read, its attachments. Each artifact is scanned by the same deterministic reader; two tables
+ * in one message is reported as not read rather than picking one.
+ */
+export function readPackageTableFromSources(sources: { artifact: string; text: string }[]): BodyPackageTable {
+  const found: { source: string; packages: BodyPackage[] }[] = [];
+  let reason: string | null = null;
+  for (const source of sources) {
+    const table = readBodyPackageTable(source.text);
+    if (table.state === "found") {
+      found.push({ source: source.artifact, packages: table.packages.map((row) => ({
+        ...row, location: `${source.artifact} · ${row.location.replace(/^Body line /, "line ")}` })) });
+    } else if (reason === null) reason = `${source.artifact}: ${table.reason}`;
+  }
+  if (found.length > 1) {
+    return { state: "not_read", reason: `${new Intl.ListFormat("en", { type: "conjunction" })
+      .format(found.map((item) => item.source))} both carry a package table. None is used: reject this intake or ask `
+      + "for one source with a single table." };
+  }
+  return found.length ? { state: "found", source: found[0]!.source, packages: found[0]!.packages }
+    : { state: "not_read", reason: reason ?? "No explicit package table in the message body" };
 }
 
 /**
