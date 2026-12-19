@@ -101,6 +101,22 @@ export interface GcLiveInquiryView {
   expired: boolean;
 }
 
+/**
+ * The guarded pilot steps that still have durable semantics in this database and can be
+ * driven from the browser. Each entry carries the exact digest the operator must attest;
+ * a step absent here is either done, stale, or still a CLI-only step.
+ */
+export interface GcLiveStepsView {
+  /** Draft the follow-up from the current accepted revision (no provider or model call). */
+  draftFollowup: { forecastRevisionId: string } | null;
+  /** Accept the reviewed reply as the next forecast revision. */
+  acceptInquiryRevision: { registerSha256: string; priorRevisionId: string | null } | null;
+  /** Accept the reviewed follow-up reply as the next forecast revision. */
+  acceptFollowupRevision: { reviewedSha256: string; priorRevisionId: string } | null;
+  /** Close the follow-up against the exact stored assessment digest. */
+  closeFollowup: { assessmentSha256: string; forecastRevisionId: string; resolvable: boolean } | null;
+}
+
 export interface GcPackageView {
   /** Stable register identity, not a package code. */
   id: string;
@@ -121,6 +137,8 @@ export interface GcPackageView {
   audit: GcAuditEntry[];
   /** Present only for a pilot-backed package: the exact initial inquiry and its receipt. */
   inquiry: GcLiveInquiryView | null;
+  /** Present only for a pilot-backed package whose evidence is still readable. */
+  steps: GcLiveStepsView | null;
 }
 
 export interface GcAuditEntry {
@@ -380,6 +398,7 @@ function buildPackage(input: {
     audit: input.audit.filter((entry) => ids.has(entry.entityId)
       || (data && (entry.metadata.baselineId === data.baseline.id || entry.metadata.inquiryId === data.inquiryId))),
     inquiry: null,
+    steps: null,
   };
 }
 

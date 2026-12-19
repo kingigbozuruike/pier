@@ -9,7 +9,7 @@ import { canViewGcWorkspace } from "@/server/gc-intake/workspace-access";
 import { loadGcWorkspace } from "@/server/gc-intake/workspace-read-model";
 import { createLiveWorkspaceAdapter } from "@/server/gc-intake/workspace-live";
 import { nativeNotFound } from "@/server/not-found";
-import { approveLiveDraft, submitLiveDraft } from "./actions";
+import { approveLiveDraft, submitLiveDraft, submitLiveStep } from "./actions";
 
 export const metadata = { title: "Live GC workspace" };
 
@@ -28,5 +28,5 @@ export default async function LiveGcWorkspacePage({ params }: { params: Promise<
   return <GcWorkspaceView workspace={workspace} attentionOnly={false}
     liveHref={`/projects/${projectId}/gc`}
     liveActions={{ approve: approveLiveDraft.bind(null, projectId), send: submitLiveDraft.bind(null, projectId),
-      policy: liveActionPolicy() }} />;
+      step: submitLiveStep.bind(null, projectId), policy: liveActionPolicy() }} />;
 }

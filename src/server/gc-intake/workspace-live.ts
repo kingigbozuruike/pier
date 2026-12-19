@@ -4,9 +4,10 @@ import type { LiveFollowupEnvelope } from "./gmail-live-followup";
 import type { ProcurementBaseline } from "./procurement-forecast";
 import type { PackageCode } from "./proposal";
 import type { ReplyPackageFacts } from "./reply-facts";
+import { liveFollowupCloseTarget } from "./gmail-live-forecast";
 import {
   packageNames, type ForecastResult, type GcAuditEntry, type GcDecisionView, type GcFollowupView,
-  type GcLiveInquiryView, type GcPackageView, type GcRevisionView, type GcWorkspaceAdapter,
+  type GcLiveInquiryView, type GcLiveStepsView, type GcPackageView, type GcRevisionView, type GcWorkspaceAdapter,
 } from "./workspace-read-model";
 import { nextAction, packageStatus, sortPackages, type GcFollowupState } from "./workspace-summary";
 
@@ -156,6 +157,32 @@ function auditFor(inquiry: InquiryRow, followup: FollowupRow | null, reply: Repl
   return entries.sort((a, b) => b.occurredAt.getTime() - a.occurredAt.getTime());
 }
 
+/** Which guarded pilot steps are still actionable, from stored digests only. */
+async function stepsFor({ inquiry, followup, reply, binding, db }: {
+  inquiry: InquiryRow; followup: FollowupRow | null; reply: ReplyRow | null;
+  binding: Pick<LiveWorkspaceSource["binding"], "orgId" | "bindingId">; db: pg.Pool;
+}): Promise<GcLiveStepsView> {
+  const tip = inquiry.forecast_revisions.at(-1) ?? null;
+  const accepted = new Set(inquiry.forecast_revisions.map((item) => item.registerSha256));
+  const hasBaseline = !!inquiry.forecast_baseline;
+  const reviewedRegister = !!inquiry.register_reviewed_by && !!inquiry.register_sha256;
+  const draftFollowup = hasBaseline && reviewedRegister && tip && !followup ? { forecastRevisionId: tip.id } : null;
+  const acceptInquiryRevision = hasBaseline && reviewedRegister && inquiry.register_sha256 && !accepted.has(inquiry.register_sha256)
+    ? { registerSha256: inquiry.register_sha256, priorRevisionId: tip?.id ?? null } : null;
+  const acceptFollowupRevision = hasBaseline && tip && followup?.status === "provider_accepted" && reply?.reviewed_sha256
+    && tip.id === followup.forecast_revision_id && !accepted.has(reply.reviewed_sha256)
+    ? { reviewedSha256: reply.reviewed_sha256, priorRevisionId: tip.id } : null;
+  const readyToClose = !!followup && followup.status === "provider_accepted" && !!reply?.reviewed_at && !!tip
+    && tip.id !== followup.forecast_revision_id && !reply.closed_at;
+  let closeFollowup: GcLiveStepsView["closeFollowup"] = null;
+  if (readyToClose && followup) {
+    closeFollowup = await liveFollowupCloseTarget(db, binding, followup.id)
+      .then((target) => ({ ...target }))
+      .catch(() => null);
+  }
+  return { draftFollowup, acceptInquiryRevision, acceptFollowupRevision, closeFollowup };
+}
+
 export interface LiveWorkspaceSource {
   db: pg.Pool;
   binding: { orgId: string; bindingId: string };
@@ -206,7 +233,8 @@ export function createLiveWorkspaceAdapter(ctx: LiveWorkspaceSource): GcWorkspac
         .map((row) => [row.id, row.display_name]) : []);
       const followupByInquiry = new Map(followups.rows.map((row) => [row.inquiry_id, row]));
       const replyByFollowup = new Map(replies.map((row) => [row.followup_id, row]));
-      const packages = inquiries.rows.map((inquiry): GcPackageView => {
+      const packages: GcPackageView[] = [];
+      for (const inquiry of inquiries.rows) {
         const followup = followupByInquiry.get(inquiry.id) ?? null;
         const reply = followup ? replyByFollowup.get(followup.id) ?? null : null;
         const closure = reply && reply.resolution && reply.closed_at && reply.closed_by
@@ -248,7 +276,8 @@ export function createLiveWorkspaceAdapter(ctx: LiveWorkspaceSource): GcWorkspac
             threadId: inquiry.provider_thread_id ?? "", rfcMessageId: inquiry.rfc_message_id } : null,
           registerReviewed: !expired && !!inquiry.register_reviewed_by, expiresAt: inquiry.expires_at, expired,
         };
-        return {
+        const steps = expired ? null : await stepsFor({ inquiry, followup, reply, binding: ctx.binding, db: ctx.db });
+        packages.push({
           id: inquiry.id, name: baselineRow ? packageNames[baselineRow.packageCode] : "Trade package (not yet interpreted)",
           code: baselineRow?.packageCode ?? null, codeVerified: !!baselineRow,
           sourceLabel: "Live Gmail pilot register", status, needByWeek: baselineRow?.baseline.requiredWeek.value ?? null,
@@ -257,9 +286,9 @@ export function createLiveWorkspaceAdapter(ctx: LiveWorkspaceSource): GcWorkspac
           baseline: baselineRow ? { id: `live-baseline-${inquiry.id}`, baseline: baselineRow.baseline,
             reason: baselineRow.reason, createdAt: new Date(baselineRow.createdAt),
             createdByName: names.get(baselineRow.createdBy) ?? "Recorded operator" } : null,
-          revisions, current, prior, decision, followup: followupView, audit, inquiry: inquiryView,
-        };
-      });
+          revisions, current, prior, decision, followup: followupView, audit, inquiry: inquiryView, steps,
+        });
+      }
       const project = await requireProject(ctx.db, actor, projectId);
       const label = leaseHealthy ? "Live Gmail test pilot (expires ≤168h)"
         : "Live Gmail test pilot (content withheld: retention lease unavailable)";
