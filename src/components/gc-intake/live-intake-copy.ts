@@ -1,0 +1,43 @@
+/**
+ * The exact copy of the live intake card's inspected-body and attestation states. Kept apart from
+ * the component so a unit test can pin the labels and sentences a person is asked to trust before
+ * one metered interpretation runs; the component renders these very strings.
+ */
+export const intakeCopy = {
+  inspectedFrom: "From",
+  inspectedSubject: "Subject",
+  messageIdLabel: "Message-ID",
+  threadLabel: "thread",
+  bodyDigestLabel: "Body digest",
+  attestButton: "Attest this exact body",
+  attested: "Body digest attested.",
+  attestSentence: "Attesting pins this body digest. The interpretation reads this text once; it fetches no attachment and sends nothing.",
+  confirmSentence: "I reviewed this exact message. This reads the body only, fetches no attachment and sends nothing.",
+  decisionConfirmSentence: "I decided against this exact proposal digest. Creating or linking writes the project only; it sends nothing.",
+  digestNote: "The digest is filled in only by attesting the body you just read. Nothing is recorded without it.",
+  reasonPlaceholder: "Why this decision is right for this message.",
+  createPrefillNote: "Project name and job reference come from the interpretation and are editable; check them before creating.",
+  rejectNote: "Reject keeps the message out of every project. Your reason and the digests stay in the expiring pilot store, and the record is deleted when it expires.",
+  rejectKeptLine: "No project was created or changed. The headers, digests and interpretation stay in the expiring pilot store until it expires.",
+  rejectedHeading: "Rejected intakes",
+  rejectedDescription: "Each reject leaves one line with who decided, when and why. The row itself leaves the list.",
+  reasons: {
+    attestation: "Review the exact proposal digest before deciding.",
+    wrongMessageId: "Use the Gmail message ID, not a subject, link or search text.",
+    reason: "Give the reason you decided this way.",
+  },
+} as const;
+
+/** The metered-call sentence, with the ledger balance when it is known. */
+export function intakeNotice(ledgerMicros: number | null) {
+  const left = ledgerMicros === null ? "" : ` — $6 cap, $${(ledgerMicros / 1_000_000).toFixed(2)} left`;
+  return `Recording interprets this message once against the pilot ledger${left}. It reads the body only, fetches no attachment and sends nothing.`;
+}
+
+/** Sentence case for a fact key: `project_name` reads `Project name`. */
+export function factLabel(field: string) {
+  const words = field.replaceAll("_", " ");
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+export const shortDigest = (value: string) => `${value.slice(0, 8)}…${value.slice(-8)}`;

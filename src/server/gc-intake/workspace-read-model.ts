@@ -192,12 +192,35 @@ export interface GcAuditEntry {
   metadata: Record<string, unknown>;
 }
 
+/** One live, body-only intake in the expiring pilot store: evidence, its deterministic package read and the decision. */
+export interface GcLiveIntakeView {
+  id: string;
+  source: { messageId: string; threadId: string; from: string; subject: string };
+  bodySha256: string;
+  proposalSha256: string;
+  /** The deterministic package read the decision also pins, so a later scan cannot be substituted. */
+  packagesSha256: string;
+  facts: { field: string; state: string; value: string | null; quote: string; location: string }[];
+  packages: {
+    state: "found" | "not_read";
+    reason: string | null;
+    items: { code: string; scope: string | null; needByWeek: number | null; dependsOn: string | null; location: string }[];
+  };
+  decision: { kind: "create" | "link" | "reject"; projectId: string | null; reason: string;
+    decidedByName: string; decidedAt: Date } | null;
+  expiresAt: Date;
+}
+
 export interface GcWorkspace {
   label: string;
   transport: GcTransport;
   project: ProjectRef;
   packages: GcPackageView[];
   audit: GcAuditEntry[];
+  /** Live pilot only: undecided intakes and the ones already linked to this project. */
+  liveIntakes?: GcLiveIntakeView[];
+  /** Live pilot only: rejected intakes kept as a one-line audit record until the row expires. */
+  rejectedIntakes?: GcLiveIntakeView[];
   /** Null when the source records never expire (canonical tables). */
   expiresAt: Date | null;
   asOf: Date;
