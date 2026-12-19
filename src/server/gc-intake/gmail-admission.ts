@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { Db } from "../db/pool";
 import type { GmailHeaderPage } from "../mail/gmail-readonly";
+import { replySenderMatches } from "./trade-directory";
 
 const batchLimit = 50;
 const excerptLimit = 4096;
@@ -111,7 +112,8 @@ function route(item: GmailListing, headers: GmailMetadata, policy: AdmissionPoli
   const refs = [headers.inReplyTo, ...(headers.references ?? [])].filter((ref) => ref !== undefined);
   if (known.length) {
     if (!verified) return { tier: "ambiguous", reason: "unverified_sender" };
-    const expected = known.filter((thread) => addressed && equalsAddress(thread.sender, headers.from));
+    // A directory contact with a plus-addressed address also answers from its base mailbox.
+    const expected = known.filter((thread) => addressed && replySenderMatches(thread.sender, headers.from));
     if (!expected.length) return { tier: "ambiguous", reason: "participant_mismatch" };
     const matched = expected.filter((thread) =>
       refs.length > 0 && refs.every((ref) => thread.referenceIds.includes(ref)));

@@ -55,11 +55,9 @@ export async function submitLiveDraft(projectId: string, _state: ActionState, fo
   try {
     const policy = liveActionPolicy();
     if (!policy.send) return failure(new Error(policy.reason));
-    const recipient = process.env.PIER_GMAIL_TEST_RECIPIENT?.trim();
-    if (!recipient) return failure(new Error("The allowed test recipient is not configured."));
     const actor = await authorized();
     const input = draftInput(form);
-    const result = await deliverDraftFromWorkspace(await createLiveContext(actor, projectId), projectId, input.kind, input.refId, recipient);
+    const result = await deliverDraftFromWorkspace(await createLiveContext(actor, projectId), projectId, input.kind, input.refId);
     revalidatePath(`/projects/${projectId}/gc/live`);
     return { ok: true, message: `Sent and recorded. Receipt ${result.providerMessageId}.` };
   } catch (error) {

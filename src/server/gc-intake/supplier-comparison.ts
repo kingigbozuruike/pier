@@ -6,15 +6,26 @@ import Decimal from "decimal.js";
  * extrapolates a unit or ranks an offer that is not directly comparable, and nothing here is an
  * award: every price is a supplier statement and every result is labelled as unverified.
  *
- * "Independent" means a different sender domain. Two replies from one counterparty are that
- * counterparty, not a comparison.
+ * "Independent" means two different approved directory contacts quoting the same package. A mail
+ * domain decides nothing: two plus-addressed variants of one pilot inbox are two contacts, and one
+ * supplier writing from two domains is still one supplier.
  */
+
+/** Who stated an offer: the approved directory contact that inquiry was addressed to. */
+export interface CounterpartyIdentity {
+  /** Stable directory contact id; two offers with the same id are one counterparty. */
+  id: string;
+  company: string;
+  trade: string;
+  address: string;
+  /** False for a reply whose inquiry was not pinned to a directory contact, so independence is unknown. */
+  approved: boolean;
+}
 
 export interface CounterpartyOffer {
   /** The inquiry this offer came from, so the screen can point at its evidence. */
   inquiryId: string;
-  /** The counterparty's sender domain, lowercased. */
-  senderDomain: string;
+  counterparty: CounterpartyIdentity;
   /** Null when the reply carried no usable price, with the reason kept beside it. */
   price: { amount: string; currency: string; basis: string; quote?: string | null; location?: string | null } | null;
   /** The exclusions the reply stated, if any. They decide comparability, not the price. */
@@ -26,7 +37,7 @@ export interface CounterpartyOffer {
 
 export interface ComparedOffer {
   inquiryId: string;
-  senderDomain: string;
+  counterparty: CounterpartyIdentity;
   amount: string;
   currency: string;
   basis: string;
@@ -39,7 +50,7 @@ export interface ComparedOffer {
 
 export type SupplierComparison =
   | { state: "none"; reason: string }
-  | { state: "single"; senderDomain: string; reason: string }
+  | { state: "single"; counterparty: CounterpartyIdentity; reason: string }
   | { state: "incomparable"; reason: string; offers: ComparedOffer[] }
   | { state: "comparable"; currency: string; basis: string; offers: ComparedOffer[]; lowest: ComparedOffer;
       spread: string; note: string };
@@ -61,16 +72,33 @@ export function compareOffers(offers: CounterpartyOffer[]): SupplierComparison {
   const priced = reviewed.filter((offer): offer is CounterpartyOffer & { price: NonNullable<CounterpartyOffer["price"]> } =>
     offer.price !== null);
   if (!priced.length) return { state: "none", reason: "No reviewed reply states a price." };
-  const domains = [...new Set(priced.map((offer) => offer.senderDomain))];
-  if (domains.length === 1) {
-    return { state: "single", senderDomain: domains[0]!,
+
+  const shown: ComparedOffer[] = priced.map((offer) => ({ inquiryId: offer.inquiryId,
+    counterparty: offer.counterparty, amount: offer.price.amount, currency: offer.price.currency,
+    basis: offer.price.basis, leadWeeks: offer.leadWeeks, quote: offer.price.quote ?? null,
+    location: offer.price.location ?? null }));
+
+  const unapproved = priced.filter((offer) => !offer.counterparty.approved);
+  if (unapproved.length) {
+    return { state: "incomparable", offers: shown,
+      reason: "At least one reply is not pinned to an approved trade directory contact, so Pier cannot show it "
+        + "is a different counterparty from the others. Send that package's inquiry from the approved directory." };
+  }
+
+  const contacts = [...new Set(priced.map((offer) => offer.counterparty.id))];
+  if (contacts.length === 1) {
+    return { state: "single", counterparty: priced[0]!.counterparty,
       reason: "One counterparty has stated a price. A comparison needs a second, independent counterparty." };
   }
 
-  const shown: ComparedOffer[] = priced.map((offer) => ({ inquiryId: offer.inquiryId,
-    senderDomain: offer.senderDomain, amount: offer.price.amount, currency: offer.price.currency,
-    basis: offer.price.basis, leadWeeks: offer.leadWeeks, quote: offer.price.quote ?? null,
-    location: offer.price.location ?? null }));
+  const perContact = new Map<string, number>();
+  for (const offer of priced) perContact.set(offer.counterparty.id, (perContact.get(offer.counterparty.id) ?? 0) + 1);
+  if ([...perContact.values()].some((count) => count > 1)) {
+    return { state: "incomparable", offers: shown,
+      reason: "One counterparty has stated a price for this package more than once. Ask which statement stands before "
+        + "comparing; nothing here is averaged, ranked or chosen between them." };
+  }
+
   const shape = comparableShape(shown);
   const shapes = new Set(shown.map((offer) => `${offer.currency} · ${normalise(offer.basis)}`));
   if (shapes.size > 1) {

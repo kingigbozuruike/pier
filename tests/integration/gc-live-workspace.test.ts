@@ -3,7 +3,7 @@ import { afterEach, expect, it } from "vitest";
 import { closePool, getPool } from "../../src/server/db/pool";
 import type { LiveContext } from "../../src/server/gc-intake/gmail-live-test";
 import { approveDraftFromWorkspace } from "../../src/server/gc-intake/live-workspace-actions";
-import { liveActionPolicy } from "../../src/server/gc-intake/live-local";
+import { liveActionPolicy, livePagePolicy } from "../../src/server/gc-intake/live-local";
 import { deriveProcurementForecast, type ProcurementBaseline } from "../../src/server/gc-intake/procurement-forecast";
 import type { ReplyPackageFacts } from "../../src/server/gc-intake/reply-facts";
 import { loadGcWorkspace } from "../../src/server/gc-intake/workspace-read-model";
@@ -153,13 +153,20 @@ it("keeps approval, send and reply interpretation behind the local live gates", 
   expect(liveActionPolicy({ PIER_GMAIL_LOCAL_ENABLE: "1", PIER_GMAIL_LIVE_TEST: "1" }))
     .toMatchObject({ approve: true, send: false, interpret: false });
   expect(liveActionPolicy({ PIER_GMAIL_LOCAL_ENABLE: "1", PIER_GMAIL_LIVE_TEST: "1", PIER_GMAIL_READ_ENABLE: "1",
-    PIER_GMAIL_SEND_ENABLE: "1", PIER_GMAIL_TEST_RECIPIENT: "trade@example.invalid" }))
+    PIER_GMAIL_SEND_ENABLE: "1", PIER_GMAIL_POLICY_FILE: "/tmp/pilot-policy.json" }))
     .toMatchObject({ approve: true, send: true, interpret: false });
   expect(liveActionPolicy({ PIER_GMAIL_LOCAL_ENABLE: "1", PIER_GMAIL_LIVE_TEST: "1", PIER_GMAIL_MODEL_ENABLE: "1",
     ANTHROPIC_API_KEY: "test-key", PIER_ANTHROPIC_PRICING_CONFIRMED: anthropicPricing }))
     .toMatchObject({ interpret: true, read: false });
   expect(liveActionPolicy({ PIER_GMAIL_LOCAL_ENABLE: "1", PIER_GMAIL_LIVE_TEST: "1", PIER_GMAIL_READ_ENABLE: "1" }))
     .toMatchObject({ read: true, interpret: false });
+  const gates = { PIER_GMAIL_LOCAL_ENABLE: "1", PIER_GMAIL_LIVE_TEST: "1", PIER_GMAIL_READ_ENABLE: "1",
+    PIER_GMAIL_SEND_ENABLE: "1" };
+  // The page never offers a send the protected directory cannot back: an unset file is a gate,
+  // an unreadable one is a stated read failure rather than a send the action would then refuse.
+  await expect(livePagePolicy(gates)).resolves.toMatchObject({ send: false });
+  await expect(livePagePolicy({ ...gates, PIER_GMAIL_POLICY_FILE: "/nonexistent/pier-policy.json" }))
+    .resolves.toMatchObject({ send: false, reason: "The protected trade directory could not be read, so no test recipient is approved." });
 });
 
 it("shows a reply clock only for an inquiry the pilot actually delivered", async () => {
@@ -284,4 +291,78 @@ it("keeps the reply steps for a sent inquiry that has no baseline yet", async ()
   expect(pkg.baseline).toBeNull();
   expect(pkg.steps?.recordInquiryReply).toEqual({ refId: inquiryId });
   expect(pkg.steps?.draftFollowup).toBeNull();
+});
+
+it("compares one package's two approved directory contacts, never their shared pilot domain", async () => {
+  const db = getPool();
+  const binding = bindingOf(randomUUID());
+  const projectId = randomUUID();
+  await db.query("insert into projects (id,org_id,name,created_by) values ($1,$2,'Live Comparison Pilot',$3)", [projectId, ORG_A, avery.userId]);
+  await db.query(
+    `insert into gc_gmail_readonly_accounts (org_id,binding_id,user_id,provider_subject,mailbox_address,sealed_refresh_token,history_id)
+     values ($1,$2,$3,'sub',$4,$5,'1')`,
+    [ORG_A, binding.bindingId, avery.userId, binding.email, "x".repeat(64)]);
+  await db.query("insert into gc_gmail_retention_health(singleton,worker_id,healthy_at) values (true,$1,clock_timestamp())", [randomUUID()]);
+  const expiry = new Date(Date.now() + 6 * 60 * 60 * 1000);
+  const priceFacts = (amount: string, lead: number) => [
+    { field: "unit_price", state: "provisional", evidence: [{ value: amount, quote: `Price: ${amount} USD per tonne`,
+      source: { artifactId: "gmail:reply", providerSourceId: "unit_price", location: "Body line 7" } }], reviewedBy: avery.userId },
+    { field: "price_currency", state: "provisional", evidence: [{ value: "USD", quote: `Price: ${amount} USD per tonne`,
+      source: { artifactId: "gmail:reply", providerSourceId: "price_currency", location: "Body line 7" } }], reviewedBy: avery.userId },
+    { field: "price_basis", state: "provisional", evidence: [{ value: "per tonne", quote: `Price: ${amount} USD per tonne`,
+      source: { artifactId: "gmail:reply", providerSourceId: "price_basis", location: "Body line 7" } }], reviewedBy: avery.userId },
+    { field: "lead_weeks", state: "provisional", evidence: [{ value: lead, quote: `Lead weeks: ${lead}`,
+      source: { artifactId: "gmail:reply", providerSourceId: "lead_weeks", location: "Body line 1" } }], reviewedBy: avery.userId },
+  ];
+  // One pilot inbox, two approved contacts: a plus-addressed pair of the same domain.
+  const insert = async (contact: { id: string; company: string; address: string }, amount: string, messageN: number) => {
+    const id = randomUUID();
+    const envelope = { purpose: "pier_gmail_test_inquiry", from: binding.email, to: contact.address,
+      subject: "Pier test inquiry SUM-104 steel: lead time and indicative price", bodyText: "Fictional test inquiry only.",
+      returnBy: "2020-01-10", rfcMessageId: `<pier-test-${id}@pier.local>`, projectId,
+      package: { code: "steel", scope: "Structural steel framing", needByWeek: 48 },
+      counterparty: { id: contact.id, trade: "structural steel", company: contact.company, address: contact.address },
+      source: { messageId: `msg-${messageN}`, proposalSha256: "a".repeat(64) } };
+    const register = { messageId: `reply-${contact.id}-${messageN}`, threadId: `t-${contact.id}`, correlatedTo: envelope.rfcMessageId,
+      attestation: { counterpartSentMessageId: `<r-${contact.id}@pier.local>`, bodySha256: "b".repeat(64), attestedBy: avery.userId },
+      proposal: { facts: priceFacts(amount, 34) } };
+    await getPool().query(
+      `insert into gc_gmail_test_inquiries
+         (id,org_id,binding_id,project_id,source_message_key,package_code,contact_id,proposal,envelope,envelope_sha256,status,
+          created_at,expires_at,forecast_baseline,forecast_baseline_sha256,forecast_revisions,provider_message_id,provider_thread_id,
+          rfc_message_id,reply_message_key,register,register_sha256,register_reviewed_by,register_reviewed_at,
+          approved_by,approved_at)
+       values ($1,$2,$3,$4,$5,'steel',$6,$7,$8,$9,'provider_accepted',clock_timestamp(),$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,
+         $20,clock_timestamp(),$21,clock_timestamp())`,
+      [id, ORG_A, binding.bindingId, projectId, canonicalHash(`msg-${messageN}-${contact.id}`), contact.id,
+        { messageId: `msg-${messageN}`, proposal: { facts: [] } }, envelope, canonicalHash(envelope), expiry,
+        { packageCode: "steel", baseline, reason: "Fictional baseline", createdBy: avery.userId,
+          createdAt: new Date().toISOString(), sourceRegisterSha256: "c".repeat(64) }, "d".repeat(64), "[]",
+        `message-${id}`, `t-${contact.id}`, envelope.rfcMessageId, canonicalHash(register.messageId), register,
+        canonicalHash(register), avery.userId, avery.userId]);
+    return id;
+  };
+  const mill = { id: "steelworks-mills", company: "Steelworks Mills", address: `pilot+steel@${new URL(`mailto:${binding.email}`).pathname.split("@")[1]}` };
+  const fabrication = { id: "harbor-fabrication", company: "Harbor Fabrication",
+    address: `pilot+fabrication@${new URL(`mailto:${binding.email}`).pathname.split("@")[1]}` };
+  const millId = await insert(mill, "1240.50", 1);
+  const fabricationId = await insert(fabrication, "1180.00", 1);
+
+  await closePool();
+  const workspace = await loadGcWorkspace(avery, projectId, createLiveWorkspaceAdapter({ db: getPool(), binding }));
+  const pkg = workspace.packages.find((item) => item.id === millId)!;
+  expect(pkg.comparison).toMatchObject({ state: "comparable", currency: "USD", basis: "per tonne", spread: "60.50" });
+  if (pkg.comparison?.state !== "comparable") throw new Error("expected a comparable set");
+  expect(pkg.comparison.offers.map((offer) => offer.inquiryId)).toEqual([fabricationId, millId]);
+  expect(pkg.comparison.offers.map((offer) => offer.counterparty.id)).toEqual(["harbor-fabrication", "steelworks-mills"]);
+  expect(pkg.comparison.lowest.counterparty.address).toBe(fabrication.address);
+  expect(new URL(`mailto:${mill.address}`).pathname.split("@")[1])
+    .toBe(new URL(`mailto:${fabrication.address}`).pathname.split("@")[1]);
+
+  // A second statement from a counterparty that already priced the package is not a second counterparty.
+  await insert(mill, "1300.00", 2);
+  const repeated = await loadGcWorkspace(avery, projectId, createLiveWorkspaceAdapter({ db: getPool(), binding }));
+  expect(repeated.packages.find((item) => item.id === millId)!.comparison).toMatchObject({ state: "incomparable" });
+  const repeatedComparison = repeated.packages.find((item) => item.id === millId)!.comparison;
+  expect(repeatedComparison?.state === "incomparable" ? repeatedComparison.reason : "").toMatch(/more than once/);
 });
