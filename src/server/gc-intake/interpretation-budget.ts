@@ -20,14 +20,22 @@ export async function reserveInterpretationBudget(actor: Actor, worstCaseMicros:
 }
 
 export async function haltInterpretationBudget(actor: Actor) {
-  await reserve(actor, (reserved) => capMicros - reserved, true);
   await withTx(async (db) => {
     await lockLedger(db);
-    const { halted } = await readLedger(db);
+    const { reserved, halted } = await readLedger(db);
+    if (reserved < capMicros) await insertReservation(db, actor, capMicros - reserved);
     if (!halted) {
       await recordAudit(db, actor, { eventType: haltedEvent, entityType: "gc_interpretation_budget", entityId: ledger, metadata: {} });
     }
   });
+}
+
+async function insertReservation(db: Db, actor: Actor, worstCaseMicros: number) {
+  const reservationId = randomUUID();
+  await recordAudit(db, actor, {
+    eventType: event, entityType: "gc_interpretation_budget", entityId: ledger, metadata: { worstCaseMicros, reservationId },
+  });
+  return reservationId;
 }
 
 async function readLedger(db: Db) {
@@ -81,19 +89,13 @@ export async function readInterpretationBudget() {
   });
 }
 
-async function reserve(actor: Actor, amount: (reserved: number) => number, halting = false) {
+async function reserve(actor: Actor, amount: (reserved: number) => number) {
   return withTx(async (db) => {
     await lockLedger(db);
     const { reserved, halted } = await readLedger(db);
-    if (halted && !halting) throw new Error("Interpretation budget exhausted");
     const worstCaseMicros = amount(reserved);
-    if (worstCaseMicros === 0 && reserved === capMicros) return null;
-    if (worstCaseMicros < 1 || reserved + worstCaseMicros > capMicros) throw new Error("Interpretation budget exhausted");
-    const reservationId = randomUUID();
-    await recordAudit(db, actor, {
-      eventType: event, entityType: "gc_interpretation_budget", entityId: ledger, metadata: { worstCaseMicros, reservationId },
-    });
-    return reservationId;
+    if (halted || worstCaseMicros < 1 || reserved + worstCaseMicros > capMicros) throw new Error("Interpretation budget exhausted");
+    return insertReservation(db, actor, worstCaseMicros);
   });
 }
 

@@ -148,10 +148,13 @@ it("gates fictional source evidence and keeps one durable aggregate budget acros
   expect(restarted.status).toBe(0);
   expect(JSON.parse(restarted.stdout)).toEqual(settled);
   await expect(reserveInterpretationBudget(sam, settled.remainingMicros + 1)).rejects.toThrow("budget exhausted");
-  const held = (await reserveInterpretationBudget(avery, 1_000))!;
-  await haltInterpretationBudget(avery);
-  await releaseInterpretationBudget(avery, held, 10);
+  const held = await reserveInterpretationBudget(avery, 1_000);
+  await Promise.all([haltInterpretationBudget(avery), releaseInterpretationBudget(avery, held, 10)]);
   await expect(reserveInterpretationBudget(avery, 1_000)).rejects.toThrow("budget exhausted");
+  const halt = await getPool().query<{ fill: string; marker: string }>(
+    `select (select xmin::text from audit_events where event_type = 'gc_interpretation.halted') as marker,
+            (select xmin::text from audit_events where event_type = 'gc_interpretation.reserved' order by id desc limit 1) as fill`);
+  expect(halt.rows[0]!.fill).toBe(halt.rows[0]!.marker);
   expect((await readInterpretationBudget()).remainingMicros).toBe(0);
   expect([await getIntakeReview(avery, a.review.id), await getInquiryReview(avery, a.review.id),
     await getTradeReply(avery, accepted.id)]).toEqual(before);
