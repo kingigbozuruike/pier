@@ -43,7 +43,7 @@ describe("migrations", () => {
     expect((await migrate(url)).applied).toEqual([]);
   });
 
-  it.each([6, 10, 14, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35])("upgrades a seeded database at migration %i without changing applied migration checksums", async (through) => {
+  it.each([6, 10, 14, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36])("upgrades a seeded database at migration %i without changing applied migration checksums", async (through) => {
     const url = scratchUrl();
     const mainMigrations = await mkdtemp(join(tmpdir(), "pier-main-migrations-"));
     try {

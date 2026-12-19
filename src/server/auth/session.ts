@@ -1,8 +1,12 @@
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import type { Actor } from "../actor";
 import { ConfigError, getConfig } from "../config";
 import { getPool, isUuid } from "../db/pool";
 import { AppError } from "../errors";
+import {
+  PILOT_SESSION_ADAPTER, PILOT_SESSION_COOKIE, pilotRequestAllowed, pilotSignInConfig, resolvePilotSession,
+  type PilotSignInConfig,
+} from "./pilot-signin";
 
 /**
  * Session provider contract. A hosted pilot plugs an approved provider in
@@ -81,11 +85,33 @@ class LocalSeededSessionProvider implements SessionProvider {
   }
 }
 
+/**
+ * Dedicated local pilot provider. There is no default identity and no request-supplied one: the only
+ * way in is a live session created by redeeming a pairing code, and every read re-checks the exact
+ * binding owner, tenant, admin role and mailbox. The seeded picker and its cookie are not consulted.
+ */
+class LocalPilotSessionProvider implements SessionProvider {
+  readonly kind = PILOT_SESSION_ADAPTER;
+
+  constructor(private readonly config: PilotSignInConfig) {}
+
+  async getActor(): Promise<Actor | null> {
+    const requestHeaders = await headers();
+    if (!pilotRequestAllowed(this.config, (name) => requestHeaders.get(name))) return null;
+    const token = (await cookies()).get(PILOT_SESSION_COOKIE)?.value;
+    return token ? resolvePilotSession(getPool(), this.config, token) : null;
+  }
+}
+
 export function getSessionProvider(): SessionProvider {
   const config = getConfig();
   if (config.sessionAdapter === "local-seeded") {
     if (config.mode !== "local") throw new ConfigError("local-seeded sessions are local-only");
     return new LocalSeededSessionProvider();
+  }
+  if (config.sessionAdapter === PILOT_SESSION_ADAPTER) {
+    if (config.mode !== "local") throw new ConfigError("local-pilot sessions are local-only");
+    return new LocalPilotSessionProvider(pilotSignInConfig());
   }
   throw new ConfigError(`Unknown session adapter "${config.sessionAdapter}"`);
 }
