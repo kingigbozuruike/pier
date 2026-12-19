@@ -39,3 +39,11 @@ Use `npm test -- tests/integration/gc-inquiry.test.ts tests/integration/migratio
 For the reply candidate, add `tests/integration/gc-trade-replies.test.ts` and `tests/e2e/gc-trade-replies.spec.ts` to the focused commands. The reply tests cover clean and 0019 upgrade paths, byte fidelity, tenant/mailbox replay after restart, exact sender/recipient/thread/correlation evidence, ineligible receipts, source and reply history, and authorized evidence at 1280px and 390px. The durable state remains independent of any in-memory simulator session.
 
 To stop using the slice, stop invoking the isolated simulator worker or the reply fixture command and remove the related browser entry points. Leave immutable receipt, outcome and source evidence intact. There is no migration rollback and no impact to the legacy sourcing jobs/outbox.
+
+## Price and cross-counterparty comparison
+
+A reviewed live reply may state a price. Three fields carry it, all source-cited like every other fact: `unit_price` (the amount with no symbol or separators, e.g. `1240.50`), `price_currency` (the ISO code the text states) and `price_basis` (the stated unit, e.g. `per tonne`, `per square metre`, `lump sum`). The interpretation copies them from the text, and the validator refuses a value whose digits or currency code are not in the quoted span. A range, a percentage, "POA", a total without a unit, or a missing currency or basis stays `unknown` or `uncertain`: nothing is converted, divided by a quantity or derived from two numbers.
+
+The comparison is deterministic and runs only over reviewed facts: two offers are comparable when they come from **different counterparty domains**, state the **same currency** and the **same basis**, and state **no conflicting exclusions**. Otherwise the screen says why they are not comparable — one counterparty, a different basis or currency, or different excluded scope — and shows the stated figures untouched. A comparable set is ordered by amount with the spread between lowest and highest, always labelled "Supplier statements, unverified and not a commitment. No currency is converted, no unit is inferred and nothing here is an award."
+
+Nothing in this path writes a project, a package, a forecast or an award; the offers live in the expiring pilot rows and the comparison is recomputed from them on each read.

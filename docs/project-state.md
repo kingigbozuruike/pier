@@ -52,6 +52,8 @@ Start in [sourcing](../src/server/sourcing/), [the worker entry point](../script
 
 ## In flight
 
+Supplier price and cross-counterparty comparison (open PR) adds three source-cited reply facts — `unit_price`, `price_currency` and `price_basis` — and a deterministic comparison over reviewed offers. Two offers compare only when they come from different counterparty domains with the same currency, the same basis and no conflicting exclusions; otherwise the screen names the reason and shows the stated figures untouched. Every result is labelled unverified supplier statements, never a commitment and never an award. See [the package model](gc-inquiry.md#price-and-cross-counterparty-comparison).
+
 Slices F, P and the live body-only intake are merged (rows above). The next deliverable is the [Summit Office demo runbook](gc-demo-runbook.md): a scripted operator run from project email to register CSV and audit history, with each step's gate, expected output, abort criteria, ledger charge and retention clock. It is a script, not authorization — every live step still needs King's approval for that run.
 
 The qualitative follow-up assertions are merged (#65, `5e65d28`). They remain supplier claims with fixture-level validation: the live fictional follow-up reported a post-model generic error, and the exact failing gate and persisted state from that output were not established. Rerun it on the current head before relying on the live path.

@@ -1,0 +1,51 @@
+import { compareOffers, type CounterpartyOffer, type SupplierComparison } from "./supplier-comparison";
+
+/** The facts a reviewed live reply may carry, as stored in its register. */
+interface Fact {
+  field: string;
+  state: string;
+  evidence: { value?: string | number }[];
+}
+
+interface ReviewedInquiry {
+  id: string;
+  recipient: string;
+  reviewed: boolean;
+  facts: Fact[];
+}
+
+const claimed = (facts: Fact[], field: string) => {
+  const fact = facts.find((item) => item.field === field);
+  if (!fact || fact.state === "unknown" || fact.state === "conflicting") return null;
+  const value = fact.evidence[0]?.value;
+  return value === undefined ? null : String(value).trim() || null;
+};
+
+const domainOf = (address: string) => address.trim().toLowerCase().split("@")[1] ?? address.trim().toLowerCase();
+
+/**
+ * Build the offers one package's inquiries can be compared on. The counterparty is the address Pier
+ * sent to, because that is who the price came from; a reply that has not been reviewed contributes
+ * nothing, and a reply without a stated price or basis contributes no price.
+ */
+export function offersForPackage(inquiries: ReviewedInquiry[]): CounterpartyOffer[] {
+  return inquiries.map((inquiry) => {
+    const amount = claimed(inquiry.facts, "unit_price");
+    const currency = claimed(inquiry.facts, "price_currency");
+    const basis = claimed(inquiry.facts, "price_basis");
+    const lead = claimed(inquiry.facts, "lead_weeks");
+    return {
+      inquiryId: inquiry.id,
+      senderDomain: domainOf(inquiry.recipient),
+      price: amount && currency && basis ? { amount, currency, basis } : null,
+      exclusions: claimed(inquiry.facts, "exclusions"),
+      leadWeeks: lead && /^\d{1,3}$/.test(lead) ? Number(lead) : null,
+      reviewed: inquiry.reviewed,
+    };
+  });
+}
+
+/** One package's comparison, deterministic over stored facts. */
+export function comparePackage(inquiries: ReviewedInquiry[]): SupplierComparison {
+  return compareOffers(offersForPackage(inquiries));
+}
