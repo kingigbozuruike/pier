@@ -39,7 +39,7 @@ test("queue explains routing, accepts and undoes coverage, and guards a frozen b
   });
   const mailbox = await configureSourcingMailbox(avery, { address: `queue-ui-${tag}@buyer.example`, displayName: "Queue review fixture", enabled: true });
   try {
-    const { runId, projectId, packageId } = await startQueue("Juniper Library (synthetic)", "Electrical rough-in", [
+    const { runId, projectId, packageId } = await startQueue("Juniper Library", "Electrical rough-in", [
       `E-1,LED troffer ${tag},4000K,48,EA,`,
       `E-2,Copper cable ${tag},THHN,24,FT,`,
       "E-3,Unclassified bracket,Custom,5,EA,",
@@ -74,7 +74,7 @@ test("queue explains routing, accepts and undoes coverage, and guards a frozen b
 
     const review = page.getByRole("button", { name: "Review 2 RFQs" });
     const dialog = page.getByRole("dialog", { name: "One batch approval" });
-    const approve = dialog.getByRole("button", { name: "Approve 2 synthetic RFQs" });
+    const approve = dialog.getByRole("button", { name: "Approve 2 RFQs" });
     await review.click();
     await expect(dialog.getByRole("heading", { name: "One batch approval" })).toBeFocused();
     await dialog.getByRole("checkbox", { name: /I reviewed every recipient/ }).check();
@@ -172,7 +172,7 @@ test("queue explains routing, accepts and undoes coverage, and guards a frozen b
 });
 
 test("planning hides batch actions; an empty run links to recovery", async ({ page }) => {
-  const { runId } = await startQueue("Juniper Library (synthetic)", "Unrecognised scope", [`Z-1,Unscoped component ${randomUUID()},Custom,1,EA,`]);
+  const { runId } = await startQueue("Juniper Library", "Unrecognised scope", [`Z-1,Unscoped component ${randomUUID()},Custom,1,EA,`]);
   await page.goto(`/sourcing/${runId}`);
   await expect(page.getByRole("status")).toContainText("Planning suppliers for 1 line");
   await expect(page.locator('[aria-busy="true"]')).toBeVisible();

@@ -14,12 +14,12 @@ for (const javaScriptEnabled of [true, false]) {
     try {
       const page = await context.newPage();
       await page.goto(`/sourcing/${fixture.runId}`);
-      await expect(page.getByText(/Local synthetic workspace/)).toBeVisible();
+      await expect(page.getByRole("note").filter({ hasText: "Local workspace" }).first()).toBeVisible();
       const panel = page.getByRole("region", { name: "Package sourcing plan" });
       await expect(panel.getByText("Definitive recommendation", { exact: true })).toBeVisible();
       await expect(panel.getByText("Landed cost: 82.00 USD", { exact: true })).toBeVisible();
       await expect(panel.getByText(/2 suppliers/)).toBeVisible();
-      for (const [supplier, line] of [["Birch split wire (synthetic)", "Line 1: Synthetic split copper — 10 FT"], ["Maple split lighting (synthetic)", "Line 2: Synthetic split luminaire — 10 EA"]]) {
+      for (const [supplier, line] of [["Birch split wire", "Line 1: Split copper — 10 FT"], ["Maple split lighting", "Line 2: Split luminaire — 10 EA"]]) {
         const assignment = panel.getByRole("heading", { name: supplier, exact: true }).locator("..");
         await expect(assignment).toContainText(line!);
         const source = assignment.getByRole("link", { name: "Quote revision 1" });

@@ -4,9 +4,9 @@ import { expect, test, type Page } from "@playwright/test";
 
 /**
  * One package, three RFQs, three replies, a reviewed comparison, a recorded decision and its internal export.
- * Synthetic data only: the seeded Northbank buyer and its three invented suppliers.
+ * Demo data only: the seeded Northbank buyer and its three invented suppliers.
  */
-const SUPPLIERS = ["Cascade Rebar Supply (synthetic)", "Ironline Building Materials (synthetic)", "Summit Concrete Accessories (synthetic)"];
+const SUPPLIERS = ["Cascade Rebar Supply", "Ironline Building Materials", "Summit Concrete Accessories"];
 
 /** Clicks "Just now" until the page has hydrated and the time is filled in. */
 async function justNow(page: Page, field: string) {
@@ -43,7 +43,7 @@ async function recordQuote(page: Page, rfqUrl: string, unitPrice: string, freigh
   await page.goto(rfqUrl);
   await justNow(page, "#reply-at");
   await page.getByLabel("Told to me directly, for example by phone").check();
-  await page.locator("[id$='-ref']").fill("Synthetic phone call with the supplier's desk");
+  await page.locator("[id$='-ref']").fill("Phone call with the supplier's desk");
   if (revise) await page.getByLabel(/Start from the values/).check();
   await page.getByRole("button", { name: "Record reply and enter quote" }).click();
   await page.waitForURL(/\/quotes\/[0-9a-f-]{36}/);
@@ -52,7 +52,7 @@ async function recordQuote(page: Page, rfqUrl: string, unitPrice: string, freigh
   await page.getByLabel("Tax basis").selectOption("exclusive");
   if (!revise) await page.getByRole("button", { name: "Start with one row per requested line" }).click();
   for (const input of await page.getByLabel("Unit price", { exact: true }).all()) await input.fill(unitPrice);
-  for (const input of await page.getByLabel("Where in the quote").all()) await input.fill("Synthetic quote, page 1");
+  for (const input of await page.getByLabel("Where in the quote").all()) await input.fill("Quote, page 1");
   if (freight !== null) {
     await page.locator("#q-freightStatus").selectOption("known");
     await page.locator("#q-freightAmount").fill(freight);
@@ -60,7 +60,7 @@ async function recordQuote(page: Page, rfqUrl: string, unitPrice: string, freigh
   for (const key of ["tax", "fees", "discount"]) await page.locator(`#q-${key}Status`).selectOption("not_applicable");
   await page.locator("#q-leadTimeDays").fill(leadDays);
   await page.locator("#q-leadTimeTrigger").selectOption("after_order");
-  await page.getByLabel("Where the lead time is stated").fill("Synthetic quote, page 2");
+  await page.getByLabel("Where the lead time is stated").fill("Quote, page 2");
   await page.getByRole("button", { name: "Save quote" }).click();
   await expect(page.getByText("Quote saved")).toBeVisible();
   await page.getByRole("button", { name: "Send for review" }).click();
@@ -145,7 +145,7 @@ test("takeoff to reviewed comparison, decision and internal export", async ({ pa
   await page.waitForURL(/\/comparison\/[0-9a-f-]{36}/);
   const snapshotUrl = page.url().split("?")[0]!;
   await expect(page.getByText("Decision recorded")).toBeVisible();
-  await expect(page.getByText("Supplier chosen as an override: Ironline Building Materials (synthetic)")).toBeVisible();
+  await expect(page.getByText("Supplier chosen as an override: Ironline Building Materials")).toBeVisible();
   await expect(page.getByText("Internal only — not an award or purchase order.")).toBeVisible();
   await checkComparisonThemes(page, "recorded-decision");
 
@@ -161,14 +161,14 @@ test("takeoff to reviewed comparison, decision and internal export", async ({ pa
   expect(asOf.getTime()).toBeLessThanOrEqual(beforeDecision);
   const displayedAsOf = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" }).format(asOf);
   await expect(page.getByText(`as of ${displayedAsOf} UTC`, { exact: false })).toBeVisible();
-  expect(csv).toContain('"Chosen supplier","Ironline Building Materials (synthetic)"');
+  expect(csv).toContain('"Chosen supplier","Ironline Building Materials"');
   expect(csv).toContain('"Comparable","2112.75"');
 
   // Summit confirms freight, which makes it the lowest. The recorded decision goes out of date but does not change.
   await page.goto(rfqs[2]!);
   await justNow(page, "#reply-at");
   await page.getByLabel("Told to me directly, for example by phone").check();
-  await page.locator("[id$='-ref']").fill("Synthetic follow-up call confirming freight");
+  await page.locator("[id$='-ref']").fill("Follow-up call confirming freight");
   await page.getByLabel(/Start from the values/).check();
   await page.getByRole("button", { name: "Record reply and enter quote" }).click();
   await page.waitForURL(/\/quotes\/[0-9a-f-]{36}/);
@@ -186,14 +186,14 @@ test("takeoff to reviewed comparison, decision and internal export", async ({ pa
   await expect(page.getByRole("row", { name: /^Landed total/ }).getByText("1408.50", { exact: true })).toBeVisible();
   await page.goto(snapshotUrl);
   await expect(page.getByText("This decision is out of date")).toBeVisible();
-  await expect(page.getByText("Summit Concrete Accessories (synthetic): a different quote revision has been reviewed since.")).toBeVisible();
+  await expect(page.getByText("Summit Concrete Accessories: a different quote revision has been reviewed since.")).toBeVisible();
   await expect(page.getByRole("row", { name: /^Landed total/ }).getByText("2112.75", { exact: true })).toBeVisible();
   expect(await download()).toBe(csv);
 
   // Another organisation cannot see the decision or its export.
   const rail = page.getByRole("complementary", { name: "Workspace" });
-  await rail.getByRole("combobox", { name: "Synthetic buyer" }).selectOption({ label: "Sam Okafor · Southgate Construction (synthetic)" });
-  await expect(rail.getByRole("link", { name: /Pier/ })).toContainText("Southgate Construction (synthetic)");
+  await rail.getByRole("combobox", { name: "Buyer" }).selectOption({ label: "Sam Okafor · Southgate Construction" });
+  await expect(rail.getByRole("link", { name: /Pier/ })).toContainText("Southgate Construction");
   await page.goto(snapshotUrl);
   await expect(page.getByRole("heading", { name: "Not found" })).toBeVisible();
   expect((await page.request.get(`${snapshotUrl}/download`)).status()).toBe(404);
@@ -236,7 +236,7 @@ test("shows RFQ-only delivery deadlines and uncovered lines in live and saved co
   };
   const saveSnapshot = async () => {
     await page.getByLabel(/Not enough evidence to recommend anyone/).check();
-    await page.getByLabel("Reasons").fill("Synthetic comparison for review only.");
+    await page.getByLabel("Reasons").fill("Comparison for review only.");
     await page.getByRole("button", { name: "Record decision" }).click();
     await page.waitForURL(/\/comparison\/[0-9a-f-]{36}/);
     return page.url().split("?")[0]!;
@@ -278,7 +278,7 @@ test("shows RFQ-only delivery deadlines and uncovered lines in live and saved co
   await page.goto(`${packageUrl}/comparison`);
   await expectPending();
   await page.getByLabel(/Choose Summit/).check();
-  await page.getByLabel("Why you are overriding the comparison").fill("Synthetic single-supplier override.");
+  await page.getByLabel("Why you are overriding the comparison").fill("Single-supplier override.");
   await page.getByRole("button", { name: "Record decision" }).click();
   await page.waitForURL(/\/comparison\/[0-9a-f-]{36}/);
   await expect(page.getByText(`Supplier chosen as an override: ${SUPPLIERS[2]}`, { exact: true })).toBeVisible();

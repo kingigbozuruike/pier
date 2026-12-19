@@ -16,7 +16,7 @@ for (const javaScriptEnabled of [true, false]) {
       try {
         const page = await context.newPage();
         await page.goto(`/sourcing/${fixture.runId}`);
-        await expect(page.getByText(/Local synthetic workspace/)).toBeVisible();
+        await expect(page.getByRole("note").filter({ hasText: "Local workspace" }).first()).toBeVisible();
         await expect(page.getByRole("heading", { name: "Recommendation · version 1" })).toBeVisible();
         if (failedAttempts === 3) {
           await expect(page.getByRole("heading", { name: "Reply received, needs attention" })).toHaveCount(1);

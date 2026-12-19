@@ -45,7 +45,7 @@ test.afterAll(async () => {
 
 async function startRun(rows: string[]) {
   return startSourcingFromTakeoff(getObjectStore(), avery, electricalJob({
-    jobReference: `A11Y-${randomUUID()}`, projectName: "Juniper Library (synthetic)", packageName: "Electrical rough-in",
+    jobReference: `A11Y-${randomUUID()}`, projectName: "Juniper Library", packageName: "Electrical rough-in",
     needBy: "2099-03-15", responseDue: "2099-03-01",
   }), { filename: "a11y.csv", bytes: Buffer.from(`Item,Description,Spec,Qty,UOM,Notes\n${rows.join("\n")}\n`) });
 }
@@ -117,14 +117,14 @@ for (const colorScheme of ["light", "dark"] as const) for (const viewport of VIE
       await approval.getByRole("checkbox", { name: /I reviewed every recipient/ }).check();
       const item = prepared.items.find((entry) => entry.contact_name === "Ana Ruiz")!;
       await saveContact(avery, item.supplier_id, item.contact_id, { name: "Ana Ruiz", email: `ana-${randomUUID().slice(0, 8)}@${tag}.a11y.example` });
-      await approval.getByRole("button", { name: /^Approve 2 synthetic RFQs/ }).click();
+      await approval.getByRole("button", { name: /^Approve 2 RFQs/ }).click();
       await expect(approval.getByRole("alert")).toBeFocused();
       await expectNoViolations(page, "approval error");
       await prepareApprovalBatch(avery, runId, { mailboxId: mailbox.id });
       await approval.getByRole("button", { name: "Reload batch" }).click();
       await review.click();
       await approval.getByRole("checkbox", { name: /I reviewed every recipient/ }).check();
-      await approval.getByRole("button", { name: /^Approve 2 synthetic RFQs/ }).click();
+      await approval.getByRole("button", { name: /^Approve 2 RFQs/ }).click();
       await expect(page.getByRole("dialog", { name: "Approval recorded" }).getByRole("status")).toContainText("2 RFQs were queued");
       await expectNoViolations(page, "approved");
     } finally {

@@ -25,7 +25,7 @@ export function ResearchNotes({ notes, enabled, reason, canAct, projectId, run, 
   const [reviewState, reviewSubmit, reviewing] = useActionState(review, INITIAL_ACTION_STATE);
   return <Card>
     <CardHeader title="Public-source research"
-      description="Unverified notes from public pages, searched once per run against your own questions. Nothing here is a fact, a price or a decision, and nothing feeds the forecast." />
+      description="Notes from public pages, searched once per run against your own questions. Web research is a signal, not a supplier quote: nothing here is a price or a decision, and nothing feeds the forecast." />
     <div className="space-y-4 p-4 text-sm">
       {enabled ? <form action={submit} className="space-y-2 rounded-lg border border-divider p-3">
         <input type="hidden" name="projectId" value={projectId} />
@@ -64,8 +64,8 @@ export function ResearchNotes({ notes, enabled, reason, canAct, projectId, run, 
             </div>
             <Badge tone={note.reviewedState === "accepted" ? "info" : note.reviewedState === "dismissed"
               ? "neutral" : "warning"}>
-              {note.reviewedState === "accepted" ? "Accepted, still unverified"
-                : note.reviewedState === "dismissed" ? "Dismissed" : "Unverified"}
+              {note.reviewedState === "accepted" ? "Accepted"
+                : note.reviewedState === "dismissed" ? "Dismissed" : "New"}
             </Badge>
           </div>
           <ul className="space-y-1 text-xs">
@@ -80,7 +80,7 @@ export function ResearchNotes({ notes, enabled, reason, canAct, projectId, run, 
             </li>)}
           </ul>
           <p className="text-xs text-muted">
-            {note.mode === "tool" ? "Searched on the web; quotes are the model's, so check the source." : "Read from pasted source text; each quote was found there."}
+            {note.mode === "tool" ? "Searched on the web; quotes are the model's, so check the source." : "Read from pasted source text; each quote was found there."} · Public-source signal, not a supplier quote.
             {" · "}Expires {formatDateTime(note.expiresAt)}
           </p>
           {note.reviewedState === null ? <p className="text-xs text-muted">{acceptNoteCopy}</p> : null}
@@ -88,7 +88,7 @@ export function ResearchNotes({ notes, enabled, reason, canAct, projectId, run, 
             <input type="hidden" name="projectId" value={projectId} />
             <input type="hidden" name="noteId" value={note.id} />
             <button name="reviewedState" value="accepted" className="btn btn-secondary" disabled={reviewing}>
-              Accept as unverified
+              Accept note
             </button>
             <button name="reviewedState" value="dismissed" className="btn btn-ghost" disabled={reviewing}>Dismiss</button>
           </form> : note.reviewedByName ? <p className="text-xs text-muted">

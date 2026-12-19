@@ -118,13 +118,13 @@ test("quarantines unmatched lineage, preserves conflicts, and denies cross-tenan
   await reject.getByRole("button", { name: "Reject message" }).click();
   await expect(reject.getByLabel("Reason")).toBeFocused();
   await expect(reject.getByLabel("Reason")).toHaveAttribute("aria-invalid", "true");
-  await reject.getByLabel("Reason").fill("Unknown fictional predecessor");
+  await reject.getByLabel("Reason").fill("Unknown predecessor");
 
   const evidence = (await getIntakeReview(intakeDemoActor, ids.unmatched)).sources.find((item) => item.role === "drawing")!;
   await identify(context, avery);
   await reject.getByRole("button", { name: "Reject message" }).click();
   await expect(page.getByRole("heading", { name: "Not found", exact: true })).toBeVisible();
-  await expect(page.getByText("Unknown fictional predecessor")).toHaveCount(0);
+  await expect(page.getByText("Unknown predecessor")).toHaveCount(0);
   expect((await page.request.get(`/artifacts/${evidence.artifactId}`)).status()).toBe(404);
   await page.goto("/gc-intake");
   await expect(page.getByText("No inbound project emails waiting")).toBeVisible();
@@ -136,7 +136,7 @@ test("quarantines unmatched lineage, preserves conflicts, and denies cross-tenan
   await identify(context);
   await page.goto(path(ids.unmatched));
   await page.getByRole("button", { name: "Reject", exact: true }).click();
-  await reject.getByLabel("Reason").fill("Unknown fictional predecessor");
+  await reject.getByLabel("Reason").fill("Unknown predecessor");
   await reject.getByRole("button", { name: "Reject message" }).click();
   await expect(page.getByRole("heading", { name: "Message rejected" })).toBeFocused();
   expect((await getIntakeReview(intakeDemoActor, ids.unmatched)).decision?.projectId).toBeNull();
@@ -215,7 +215,7 @@ test("reviews desktop and 390px layouts with keyboard, coarse targets and axe", 
   expect(original.revision.supersededByIntakeId).toBe(demo.pending);
   expect(original.revision.linkedSuccessorId).toBeNull();
   await decideIntake(intakeDemoActor, demo.pending, {
-    kind: "reject", reason: "Fictional visual verification complete", proposalSha256: unlinked.proposalSha256,
+    kind: "reject", reason: "Visual verification complete", proposalSha256: unlinked.proposalSha256,
   });
   expect((await getIntakeReview(intakeDemoActor, demo.original)).revision.linkedSuccessorId).toBeNull();
 });
@@ -255,7 +255,7 @@ test("shows decision confirmations, optional Create reason and the real pending-
     await page.getByRole("button", { name: "Link to…" }).click();
     await expect(dialog.getByLabel("Project to link").locator("option:checked")).toContainText("Harbor Market Hall");
     await expect(dialog.getByText(/This choice is final; there is no unlink or split/)).toBeVisible();
-    await dialog.getByLabel("Reason").fill("Reviewed the fictional predecessor and project identity.");
+    await dialog.getByLabel("Reason").fill("Reviewed the predecessor and project identity.");
     await capture("link-dialog");
     await dialog.getByRole("button", { name: "Link to a project" }).click();
     await expect(page.getByRole("heading", { name: "Project link recorded" })).toBeFocused();
@@ -263,7 +263,7 @@ test("shows decision confirmations, optional Create reason and the real pending-
     const short = `${decided.proposalSha256.slice(0, 8)}…${decided.proposalSha256.slice(-8)}`;
     const receipt = page.getByRole("region", { name: "Project link recorded" });
     await expect(receipt).toContainText(/Morgan Ellis · [A-Z][a-z]{2} \d+, \d{4}, \d+:\d{2} [AP]M UTC/);
-    await expect(receipt).toContainText("Reviewed the fictional predecessor and project identity.");
+    await expect(receipt).toContainText("Reviewed the predecessor and project identity.");
     await expect(receipt).toContainText(short);
     await expect(receipt).not.toContainText(decided.proposalSha256);
     await expect(page.getByRole("link", { name: "Full digest in audit trail" })).toHaveAttribute("href", "#intake-audit");

@@ -98,12 +98,14 @@ Per-stage gates, as the code enforces them:
    Migrations must reach `0038_gc_gmail_trade_counterparties.sql`. The seed gives the synthetic orgs and users
    the run signs in as: the admin operator is `Avery Chen`, user
    `00000000-0000-4000-b000-000000000001`, org `00000000-0000-4000-a000-000000000001`
-   (`Northbank Builders (synthetic)`). `PIER_GMAIL_ORG_ID` and `PIER_GMAIL_OPERATOR_ID` must be those two ids,
+   (`Northbank Builders`). `PIER_GMAIL_ORG_ID` and `PIER_GMAIL_OPERATOR_ID` must be those two ids,
    and `PIER_GMAIL_BINDING_ID` is the binding `connect` creates for this mailbox (capture it once and reuse it;
    the same id must be in the CLI and the app environment).
 2. **A bootstrap project.** `/gc/live` is a project route, so an existing project is needed before the
-   architect's message has one. Create one on the app's home page (`http://127.0.0.1:3202/`, **Create
-   project**) — any name, job reference `SUM-104` — and keep its id from the project page URL.
+   architect's message has one (the seed's own projects work too). Create one on the app's home page
+   (`http://127.0.0.1:3202/`, **Create project**) and keep its id from the project page URL. Give it a job
+   reference that is **not** `SUM-104`: the intake's `create` decision refuses when any project already
+   matches the name or job reference it read, so a bootstrap row carrying `SUM-104` would block stage 2.
 3. **The protected policy file** — `~/.pier/gmail-policy.json`, `chmod 600`, **outside the repo**:
    ```json
    {
@@ -474,5 +476,4 @@ what happened, and report the run as partial.
 | `followup-reply <followupId> <reviewedRegisterSha> …` | the second argument is the reply's **Gmail message id** (`gmail-live-test.ts:505`) |
 | Step 5 button "Approve and send live" | two separate controls: **Approve exact inquiry**, then **Send live now** (`src/components/gc-intake/live-actions.tsx`) |
 | "Public-source research: not built" | built and merged (`src/server/gc-intake/web-research.ts`), but reachable only on the canonical workspace, so still unusable live |
-| Return-by is "five working days after the intake message's recorded receipt" | five working days after the **draft instant** (`returnByDate(new Date())` in `gmail-live-test.ts` and `gmail-live-followup.ts`) |
 | Comparison may show a lowest price | with the two playbook replies it reads **incomparable**: bases and exclusions differ |

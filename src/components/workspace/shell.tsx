@@ -38,7 +38,7 @@ export function WorkspaceShell({
               className="flex items-start justify-center gap-2 bg-warning-fill px-4 py-1.5 text-xs font-medium text-warning sm:items-center"
             >
               <FlaskConical aria-hidden="true" className="mt-px size-3.5 shrink-0 sm:mt-0" />
-              <span>Local synthetic workspace. Use invented data only: no real supplier, pricing or customer documents.</span>
+              <span>Local workspace. Use invented data only: no real supplier, pricing or customer documents.</span>
             </div>
           </section>
         ) : null}

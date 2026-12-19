@@ -17,17 +17,17 @@ for (const javaScriptEnabled of [true, false]) {
       await page.goto("/sourcing");
       await page.getByLabel("Job reference").fill(reference);
       await page.getByLabel("Need-by date").fill("2099-03-15");
-      await page.getByLabel("Delivery location", { exact: true }).fill("Synthetic deadline validation site");
+      await page.getByLabel("Delivery location", { exact: true }).fill("Deadline validation site");
       await page.getByLabel("Delivery postal code").fill("78701");
       await page.getByLabel("Takeoff file").setInputFiles({ name: "synthetic.csv", mimeType: "text/csv", buffer: Buffer.from(
-        "Item,Description,Spec,Qty,UOM,Notes\nW-01,THHN copper building wire,UL 83,10,FT,Synthetic only\n",
+        "Item,Description,Spec,Qty,UOM,Notes\nW-01,THHN copper building wire,UL 83,10,FT,Sample only\n",
       ) });
       await page.getByRole("button", { name: "Start sourcing", exact: true }).click();
       await expect(page.getByRole("button", { name: "Start sourcing", exact: true }).locator("..").getByRole("alert")).toContainText("Check the job dates");
       await expect(page.getByText("Choose a quote deadline so Pier knows when to stop waiting", { exact: true })).toBeVisible();
       await expect(page.getByLabel("Job reference")).toHaveValue(reference);
       await expect(page.getByLabel("Need-by date")).toHaveValue("2099-03-15");
-      await expect(page.getByLabel("Delivery location", { exact: true })).toHaveValue("Synthetic deadline validation site");
+      await expect(page.getByLabel("Delivery location", { exact: true })).toHaveValue("Deadline validation site");
       await expect(page.getByLabel("Quotes due")).toHaveValue("");
       expect((await getPool().query("select id from projects where org_id = $1 and job_reference = $2", [avery.orgId, reference])).rows).toEqual([]);
     } finally { await context.close(); }
@@ -43,10 +43,10 @@ test("the takeoff size limit shown on /sourcing is the limit the server enforces
   await page.getByLabel("Job reference").fill(reference);
   await page.getByLabel("Need-by date").fill("2099-03-15");
   await page.getByLabel("Quotes due").fill("2099-03-01");
-  await page.getByLabel("Delivery location", { exact: true }).fill("Synthetic size limit site");
+  await page.getByLabel("Delivery location", { exact: true }).fill("Size limit site");
   await page.getByLabel("Delivery postal code").fill("78701");
   const header = "Item,Description,Spec,Qty,UOM,Notes\n";
-  const row = "W-01,THHN copper building wire,UL 83,10,FT,Synthetic only\n";
+  const row = "W-01,THHN copper building wire,UL 83,10,FT,Sample only\n";
   const fits = Buffer.from(header + row.repeat(Math.floor((limit - header.length) / row.length)));
   expect(fits.length).toBeLessThanOrEqual(limit);
   const over = Buffer.concat([fits, Buffer.alloc(limit - fits.length + 1, "\n")]);

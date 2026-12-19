@@ -10,7 +10,7 @@ export default function DesignSystemPreview() {
       <PageHeader
         eyebrow="PIER DESIGN SYSTEM / LOCAL PREVIEW"
         title="Appearance and components"
-        description="A reference for Pier’s shared controls and procurement states. Examples are synthetic and don’t change workspace data."
+        description="A reference for Pier’s shared controls and procurement states. Examples are demo data and don’t change workspace data."
       />
       <div className="grid gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
         <div className="space-y-4">
