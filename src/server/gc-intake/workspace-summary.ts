@@ -1,3 +1,5 @@
+import type { ReplyClock } from "./reply-clock";
+
 export type GcPackageStatus = "exposed" | "unknown" | "conditional" | "on_time" | "not_interpreted" | "expired";
 
 export type GcFollowupState = "not_sent" | "open_send_failed_or_uncertain" | "awaiting_reply"
@@ -51,17 +53,25 @@ export function nextAction(input: {
   followup: GcFollowupState | null;
   weeksBeyondNeed?: number | null;
   closureResolution?: "resolved" | "unresolved" | null;
+  /** The request's reply clock, so open work always states how overdue it is. */
+  clock?: ReplyClock | null;
 }): string {
   const { status, decision, followup } = input;
+  const clock = input.clock && input.clock.state !== "not_requested" ? input.clock : null;
   if (status === "expired") return "Source evidence expired";
   if (status === "not_interpreted") return "View source";
   if (followup === "closed") {
-    if (input.closureResolution === "unresolved") return "Closed unresolved; objective still open";
+    if (input.closureResolution === "unresolved") {
+      return `Closed unresolved; objective still open${clock ? ` — ${clock.text}` : ""}`;
+    }
     if (input.weeksBeyondNeed && input.weeksBeyondNeed > 0) return `Objective resolved; still ${input.weeksBeyondNeed} weeks past need`;
     return status === "on_time" ? "Objective resolved; on or before need" : "Objective resolved";
   }
   if (followup === "ready_to_close") return "Close with the matched evidence";
-  if (followup === "awaiting_reply") return "Await the counterpart reply";
+  if (followup === "awaiting_reply") {
+    if (!clock) return "Await the counterpart reply";
+    return clock.state === "overdue" ? `Chase the counterpart reply — ${clock.text}` : `Await the counterpart reply — ${clock.text}`;
+  }
   if (followup === "open_send_failed_or_uncertain") return "Resolve the delivery outcome";
   if (followup === "reply_matched_forecast_unreviewed") return "Accept the reply into the forecast";
   if (decision === "draft") return "Approve or revise the decision";
@@ -75,9 +85,11 @@ export function needsAttention(input: {
   status: GcPackageStatus;
   decision: "draft" | "approved" | "stale" | null;
   followup: GcFollowupState | null;
+  clock?: ReplyClock | null;
 }): boolean {
   if (input.status === "exposed" || input.status === "unknown" || input.status === "expired") return true;
   if (input.decision === "draft" || input.decision === "stale") return true;
+  if (input.clock?.state === "overdue") return true;
   return input.followup === "ready_to_close" || input.followup === "reply_matched_forecast_unreviewed"
     || input.followup === "open_send_failed_or_uncertain";
 }

@@ -5,6 +5,7 @@ import { readDecisionDraft } from "./decision-approval";
 import { readFollowupState } from "./followup-result";
 import { deriveProcurementForecast, type ProcurementBaseline } from "./procurement-forecast";
 import type { PackageCode } from "./proposal";
+import { replyClock, returnByDate, type ReplyClock } from "./reply-clock";
 import type { ReplyPackageFacts } from "./reply-facts";
 import {
   nextAction as summarizeNextAction, packageStatus, sortPackages,
@@ -79,6 +80,10 @@ export interface GcFollowupView {
   providerThreadId: string | null;
   outcomeReason: string | null;
   replyHref: string | null;
+  /** When the matched reply reached this record, so the clock can state it against the return-by date. */
+  replyReceivedAt: Date | null;
+  /** Return-by date the follow-up itself asked for, frozen when the request was drafted. */
+  returnBy: string | null;
   /** The accepted revision produced by the matched reply, when one exists. */
   forecastRevisionId: string | null;
   /** The revision the exact draft was pinned to at approval time. */
@@ -90,7 +95,7 @@ export interface GcLiveInquiryView {
   id: string;
   status: "draft" | "approved" | "sending" | "provider_accepted" | "uncertain";
   /** Null once the pilot row lapsed: the exact message, recipient and body are no longer read. */
-  envelope: { from: string; to: string; subject: string; bodyText: string; projectId: string } | null;
+  envelope: { from: string; to: string; subject: string; bodyText: string; projectId: string; returnBy?: string | null } | null;
   sha256: string;
   approvedAt: Date | null;
   approvedByName: string | null;
@@ -163,6 +168,8 @@ export interface GcPackageView {
   jobReference: string | null;
   status: GcPackageStatus;
   needByWeek: number | null;
+  /** Where the package's current request stands against its own return-by date. */
+  clock: ReplyClock;
   nextAction: string;
   baseline: { id: string; baseline: ProcurementBaseline; reason: string; createdAt: Date; createdByName: string } | null;
   revisions: GcRevisionView[];
@@ -224,6 +231,7 @@ interface BaselineRow {
   id: string;
   intake_id: string;
   inquiry_id: string;
+  return_by: string | null;
   package_code: PackageCode;
   baseline: ProcurementBaseline;
   reason: string;
@@ -371,6 +379,9 @@ async function readLatestFollowup(db: Db, actor: Actor, baselineId: string): Pro
     finishedAt: state.attempt.finished_at, providerMessageId: state.attempt.provider_message_id,
     providerThreadId: state.attempt.provider_thread_id, outcomeReason: state.attempt.outcome_reason,
     replyHref: state.reply ? `/gc-intake/replies/${state.reply.id}` : null,
+    replyReceivedAt: state.reply?.stored_at ?? null,
+    returnBy: state.attempt.status === "provider_accepted" && state.attempt.finished_at
+      ? returnByDate(state.attempt.finished_at) : null,
     forecastRevisionId: state.revision?.id ?? null,
     pinnedForecastRevisionId: null,
     closure: closure ? { resolution: closure.resolution, note: closure.note, closedAt: closure.closed_at,
@@ -380,8 +391,8 @@ async function readLatestFollowup(db: Db, actor: Actor, baselineId: string): Pro
 
 async function readBaselinePackage(db: Db, actor: Actor, projectId: string, baselineId: string) {
   const { rows: [row] } = await db.query<BaselineRow>(
-    `select b.id, o.intake_id, b.inquiry_id, b.package_code, b.baseline, b.reason, b.created_at,
-            u.display_name as created_by_name
+    `select b.id, o.intake_id, b.inquiry_id, o.envelope->>'returnBy' as return_by, b.package_code, b.baseline,
+            b.reason, b.created_at, u.display_name as created_by_name
        from gc_forecast_baselines b
        join gc_inquiry_outbox o on o.org_id = b.org_id and o.project_id = b.project_id and o.id = b.inquiry_id
        join users u on u.id = b.created_by
@@ -397,9 +408,18 @@ async function readBaselinePackage(db: Db, actor: Actor, projectId: string, base
   return {
     baseline: { id: row.id, baseline: row.baseline, reason: row.reason, createdAt: row.created_at,
       createdByName: row.created_by_name },
-    intakeId: row.intake_id, inquiryId: row.inquiry_id,
+    intakeId: row.intake_id, inquiryId: row.inquiry_id, returnBy: row.return_by,
     revisions, current: revisions.at(-1) ?? null, prior: revisions.at(-2) ?? null, decision, followup,
   };
+}
+
+/** The latest request that is actually waiting on a reply, so the clock never describes an unsent draft. */
+function requestClock(data: BaselinePackage | null, now: Date): ReplyClock {
+  const followup = data?.followup;
+  if (followup?.status === "provider_accepted" && followup.returnBy) {
+    return replyClock({ returnBy: followup.returnBy, replyReceivedAt: followup.replyReceivedAt, now });
+  }
+  return replyClock({ returnBy: data?.returnBy ?? null, replyReceivedAt: data?.current?.reply.receivedAt ?? null, now });
 }
 
 type BaselinePackage = NonNullable<Awaited<ReturnType<typeof readBaselinePackage>>>;
@@ -417,9 +437,10 @@ function buildPackage(input: {
     dependency: data?.baseline.baseline.dependency.kind ?? null,
     expiresAt: input.expiresAt, now: input.now,
   });
+  const clock = requestClock(data, input.now);
   const action = summarizeNextAction({ status, decision: data?.decision?.status ?? null,
     followup: data?.followup?.state ?? null, weeksBeyondNeed: forecast?.weeksBeyondNeed ?? null,
-    closureResolution: data?.followup?.closure?.resolution ?? null });
+    closureResolution: data?.followup?.closure?.resolution ?? null, clock });
   const ids = new Set<string>([input.id]);
   if (data) {
     for (const item of [data.baseline.id, data.intakeId, data.inquiryId, data.decision?.id, data.followup?.attemptId]) {
@@ -429,7 +450,8 @@ function buildPackage(input: {
   }
   return {
     id: input.id, name: input.name, code: input.code, codeVerified: input.codeVerified, sourceLabel: input.sourceLabel,
-    jobReference: input.jobReference ?? null, status, needByWeek: data?.baseline.baseline.requiredWeek.value ?? null, nextAction: action,
+    jobReference: input.jobReference ?? null, status, needByWeek: data?.baseline.baseline.requiredWeek.value ?? null,
+    clock, nextAction: action,
     baseline: data?.baseline ?? null, revisions: data?.revisions ?? [], current: data?.current ?? null,
     prior: data?.prior ?? null, decision: data?.decision ?? null, followup: data?.followup ?? null,
     audit: input.audit.filter((entry) => ids.has(entry.entityId)

@@ -10,6 +10,7 @@ import { SyntheticMailAdapter } from "../mail/synthetic";
 import { lockSourcingMailbox, mailboxIdentity, mayUseMailbox } from "../sourcing/approval";
 import { canonicalHash } from "../sourcing/canonical";
 import type { IntakeProposal } from "./proposal";
+import { returnByDate } from "./reply-clock";
 import { getIntakeReview, lockIntakeWrites, requireFixtureOperator, type IntakeReview } from "./service";
 
 const counterpart = { name: "Fictional steel trade desk", email: "estimating@steel-trade.example.invalid" } as const;
@@ -21,6 +22,8 @@ export interface InquiryEnvelope {
   recipient: typeof counterpart;
   subject: string;
   bodyText: string;
+  /** ISO calendar date the counterpart is asked to reply by; part of the approved digest. */
+  returnBy: string;
   attachments: [];
   projectId: string;
   source: { intakeId: string; proposalSha256: string };
@@ -65,6 +68,7 @@ async function currentDraft(tx: pg.PoolClient, actor: Actor, review: IntakeRevie
   if (scope.length !== scopeCodes.length || scope.some((item, i) => item.code !== scopeCodes[i])) {
     return unavailable("The synthetic inquiry requires a provisional steel and metal deck scope.");
   }
+  const returnBy = returnByDate(review.receivedAt);
   const envelope: InquiryEnvelope = {
     purpose: "synthetic_availability",
     sender: mailboxIdentity(mailbox),
@@ -72,7 +76,9 @@ async function currentDraft(tx: pg.PoolClient, actor: Actor, review: IntakeRevie
     subject: "Synthetic availability inquiry: structural steel and metal deck",
     bodyText: "Fictional test inquiry only. Can you share preliminary lead times for structural steel and metal deck? "
       + "Please distinguish indicative estimates from commitments, state what starts each lead time, "
-      + "and flag any missing design information. This is not an RFQ, order or authorization to proceed.",
+      + "and flag any missing design information. This is not an RFQ, order or authorization to proceed. "
+      + `Please reply by ${returnBy}, or say if you cannot respond by then.`,
+    returnBy,
     attachments: [],
     projectId,
     source: { intakeId: review.id, proposalSha256: review.proposalSha256 },

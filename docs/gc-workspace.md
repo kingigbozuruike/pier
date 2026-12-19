@@ -14,6 +14,7 @@ The screen is rendered from [the workspace read model](../src/server/gc-intake/w
 - [#56 forecast history](../src/server/gc-intake/forecast-history.ts) supplies the assumed baseline and the append-only revisions with their stored results.
 - [#58 decision approvals](../src/server/gc-intake/decision-approval.ts) supplies the latest draft, its current/stale status and any exact approval receipt.
 - [#59 follow-through](../src/server/gc-intake/followup-result.ts) supplies the attempt, transport result, matched reply, accepted revision and human closure.
+- [The reply clock](../src/server/gc-intake/reply-clock.ts) turns the return-by date frozen in the inquiry or follow-up envelope into the register's awaiting/overdue/received line. It is a pure calculation over stored dates and today's UTC date; it sends nothing and schedules no reminder.
 - `audit_events` for `gc_*` event types supplies the audit history.
 
 The adapter interface (`GcWorkspaceAdapter`) is the seam for a later slice: a live adapter can read the expiring Gmail pilot rows (`gc_gmail_test_*`) and report its own `transport`, `expiresAt` and an `expired` package state without changing the screen. Rows from the pilot store must never be presented as canonical records.
@@ -30,6 +31,21 @@ The CSV is generated from the same read model the screen used (`exportWorkspaceR
 | On time | A calculated forecast is on or before the need-by week. |
 | Not yet interpreted | The register row has no canonical package code or source-backed facts. |
 | Expired | A pilot-backed row whose expiring storage has lapsed (only possible through a future live adapter). |
+
+## Reply clock
+
+Every inquiry and follow-up envelope now carries a **return-by date**: five working days (Monday to Friday, no holiday calendar) after the request's own recorded receipt, so it is derived from stored evidence rather than the current clock and stays stable if the draft is recomputed. On the live pilot path the inquiry draft stamps it from the draft instant, and the operator approves it with the exact digest as before; a follow-up carries its own return-by date, and a canonical follow-up clock is derived from the recorded accepted send.
+
+The register shows one clock line per package, and the CSV carries the same values:
+
+| Clock state | Meaning |
+| --- | --- |
+| Awaiting reply | No reply yet and the return-by date has not passed; the line names the date and the days left. |
+| Overdue | No reply yet and the return-by date has passed; the line states the days overdue and the next action becomes "Chase the counterpart reply". Overdue also raises the package into "Needs attention". |
+| Reply received | A matched reply is recorded; the line states how many days before or after the return-by date it arrived. |
+| No return-by date recorded | The request predates the field or the package has no request; nothing is inferred. |
+
+The clock is presentation and wording only. Nothing is auto-sent, retried or reminded: an overdue line changes what the register says, never what Pier does. A resolved closure keeps its own wording; an unresolved closure carries the clock, so open work never loses its deadline.
 
 Supplier claims are shown in a separate "Supplier assertions, unverified" panel. Each carries its quote, source location and claimed certainty; a claim never becomes a confirmed fact, a date or a recommendation. Options compare only supplier statements already accepted into forecast revisions (reusing [#57](../src/server/gc-intake/option-assessment.ts)); unrecorded compliance, capacity, specification, approval and cost stay unknown, and every option is labelled "Not a commitment".
 
@@ -49,8 +65,8 @@ The fictional register has four packages: Structural steel (week 50 → 56, eigh
 - Synthetic only. No live mailbox, provider, model or customer data is read, and the screen refuses live transport by construction; the simulated adapter is the only dispatch path here.
 - Read-only. Approving a decision, queueing and dispatching a follow-up, accepting a reply into the forecast and closing an item still happen through the existing services and their exact-approval gates.
 - The forecast is a package-dependency calculation, not a full critical path or an approved plan. Prior forecasts are stored revisions ("Previously recorded forecast"); pier#55's recalculated comparison is not shown as history.
-- No due date, price, comparison across counterparties or public-source evidence is recorded, so none is displayed.
-- Browser checks are paused. Focused checks: `npm test -- tests/unit/gc-workspace-alternatives.test.ts tests/unit/gc-workspace-summary.test.ts tests/integration/gc-workspace.test.ts` against a disposable local database, plus `npm run typecheck`, `npm run lint` and `npm run build`.
+- No price, comparison across counterparties or public-source evidence is recorded, so none is displayed. The only date outside the forecast is the request's return-by date; it is not a delivery date, an award or a commitment.
+- Browser checks are paused. Focused checks: `npm test -- tests/unit/gc-reply-clock.test.ts tests/unit/gc-workspace-alternatives.test.ts tests/unit/gc-workspace-summary.test.ts tests/integration/gc-workspace.test.ts` against a disposable local database, plus `npm run typecheck`, `npm run lint` and `npm run build`.
 
 ## Live Gmail pilot bridge
 

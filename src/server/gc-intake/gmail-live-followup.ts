@@ -4,6 +4,7 @@ import { z } from "zod";
 import { requireGmailRetentionHealthy } from "../mail/gmail-pilot-retention";
 import { canonicalHash } from "../sourcing/canonical";
 import type { LiveContext } from "./gmail-live-test";
+import { returnByDate } from "./reply-clock";
 
 const ascii = /^[\x20-\x7e]+$/;
 const line = z.string().trim().min(1).max(300).refine((value) => ascii.test(value));
@@ -24,6 +25,8 @@ export interface LiveFollowupEnvelope {
   source: { inquiryId: string; threadId: string; forecastRevisionId: string; registerSha256: string; ownerId: string };
   objective: string;
   selection: string;
+  /** ISO calendar date the counterpart is asked to reply by; part of the approved digest. */
+  returnBy: string;
 }
 
 interface Row {
@@ -97,7 +100,7 @@ export async function draftLiveFollowup(ctx: LiveContext, inquiryId: string, inp
       inReplyTo: inquiry.rfc_message_id, references: inquiry.rfc_message_id, projectId: inquiry.project_id,
       source: { inquiryId: inquiry.id, threadId: inquiry.provider_thread_id, forecastRevisionId: tip.id,
         registerSha256: tip.registerSha256, ownerId: ctx.actor.userId },
-      objective: parsed.objective, selection: parsed.selection,
+      objective: parsed.objective, selection: parsed.selection, returnBy: returnByDate(new Date()),
     };
     if (!ascii.test(envelope.subject)) throw new Error("Follow-up headers are not sendable");
     const sha256 = canonicalHash(envelope);
