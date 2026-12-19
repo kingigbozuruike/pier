@@ -56,7 +56,7 @@ Slices F, P and the live body-only intake are merged (rows above). The next deli
 
 The qualitative follow-up assertions are merged (#65, `5e65d28`). They remain supplier claims with fixture-level validation: the live fictional follow-up reported a post-model generic error, and the exact failing gate and persisted state from that output were not established. Rerun it on the current head before relying on the live path.
 
-The GC workspace (slice C) is a read-model binding over the canonical tables and a synthetic demo fixture. It does not read the expiring Gmail pilot store, and its adapter interface plus `transport`/`expiresAt` fields are the seam for a later live slice. Playwright remains paused by King's instruction, so the workspace has no browser spec; design acceptance relies on manual screenshots at 1280 and 390.
+The GC workspace (slice C) is a read-model binding over the canonical tables and a synthetic demo fixture. It does not read the expiring Gmail pilot store, and its adapter interface plus `transport`/`expiresAt` fields are the seam for a later live slice. The [continuous GC path spec](../tests/e2e/gc-mvp-path.spec.ts) now drives one browser path — project email → intake decision → package register → exact inquiry approval → matched reply → 34/40-week forecast revisions → decision and follow-up → closure — and asserts the workspace register, its CSV export, the follow-up reply clock and the closed `/gc/live` gate at 1280 and 390. Hosted Playwright stays paused by King's instruction, so those two tests have run locally only.
 
 On main the hosted `Playwright e2e` job is a successful, explicitly labelled pause step; its check name stays unchanged, but no browser test runs. Restore the original job when King authorizes the MVP end-to-end pass.
 
@@ -65,6 +65,8 @@ The recovered operator stack (#31–#33) and sourcing redesign (#36–#39) are m
 ## Validation
 
 The [CI workflow](../.github/workflows/ci.yml) uses Node 24, `npm ci`, typecheck, lint, a production build and `npm test` (unit and Postgres integration). Hosted Playwright is paused as described above. Match results to the checked revision; do not carry green checks across a push or confuse a review status with an application test.
+
+On 2026-12-19 the paused browser suite was replayed locally at `48ee6a3` from a second worktree against a disposable loopback database: all 78 tests in 23 files passed in 4.2 minutes, so no spec had rotted since the pause. The new continuous GC path spec then passed at 1280px and 390px on this branch. Both are local evidence only; the hosted job still runs no browser test.
 
 For the decision-approval candidate (pier#58), local Node 24 typecheck, lint, build and all 370 unit/integration tests passed against disposable Postgres, including upgrade from migration 0026; see its PR for the exact head and hosted results. No browser tests, live data, Gmail, model calls or deployment were run.
 
