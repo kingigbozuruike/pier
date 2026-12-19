@@ -63,19 +63,17 @@ export function LiveDraftActions({ draft, policy, approve, send }: {
         disabled={!policy.approve} onClick={() => setMode("approve")}>
         Review exact {label}
       </button>
-      {!policy.approve ? <p className="mt-1 text-xs text-muted">{policy.reason}</p> : null}
       {mode === "approve" ? <LiveDialog mode="approve" draft={draft} action={approve} close={close} /> : null}
     </>;
   }
   return <>
     <div className="flex flex-wrap items-center gap-2">
-      <Badge tone="success">Approved — not sent</Badge>
       <button ref={trigger} type="button" className="btn btn-primary" aria-haspopup="dialog"
         disabled={!policy.send} onClick={() => setMode("send")}>
-        Approve and send live
+        Send live now
       </button>
+      {!policy.send ? <Badge tone="neutral">Approved — not sent</Badge> : null}
     </div>
-    {!policy.send ? <p className="mt-1 text-xs text-muted">{policy.reason}</p> : null}
     {mode === "send" ? <LiveDialog mode="send" draft={draft} action={send} close={close} /> : null}
   </>;
 }
@@ -118,7 +116,7 @@ function LiveDialog({ mode, draft, action, close }: {
       {state.message && !state.ok ? <div ref={error} tabIndex={-1}><Callout role="alert" tone={state.conflict ? "warning" : "danger"}>{state.message}</Callout></div> : null}
       <div className="flex flex-col gap-2 sm:flex-row">
         <button type="submit" className="btn btn-primary" disabled={pending}>
-          {pending ? "Recording…" : mode === "approve" ? `Approve exact ${label}` : "Approve and send live"}
+          {pending ? "Recording…" : mode === "approve" ? `Approve exact ${label}` : "Send live now"}
         </button>
         <button type="button" className="btn btn-secondary" disabled={pending} onClick={close}>Cancel</button>
       </div>
