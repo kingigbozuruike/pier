@@ -374,7 +374,7 @@ export function createLiveWorkspaceAdapter(ctx: LiveWorkspaceSource): GcWorkspac
         const forecast = current?.result.forecast ?? null;
         const status = packageStatus({ hasBaseline: !!baselineRow,
           forecast: forecast ? { week: forecast.week, weeksBeyondNeed: forecast.weeksBeyondNeed } : null,
-          dependency: baselineRow?.baseline.dependency.kind ?? null, expiresAt: inquiry.expires_at, now });
+          dependency: baselineRow?.baseline?.dependency?.kind ?? null, expiresAt: inquiry.expires_at, now });
         const decision = followup && !expired
           ? decisionFor(followup, tipRevisionId, names.get(followup.approved_by ?? followup.created_by) ?? null) : null;
         const followupView = followup && !expired ? followupFor(followup, reply, closure, tipRevisionId, names) : null;
@@ -386,7 +386,10 @@ export function createLiveWorkspaceAdapter(ctx: LiveWorkspaceSource): GcWorkspac
             threadId: inquiry.provider_thread_id ?? "", rfcMessageId: inquiry.rfc_message_id } : null,
           registerReviewed: !expired && !!inquiry.register_reviewed_by, expiresAt: inquiry.expires_at, expired,
         };
-        const steps = expired ? null : await stepsFor({ inquiry, followup, reply, binding: ctx.binding, db: ctx.db });
+        // A pilot row whose stored baseline is incomplete offers no steps: a step needs a real
+        // baseline to recompute against, and one malformed row must not take the whole page down.
+        const steps = expired || !inquiry.forecast_baseline?.baseline ? null
+          : await stepsFor({ inquiry, followup, reply, binding: ctx.binding, db: ctx.db });
         // Only a request the counterpart actually received has a clock: a draft, approved, sending or
         // uncertain inquiry asked nobody for anything, so it reads "nothing sent" instead of a countdown.
         const followupSent = followupView?.status === "provider_accepted" && !!followupView.returnBy;
@@ -398,13 +401,15 @@ export function createLiveWorkspaceAdapter(ctx: LiveWorkspaceSource): GcWorkspac
           : replyClock({ request: "inquiry", returnBy: inquirySent ? inquiry.envelope.returnBy ?? null : null,
             replyReceivedAt: inquirySent ? current?.reply.receivedAt ?? null : null, now, sent: inquirySent });
         packages.push({
-          id: inquiry.id, name: baselineRow ? packageLabel(baselineRow.packageCode) : "Trade package (not yet interpreted)",
-          code: baselineRow?.packageCode ?? null, codeVerified: !!baselineRow,
-          sourceLabel: "Live Gmail pilot register", jobReference: jobReferenceFor(inquiry), status, needByWeek: baselineRow?.baseline.requiredWeek.value ?? null,
+          id: inquiry.id,
+          name: baselineRow?.baseline ? packageLabel(baselineRow.packageCode) : "Trade package (not yet interpreted)",
+          code: baselineRow?.baseline ? baselineRow.packageCode ?? null : null,
+          codeVerified: !!baselineRow?.baseline,
+          sourceLabel: "Live Gmail pilot register", jobReference: jobReferenceFor(inquiry), status, needByWeek: baselineRow?.baseline?.requiredWeek?.value ?? null,
           clock,
           nextAction: nextAction({ status, decision: decision?.status ?? null, followup: followupView?.state ?? null,
             weeksBeyondNeed: forecast?.weeksBeyondNeed ?? null, closureResolution: closure?.resolution ?? null, clock }),
-          baseline: baselineRow ? { id: `live-baseline-${inquiry.id}`, baseline: baselineRow.baseline,
+          baseline: baselineRow?.baseline ? { id: `live-baseline-${inquiry.id}`, baseline: baselineRow.baseline,
             reason: baselineRow.reason, createdAt: new Date(baselineRow.createdAt),
             createdByName: names.get(baselineRow.createdBy) ?? "Recorded operator" } : null,
           revisions, current, prior, decision, followup: followupView, audit, inquiry: inquiryView, steps,
