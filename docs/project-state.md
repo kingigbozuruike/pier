@@ -4,7 +4,7 @@ The new product direction is commercial GC preconstruction: project email → pr
 
 ## On main
 
-Baseline verified against `origin/main` at [`1754a2e`](https://github.com/kingigbozuruike/pier/commit/1754a2efbd72b734be266c0b49e04ceff9102efd). “On main” means integrated into the repository, not deployed to a live environment.
+Baseline verified against `origin/main` at [`a6cc516`](https://github.com/kingigbozuruike/pier/commit/a6cc516b7d742d83f025b5a77209f9db5fe9c3d9). “On main” means integrated into the repository, not deployed to a live environment.
 
 | Scope | Integrated behavior |
 | --- | --- |
@@ -29,7 +29,8 @@ Baseline verified against `origin/main` at [`1754a2e`](https://github.com/kingig
 | Offline interpretation ([pier#49](https://github.com/kingigbozuruike/pier/pull/49)) | Literal, source-linked proposals from admitted fictional email with duplicate-key rejection and one durable aggregate $3 reservation ledger. |
 | Gmail candidate text gate ([pier#50](https://github.com/kingigbozuruike/pier/pull/50)) | One locked retained-candidate check per phase before bounded plain text can be released. |
 | Scope 2 live Gmail test path ([pier#52](https://github.com/kingigbozuruike/pier/pull/52), migration 0025) | Opt-in local [live run](gc-gmail-live-test.md): operator-attested Gmail text, Anthropic proposal under the $3 ledger, exact approval, one revalidated send, attested reply and reviewed register. Default-off. |
-| Package forecast logic ([pier#55](https://github.com/kingigbozuruike/pier/pull/55)) | Pure conditional project-week calculation over caller-selected source-bearing facts, with original baseline, explicit dependency assumptions and unknowns. No durable baseline or evidence acceptance on main. Hosted Playwright is temporarily paused while retaining the check name. |
+| Package forecast logic ([pier#55](https://github.com/kingigbozuruike/pier/pull/55)) | Pure conditional project-week calculation over caller-selected source-bearing facts, with original baseline, explicit dependency assumptions and unknowns. Hosted Playwright is temporarily paused while retaining the check name. |
+| Forecast history ([pier#56](https://github.com/kingigbozuruike/pier/pull/56), migration 0026) | One immutable assumed baseline per project/package and audited accepted revisions pinned to correlated synthetic reply snapshots, with ancestry and deterministic forecasts. It does not use the local pilot vault, accept other evidence types or rebase superseded inquiries. |
 
 Start in [sourcing](../src/server/sourcing/), [the worker entry point](../scripts/worker.ts), [the package solver](../src/server/comparison/sourcing-plan.ts), or [SQL migrations](../db/migrations/). The [operator golden test](../tests/integration/sourcing-golden.test.ts) exercises three lots, zero sends before approval, the exact unfiltered set of six approved requests with no duplicate sends across a restart, email and text-PDF replies, and an automatic USD 95 internal plan without buyer entry after approval. The [buyer browser replay](../tests/e2e/sourcing-run.spec.ts) uses a different fixture and reaches a USD 223 plan after one approval and six invented replies.
 

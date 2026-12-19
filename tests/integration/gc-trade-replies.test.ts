@@ -5,10 +5,12 @@ import { getArtifact } from "../../src/server/artifacts/service";
 import { closePool, getPool } from "../../src/server/db/pool";
 import { approveInquiry, dispatchNextInquiry, getInquiryReview } from "../../src/server/gc-intake/inquiry";
 import { deriveProcurementForecast } from "../../src/server/gc-intake/procurement-forecast";
+import { appendForecastRevision, createForecastBaseline, getForecastHistory } from "../../src/server/gc-intake/forecast-history";
+import { canonicalHash } from "../../src/server/sourcing/canonical";
 import { decideIntake, ingestSyntheticFixture } from "../../src/server/gc-intake/service";
 import { getInquiryRegister, getTradeReply, ingestSyntheticTradeReply, type SyntheticTradeReply } from "../../src/server/gc-intake/trade-replies";
 import { gcFixture, packageSheet } from "../fixtures/gc-intake/mailbox";
-import { avery, expectAppError, jordan, PROJECT_A, sam, tempStore } from "./helpers";
+import { avery, expectAppError, jordan, PROJECT_A, PROJECT_B, sam, tempStore } from "./helpers";
 
 async function scenario(dispatch = true) {
   const mailbox = randomUUID();
@@ -31,6 +33,67 @@ async function scenario(dispatch = true) {
     ingest: (input: SyntheticTradeReply) => ingestSyntheticTradeReply(store, avery, mailbox, input),
   };
 }
+
+it("accepts exact correlated evidence into immutable forecast history with a stable baseline", async () => {
+  const x = await scenario();
+  const fixture = await x.fixture();
+  const sheet = (weeks: number) => Buffer.from([
+    "package_code,lead_weeks,lead_time_basis,certainty,exclusions",
+    `steel,${weeks},After release,estimate,`,
+    "metal_deck,5,After release,estimate,",
+  ].join("\n"));
+  const first = { ...fixture, attachments: [{ ...fixture.attachments[0]!, bytes: sheet(34) }] };
+  await x.ingest(first);
+  const initial = (await getInquiryRegister(avery, x.intakeId))!.current;
+  const assume = (value: number) => ({ kind: "assumption" as const, value, rationale: "Fictional plan" });
+  const input = { inquiryId: x.approval, packageCode: "steel" as const, reason: "Initial planning basis",
+    baseline: { timeBasis: { unit: "project_week" as const, origin: "Project start" },
+      startWeek: assume(16), requiredWeek: assume(48), originalLeadWeeks: assume(34),
+      dependency: { kind: "sequential" as const, rationale: "Assumed release after gate" }, leadTimeBasis: "After release" } };
+  const base = await createForecastBaseline(avery, PROJECT_A, input);
+  await expectAppError(createForecastBaseline(avery, PROJECT_A, input), "conflict");
+  await expectAppError(createForecastBaseline(avery, PROJECT_B, input), "not_found");
+  const firstInput = { replyId: initial.id, snapshotSha256: canonicalHash(initial.register_snapshot),
+    priorRevisionId: null, reason: "Accept first cited estimate" };
+  await expectAppError(appendForecastRevision(avery, PROJECT_A, base.id, { ...firstInput, snapshotSha256: "0".repeat(64) }), "conflict");
+  const a = await appendForecastRevision(avery, PROJECT_A, base.id, firstInput);
+  expect(a.result).toMatchObject({ baselineWeek: 50, forecast: { week: 50, classification: "estimate" } });
+  await expectAppError(appendForecastRevision(avery, PROJECT_A, base.id, firstInput), "conflict");
+  const revised = { ...first, providerMessageId: randomUUID(), priorProviderMessageId: first.providerMessageId,
+    inReplyTo: null, attachments: [{ ...first.attachments[0]!, bytes: sheet(40) }] };
+  await x.ingest(revised);
+  const latest = (await getInquiryRegister(avery, x.intakeId))!.current;
+  const next = { replyId: latest.id, snapshotSha256: canonicalHash(latest.register_snapshot),
+    priorRevisionId: a.id, reason: "Accept revised lead estimate" };
+  await expectAppError(appendForecastRevision(avery, PROJECT_A, base.id, { ...next, priorRevisionId: null }), "conflict");
+  await expectAppError(appendForecastRevision(avery, PROJECT_A, base.id, { ...next, replyId: initial.id }), "conflict");
+  await expectAppError(appendForecastRevision(sam, PROJECT_B, base.id, next), "not_found");
+  const attempts = await Promise.allSettled([
+    appendForecastRevision(avery, PROJECT_A, base.id, next), appendForecastRevision(avery, PROJECT_A, base.id, next),
+  ]);
+  expect(attempts.filter((item) => item.status === "rejected")).toHaveLength(1);
+  const b = attempts.find((item) => item.status === "fulfilled")!.value;
+  expect(b.result).toMatchObject({ baselineWeek: 50, forecast: { week: 56, weeksBeyondNeed: 8 },
+    previous: { forecast: { week: 50 } }, changeFromPreviousWeeks: 6 });
+  await expectAppError(appendForecastRevision(avery, PROJECT_A, base.id, next), "conflict");
+  const unknown = { ...revised, providerMessageId: randomUUID(), priorProviderMessageId: revised.providerMessageId,
+    attachments: [{ ...revised.attachments[0]!, bytes: Buffer.from("package_code,lead_weeks,lead_time_basis,certainty,exclusions\nsteel,,After release,estimate,\nmetal_deck,5,After release,estimate,") }] };
+  await x.ingest(unknown);
+  const unknownReply = (await getInquiryRegister(avery, x.intakeId))!.current;
+  const c = await appendForecastRevision(avery, PROJECT_A, base.id, { replyId: unknownReply.id,
+    snapshotSha256: canonicalHash(unknownReply.register_snapshot), priorRevisionId: b.id, reason: "Missing updated lead" });
+  expect(c.result).toMatchObject({ forecast: null, unknowns: ["Current lead time is unavailable"] });
+  await closePool();
+  const history = await getForecastHistory(avery, PROJECT_A, base.id);
+  expect(history.baseline.baseline).toEqual(input.baseline);
+  expect(history.revisions).toMatchObject([
+    { id: a.id, prior_revision_id: null, reply_id: initial.id, reason: firstInput.reason, result: { forecast: { week: 50 } } },
+    { id: b.id, prior_revision_id: a.id, reply_id: latest.id, reason: next.reason, result: { forecast: { week: 56 } } },
+    { id: c.id, prior_revision_id: b.id, reply_id: unknownReply.id, result: { forecast: null } },
+  ]);
+  await expect(getPool().query("update gc_forecast_baselines set reason='changed' where id=$1", [base.id])).rejects.toThrow();
+  await expect(getPool().query("delete from gc_forecast_revisions where id=$1", [a.id])).rejects.toThrow();
+});
 
 it("matches the exact receipt, retains every original, and replays without duplicate facts after restart", async () => {
   const x = await scenario();
