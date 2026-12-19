@@ -40,8 +40,8 @@ export async function deliverDraftFromWorkspace(ctx: LiveContext, projectId: str
 /** Reads the retained project message so the operator can attest the exact body before recording it. */
 export async function inspectIntakeMessageFromWorkspace(ctx: LiveContext, messageId: string) {
   const inspected = await inspectLiveIntakeMessage(ctx, messageId.trim());
-  return { messageId: inspected.messageId, bodySha256: inspected.sha256, from: inspected.from,
-    subject: inspected.subject, text: inspected.text };
+  return { messageId: inspected.messageId, threadId: inspected.threadId, bodySha256: inspected.sha256,
+    from: inspected.from, subject: inspected.subject, text: inspected.text };
 }
 
 /**
@@ -52,14 +52,30 @@ export async function recordIntakeFromWorkspace(ctx: LiveContext, projectId: str
   input: { messageId: string; bodySha256: string }, apiKey: string) {
   if (!apiKey) throw new Error("The model key is not configured, so an intake cannot be recorded.");
   requireDigest(input.bodySha256);
-  return recordLiveIntake(ctx, { gateProjectId: projectId, messageId: input.messageId.trim(),
-    bodySha256: input.bodySha256 }, { enabled: true, provider: anthropicMessages(apiKey) });
+  void projectId;
+  // One record at a time per message: two tabs must not both pay for an interpretation of the same body.
+  const client = await ctx.db.connect();
+  try {
+    const { rows } = await client.query<{ locked: boolean }>("select pg_try_advisory_lock(hashtext($1)) as locked",
+      [`gc_intake:${input.messageId.trim()}`]);
+    if (rows[0]?.locked !== true) throw new Error("Another tab is already recording this message.");
+    try {
+      return await recordLiveIntake(ctx, { messageId: input.messageId.trim(), bodySha256: input.bodySha256 },
+        { enabled: true, provider: anthropicMessages(apiKey) });
+    } finally {
+      await client.query("select pg_advisory_unlock(hashtext($1))", [`gc_intake:${input.messageId.trim()}`])
+        .catch(() => undefined);
+    }
+  } finally {
+    client.release();
+  }
 }
 
 export async function decideIntakeFromWorkspace(ctx: LiveContext, id: string, input: {
-  kind: "create" | "link" | "reject"; proposalSha256: string; name?: string; jobReference?: string;
-  projectId?: string; reason: string;
+  kind: "create" | "link" | "reject"; proposalSha256: string; packagesSha256: string; name?: string;
+  jobReference?: string; projectId?: string; reason: string;
 }) {
   requireDigest(input.proposalSha256);
+  requireDigest(input.packagesSha256);
   return decideLiveIntake(ctx, id, input as Parameters<typeof decideLiveIntake>[2]);
 }

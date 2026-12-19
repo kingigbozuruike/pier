@@ -1,4 +1,6 @@
--- Slice: live body-only intake. One interpreted project message, its deterministic package table
+-- Slice: live body-only intake. Note: the 'create' decision writes one canonical row, a project in
+-- `projects`; the evidence, the interpreted facts and the decision itself stay in this expiring
+-- table and are deleted with it. Nothing else is promoted. One interpreted project message, its deterministic package table
 -- and the operator's create/link/reject decision, kept in the expiring pilot store next to the
 -- other live rows. Nothing here is promoted into the canonical project tables, and no attachment
 -- is fetched or stored: the record holds headers, a body digest and the interpreted facts with
@@ -14,10 +16,12 @@ create table gc_gmail_live_intakes (
   proposal jsonb not null check (jsonb_typeof(proposal) = 'object'),
   proposal_sha256 text not null check (proposal_sha256 ~ '^[a-f0-9]{64}$'),
   packages jsonb not null check (jsonb_typeof(packages) = 'object'),
+  packages_sha256 text not null check (packages_sha256 ~ '^[a-f0-9]{64}$'),
   decision text check (decision in ('create', 'link', 'reject')),
   project_id uuid,
   decision_reason text check (decision_reason is null or length(btrim(decision_reason)) between 1 and 500),
   decision_sha256 text check (decision_sha256 is null or decision_sha256 ~ '^[a-f0-9]{64}$'),
+  decision_packages_sha256 text check (decision_packages_sha256 is null or decision_packages_sha256 ~ '^[a-f0-9]{64}$'),
   decided_by uuid,
   decided_at timestamptz,
   created_by uuid not null,
@@ -29,14 +33,17 @@ create table gc_gmail_live_intakes (
   check ((decision is null) = (decided_at is null)),
   check ((decision is null) = (decided_by is null)),
   check ((decision is null) = (decision_sha256 is null)),
+  check ((decision is null) = (decision_packages_sha256 is null)),
   check ((decision is null) = (decision_reason is null)),
   check ((decision is null or decision = 'reject') = (project_id is null))
 );
 
 create function pier_gc_gmail_live_intake_guard() returns trigger language plpgsql as $$
 begin
-  if (to_jsonb(new) - array['decision', 'project_id', 'decision_reason', 'decision_sha256', 'decided_by', 'decided_at'])
-     is distinct from (to_jsonb(old) - array['decision', 'project_id', 'decision_reason', 'decision_sha256', 'decided_by', 'decided_at'])
+  if (to_jsonb(new) - array['decision', 'project_id', 'decision_reason', 'decision_sha256',
+                          'decision_packages_sha256', 'decided_by', 'decided_at'])
+     is distinct from (to_jsonb(old) - array['decision', 'project_id', 'decision_reason', 'decision_sha256',
+                                            'decision_packages_sha256', 'decided_by', 'decided_at'])
      or old.decision is not null then
     raise exception 'Live intake evidence and its decision are immutable' using errcode = 'P0001';
   end if;

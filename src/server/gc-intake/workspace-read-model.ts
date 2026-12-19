@@ -198,6 +198,8 @@ export interface GcLiveIntakeView {
   source: { messageId: string; threadId: string; from: string; subject: string };
   bodySha256: string;
   proposalSha256: string;
+  /** The deterministic package read the decision also pins, so a later scan cannot be substituted. */
+  packagesSha256: string;
   facts: { field: string; state: string; value: string | null; quote: string; location: string }[];
   packages: {
     state: "found" | "not_read";

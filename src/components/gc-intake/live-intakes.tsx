@@ -36,7 +36,8 @@ export function LiveIntakes({ intakes, canAct, canRecord, reason, recordReason, 
 function RecordIntakeForm({ action, inspect, notice }: { action: Action; inspect: Action; notice: string }) {
   const [state, submit, pending] = useActionState(action, INITIAL_ACTION_STATE);
   const [inspectState, submitInspect, inspecting] = useActionState(inspect, INITIAL_ACTION_STATE);
-  const details = inspectState.data as { messageId?: string; sha256?: string; from?: string; subject?: string; text?: string } | undefined;
+  const details = inspectState.data as { messageId?: string; threadId?: string; sha256?: string; from?: string;
+    subject?: string; text?: string } | undefined;
   const [captured, setCaptured] = useState<string | null>(null);
   const digest = captured ?? (typeof details?.sha256 === "string" ? details.sha256 : "");
   const [opened, setOpened] = useState(false);
@@ -61,8 +62,10 @@ function RecordIntakeForm({ action, inspect, notice }: { action: Action; inspect
     </form> : null}
     {details ? <div className="space-y-2 rounded bg-rail p-3 text-xs">
       <p className="font-medium">From {details.from} · “{details.subject}”</p>
+      <p>Message-ID <code className="break-all">{details.messageId}</code> · thread <code className="break-all">{details.threadId}</code></p>
       <p>Body digest <code className="break-all">{details.sha256}</code></p>
       <p className="whitespace-pre-wrap break-words">{details.text}</p>
+      <p>Attesting pins this body digest. The interpretation reads this text once; it fetches no attachment and sends nothing.</p>
       <button type="button" className="btn btn-secondary" onClick={() => { setCaptured(details.sha256 ?? ""); }}>
         Attest this exact body
       </button>
@@ -116,6 +119,7 @@ function IntakeCard({ intake, canAct, reason, action }: { intake: GcLiveIntakeVi
       </ul> : <p className="mt-1 text-xs text-muted">{intake.packages.reason ?? "Packages not read from this message"}.</p>}
     </div>
     <p className="text-xs text-muted">Proposal digest <code className="break-all">{intake.proposalSha256}</code> ·
+      package-table digest <code className="break-all">{intake.packagesSha256}</code> ·
       body digest <code className="break-all">{intake.bodySha256}</code> · expires {formatDateTime(intake.expiresAt)}</p>
     {intake.decision ? <p className="text-xs">Decided {intake.decision.kind} by {intake.decision.decidedByName} ·{" "}
       {formatDateTime(intake.decision.decidedAt)} · {intake.decision.reason}</p> : null}
@@ -143,6 +147,7 @@ function IntakeCard({ intake, canAct, reason, action }: { intake: GcLiveIntakeVi
       </label>
       <input type="hidden" name="refId" value={intake.id} />
       <input type="hidden" name="sha256" value={intake.proposalSha256} />
+      <input type="hidden" name="packagesSha256" value={intake.packagesSha256} />
       <label className="flex items-start gap-2 text-xs">
         <input type="checkbox" name="confirmed" className="mt-0.5" />
         <span>I decided against this exact proposal digest. Creating or linking writes the project only; it sends nothing.</span>

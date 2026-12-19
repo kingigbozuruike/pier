@@ -2,7 +2,8 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { getPool } from "../../src/server/db/pool";
 import { GmailPilotStore } from "../../src/server/mail/gmail-pilot-store";
-import { purgeExpiredGmailPilotData, runGmailPilotRetention } from "../../src/server/mail/gmail-pilot-retention";
+import { purgeExpiredGmailPilotData, requireGmailRetentionHealthy, runGmailPilotRetention }
+  from "../../src/server/mail/gmail-pilot-retention";
 import { PostgresGmailVault } from "../../src/server/mail/gmail-vault";
 import { avery, jordan, ORG_A, ORG_B, sam } from "./helpers";
 
@@ -28,6 +29,24 @@ async function fixture() {
 }
 
 describe("Gmail pilot retention, with no provider access", () => {
+  it("purges an expired live intake and treats its overdue row as unhealthy", async () => {
+    const { db, binding, now } = await fixture();
+    await db.query(`insert into gc_gmail_live_intakes
+      (org_id,binding_id,source_message_key,source_message_id,headers,body_sha256,proposal,proposal_sha256,
+       packages,packages_sha256,created_by,expires_at)
+      values ($1,$2,$3,'msg-1',$4,$5,$6,$7,$8,$9,$10,$11)`,
+    [ORG_A, binding.bindingId, "a".repeat(64), { from: "a@example.invalid", subject: "s", messageId: "msg-1", threadId: "t" },
+      "b".repeat(64), { messageId: "msg-1", facts: [] }, "c".repeat(64),
+      { state: "not_read", reason: "No explicit package table in the message body" }, "d".repeat(64),
+      avery.userId, new Date(Date.now() - hour)]);
+    await expect(requireGmailRetentionHealthy(db)).rejects.toThrow(/retention is not healthy/);
+    expect(await purgeExpiredGmailPilotData(db, new Date())).toBe(false);
+    const { rowCount } = await db.query("select 1 from gc_gmail_live_intakes where (org_id,binding_id) = ($1,$2)",
+      [ORG_A, binding.bindingId]);
+    expect(rowCount).toBe(0);
+    void now;
+  });
+
   it("expires pointers, evidence and excluded markers across process exit, then purges them on restart", async () => {
     const { db, store, now, setHours, rows, binding } = await fixture();
     const privateBytes = Buffer.from("synthetic matched evidence; not a log line");

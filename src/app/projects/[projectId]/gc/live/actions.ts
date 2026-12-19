@@ -157,9 +157,13 @@ export async function inspectLiveIntake(projectId: string, _state: ActionState, 
     const policy = liveActionPolicy();
     if (!policy.approve) return failure(new Error(policy.reason));
     if (!policy.read) return failure(new Error("Inspecting a retained message needs the mail read gate."));
+    const requested = text(form, "messageId");
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(requested)) {
+      throw new Error("Use the Gmail message ID, not a subject, link or search text.");
+    }
     const actor = await authorized();
-    const inspected = await inspectIntakeMessageFromWorkspace(await createLiveContext(actor, projectId), text(form, "messageId"));
-    return { ok: true, data: { messageId: inspected.messageId, sha256: inspected.bodySha256,
+    const inspected = await inspectIntakeMessageFromWorkspace(await createLiveContext(actor, projectId), requested);
+    return { ok: true, data: { messageId: inspected.messageId, threadId: inspected.threadId, sha256: inspected.bodySha256,
       from: inspected.from || "Not recorded", subject: inspected.subject || "Not recorded", text: inspected.text } };
   } catch (error) {
     return failure(error);
@@ -196,7 +200,8 @@ export async function decideLiveIntake(projectId: string, _state: ActionState, f
     if (kind !== "create" && kind !== "link" && kind !== "reject") throw new Error("Choose create, link or reject.");
     const actor = await authorized();
     const decided = await decideIntakeFromWorkspace(await createLiveContext(actor, projectId), text(form, "refId"), {
-      kind, proposalSha256: text(form, "sha256"), reason: text(form, "reason"),
+      kind, proposalSha256: text(form, "sha256"), packagesSha256: text(form, "packagesSha256"),
+      reason: text(form, "reason"),
       ...(kind === "create" ? { name: text(form, "name"), jobReference: text(form, "jobReference") } : {}),
       ...(kind === "link" ? { projectId: text(form, "linkProjectId") } : {}),
     });

@@ -34,6 +34,7 @@ interface IntakeRow {
   proposal: Proposal;
   proposal_sha256: string;
   packages: BodyPackageTable;
+  packages_sha256: string;
   decision: "create" | "link" | "reject" | null;
   project_id: string | null;
   decision_reason: string | null;
@@ -44,12 +45,12 @@ interface IntakeRow {
 }
 
 const selectIntake = `select i.id, i.source_message_id, i.headers, i.body_sha256, i.proposal, i.proposal_sha256,
-         i.packages, i.decision, i.project_id, i.decision_reason, i.decision_sha256, i.decided_at, i.expires_at,
+         i.packages, i.packages_sha256, i.decision, i.project_id, i.decision_reason, i.decision_sha256, i.decided_at, i.expires_at,
          u.display_name as decided_by_name
     from gc_gmail_live_intakes i left join users u on u.id = i.decided_by`;
 
-export async function recordLiveIntake(ctx: LiveContext, target: { gateProjectId: string; messageId: string;
-  bodySha256: string }, model: ModelOptions) {
+export async function recordLiveIntake(ctx: LiveContext, target: { messageId: string; bodySha256: string },
+  model: ModelOptions) {
   const attested = z.string().regex(digest).parse(target.bodySha256);
   const selected = messageId.parse(target.messageId);
   const existing = await ctx.db.query(
@@ -82,28 +83,30 @@ export async function recordLiveIntake(ctx: LiveContext, target: { gateProjectId
   };
   const packages = readBodyPackageTable(recorded.text);
   const proposalSha256 = canonicalHash(recorded.proposal);
+  const packagesSha256 = canonicalHash(packages);
   const { rows } = await ctx.db.query<{ id: string }>(
     `insert into gc_gmail_live_intakes
        (org_id, binding_id, source_message_key, source_message_id, headers, body_sha256, proposal, proposal_sha256,
-        packages, created_by, expires_at)
-     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10, now() + interval '168 hours') returning id`,
+        packages, packages_sha256, created_by, expires_at)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11, now() + interval '168 hours') returning id`,
     [...scope(ctx), gmailPilotMessageKey(selected), selected, httpHeaders, attested, recorded.proposal, proposalSha256,
-      packages, ctx.actor.userId],
+      packages, packagesSha256, ctx.actor.userId],
   ).catch((error: { code?: string }) => {
     if (error.code === "23505") throw new Error("This message is already recorded as a live intake");
     throw error;
   });
-  return { id: rows[0]!.id, proposal: recorded.proposal, packages, sha256: proposalSha256 };
+  return { id: rows[0]!.id, proposal: recorded.proposal, packages, sha256: proposalSha256, packagesSha256 };
 }
 
 const decisionSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("create"), proposalSha256: z.string().regex(digest),
-    name: z.string().trim().min(1).max(200), jobReference: z.string().trim().min(1).max(100),
-    reason: z.string().trim().min(1).max(500) }),
-  z.strictObject({ kind: z.literal("link"), proposalSha256: z.string().regex(digest), projectId: z.string().refine(isUuid),
+    packagesSha256: z.string().regex(digest), name: z.string().trim().min(1).max(200),
+    jobReference: z.string().trim().min(1).max(100), reason: z.string().trim().min(1).max(500) }),
+  z.strictObject({ kind: z.literal("link"), proposalSha256: z.string().regex(digest),
+    packagesSha256: z.string().regex(digest), projectId: z.string().refine(isUuid),
     reason: z.string().trim().min(1).max(500) }),
   z.strictObject({ kind: z.literal("reject"), proposalSha256: z.string().regex(digest),
-    reason: z.string().trim().min(1).max(500) }),
+    packagesSha256: z.string().regex(digest), reason: z.string().trim().min(1).max(500) }),
 ]);
 
 export async function decideLiveIntake(ctx: LiveContext, id: string, input: z.input<typeof decisionSchema>) {
@@ -117,6 +120,7 @@ export async function decideLiveIntake(ctx: LiveContext, id: string, input: z.in
   if (!row) throw new Error("Live intake unavailable");
   if (row.decision) throw new Error("Live intake already has a decision");
   if (row.proposal_sha256 !== parsed.proposalSha256) throw new Error("Live intake proposal is stale");
+  if (row.packages_sha256 !== parsed.packagesSha256) throw new Error("Live intake package table is stale");
   return withTx(async (tx) => {
     let projectId: string | null = null;
     if (parsed.kind === "link") {
@@ -131,9 +135,11 @@ export async function decideLiveIntake(ctx: LiveContext, id: string, input: z.in
     }
     const { rowCount } = await tx.query(
       `update gc_gmail_live_intakes
-          set decision = $4, project_id = $5, decision_reason = $6, decision_sha256 = $7, decided_by = $8, decided_at = now()
+          set decision = $4, project_id = $5, decision_reason = $6, decision_sha256 = $7,
+              decision_packages_sha256 = $9, decided_by = $8, decided_at = now()
         where id = $1 and (org_id,binding_id) = ($2,$3) and decision is null and expires_at > clock_timestamp()`,
-      [id, ...scope(ctx), parsed.kind, projectId, parsed.reason, row.proposal_sha256, ctx.actor.userId],
+      [id, ...scope(ctx), parsed.kind, projectId, parsed.reason, row.proposal_sha256, ctx.actor.userId,
+        row.packages_sha256],
     );
     if (rowCount !== 1) throw new Error("Live intake decision was not recorded");
     return { id, kind: parsed.kind, projectId };

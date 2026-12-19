@@ -366,7 +366,7 @@ export function createLiveWorkspaceAdapter(ctx: LiveWorkspaceSource): GcWorkspac
         id: row.id,
         source: { messageId: row.source_message_id, threadId: row.headers.threadId, from: row.headers.from,
           subject: row.headers.subject },
-        bodySha256: row.body_sha256, proposalSha256: row.proposal_sha256,
+        bodySha256: row.body_sha256, proposalSha256: row.proposal_sha256, packagesSha256: row.packages_sha256,
         facts: row.proposal.facts.flatMap((fact) => fact.evidence.map((item) => ({
           field: fact.field, state: fact.state, value: item.value === undefined ? null : String(item.value),
           quote: item.quote, location: `${item.source.providerSourceId} · ${item.source.location}` }))),
