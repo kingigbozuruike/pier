@@ -42,7 +42,9 @@ interface Revision {
   acceptedBy: string; acceptedAt: string;
 }
 
-async function load(ctx: LiveContext, id: string, lock: boolean, db: { query: LiveContext["db"]["query"] } = ctx.db) {
+type ReadScope = Pick<LiveContext, "db" | "binding">;
+
+async function load(ctx: ReadScope, id: string, lock: boolean, db: { query: LiveContext["db"]["query"] } = ctx.db) {
   const { rows } = await db.query<Row>(
     `select id, project_id, expires_at, status, register, register_sha256, register_reviewed_by, forecast_baseline,
             forecast_baseline_sha256, forecast_revisions
@@ -180,7 +182,7 @@ type FollowupReview = {
   reviewed_register: { messageId: string; proposal: { facts: RegisterFact[] } }; reviewed_sha256: string;
 };
 
-async function followupReview(ctx: LiveContext, id: string, db: { query: LiveContext["db"]["query"] } = ctx.db) {
+async function followupReview(ctx: ReadScope, id: string, db: { query: LiveContext["db"]["query"] } = ctx.db) {
   const { rows } = await db.query<FollowupReview>(
     `select f.id, f.inquiry_id, f.forecast_revision_id, r.id as reply_id, v.reviewed_register, v.reviewed_sha256
        from gc_gmail_test_followups f join gc_gmail_followup_replies r on r.followup_id = f.id
@@ -274,6 +276,21 @@ function followupAssessment(row: Row, review: FollowupReview) {
       supplierAssertions: byId.get(item.id)!.supplierAssertions ?? [] };
   }) };
   return { assessment, sha256: canonicalHash(assessment), forecastRevisionId: current.id };
+}
+
+/**
+ * The exact assessment digest a closure must attest, computed from stored rows only. The workspace
+ * adapter uses it to decide whether the close step is available and to show what would be attested.
+ */
+export async function liveFollowupCloseTarget(db: ReadScope["db"], binding: { orgId: string; bindingId: string }, followupId: string) {
+  const scope: ReadScope = { db, binding: binding as ReadScope["binding"] };
+  const review = await followupReview(scope, followupId);
+  const row = await load(scope, review.inquiry_id, false);
+  const { assessment, sha256, forecastRevisionId } = followupAssessment(row, review);
+  const latest = assessment.assessments.find((item) => item.id === forecastRevisionId);
+  const resolvable = !!latest && latest.viability === "conditionally_viable" && !!latest.forecast
+    && latest.gaps.length === 0 && latest.blocks.length === 0;
+  return { assessmentSha256: sha256, forecastRevisionId, resolvable };
 }
 
 export async function showLiveFollowupAssessment(ctx: LiveContext, followupId: string) {

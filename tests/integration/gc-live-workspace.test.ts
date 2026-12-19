@@ -34,7 +34,11 @@ const revision = (id: string, priorRevisionId: string | null, lead: number) => (
   reason: "Accept the fictional reply", acceptedBy: avery.userId, acceptedAt: new Date().toISOString(),
 });
 
-afterEach(async () => { await getPool().query("delete from gc_gmail_retention_health"); });
+afterEach(async () => {
+  // A lapsed row poisons the shared retention lease for every later suite, so clean up after ourselves.
+  await getPool().query("delete from gc_gmail_test_inquiries where expires_at <= clock_timestamp()");
+  await getPool().query("delete from gc_gmail_retention_health");
+});
 
 it("maps the pilot store into the workspace, approves exact drafts, and marks expired rows", async () => {
   const db = getPool();

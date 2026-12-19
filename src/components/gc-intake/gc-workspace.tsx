@@ -3,6 +3,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { Badge, Callout, Card, CardHeader, EmptyState, formatDateTime, PageHeader, type Tone } from "@/components/ui";
 import { LiveDraftActions, type LiveActionPolicyView, type LiveDraft } from "@/components/gc-intake/live-actions";
+import { LiveSteps } from "@/components/gc-intake/live-steps";
 import type { ActionState } from "@/server/action-state";
 import { assessRecordedAlternatives } from "@/server/gc-intake/workspace-alternatives";
 import { packageCountLine } from "@/server/gc-intake/workspace-summary";
@@ -120,6 +121,8 @@ function LivePilotCard({ pkg, actions, expiresAt, asOf }: { pkg: GcPackageView; 
           receipt: followup.providerMessageId,
         }} policy={actions.policy} approve={actions.approve} send={actions.send} /></div>
       </section> : null}
+      {pkg.steps && actions.step ? <LiveSteps steps={pkg.steps} refId={pkg.inquiry?.id ?? pkg.id}
+        enabled={!expired && actions.policy.approve} reason={actions.policy.reason} action={actions.step} /> : null}
       {expired ? null : !actions.policy.approve ? <p className="text-xs text-muted">
         Nothing here is enabled: exact approval unlocks only when the operator enables the local Gmail live-test gate
         (<code>PIER_GMAIL_LOCAL_ENABLE=1</code>, <code>PIER_GMAIL_LIVE_TEST=1</code>). Approval never sends.
@@ -150,6 +153,7 @@ function Digests({ entries }: { entries: { label: string; value: string }[] }) {
 export interface GcLiveActionSet {
   approve: (state: ActionState, form: FormData) => Promise<ActionState>;
   send: (state: ActionState, form: FormData) => Promise<ActionState>;
+  step?: (state: ActionState, form: FormData) => Promise<ActionState>;
   policy: LiveActionPolicyView;
 }
 

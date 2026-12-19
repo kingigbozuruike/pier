@@ -6,6 +6,7 @@ import { getSessionProvider } from "@/server/auth/session";
 import { getConfig } from "@/server/config";
 import { createLiveContext, liveActionPolicy } from "@/server/gc-intake/live-local";
 import { approveDraftFromWorkspace, deliverDraftFromWorkspace } from "@/server/gc-intake/live-workspace-actions";
+import { acceptRevisionFromWorkspace, closeFollowupFromWorkspace, draftFollowupFromWorkspace } from "@/server/gc-intake/live-workspace-steps";
 import { canViewGcWorkspace } from "@/server/gc-intake/workspace-access";
 
 const conflict = /changed|stale|uncertain|different thread|unavailable|not approvable|already/i;
@@ -58,6 +59,54 @@ export async function submitLiveDraft(projectId: string, _state: ActionState, fo
     const result = await deliverDraftFromWorkspace(await createLiveContext(actor, projectId), projectId, input.kind, input.refId, recipient);
     revalidatePath(`/projects/${projectId}/gc/live`);
     return { ok: true, message: `Sent and recorded. Receipt ${result.providerMessageId}.` };
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+const text = (form: FormData, name: string) => {
+  const value = form.get(name);
+  if (typeof value !== "string" || !value.trim()) throw new Error("Fill in every field of this step.");
+  return value.trim();
+};
+
+export async function submitLiveStep(projectId: string, _state: ActionState, form: FormData): Promise<ActionState> {
+  try {
+    const policy = liveActionPolicy();
+    if (!policy.approve) return failure(new Error(policy.reason));
+    if (form.get("confirmed") !== "on") throw new Error("Attest the exact record you reviewed first.");
+    const actor = await authorized();
+    const kind = form.get("kind");
+    const refId = text(form, "refId");
+    const ctx = await createLiveContext(actor, projectId);
+    if (kind === "draft") {
+      const draft = await draftFollowupFromWorkspace(ctx, projectId, refId, {
+        forecastRevisionId: text(form, "forecastRevisionId"), objective: text(form, "objective"),
+        selection: text(form, "selection"), bodyText: text(form, "bodyText"),
+      });
+      revalidatePath(`/projects/${projectId}/gc/live`);
+      return { ok: true, message: `Follow-up draft recorded ${draft.id.slice(0, 8)}. Nothing was sent.` };
+    }
+    if (kind === "accept") {
+      const target = form.get("target");
+      const revision = await acceptRevisionFromWorkspace(ctx, projectId, {
+        kind: target === "followup" ? "followup" : "inquiry", refId, priorRevisionId: text(form, "priorRevisionId"),
+        sha256: text(form, "sha256"), reason: text(form, "reason"),
+      });
+      revalidatePath(`/projects/${projectId}/gc/live`);
+      return { ok: true, message: `Forecast revision ${revision.revisionId.slice(0, 8)} accepted.` };
+    }
+    if (kind === "close") {
+      const resolution = form.get("resolution");
+      if (resolution !== "resolved" && resolution !== "unresolved") throw new Error("Choose resolved or unresolved.");
+      await closeFollowupFromWorkspace(ctx, projectId, refId, {
+        forecastRevisionId: text(form, "forecastRevisionId"), assessmentSha256: text(form, "sha256"),
+        resolution, note: text(form, "note"),
+      });
+      revalidatePath(`/projects/${projectId}/gc/live`);
+      return { ok: true, message: "Closure recorded. Closure is not trade or design approval." };
+    }
+    throw new Error("That pilot step is not available from the workspace.");
   } catch (error) {
     return failure(error);
   }
