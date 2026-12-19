@@ -2,9 +2,10 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { afterEach, expect, it, vi } from "vitest";
 import { getPool } from "../../src/server/db/pool";
 import {
-  approveLiveInquiry, inspectLiveMessage, proposeLiveInquiry, recordLiveReply, reviewLiveRegister, sendLiveInquiry,
+  approveLiveInquiry, inspectLiveMessage, proposeLiveInquiry, recordLiveReply, reviewLiveRegister, sendLiveInquiry, showLiveInquiry,
   type LiveContext,
 } from "../../src/server/gc-intake/gmail-live-test";
+import { acceptLiveForecastRevision, createLiveForecastBaseline, exportLiveForecastCsv, showLiveForecast } from "../../src/server/gc-intake/gmail-live-forecast";
 import { GmailReadOnlyPilot } from "../../src/server/gc-intake/gmail-readonly-pilot";
 import { interpretGmailText } from "../../src/server/gc-intake/model-interpretation";
 import { googleGmailLiveTestTransport } from "../../src/server/mail/gmail-google-transport";
@@ -207,6 +208,29 @@ it("runs Gmail candidate text, model proposal, exact approval, Gmail send and an
   await expect(reviewLiveRegister(ctx, draft.id, sha256)).rejects.toThrow("not reviewable");
   expect((await db.query("select status, register is not null as registered from gc_gmail_test_inquiries where id=$1", [draft.id])).rows)
     .toEqual([{ status: "provider_accepted", registered: true }]);
+  const registerDigest = (await showLiveInquiry(ctx, draft.id)).registerSha256!;
+  const assume = (value: number) => ({ kind: "assumption" as const, value, rationale: "Fictional plan" });
+  const plan = { packageCode: "steel" as const, timeBasis: { unit: "project_week" as const, origin: "Project start" }, startWeek: assume(16),
+    requiredWeek: assume(48), originalLeadWeeks: assume(34), dependency: { kind: "sequential" as const, rationale: "Assumed" }, reason: "Planning basis" };
+  await expect(createLiveForecastBaseline(ctx, draft.id, "0".repeat(64), plan)).rejects.toThrow("not reviewed");
+  await expect(acceptLiveForecastRevision(ctx, draft.id, { registerSha256: registerDigest, priorRevisionId: null, reason: "No baseline" }))
+    .rejects.toThrow("No forecast baseline");
+  const made = await createLiveForecastBaseline(ctx, draft.id, registerDigest, plan);
+  expect(made.baseline.baseline.leadTimeBasis).toBe("After we sign the subcontract");
+  await expect(createLiveForecastBaseline(ctx, draft.id, registerDigest, plan)).rejects.toThrow("already exists");
+  await expect(acceptLiveForecastRevision(ctx, draft.id, { registerSha256: registerDigest, priorRevisionId: randomUUID(), reason: "Stale" }))
+    .rejects.toThrow("stale");
+  const revision = await acceptLiveForecastRevision(ctx, draft.id, { registerSha256: registerDigest, priorRevisionId: null, reason: "Accept reviewed reply" });
+  expect(revision.result).toMatchObject({ baselineWeek: 50, forecast: { week: 46, classification: "estimate", status: "conditional", exposure: "on_or_before_need" },
+    unknowns: [] });
+  expect(revision.qualifications).toMatchObject({ certainty: "Subject to mill supply and high-season demand volatility." });
+  expect(revision.evidence.leadWeeks).toMatchObject({ state: "found", value: 30, source: { providerSourceId: "reply1", location: "Body line 1" } });
+  await expect(acceptLiveForecastRevision(ctx, draft.id, { registerSha256: registerDigest, priorRevisionId: revision.id, reason: "Again" }))
+    .rejects.toThrow("already accepted");
+  await expect(db.query("update gc_gmail_test_inquiries set forecast_baseline_sha256 = $2 where id = $1", [draft.id, "1".repeat(64)])).rejects.toThrow();
+  await expect(db.query("update gc_gmail_test_inquiries set forecast_revisions = '[]'::jsonb where id = $1", [draft.id])).rejects.toThrow();
+  expect((await showLiveForecast(ctx, draft.id)).revisions).toHaveLength(1);
+  expect(await exportLiveForecastCsv(ctx, draft.id)).toContain(`,${revision.id},,${registerDigest},reply1,gmail:${sha(reply)},reply1,Body line 1,46,conditional,estimate,on_or_before_need,0,`);
   const usage = await db.query("select metadata from audit_events where event_type = 'gc_interpretation.usage' and metadata->>'responseId' = 'msg_1'");
   expect(reservations).toHaveLength(6);
   expect(reservations.every((micros) => micros > 15_360 && micros < 70_000)).toBe(true);

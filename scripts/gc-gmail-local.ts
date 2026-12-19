@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { open } from "node:fs/promises";
+import { open, readFile } from "node:fs/promises";
 import pg from "pg";
 import { z } from "zod";
 import { closePool, isUuid } from "../src/server/db/pool";
@@ -8,6 +8,9 @@ import {
   approveLiveInquiry, inspectLiveMessage, proposeLiveInquiry, recordLiveReply, reviewLiveRegister, sendLiveInquiry,
   showLiveInquiry, type LiveContext,
 } from "../src/server/gc-intake/gmail-live-test";
+import {
+  acceptLiveForecastRevision, createLiveForecastBaseline, exportLiveForecastCsv, showLiveForecast,
+} from "../src/server/gc-intake/gmail-live-forecast";
 import { anthropicPricing } from "../src/server/gc-intake/model-interpretation";
 import { anthropicMessages } from "../src/server/model/anthropic";
 import { GmailReadOnlyPilot } from "../src/server/gc-intake/gmail-readonly-pilot";
@@ -59,8 +62,10 @@ async function loadReviewPolicy(db: pg.Pool, orgId: string) {
 
 const arity: Record<string, number> = {
   connect: 0, disconnect: 0, poll: 0, inspect: 1, propose: 3, approve: 2, send: 1, reply: 4, review: 2, show: 1,
+  "forecast-baseline": 3, "forecast-accept": 4, "forecast-show": 1, "forecast-export": 1,
 };
-const live = new Set(["inspect", "propose", "approve", "send", "reply", "review", "show"]);
+const live = new Set(["inspect", "propose", "approve", "send", "reply", "review", "show",
+  "forecast-baseline", "forecast-accept", "forecast-show", "forecast-export"]);
 const reads = new Set(["poll", "inspect", "propose", "send", "reply"]);
 const models = new Set(["propose", "reply"]);
 
@@ -165,6 +170,15 @@ async function main() {
         { counterpartSentMessageId: args[2]!, bodySha256: args[3]! }, model()));
     } else if (action === "review") {
       print(await reviewLiveRegister(ctx, args[0]!, args[1]!));
+    } else if (action === "forecast-baseline") {
+      print(await createLiveForecastBaseline(ctx, args[0]!, args[1]!, JSON.parse(await readFile(args[2]!, "utf8"))));
+    } else if (action === "forecast-accept") {
+      print(await acceptLiveForecastRevision(ctx, args[0]!, { registerSha256: args[1]!,
+        priorRevisionId: args[2] === "none" ? null : args[2]!, reason: args[3]! }));
+    } else if (action === "forecast-show") {
+      print(await showLiveForecast(ctx, args[0]!));
+    } else if (action === "forecast-export") {
+      process.stdout.write(await exportLiveForecastCsv(ctx, args[0]!));
     } else {
       print(await showLiveInquiry(ctx, args[0]!));
     }
@@ -177,7 +191,7 @@ async function main() {
 }
 
 main().catch((error: unknown) => {
-  const message = error instanceof Error && /^(Reply quarantined|Gmail send outcome is uncertain|Interpretation budget|Inquiry|A test inquiry|Proposal|Gmail message is not retained|Register|Attestation|Gmail send not submitted)/.test(error.message)
+  const message = error instanceof Error && /^(Forecast|Evidence was|A forecast|No forecast|Register is not reviewed|Reviewed register|Inquiry unavailable|Reply quarantined|Gmail send outcome is uncertain|Interpretation budget|Inquiry|A test inquiry|Proposal|Gmail message is not retained|Register|Attestation|Gmail send not submitted)/.test(error.message)
     ? ` ${error.message}` : "";
   const detail = error instanceof Error && "diagnostic" in error && typeof error.diagnostic === "string"
     ? ` [${error.diagnostic}]` : error instanceof Error ? ` [${error.constructor.name}${"code" in error && typeof error.code === "string" && /^[0-9A-Z]{5}$/.test(error.code) ? ` ${error.code}` : ""}]` : "";
