@@ -39,7 +39,7 @@ export async function approveLiveDraft(projectId: string, _state: ActionState, f
     if (!policy.approve) return failure(new Error(policy.reason));
     const actor = await authorized();
     const input = draftInput(form);
-    await approveDraftFromWorkspace(await createLiveContext(actor, projectId), input.kind, input.refId, input.sha256);
+    await approveDraftFromWorkspace(await createLiveContext(actor, projectId), projectId, input.kind, input.refId, input.sha256);
     revalidatePath(`/projects/${projectId}/gc/live`);
     return { ok: true, message: "Approved. Nothing was sent." };
   } catch (error) {
@@ -55,7 +55,7 @@ export async function submitLiveDraft(projectId: string, _state: ActionState, fo
     if (!recipient) return failure(new Error("The allowed test recipient is not configured."));
     const actor = await authorized();
     const input = draftInput(form);
-    const result = await deliverDraftFromWorkspace(await createLiveContext(actor, projectId), input.kind, input.refId, recipient);
+    const result = await deliverDraftFromWorkspace(await createLiveContext(actor, projectId), projectId, input.kind, input.refId, recipient);
     revalidatePath(`/projects/${projectId}/gc/live`);
     return { ok: true, message: `Sent and recorded. Receipt ${result.providerMessageId}.` };
   } catch (error) {

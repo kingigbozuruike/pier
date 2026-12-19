@@ -9,7 +9,7 @@ export interface LiveDraft {
   kind: "inquiry" | "followup";
   refId: string;
   sha256: string;
-  status: "draft" | "approved" | "sending" | "provider_accepted" | "uncertain" | "thread_mismatch";
+  status: "draft" | "approved" | "sending" | "provider_accepted" | "uncertain" | "thread_mismatch" | "expired";
   recipient: string;
   subject: string;
   body: string;
@@ -38,6 +38,13 @@ export function LiveDraftActions({ draft, policy, approve, send }: {
   if (draft.status === "provider_accepted") {
     return <p className="text-sm"><Badge tone="info">Sent and recorded</Badge>
       <span className="ml-2 text-xs text-muted">Receipt <code className="break-all">{draft.receipt ?? "recorded"}</code></span></p>;
+  }
+  if (draft.status === "expired") {
+    return <p className="text-sm"><Badge tone="neutral">Expired</Badge>
+      <span className="ml-2 text-xs text-muted">
+        The pilot rows behind this package were deleted, so the exact message, recipient and forecast are no longer kept.
+        Nothing can be approved, sent or exported.
+      </span></p>;
   }
   if (draft.status === "sending") {
     return <p className="text-sm"><Badge tone="warning">Attempt in progress</Badge>
@@ -101,7 +108,8 @@ function LiveDialog({ mode, draft, action, close }: {
       {mode === "approve" ? <Callout tone="info">Approval writes the exact digest to the pilot store. Nothing is sent; sending is a separate action.</Callout>
         : <Callout tone="warning" title="This sends a real email now">
           The pilot mailbox sends this exact message to the recipient above. Approval is authority to communicate only — not to award,
-          release materials or approve design.
+          release materials or approve design. The send rechecks the digest, recipient, thread, pinned basis and retention lease first;
+          if any recheck fails nothing is sent, the attempt is recorded as uncertain, and it is never resent automatically.
         </Callout>}
       <label className="flex min-h-11 items-center gap-3 text-sm">
         <input type="checkbox" name="confirmed" value="on" className="size-5 shrink-0 accent-primary" required />

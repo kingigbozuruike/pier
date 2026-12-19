@@ -89,13 +89,16 @@ export interface GcFollowupView {
 export interface GcLiveInquiryView {
   id: string;
   status: "draft" | "approved" | "sending" | "provider_accepted" | "uncertain";
-  envelope: { from: string; to: string; subject: string; bodyText: string; projectId: string };
+  /** Null once the pilot row lapsed: the exact message, recipient and body are no longer read. */
+  envelope: { from: string; to: string; subject: string; bodyText: string; projectId: string } | null;
   sha256: string;
   approvedAt: Date | null;
   approvedByName: string | null;
   sent: { messageId: string; threadId: string; rfcMessageId: string | null } | null;
   registerReviewed: boolean;
   expiresAt: Date;
+  /** True when this row's evidence is no longer readable (lapsed row or unhealthy retention lease). */
+  expired: boolean;
 }
 
 export interface GcPackageView {

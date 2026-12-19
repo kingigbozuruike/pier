@@ -168,7 +168,7 @@ export function createLiveWorkspaceAdapter(ctx: LiveWorkspaceSource): GcWorkspac
     async load(actor, projectId) {
       if (actor.orgId !== ctx.binding.orgId) throw new Error("The Gmail binding belongs to another tenant.");
       const now = new Date();
-      const [inquiries, followups] = await Promise.all([
+      const [inquiries, followups, health] = await Promise.all([
         ctx.db.query<InquiryRow>(
           `select id, status, envelope, envelope_sha256, approved_by, approved_at, provider_message_id, provider_thread_id,
                   rfc_message_id, register_sha256, register_reviewed_by, forecast_baseline, forecast_revisions,
@@ -182,7 +182,10 @@ export function createLiveWorkspaceAdapter(ctx: LiveWorkspaceSource): GcWorkspac
              from gc_gmail_test_followups f join gc_gmail_test_inquiries i on i.id = f.inquiry_id
             where (f.org_id,f.binding_id) = ($1,$2) and i.project_id = $3 order by f.created_at desc, f.id`,
           [ctx.binding.orgId, ctx.binding.bindingId, projectId]),
+        ctx.db.query<{ healthy_at: Date | null }>("select max(healthy_at) as healthy_at from gc_gmail_retention_health"),
       ]);
+      const lease = health.rows[0]?.healthy_at ?? null;
+      const leaseHealthy = !!lease && lease.getTime() > now.getTime() - 90_000;
       const inquiryIds = inquiries.rows.map((row) => row.id);
       const replies = inquiryIds.length ? (await ctx.db.query<ReplyRow>(
         `select r.followup_id, r.reply, r.reply_sha256, r.created_at, v.reviewed_sha256, v.reviewed_by, v.reviewed_at,
@@ -209,8 +212,11 @@ export function createLiveWorkspaceAdapter(ctx: LiveWorkspaceSource): GcWorkspac
         const closure = reply && reply.resolution && reply.closed_at && reply.closed_by
           ? { resolution: reply.resolution, note: reply.note ?? "", closed_at: reply.closed_at, closed_by: reply.closed_by }
           : null;
-        const baselineRow = inquiry.forecast_baseline;
-        const revisions = inquiry.forecast_revisions.map((revision, index): GcRevisionView => {
+        // A lapsed pilot row, or an unhealthy retention lease, means the retained evidence may already be gone.
+        // Suppress forecast, evidence, recipient and body in the read model itself; the sweeper is not instant.
+        const expired = !leaseHealthy || inquiry.expires_at.getTime() <= now.getTime();
+        const baselineRow = expired ? null : inquiry.forecast_baseline;
+        const revisions = (expired ? [] : inquiry.forecast_revisions).map((revision, index): GcRevisionView => {
           const lead = revision.evidence.leadWeeks;
           const source = lead.state !== "conflicting" ? lead.source : null;
           return {
@@ -231,15 +237,16 @@ export function createLiveWorkspaceAdapter(ctx: LiveWorkspaceSource): GcWorkspac
         const status = packageStatus({ hasBaseline: !!baselineRow,
           forecast: forecast ? { week: forecast.week, weeksBeyondNeed: forecast.weeksBeyondNeed } : null,
           dependency: baselineRow?.baseline.dependency.kind ?? null, expiresAt: inquiry.expires_at, now });
-        const decision = followup ? decisionFor(followup, tipRevisionId, names.get(followup.approved_by ?? followup.created_by) ?? null) : null;
-        const followupView = followup ? followupFor(followup, reply, closure, tipRevisionId, names) : null;
+        const decision = followup && !expired
+          ? decisionFor(followup, tipRevisionId, names.get(followup.approved_by ?? followup.created_by) ?? null) : null;
+        const followupView = followup && !expired ? followupFor(followup, reply, closure, tipRevisionId, names) : null;
         const audit = auditFor(inquiry, followup, reply, closure, names);
         const inquiryView: GcLiveInquiryView = {
-          id: inquiry.id, status: inquiry.status, envelope: inquiry.envelope, sha256: inquiry.envelope_sha256,
+          id: inquiry.id, status: inquiry.status, envelope: expired ? null : inquiry.envelope, sha256: inquiry.envelope_sha256,
           approvedAt: inquiry.approved_at, approvedByName: inquiry.approved_by ? names.get(inquiry.approved_by) ?? null : null,
-          sent: inquiry.provider_message_id ? { messageId: inquiry.provider_message_id,
+          sent: !expired && inquiry.provider_message_id ? { messageId: inquiry.provider_message_id,
             threadId: inquiry.provider_thread_id ?? "", rfcMessageId: inquiry.rfc_message_id } : null,
-          registerReviewed: !!inquiry.register_reviewed_by, expiresAt: inquiry.expires_at,
+          registerReviewed: !expired && !!inquiry.register_reviewed_by, expiresAt: inquiry.expires_at, expired,
         };
         return {
           id: inquiry.id, name: baselineRow ? packageNames[baselineRow.packageCode] : "Trade package (not yet interpreted)",
@@ -254,8 +261,10 @@ export function createLiveWorkspaceAdapter(ctx: LiveWorkspaceSource): GcWorkspac
         };
       });
       const project = await requireProject(ctx.db, actor, projectId);
+      const label = leaseHealthy ? "Live Gmail test pilot (expires ≤168h)"
+        : "Live Gmail test pilot (content withheld: retention lease unavailable)";
       return {
-        label: "Live Gmail test pilot (expires ≤168h)", transport: "live",
+        label, transport: "live",
         project,
         packages: sortPackages(packages), audit: packages.flatMap((pkg) => pkg.audit)
           .sort((a, b) => b.occurredAt.getTime() - a.occurredAt.getTime()).slice(0, 100),
