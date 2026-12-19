@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { dateInQuote, weekInQuote } from "../../src/server/project-intake/dates";
+import { dateByHint, dateInQuote, weekInQuote } from "../../src/server/project-intake/dates";
 import { documentMimeType, readDocumentText } from "../../src/server/project-intake/documents";
 import { documentTypeLabels, packageCode, ReadingRefused, validateReading } from "../../src/server/project-intake/reading";
 import { mergeReadings, type ReadDocument } from "../../src/server/project-intake/register";
@@ -146,6 +146,22 @@ it("resolves several dates by what the words say, and flags what it cannot resol
   // Two dates and no word to tell them apart: nothing is picked.
   expect(reading.packages[1]!.needBy).toMatchObject({ date: null, ambiguous: true });
   expect(reading.informationNeeded.join(" ")).not.toContain("project start");
+});
+
+it("does not read a bare site or deliver word as a required-on-site date", () => {
+  const text = "Site handover 2027-03-01; switchgear milestone 2027-09-20.";
+  const reading = validateReading(envelope({
+    document_type: "schedule",
+    project: { name: null, job_reference: null, location: null, owner: null, architect: null, start_date: null },
+    packages: [{ label: "Electrical switchgear", code: "switchgear", scope: null, quantity: null,
+      need_by: { line: 1, quote: text }, depends_on: null, readiness: null }],
+    information_needed: [],
+  }), [text]);
+  // Neither date is described as required on site, so nothing is chosen and the package is flagged.
+  expect(reading.packages[0]!.needBy).toMatchObject({ date: null, ambiguous: true });
+  expect(dateByHint(text, "need_by")).toBeNull();
+  expect(dateByHint("Structural steel required on site 2027-11-29; design review 2027-04-19", "need_by"))
+    .toBe("2027-11-29");
 });
 
 it("accepts a reading whose every quote is in the document", () => {

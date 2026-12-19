@@ -16,9 +16,12 @@ const nextConfig: NextConfig = {
   devIndicators: false,
   experimental: {
     agentUpgrade: false,
-    // Eight documents of 10 MB each plus the form fields: the upload bound the form states,
-      // so an oversized set reaches Pier's own field errors instead of a framework rejection.
-      serverActions: { bodySizeLimit: "90mb", allowedOrigins: devOrigins },
+    serverActions: {
+      // The 90 MB covers eight 10 MB project documents, which only the local workspace accepts;
+      // a deployed build keeps the framework's small ceiling.
+      bodySizeLimit: process.env.PIER_MODE === "local" ? "90mb" : "1mb",
+      allowedOrigins: devOrigins,
+    },
   },
   async headers() {
     return [
