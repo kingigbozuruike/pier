@@ -11,6 +11,7 @@ import {
   type GcAcceptStepView, type GcLiveInquiryView, type GcLiveStepsView, type GcPackageView, type GcRevisionView,
   type GcWorkspaceAdapter,
 } from "./workspace-read-model";
+import { replyClock } from "./reply-clock";
 import { nextAction, packageStatus, sortPackages, type GcFollowupState } from "./workspace-summary";
 
 interface LiveFact {
@@ -40,7 +41,7 @@ interface LiveRevision {
 interface InquiryRow {
   id: string;
   status: "draft" | "approved" | "sending" | "provider_accepted" | "uncertain";
-  envelope: { from: string; to: string; subject: string; bodyText: string; projectId: string };
+  envelope: { from: string; to: string; subject: string; bodyText: string; projectId: string; returnBy?: string | null };
   envelope_sha256: string;
   approved_by: string | null;
   approved_at: Date | null;
@@ -130,6 +131,8 @@ function followupFor(row: FollowupRow, reply: ReplyRow | null, closure: ClosureR
     outcomeReason: row.status === "uncertain" ? "Delivery unknown — do not resend; check Sent mail."
       : row.status === "thread_mismatch" ? "Gmail accepted the message on a different thread. Do not resend." : null,
     replyHref: reply ? `#live-reply-${row.inquiry_id}` : null,
+    replyReceivedAt: reply?.created_at ?? null,
+    returnBy: row.envelope.returnBy ?? null,
     forecastRevisionId: reply?.reviewed_at && tipRevisionId ? tipRevisionId : null,
     pinnedForecastRevisionId: row.forecast_revision_id,
     closure: closure ? { resolution: closure.resolution, note: closure.note, closedAt: closure.closed_at,
@@ -333,12 +336,23 @@ export function createLiveWorkspaceAdapter(ctx: LiveWorkspaceSource): GcWorkspac
           registerReviewed: !expired && !!inquiry.register_reviewed_by, expiresAt: inquiry.expires_at, expired,
         };
         const steps = expired ? null : await stepsFor({ inquiry, followup, reply, binding: ctx.binding, db: ctx.db });
+        // Only a request the counterpart actually received has a clock: a draft, approved, sending or
+        // uncertain inquiry asked nobody for anything, so it reads "nothing sent" instead of a countdown.
+        const followupSent = followupView?.status === "provider_accepted" && !!followupView.returnBy;
+        const inquirySent = !expired && inquiry.status === "provider_accepted";
+        // Pilot rows keep no separate reply receipt instant, so the clock uses the recorded acceptance instant.
+        const clock = followupSent
+          ? replyClock({ request: "followup", returnBy: followupView.returnBy, replyReceivedAt: followupView.replyReceivedAt,
+            now, sent: true })
+          : replyClock({ request: "inquiry", returnBy: inquirySent ? inquiry.envelope.returnBy ?? null : null,
+            replyReceivedAt: inquirySent ? current?.reply.receivedAt ?? null : null, now, sent: inquirySent });
         packages.push({
           id: inquiry.id, name: baselineRow ? packageNames[baselineRow.packageCode] : "Trade package (not yet interpreted)",
           code: baselineRow?.packageCode ?? null, codeVerified: !!baselineRow,
           sourceLabel: "Live Gmail pilot register", jobReference: jobReferenceFor(inquiry), status, needByWeek: baselineRow?.baseline.requiredWeek.value ?? null,
+          clock,
           nextAction: nextAction({ status, decision: decision?.status ?? null, followup: followupView?.state ?? null,
-            weeksBeyondNeed: forecast?.weeksBeyondNeed ?? null, closureResolution: closure?.resolution ?? null }),
+            weeksBeyondNeed: forecast?.weeksBeyondNeed ?? null, closureResolution: closure?.resolution ?? null, clock }),
           baseline: baselineRow ? { id: `live-baseline-${inquiry.id}`, baseline: baselineRow.baseline,
             reason: baselineRow.reason, createdAt: new Date(baselineRow.createdAt),
             createdByName: names.get(baselineRow.createdBy) ?? "Recorded operator" } : null,

@@ -4,6 +4,7 @@ import { z } from "zod";
 import { requireGmailRetentionHealthy } from "../mail/gmail-pilot-retention";
 import { canonicalHash } from "../sourcing/canonical";
 import type { LiveContext } from "./gmail-live-test";
+import { returnByDate } from "./reply-clock";
 
 const ascii = /^[\x20-\x7e]+$/;
 const line = z.string().trim().min(1).max(300).refine((value) => ascii.test(value));
@@ -24,6 +25,8 @@ export interface LiveFollowupEnvelope {
   source: { inquiryId: string; threadId: string; forecastRevisionId: string; registerSha256: string; ownerId: string };
   objective: string;
   selection: string;
+  /** ISO calendar date the counterpart is asked to reply by; part of the approved digest. */
+  returnBy: string;
 }
 
 interface Row {
@@ -90,14 +93,18 @@ export async function draftLiveFollowup(ctx: LiveContext, inquiryId: string, inp
       throw new Error("Inquiry has no reviewed reply and accepted forecast to follow up on");
     }
     if (tip.id !== parsed.forecastRevisionId) throw new Error("Forecast revision is stale");
+    const returnBy = returnByDate(new Date());
+    const bodyText = `${parsed.bodyText.replace(/\r?\n/g, "\r\n")}\r\n\r\n`
+      + `Please reply by ${returnBy}, or say if you cannot respond by then.`;
+    if (bodyText.length > 2200) throw new Error("Follow-up body is too long to carry a return-by date");
     const envelope: LiveFollowupEnvelope = {
       purpose: "pier_gmail_test_followup", from: inquiry.envelope.from, to: inquiry.envelope.to,
       subject: inquiry.envelope.subject.startsWith("Re: ") ? inquiry.envelope.subject : `Re: ${inquiry.envelope.subject}`,
-      bodyText: parsed.bodyText.replace(/\r?\n/g, "\r\n"), rfcMessageId: `<pier-test-${randomUUID()}@pier.local>`,
+      bodyText, rfcMessageId: `<pier-test-${randomUUID()}@pier.local>`,
       inReplyTo: inquiry.rfc_message_id, references: inquiry.rfc_message_id, projectId: inquiry.project_id,
       source: { inquiryId: inquiry.id, threadId: inquiry.provider_thread_id, forecastRevisionId: tip.id,
         registerSha256: tip.registerSha256, ownerId: ctx.actor.userId },
-      objective: parsed.objective, selection: parsed.selection,
+      objective: parsed.objective, selection: parsed.selection, returnBy,
     };
     if (!ascii.test(envelope.subject)) throw new Error("Follow-up headers are not sendable");
     const sha256 = canonicalHash(envelope);

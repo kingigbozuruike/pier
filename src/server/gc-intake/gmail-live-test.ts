@@ -10,6 +10,7 @@ import { admissionHeaders, type AdmissionPolicy } from "./gmail-admission";
 import { openGmailCandidateTextReview, type GmailCandidateTextSource } from "./gmail-candidate-text";
 import type { GmailReadOnlyPilot } from "./gmail-readonly-pilot";
 import { interpretationDiagnostic, interpretGmailText, type AnthropicMessages } from "./model-interpretation";
+import { returnByDate } from "./reply-clock";
 
 export type LiveContext = {
   db: pg.Pool;
@@ -34,6 +35,8 @@ export interface LiveInquiryEnvelope {
   to: string;
   subject: string;
   bodyText: string;
+  /** ISO calendar date the counterpart is asked to reply by; part of the approved digest. */
+  returnBy: string;
   rfcMessageId: string;
   projectId: string;
   source: { messageId: string; proposalSha256: string };
@@ -126,6 +129,7 @@ function draftEnvelope(ctx: LiveContext, proposal: Proposal, projectId: string, 
   if (!scopeText) throw new Error("Proposal has no single resolved scope line");
   const to = recipientSchema.parse(recipient);
   if (to === ctx.binding.email.trim().toLowerCase()) throw new Error("Inquiry recipient must differ from the mailbox");
+  const returnBy = returnByDate(new Date());
   return {
     purpose: "pier_gmail_test_inquiry",
     from: ctx.binding.email.trim().toLowerCase(),
@@ -137,12 +141,13 @@ function draftEnvelope(ctx: LiveContext, proposal: Proposal, projectId: string, 
       `Job reference: ${jobId}`,
       `Scope requested: ${scopeText}`,
       "",
-      "Please reply in this thread with one line for each item:",
+      `Please reply in this thread by ${returnBy}, or say if you cannot, with one line for each item:`,
       "Lead weeks: <number>",
       "Lead basis: <what starts the lead time>",
       "Certainty: estimate or commitment",
       "Exclusions: <text>",
     ].join("\r\n"),
+    returnBy,
     rfcMessageId: `<pier-test-${randomUUID()}@pier.local>`,
     projectId,
     source: { messageId, proposalSha256: canonicalHash(proposal) },

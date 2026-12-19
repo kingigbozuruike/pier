@@ -7,6 +7,7 @@ import { liveActionPolicy } from "../../src/server/gc-intake/live-local";
 import { deriveProcurementForecast, type ProcurementBaseline } from "../../src/server/gc-intake/procurement-forecast";
 import type { ReplyPackageFacts } from "../../src/server/gc-intake/reply-facts";
 import { loadGcWorkspace } from "../../src/server/gc-intake/workspace-read-model";
+import { exportWorkspaceRegisterCsv } from "../../src/server/gc-intake/workspace-export";
 import { createLiveWorkspaceAdapter } from "../../src/server/gc-intake/workspace-live";
 import { canonicalHash } from "../../src/server/sourcing/canonical";
 import { anthropicPricing } from "../../src/server/gc-intake/model-interpretation";
@@ -159,4 +160,65 @@ it("keeps approval, send and reply interpretation behind the local live gates", 
     .toMatchObject({ interpret: true, read: false });
   expect(liveActionPolicy({ PIER_GMAIL_LOCAL_ENABLE: "1", PIER_GMAIL_LIVE_TEST: "1", PIER_GMAIL_READ_ENABLE: "1" }))
     .toMatchObject({ read: true, interpret: false });
+});
+
+it("shows a reply clock only for an inquiry the pilot actually delivered", async () => {
+  const db = getPool();
+  const binding = bindingOf(randomUUID());
+  const projectId = randomUUID();
+  await db.query("insert into projects (id,org_id,name,created_by) values ($1,$2,'Live Clock Pilot',$3)", [projectId, ORG_A, avery.userId]);
+  await db.query(
+    `insert into gc_gmail_readonly_accounts (org_id,binding_id,user_id,provider_subject,mailbox_address,sealed_refresh_token,history_id)
+     values ($1,$2,$3,'sub',$4,$5,'1')`,
+    [ORG_A, binding.bindingId, avery.userId, binding.email, "x".repeat(64)]);
+  await db.query("insert into gc_gmail_retention_health(singleton,worker_id,healthy_at) values (true,$1,clock_timestamp())", [randomUUID()]);
+  const expiry = new Date(Date.now() + 6 * 60 * 60 * 1000);
+  const insert = async (status: "draft" | "approved" | "provider_accepted", sent: boolean) => {
+    const id = randomUUID();
+    const envelope = { purpose: "pier_gmail_test_inquiry", from: binding.email, to: "trade@example.invalid",
+      subject: `Pier test inquiry SUM-104: ${status}`, bodyText: "Fictional test inquiry only.",
+      returnBy: "2020-01-10", rfcMessageId: `<pier-test-${id}@pier.local>`, projectId,
+      source: { messageId: `msg-${id}`, proposalSha256: "a".repeat(64) } };
+    await db.query(
+      `insert into gc_gmail_test_inquiries
+         (id,org_id,binding_id,project_id,source_message_key,proposal,envelope,envelope_sha256,status,created_at,expires_at,
+          forecast_baseline,forecast_baseline_sha256,forecast_revisions,provider_message_id,provider_thread_id,approved_by,approved_at)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,clock_timestamp(),$10,$11,$12,$13,$14,$15,$16,$17)`,
+      [id, ORG_A, binding.bindingId, projectId, canonicalHash(id), { messageId: `msg-${id}`, proposal: { facts: [] } },
+        envelope, canonicalHash(envelope), status, expiry,
+        { packageCode: "steel", baseline, reason: "Fictional baseline", createdBy: avery.userId,
+          createdAt: new Date().toISOString(), sourceRegisterSha256: "c".repeat(64) },
+        "d".repeat(64), JSON.stringify(sent ? [] : [revision(randomUUID(), null, 34)]),
+        sent ? `message-${id}` : null, sent ? "thread-1" : null,
+        status === "draft" ? null : avery.userId, status === "draft" ? null : new Date()]);
+    return id;
+  };
+  const draftId = await insert("draft", false);
+  const approvedId = await insert("approved", false);
+  const sentId = await insert("provider_accepted", true);
+
+  const workspace = await loadGcWorkspace(avery, projectId, createLiveWorkspaceAdapter({ db: getPool(), binding }));
+  const byId = new Map(workspace.packages.map((pkg) => [pkg.id, pkg]));
+  for (const id of [draftId, approvedId]) {
+    const pkg = byId.get(id)!;
+    expect(pkg.clock).toEqual({ returnBy: null, state: "nothing_sent", daysBeforeReturnBy: null, replyReceivedAt: null,
+      request: "inquiry", text: "No return-by date: nothing sent" });
+    expect(pkg.nextAction).not.toMatch(/Overdue|Awaiting/);
+  }
+  const sent = byId.get(sentId)!;
+  expect(sent.clock).toMatchObject({ returnBy: "2020-01-10", state: "overdue", request: "inquiry", replyReceivedAt: null });
+  expect(sent.clock.daysBeforeReturnBy).toBeLessThan(0);
+  expect(sent.clock.text).toMatch(/^Initial inquiry: overdue by \d+ days$/);
+
+  const csv = exportWorkspaceRegisterCsv(workspace).trimEnd().split("\r\n");
+  const header = csv[0]!.split(",");
+  const rowFor = (id: string) => csv.find((row) => row.startsWith(id))!.split(",");
+  const draftRow = rowFor(draftId);
+  expect(draftRow[header.indexOf("return_by")]).toBe("");
+  expect(draftRow[header.indexOf("reply_clock")]).toBe("No return-by date: nothing sent");
+  expect(draftRow[header.indexOf("reply_received_at")]).toBe("");
+  const sentRow = rowFor(sentId);
+  expect(sentRow[header.indexOf("days_before_return_by")]).toBe(String(sent.clock.daysBeforeReturnBy));
+  expect(sentRow[header.indexOf("days_before_return_by")]).not.toContain("'");
+  expect(sentRow[header.indexOf("reply_received_at")]).toBe("");
 });

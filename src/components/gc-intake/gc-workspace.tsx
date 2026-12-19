@@ -11,6 +11,7 @@ import { packageCountLine } from "@/server/gc-intake/workspace-summary";
 import type {
   GcAuditEntry, GcPackageView, GcRevisionView, GcWorkspace,
 } from "@/server/gc-intake/workspace-read-model";
+import type { ReplyClock } from "@/server/gc-intake/reply-clock";
 import type { GcFollowupState, GcPackageStatus } from "@/server/gc-intake/workspace-summary";
 import type { ReplyFact } from "@/server/gc-intake/reply-facts";
 import type { SourcePointer } from "@/server/gc-intake/proposal";
@@ -241,6 +242,7 @@ function PackageTable({ packages }: { packages: GcPackageView[] }) {
           <th scope="col" className="py-2 pr-3 font-medium">Current forecast</th>
           <th scope="col" className="py-2 pr-3 font-medium">Variance to need-by</th>
           <th scope="col" className="py-2 pr-3 font-medium">Basis</th>
+          <th scope="col" className="py-2 pr-3 font-medium">Reply clock</th>
           <th scope="col" className="py-2 pr-3 font-medium">Next action and owner</th>
           <th scope="col" className="py-2 font-medium"><span className="sr-only">Decision detail</span></th>
         </tr>
@@ -257,6 +259,7 @@ function PackageTable({ packages }: { packages: GcPackageView[] }) {
           <td className="py-3 pr-3"><ForecastCell pkg={pkg} /></td>
           <td className="py-3 pr-3"><VarianceCell pkg={pkg} /></td>
           <td className="py-3 pr-3"><BasisCell pkg={pkg} /></td>
+          <td className="py-3 pr-3"><ClockCell pkg={pkg} /></td>
           <td className="py-3 pr-3"><NextActionCell pkg={pkg} /></td>
           <td className="py-3">{pkg.baseline ? <Link href={`#decision-${pkg.id}`}
             className="inline-flex min-h-11 items-center text-link underline underline-offset-2 pointer-coarse:min-h-11">View decision</Link>
@@ -284,6 +287,7 @@ function PackageCards({ packages }: { packages: GcPackageView[] }) {
           <CardCell label="Current forecast"><ForecastCell pkg={pkg} /></CardCell>
           <CardCell label="Variance to need-by"><VarianceCell pkg={pkg} /></CardCell>
           <CardCell label="Basis"><BasisCell pkg={pkg} /></CardCell>
+          <CardCell label="Reply clock"><ClockCell pkg={pkg} /></CardCell>
           <CardCell label="Next action and owner"><NextActionCell pkg={pkg} /></CardCell>
         </dl>
         {pkg.baseline ? <div className="px-4 pb-4">
@@ -348,6 +352,25 @@ function BasisCell({ pkg }: { pkg: GcPackageView }) {
   </>;
 }
 
+function clockBadge(clock: ReplyClock): { label: string; tone: Tone } | null {
+  if (clock.state === "awaiting") return { label: "Awaiting reply", tone: "info" };
+  if (clock.state === "overdue") return { label: "Overdue", tone: "danger" };
+  if (clock.state === "received") {
+    // A reply that arrived after the return-by date is late, not on time; the text says by how much.
+    return clock.daysBeforeReturnBy !== null && clock.daysBeforeReturnBy < 0
+      ? { label: "Reply received late", tone: "warning" } : { label: "Reply received", tone: "success" };
+  }
+  return clock.state === "nothing_sent" ? { label: "Nothing sent", tone: "neutral" } : null;
+}
+
+function ClockCell({ pkg }: { pkg: GcPackageView }) {
+  const badge = clockBadge(pkg.clock);
+  return <>
+    {badge ? <Badge tone={badge.tone}>{badge.label}</Badge> : null}
+    <span className="block text-xs text-muted">{pkg.clock.text}</span>
+  </>;
+}
+
 function NextActionCell({ pkg }: { pkg: GcPackageView }) {
   return <>
     <span>{pkg.nextAction}</span>
@@ -372,8 +395,9 @@ function DecisionDetail({ pkg, transport }: { pkg: GcPackageView; transport: GcW
       <StatusBadge status={pkg.status} />
     </div>
     <Card>
-      <CardHeader title="What changed" description="The accepted reply and its effect, against need-by." />
+      <CardHeader title="What changed" description="The accepted reply and its effect, against need-by and the request's own return-by date." />
       <div className="space-y-2 p-4 text-sm">
+        <p className="text-xs text-muted">{pkg.clock.text}{pkg.clock.returnBy ? ` · return by ${pkg.clock.returnBy}` : ""}</p>
         {current ? <p>
           Reply received {formatDateTime(current.reply.receivedAt)} from {current.reply.senderAddress} ·{" "}
           <Link className="text-link underline underline-offset-2" href={current.reply.href}>View the source reply and attachments</Link>{" "}
@@ -536,7 +560,8 @@ function FollowThrough({ pkg, transport }: { pkg: GcPackageView; transport: GcWo
         <CardCell label="Next question">{decision.payload.selection}</CardCell>
         <CardCell label="Objective">{decision.payload.objective}</CardCell>
         <CardCell label="Owner">{decision.payload.ownerName}</CardCell>
-        <CardCell label="Due date">Not recorded</CardCell>
+        <CardCell label="Return-by date and clock">{pkg.followup?.returnBy
+          ? `${pkg.followup.returnBy} · ${pkg.clock.text}` : "Not recorded"}</CardCell>
       </dl> : null}
       <div>
         <h3 className="text-sm font-semibold">Status chain</h3>
