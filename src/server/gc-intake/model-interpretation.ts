@@ -139,11 +139,18 @@ function valueFromLine(field: Field, line: string): string | number | undefined 
 
 function authoredReplyLines(text: string) {
   const lines = text.split("\n");
-  const quote = lines.findIndex((line) => /^\s*>|^\s*-{2,}\s*(?:Original Message|Forwarded message)\s*-{2,}\s*$/i.test(line));
-  if (quote < 0) return lines;
-  const attribution = lines.findLastIndex((line, index) => index < quote && /^On\s/.test(line) &&
-    /^On [^\n]+(?:\n[^\n]+){0,3} wrote:[ \t]*\n*$/.test(lines.slice(index, quote).join("\n")));
-  return lines.slice(0, attribution < 0 ? quote : attribution);
+  const authored: (string | undefined)[] = [...lines];
+  for (const [index, line] of lines.entries()) {
+    if (/^\s*-{2,}\s*(?:Original Message|Forwarded message)\s*-{2,}\s*$/i.test(line)) {
+      authored.fill(undefined, index);
+      break;
+    }
+    if (!/^\s*>/.test(line)) continue;
+    const attribution = lines.findLastIndex((previous, i) => i < index && /^On\s/.test(previous) &&
+      /^On [^\n]+(?:\n(?![ \t]*>)[^\n]+){0,3} wrote:[ \t]*\n*$/.test(lines.slice(i, index).join("\n")));
+    authored.fill(undefined, attribution < 0 ? index : attribution, index + 1);
+  }
+  return authored;
 }
 
 function literalValue(field: Field, quote: string, value: string | number) {
@@ -164,7 +171,7 @@ export function interpretationDiagnostic(error: unknown) {
   return error instanceof Error ? error.constructor.name : "unknown";
 }
 
-function validateProposals(raw: unknown, lines: string[], allowed: Field[], source: Omit<SourcePointer, "location">, liveReply: boolean) {
+function validateProposals(raw: unknown, lines: (string | undefined)[], allowed: Field[], source: Omit<SourcePointer, "location">, liveReply: boolean) {
   const envelope = replyEnvelope.parse(raw);
   const text = envelope.content[0].text.trim();
   const json = /^```(?:json)?\n([\s\S]*)\n```$/.exec(text)?.[1] ?? text;
@@ -176,7 +183,7 @@ function validateProposals(raw: unknown, lines: string[], allowed: Field[], sour
   return facts.map(({ field, citations }) => {
     if (!allowed.includes(field)) throw new Error("Unsupported proposed field");
     const literalLines = lines.flatMap((line, index) =>
-      line.startsWith(`${rules[field].label}:`) ? [index + 1] : []);
+      line?.startsWith(`${rules[field].label}:`) ? [index + 1] : []);
     if (new Set(citations.map(({ line }) => line)).size !== citations.length ||
         (literalLines.length > 0 && literalLines.length !== citations.length)) {
       throw new Error("Incomplete evidence for proposed field");
@@ -201,7 +208,7 @@ function validateProposals(raw: unknown, lines: string[], allowed: Field[], sour
   });
 }
 
-function anchorLiveReply(parsed: unknown, lines: string[], allowed: Field[], source: Omit<SourcePointer, "location">) {
+function anchorLiveReply(parsed: unknown, lines: (string | undefined)[], allowed: Field[], source: Omit<SourcePointer, "location">) {
   const { facts } = liveReplyNominations.parse(parsed);
   if (new Set(facts.map(({ field }) => field)).size !== facts.length) throw new Error("Duplicate proposed field");
   return facts.map(({ field, state, value, qualification, citations }) => {
@@ -214,7 +221,9 @@ function anchorLiveReply(parsed: unknown, lines: string[], allowed: Field[], sou
     }
     const evidence = citations.map(({ line, endLine = line }) => {
       if (endLine < line || endLine > lines.length) throw new Error("Unsupported citation");
-      const quote = lines.slice(line - 1, endLine).join("\n");
+      const span = lines.slice(line - 1, endLine);
+      if (span.some((text) => text === undefined)) throw new Error("Unsupported citation");
+      const quote = span.join("\n");
       if (!quote.trim()) throw new Error("Unsupported citation");
       return { ...(value === undefined ? {} : { value }), quote, basis: "source_span" as const,
         source: { ...source, location: `Body ${line === endLine ? `line ${line}` : `lines ${line}–${endLine}`}` } };
@@ -233,14 +242,14 @@ function requireProvider(options?: { enabled?: boolean; provider?: AnthropicMess
 }
 
 async function propose(
-  actor: Actor, kind: Input["kind"], lines: string[], source: Omit<SourcePointer, "location">, originalSha256: string,
+  actor: Actor, kind: Input["kind"], lines: (string | undefined)[], source: Omit<SourcePointer, "location">, originalSha256: string,
   provider: AnthropicMessages, recheck?: () => Promise<void>, liveReply = false,
 ) {
   const instruction = liveReply ? liveReplySystem : system;
   const allowed = fieldKeys.filter((field) => rules[field].kind === "both" || rules[field].kind === kind);
   const content = JSON.stringify({
     allowed: liveReply ? allowed : allowed.map((field) => ({ field, label: rules[field].label })),
-    body: lines.map((text, index) => ({ line: index + 1, text })),
+    body: lines.flatMap((text, index) => text === undefined ? [] : [{ line: index + 1, text }]),
   });
   if (Buffer.byteLength(content) > 16_384) throw new Error("Interpretation input cannot be bounded");
   const inputBound = Buffer.byteLength(instruction) + Buffer.byteLength(content) + 256;
@@ -309,7 +318,9 @@ export async function interpretGmailText(
   const bytes = Buffer.from(message.text, "utf8");
   if (!bytes.length || bytes.length > maxBodyBytes) throw new Error("Unsupported Gmail text");
   const sha256 = createHash("sha256").update(bytes).digest("hex");
-  return propose(actor, kind, kind === "reply" ? authoredReplyLines(message.text) : message.text.split("\n"), {
+  const lines = kind === "reply" ? authoredReplyLines(message.text) : message.text.split("\n");
+  if (kind === "reply" && !lines.some((line) => line?.trim())) throw new Error("No authored reply text");
+  return propose(actor, kind, lines, {
     artifactId: `gmail:${sha256}`, providerSourceId: message.messageId,
   }, sha256, provider, recheck, kind === "reply");
 }

@@ -35,7 +35,7 @@ Pier generates the RFC `Message-ID` in the MIME it sends and stores three distin
 
 ## Facts
 
-Pier checks the digest of the full normalized reply, then strips clearly quoted Gmail history before sending the authored text to the model or validating citations. The model interprets both prose and labels, proposes typed values and qualifications, and cites original line ranges. Pier copies the exact text of those ranges into the register without reinterpreting it. Proposed values remain `unresolved` until a human checks them against their evidence and runs `review` with the exact register digest. Facts marked `uncertain`, `conflicting` or `unknown` stay open even after that review.
+Pier checks the digest of the full normalized reply, then strips clearly quoted Gmail history before sending the authored text to the model or validating citations. Authored lines after inline quotes keep their original line numbers; a citation cannot cross a quoted gap. The model interprets both prose and labels, proposes typed values and qualifications, and cites original line ranges. Pier copies the exact text of those ranges into the register without reinterpreting it. Proposed values remain `unresolved` until a human checks them against their evidence and runs `review` with the exact register digest. Facts marked `uncertain`, `conflicting` or `unknown` stay open even after that review.
 
 ## Model call and $3 cap
 

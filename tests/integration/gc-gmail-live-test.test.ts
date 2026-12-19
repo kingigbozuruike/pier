@@ -212,18 +212,27 @@ it("runs Gmail candidate text, model proposal, exact approval, Gmail send and an
   expect(JSON.parse(String(model.mock.calls[0]![1]!.body))).toMatchObject({ service_tier: "standard_only", inference_geo: "global" });
   expect(usage.rows.at(-1)!.metadata).toMatchObject({ inputTokens: 400, outputTokens: 80, actualMicros: 2400, reservedMicros: 615360 });
 
-  const freeform = "Figure about three months after your shop drawing sign-off.\nNot a promise; it's too early to tell whether freight is included.\nThe other mill insists on six months.";
+  const freeform = "Figure about three months after your shop drawing sign-off.\n> Can you commit to 12 weeks?\nNot a promise; it's too early to tell whether freight is included.\nThe other mill insists on six months.";
   model.mockResolvedValueOnce(anthropic([
+    { field: "certainty", state: "uncertain", citations: [{ line: 1, endLine: 3 }] },
+  ])).mockResolvedValueOnce(anthropic([
     { field: "lead_basis", state: "proposed", value: "After approval of shop drawings", citations: [{ line: 1 }] },
-    { field: "certainty", state: "proposed", value: "estimate", citations: [{ line: 1, endLine: 2 }] },
-    { field: "exclusions", state: "uncertain", citations: [{ line: 2 }] },
-    { field: "lead_weeks", state: "conflicting", citations: [{ line: 1 }, { line: 3 }] },
+    { field: "certainty", state: "proposed", value: "estimate", citations: [{ line: 1 }, { line: 3 }] },
+    { field: "exclusions", state: "uncertain", citations: [{ line: 3 }] },
+    { field: "lead_weeks", state: "conflicting", citations: [{ line: 1 }, { line: 4 }] },
   ]));
+  await expect(interpretGmailText(avery, "reply", { messageId: "freeform", text: freeform }, options, async () => {}))
+    .rejects.toMatchObject({ diagnostic: "output_validation: Unsupported citation" });
   await expect(interpretGmailText(avery, "reply", { messageId: "freeform", text: freeform }, options, async () => {}))
     .resolves.toMatchObject({ facts: [
       { field: "lead_basis", state: "unresolved", evidence: [{ value: "After approval of shop drawings" }] },
-      { field: "certainty", state: "unresolved", evidence: [{ value: "estimate", quote: freeform.split("\n").slice(0, 2).join("\n") }] },
-      { field: "exclusions", state: "uncertain" },
+      { field: "certainty", state: "unresolved", evidence: [
+        { value: "estimate", source: { location: "Body line 1" } },
+        { value: "estimate", quote: freeform.split("\n")[2], source: { location: "Body line 3" } },
+      ] },
+      { field: "exclusions", state: "uncertain", evidence: [{ quote: freeform.split("\n")[2], source: { location: "Body line 3" } }] },
       { field: "lead_weeks", state: "conflicting" },
     ] });
+  const inline = JSON.parse(JSON.parse(String(model.mock.calls.at(-1)![1]!.body)).messages[0].content);
+  expect(inline.body).toEqual([1, 3, 4].map((line) => ({ line, text: freeform.split("\n")[line - 1] })));
 });
