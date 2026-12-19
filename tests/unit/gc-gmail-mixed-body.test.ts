@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { readPackageTableFromSources } from "../../src/server/gc-intake/body-packages";
+import { maxAttachmentBytes } from "../../src/server/gc-intake/live-attachments";
 import { liveActionPolicy } from "../../src/server/gc-intake/live-local";
 import {
   GmailReadOnlyConnector, gmailAttachmentFields, gmailTextFields, type GmailReadOnlyVault,
@@ -170,6 +171,41 @@ describe("a body that is not exactly one inline plain part", () => {
     await rejects({ mimeType: "multipart/mixed", filename: "", body: { size: 0 }, parts: [
       { mimeType: "text/plain", filename: "", body: { size: long.length, data: b64(long) } },
     ] });
+  });
+});
+
+describe("a sibling file larger than the inline text bound", () => {
+  const bigCsv = 320_000;
+  const oversize = 2 * 1024 * 1024 + 1;
+  const withSibling = (size: number) => ({ mimeType: "multipart/mixed", filename: "", body: { size: 0 }, parts: [
+    { mimeType: "multipart/alternative", filename: "", body: { size: 0 }, parts: [
+      { mimeType: "text/plain", filename: "", body: { size: Buffer.byteLength(bodyText), data: b64(bodyText) } },
+    ] },
+    { mimeType: "text/csv", filename: "summit-packages.csv", body: { attachmentId, size } },
+  ] });
+
+  it("still reads the body, and lists the file without fetching its bytes", async () => {
+    const { instance, request, answer } = await connector();
+    answer({ id: messageId, threadId: "thread-1", labelIds: ["INBOX"], payload: withSibling(bigCsv) });
+    await expect(instance.readTestText(operator, selected, ready, eligible)).resolves.toBe(bodyText);
+    // Gate off: the text read touches the message endpoint only, never an attachment endpoint.
+    expect(request.mock.calls.some(([url]) => url.toString().includes("/attachments/"))).toBe(false);
+
+    answer({ id: messageId, threadId: "thread-1", labelIds: ["INBOX"], payload: withSibling(bigCsv) });
+    const parts = await instance.listTestAttachments(operator, selected, ready, eligible);
+    expect(parts).toEqual([{ filename: "summit-packages.csv", mimeType: "text/csv", size: bigCsv, attachmentId }]);
+    expect(request.mock.calls.some(([url]) => url.toString().includes("/attachments/"))).toBe(false);
+  });
+
+  it("leaves an over-2 MiB file to the attachment policy instead of failing the body", async () => {
+    const { instance, answer } = await connector();
+    answer({ id: messageId, threadId: "thread-1", labelIds: ["INBOX"], payload: withSibling(oversize) });
+    await expect(instance.readTestText(operator, selected, ready, eligible)).resolves.toBe(bodyText);
+    answer({ id: messageId, threadId: "thread-1", labelIds: ["INBOX"], payload: withSibling(oversize) });
+    const parts = await instance.listTestAttachments(operator, selected, ready, eligible);
+    // Declared, so the attachment path can name it; that path is what refuses a file this size.
+    expect(parts[0]!.size).toBe(oversize);
+    expect(parts[0]!.size).toBeGreaterThan(maxAttachmentBytes);
   });
 });
 

@@ -90,7 +90,11 @@ const base64url = /^[A-Za-z0-9_-]*={0,2}$/;
 const textPart = z.strictObject({
   mimeType: z.string().max(100),
   filename: z.string().max(200).optional(),
-  body: z.strictObject({ size: z.int().min(0).max(131072), data: z.string().max(174763).regex(base64url).optional(),
+  // A sibling file's declared size is metadata about a part this read ignores, so it is bounded by the
+  // attachment policy rather than by the inline text bound; the base64 `data` bound is the response
+  // limit, and the projected body's own bound is applied to the chosen text.
+  body: z.strictObject({ size: z.int().min(0).max(50 * 1024 * 1024),
+    data: z.string().max(174763).regex(base64url).optional(),
     attachmentId: z.string().min(1).max(2048).optional() }),
 });
 /**
@@ -116,7 +120,9 @@ const anyPart = z.object({
   filename: z.string().max(200).optional(),
   body: z.object({
     attachmentId: z.string().min(1).max(2048).optional(),
-    size: z.int().min(0).max(2 * 1024 * 1024).optional(),
+    // Declared metadata only: an oversized file is still listed, so the attachment policy can say so
+    // instead of the whole message failing to parse. `attachmentBytes` bounds the bytes actually read.
+    size: z.int().min(0).max(50 * 1024 * 1024).optional(),
     data: z.string().max(174_763).optional(),
   }).passthrough().optional(),
   parts: z.array(z.unknown()).max(50).optional(),
