@@ -12,7 +12,7 @@ const text = z.string().trim().min(1).max(1000);
 const week = z.number().int().min(0).max(10000);
 const assumption = z.strictObject({ kind: z.literal("assumption"), value: week, rationale: text });
 const baselineInput = z.strictObject({
-  packageCode: z.enum(["steel", "metal_deck"]),
+  packageCode: z.string().regex(/^[a-z][a-z0-9_]{0,63}$/),
   timeBasis: z.strictObject({ unit: z.literal("project_week"), origin: text }),
   startWeek: assumption, requiredWeek: assumption, originalLeadWeeks: assumption,
   dependency: z.discriminatedUnion("kind", [

@@ -7,7 +7,8 @@ import { Badge, Callout, Card, CardHeader, EmptyState, formatDateTime, type Tone
 import { getSessionProvider } from "@/server/auth/session";
 import { getConfig } from "@/server/config";
 import { AppError } from "@/server/errors";
-import { normalizeIdentity, type ProjectCandidate, type ProvisionalFact, type SourcePointer } from "@/server/gc-intake/proposal";
+import { isPackageCode, normalizeIdentity, type ProjectCandidate, type ProvisionalFact, type SourcePointer } from "@/server/gc-intake/proposal";
+import { packageLabel } from "@/server/gc-intake/workspace-summary";
 import { getIntakeWorkspace, intakeStatus, isResolved, listIntakeInbox, type InboxItem, type InboxStatus } from "@/server/gc-intake/review-workspace";
 import type { IntakeReview } from "@/server/gc-intake/service";
 import { nativeNotFound } from "@/server/not-found";
@@ -17,7 +18,7 @@ import { decideIntakeAction } from "./actions";
 const INBOX = "/gc-intake";
 const titleClass = "break-words text-2xl font-semibold tracking-tight text-fg";
 const fieldLabels = { name: "Project name", jobReference: "Job reference" };
-const packageNames = { steel: "Structural steel", metal_deck: "Metal deck" };
+
 
 function Status({ status }: { status: InboxStatus }) {
   const Icon = status === "Quarantined" ? ShieldAlert : status === "Rejected" ? Ban
@@ -207,7 +208,7 @@ function IntakeDetail({ detail, status, projects, focus, recorded }: {
             const previous = !revision.issue ? predecessor?.proposal.packages.find((pkg) => pkg.code === item.code) : undefined;
             return (
             <section key={item.code} className="mt-4 rounded-lg border border-divider px-3 py-2">
-              <h3 className="font-semibold">{packageNames[item.code]} <span className="font-normal text-muted">· Provisional</span></h3>
+              <h3 className="font-semibold">{packageLabel(item.code)} <span className="font-normal text-muted">· Provisional</span></h3>
               <dl className="divide-y divide-divider">
                 <Fact label="Scope" fact={item.scope} previous={previous?.scope} review={review} />
                 <Fact label="Need-by week" fact={item.needByWeek} previous={previous?.needByWeek} review={review} />
@@ -344,8 +345,8 @@ function Fact({ label, fact, previous, review }: {
     const original = review.sources.find((item) => item.artifactId === source.artifactId);
     return <p className="mt-1 wrap-anywhere text-xs text-muted">{["From source", original?.filename, source.location].filter(Boolean).join(" · ")}</p>;
   };
-  const display = (value: string | number) => label === "Depends on" && (value === "steel" || value === "metal_deck")
-    ? packageNames[value] : value;
+  const display = (value: string | number) => label === "Depends on" && typeof value === "string" && isPackageCode(value)
+    ? packageLabel(value) : value;
   return (
     <div className="grid gap-1 py-2 text-sm min-[480px]:grid-cols-[minmax(120px,1fr)_minmax(0,2fr)]">
       <dt className="flex flex-wrap items-center gap-2 font-medium">{label} <Badge tone={tone}>{status}</Badge></dt>

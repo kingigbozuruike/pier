@@ -7,12 +7,12 @@ import type { ReplyPackageFacts } from "./reply-facts";
 import { liveFollowupCloseTarget, liveReplyFacts } from "./gmail-live-forecast";
 import { deriveProcurementForecast } from "./procurement-forecast";
 import {
-  packageNames, type ForecastResult, type GcAuditEntry, type GcDecisionView, type GcFollowupView,
+  type ForecastResult, type GcAuditEntry, type GcDecisionView, type GcFollowupView,
   type GcAcceptStepView, type GcLiveInquiryView, type GcLiveStepsView, type GcPackageView, type GcRevisionView,
   type GcWorkspaceAdapter,
 } from "./workspace-read-model";
 import { replyClock } from "./reply-clock";
-import { nextAction, packageStatus, sortPackages, type GcFollowupState } from "./workspace-summary";
+import { nextAction, packageLabel, packageStatus, sortPackages, type GcFollowupState } from "./workspace-summary";
 
 interface LiveFact {
   field: string;
@@ -347,7 +347,7 @@ export function createLiveWorkspaceAdapter(ctx: LiveWorkspaceSource): GcWorkspac
           : replyClock({ request: "inquiry", returnBy: inquirySent ? inquiry.envelope.returnBy ?? null : null,
             replyReceivedAt: inquirySent ? current?.reply.receivedAt ?? null : null, now, sent: inquirySent });
         packages.push({
-          id: inquiry.id, name: baselineRow ? packageNames[baselineRow.packageCode] : "Trade package (not yet interpreted)",
+          id: inquiry.id, name: baselineRow ? packageLabel(baselineRow.packageCode) : "Trade package (not yet interpreted)",
           code: baselineRow?.packageCode ?? null, codeVerified: !!baselineRow,
           sourceLabel: "Live Gmail pilot register", jobReference: jobReferenceFor(inquiry), status, needByWeek: baselineRow?.baseline.requiredWeek.value ?? null,
           clock,

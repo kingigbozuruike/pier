@@ -7,7 +7,8 @@ import { getSessionProvider } from "@/server/auth/session";
 import { getConfig } from "@/server/config";
 import { AppError } from "@/server/errors";
 import { getInquiryReview, type InquiryEnvelope } from "@/server/gc-intake/inquiry";
-import type { ProvisionalFact } from "@/server/gc-intake/proposal";
+import { isPackageCode, type ProvisionalFact } from "@/server/gc-intake/proposal";
+import { packageLabel } from "@/server/gc-intake/workspace-summary";
 import type { IntakeReview } from "@/server/gc-intake/service";
 import { getInquiryRegister } from "@/server/gc-intake/trade-replies";
 import { nativeNotFound } from "@/server/not-found";
@@ -16,7 +17,6 @@ import { approveInquiryAction } from "./actions";
 export const metadata = { title: "Synthetic trade inquiry" };
 
 const labels = {
-  steel: "Structural steel", metal_deck: "Metal deck",
   draft: "Ready for review", blocked: "Not ready for approval", queued: "Queued for simulated dispatch",
   sending: "Simulation attempt in progress", provider_accepted: "Accepted by simulator — no email delivered",
   invalidated: "Approval invalidated — no dispatch", bounced: "Simulator rejected the message",
@@ -90,7 +90,7 @@ function InquiryContents({ envelope, source }: { envelope: InquiryEnvelope; sour
       <h3 className="font-semibold">Provisional package scope</h3>
       <p className="text-muted">Intake evidence is pinned, not attached. Linking a project did not confirm scope.</p>
       {envelope.scope.map((item) => <div key={item.code} className="rounded-lg border border-divider p-3">
-        <p className="font-semibold">{labels[item.code]}</p>
+        <p className="font-semibold">{packageLabel(item.code)}</p>
         <dl className="mt-1 space-y-1">
           <Fact name="Scope" fact={item.scope} source={source} />
           <Fact name="Need-by week" fact={item.needByWeek} source={source} />
@@ -109,7 +109,7 @@ function Fact({ name, fact, source }: { name: string; fact: ProvisionalFact<stri
   return <div>
     <dt className="text-xs text-muted">{name}</dt>
     <dd className="wrap-anywhere">{fact.state === "found" ? <>
-      {fact.value === "steel" ? labels.steel : fact.value === "metal_deck" ? labels.metal_deck : fact.value}
+      {typeof fact.value === "string" && isPackageCode(fact.value) ? packageLabel(fact.value) : fact.value}
       {typeof fact.value === "number" && fact.certainty === "estimate" ? <> <Badge>Estimate</Badge></> : null}
       <span className="block text-xs text-muted">{location(fact.source)}</span>
     </> : fact.state === "conflicting" ? <>Conflicting — unresolved

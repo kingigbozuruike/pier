@@ -24,7 +24,7 @@ type Source = Omit<SourcePointer, "location">;
 const headings = ["package_code", "lead_weeks", "lead_time_basis", "certainty", "exclusions"];
 
 export function readSyntheticReplyFacts(
-  codes: PackageCode[],
+  codes: string[],
   original: Source,
   sheet: (Source & { bytes: Buffer }) | undefined,
 ): ReplySnapshot {

@@ -9,7 +9,7 @@ import { canonicalHash } from "../../src/server/sourcing/canonical";
 import { gcFixture, packageSheet } from "../fixtures/gc-intake/mailbox";
 import { avery, jordan, sam, expectAppError, PROJECT_A, tempStore } from "./helpers";
 
-async function scenario() {
+async function scenario(options: { sheet?: Buffer } = {}) {
   const mailbox = randomUUID();
   await getPool().query(
     `insert into sourcing_mailboxes (id, org_id, provider, address, display_name, enabled, created_by)
@@ -17,7 +17,7 @@ async function scenario() {
     [mailbox, avery.orgId, `${mailbox}@gc.example.invalid`, avery.userId],
   );
   const store = await tempStore();
-  const sheet = packageSheet("Riverside Medical Office Building", "NB-2611");
+  const sheet = options.sheet ?? packageSheet("Riverside Medical Office Building", "NB-2611");
   const first = gcFixture(randomUUID());
   first.packageSheet.bytes = sheet;
   const { review } = await ingestSyntheticFixture(store, avery, mailbox, first);
@@ -166,4 +166,29 @@ it("recovers an expired sending checkpoint without touching the adapter, and fen
   expect(await dispatchNextInquiry(avery, adapter)).toEqual({ id: approved, status: "uncertain" });
   expect(await dispatchNextInquiry(avery, adapter)).toBeNull();
   expect(adapter.sends).toEqual([]);
+});
+
+it("carries any package the source names through intake, inquiry and the synthetic dispatch", async () => {
+  const x = await scenario({ sheet: Buffer.from([
+    "package_code,project_name,job_reference,scope,need_by_week,depends_on",
+    "cooling,Riverside Medical Office Building,NB-2611,Chilled water plant,,steel",
+    "switchgear,Riverside Medical Office Building,NB-2611,Main switchgear,36,cooling",
+    "",
+  ].join("\n")) });
+  await x.link(x.review);
+  const draft = await getInquiryReview(avery, x.id);
+  expect(draft.status).toBe("draft");
+  expect(draft.envelope!.scope.map((item) => item.code)).toEqual(["cooling", "switchgear"]);
+  expect(draft.envelope).toMatchObject({
+    subject: "Synthetic availability inquiry: Chilled water plant, Main switchgear",
+    returnBy: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+    recipient: { email: "estimating@steel-trade.example.invalid" },
+  });
+  expect(draft.envelope!.bodyText).toContain("Chilled water plant, Main switchgear");
+  expect(draft.envelope!.subject).not.toMatch(/[\r\n]/);
+  expect(draft.envelope!.bodyText).not.toMatch(/[\r\n]/);
+  const approved = await approveInquiry(avery, x.id, draft.sha256!);
+  const adapter = adapterFor();
+  expect(await dispatchNextInquiry(avery, adapter)).toEqual({ id: approved, status: "provider_accepted" });
+  expect(adapter.sends).toMatchObject([{ subject: draft.envelope!.subject, bodyText: draft.envelope!.bodyText }]);
 });

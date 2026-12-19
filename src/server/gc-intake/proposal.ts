@@ -18,7 +18,16 @@ export interface ProjectIdentity {
   jobReference: ProvisionalFact<string>;
 }
 
-export type PackageCode = "steel" | "metal_deck";
+/**
+ * The source's own token for one trade package. Any package the sheet names is a package here;
+ * no fixed list limits which trades a project can carry. A token is lowercase and stable, so it
+ * can key a forecast baseline or a register row without being a display name.
+ */
+export type PackageCode = string;
+
+export const packageCodePattern = /^[a-z][a-z0-9_]{0,63}$/;
+
+export const isPackageCode = (value: string) => packageCodePattern.test(value);
 
 export interface PackageProposal {
   code: PackageCode;
@@ -46,8 +55,23 @@ export interface IntakeProposal {
 }
 
 const headings = ["package_code", "project_name", "job_reference", "scope", "need_by_week", "depends_on"];
-const codes = ["steel", "metal_deck"] as const;
 type Source = Omit<SourcePointer, "location">;
+
+/** True when the declared dependencies loop, including through a third package. */
+function hasDependencyCycle(rows: { code: string; dependsOn: string }[]) {
+  const edges = new Map(rows.filter((row) => row.dependsOn && row.dependsOn !== row.code)
+    .map((row) => [row.code, row.dependsOn]));
+  for (const code of edges.keys()) {
+    const seen = new Set<string>([code]);
+    let next = edges.get(code);
+    while (next) {
+      if (seen.has(next)) return true;
+      seen.add(next);
+      next = edges.get(next);
+    }
+  }
+  return false;
+}
 
 export const normalizeIdentity = (value: string) => value.trim().toLowerCase();
 
@@ -61,12 +85,17 @@ export function interpretFixture(sheet: Source & { bytes: Buffer }, drawing: Sou
     csv = null;
   }
   if (csv && (csv.header.length !== headings.length || headings.some((heading, index) => heading !== csv?.header[index])
-    || csv.rows.length !== codes.length
-    || new Set(csv.rows.map((row) => row.cells[0])).size !== codes.length
-    || csv.rows.some((row) => row.cells.length !== headings.length || !codes.some((code) => code === row.cells[0])))) {
+    || csv.rows.length < 1 || csv.rows.length > 40
+    || new Set(csv.rows.map((row) => row.cells[0])).size !== csv.rows.length
+    || csv.rows.some((row) => row.cells.length !== headings.length || !isPackageCode(row.cells[0]?.trim() ?? "")))) {
+    csv = null;
+  }
+  // A dependency cycle is a structural error, not a fact to interpret: refuse the sheet instead of guessing an order.
+  if (csv && hasDependencyCycle(csv.rows.map((row) => ({ code: row.cells[0]!.trim(), dependsOn: row.cells[5]!.trim() })))) {
     csv = null;
   }
   const rows = csv?.rows;
+  const codes = new Set((rows ?? []).map((row) => row.cells[0]!.trim()));
   const cell = <T>(row: ParsedCsv["rows"][number] | undefined, column: number, parse: (value: string) => T | null): ProvisionalFact<T> => {
     const source = { artifactId: sheet.artifactId, providerSourceId: sheet.providerSourceId,
       location: row ? `Row ${row.rowNumber}, ${headings[column]}` : "Package sheet" };
@@ -79,27 +108,31 @@ export function interpretFixture(sheet: Source & { bytes: Buffer }, drawing: Sou
   };
   const text = (limit: number) => (value: string) => value.length <= limit ? value : null;
   const identityField = (column: number, limit: number): ProvisionalFact<string> => {
-    const first = cell(rows?.[0], column, text(limit));
-    const second = cell(rows?.[1], column, text(limit));
-    if (first.state !== "found") return second.state === "found" && first.state === "missing" ? second : first;
-    if (second.state !== "found") return second.state === "missing" ? first : second;
-    if (normalizeIdentity(first.value) === normalizeIdentity(second.value)) return first;
-    return { state: "conflicting", alternatives: [first, second].map(({ value, source }) => ({ value, source })) };
+    // Every row must agree: a sheet whose third row names another project cannot silently drive the link.
+    const facts = (rows ?? []).map((row) => cell(row, column, text(limit)));
+    if (!facts.length) return cell(undefined, column, text(limit));
+    const found = facts.filter((fact) => fact.state === "found");
+    const unreadable = facts.find((fact) => fact.state === "unreadable");
+    if (!found.length) return facts.find((fact) => fact.state === "missing") ?? unreadable ?? facts[0]!;
+    const first = found[0]!;
+    const differing = found.find((fact) => normalizeIdentity(fact.value) !== normalizeIdentity(first.value));
+    if (differing) return { state: "conflicting", alternatives: [first, differing].map(({ value, source }) => ({ value, source })) };
+    return unreadable ?? first;
   };
   return {
     version: "fixture-rules-v1",
     identity: { name: identityField(1, 200), jobReference: identityField(2, 100) },
-    packages: codes.map((code) => {
-      const row = rows?.find((candidate) => candidate.cells[0] === code);
+    packages: (rows ?? []).map((row) => {
+      const code = row.cells[0]!.trim();
       return {
         code,
         state: "provisional",
         scope: cell(row, 3, text(200)),
         needByWeek: cell(row, 4, (value) => /^(?:[1-9]|[1-9]\d)$/.test(value) ? Number(value) : null),
-        dependsOn: cell(row, 5, (value) => code === "metal_deck" && value === "steel" ? value : null),
+        dependsOn: cell(row, 5, (value) => value !== code && codes.has(value) ? value : null),
         drawingSpec: { state: "unreadable", source: { artifactId: drawing.artifactId,
           providerSourceId: drawing.providerSourceId, location: "Original drawing (not interpreted by fixtures)" } },
-      };
+      } satisfies PackageProposal;
     }),
   };
 }
