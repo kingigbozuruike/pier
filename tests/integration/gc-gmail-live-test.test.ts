@@ -428,7 +428,8 @@ it("runs Gmail candidate text, model proposal, exact approval, Gmail send and an
   model.mockResolvedValueOnce(anthropic([{ field: "lead_weeks", state: "unknown", citations: [] }]));
   await expect(recordLiveFollowupReply(followCtx, follow.id, "ack",
     { counterpartSentMessageId: "<ack@counterpart.example>", bodySha256: sha(acknowledgment) }, options))
-    .rejects.toThrow("no cited decision evidence");
+    .rejects.toMatchObject({ message: "Reply has no cited decision evidence",
+      diagnostic: "substantive_evidence: no cited decision evidence" });
   expect(model).toHaveBeenCalledTimes(beforeModel + 1);
   expect((await db.query("select 1 from gc_gmail_followup_replies where followup_id = $1", [follow.id])).rowCount).toBe(0);
   const updatedFacts = replyFacts.map((fact) => fact.field === "lead_weeks" ? { ...fact, value: 40 } : fact);
@@ -499,6 +500,69 @@ it("runs Gmail candidate text, model proposal, exact approval, Gmail send and an
   expect(exported).toContain(`,${assessed.sha256},${assessed.sha256},unresolved,`);
   expect(await showLiveFollowupAssessment(ctx, follow.id)).toMatchObject({ closure: { assessment_sha256: assessed.sha256, resolution: "unresolved" } });
   expect((await showLiveFollowupAssessment(ctx, follow.id)).closure?.assessment).toEqual(assessed.assessment);
+
+  await db.query(
+    `insert into gc_gmail_test_inquiries (org_id,binding_id,project_id,source_message_key,proposal,envelope,envelope_sha256,status,approved_by,approved_at,
+       provider_message_id,provider_thread_id,rfc_message_id,register,register_sha256,register_reviewed_by,register_reviewed_at,reply_message_key,
+       forecast_baseline,forecast_baseline_sha256,forecast_revisions,expires_at)
+     select org_id,binding_id,project_id,repeat('e',64),proposal,envelope,envelope_sha256,status,approved_by,approved_at,
+       provider_message_id,provider_thread_id,rfc_message_id,register,register_sha256,register_reviewed_by,register_reviewed_at,repeat('f',64),
+       forecast_baseline,forecast_baseline_sha256,jsonb_build_array(forecast_revisions->0),expires_at
+       from gc_gmail_test_inquiries where id = $1`, [draft.id]);
+  const qualitativeInquiry = (await db.query<{ id: string }>(
+    "select id from gc_gmail_test_inquiries where source_message_key = repeat('e',64)")).rows[0]!.id;
+  const qualitativeFollow = await draftLiveFollowup(ctx, qualitativeInquiry, followInput);
+  await approveLiveFollowup(ctx, qualitativeFollow.id, qualitativeFollow.sha256);
+  const qualitativeSent = await sendLiveFollowup(ctx, qualitativeFollow.id, counterpart);
+  const qualitativeText = "We have a good relationship with the mill so priority access to production.\nWe are still on track to deliver on time.";
+  const qualitativeRfc = qualitativeSent.rfcMessageId!;
+  metadata.qualitative = { threadId: "t-inquiry", headers: [{ name: "From", value: counterpart }, { name: "To", value: email },
+    { name: "Subject", value: "Re: Pier test inquiry HPC-2417: lead times" },
+    { name: "In-Reply-To", value: qualitativeRfc }, { name: "References", value: `${rfc} ${qualitativeRfc}` },
+    { name: "Message-ID", value: "<qualitative@counterpart.example>" }] };
+  texts.qualitative = qualitativeText;
+  history.push(["qualitative"]);
+  const qualitativeThreads = [{ projectId, threadId: "t-inquiry", sender: counterpart, referenceIds: [rfc, qualitativeRfc] }];
+  await expect(live(qualitativeThreads).pollRetained(operator)).resolves.toBe("advanced");
+  model.mockResolvedValueOnce(anthropic([
+    { field: "supplier_capacity_assertion", state: "proposed", value: "Priority access to production", citations: [{ line: 1 }] },
+    { field: "supplier_schedule_assertion", state: "proposed", value: "On track to deliver on time", citations: [{ line: 2 }] },
+    { field: "lead_weeks", state: "unknown", citations: [] },
+  ]));
+  const qualitativeReply = await recordLiveFollowupReply({ ...ctx, pilot: live(qualitativeThreads) }, qualitativeFollow.id, "qualitative",
+    { counterpartSentMessageId: "<qualitative@counterpart.example>", bodySha256: sha(qualitativeText) }, options);
+  expect(qualitativeReply.reply.proposal.facts).toMatchObject([
+    { field: "supplier_capacity_assertion", state: "unresolved", evidence: [{ quote: qualitativeText.split("\n")[0],
+      source: { providerSourceId: "qualitative", location: "Body line 1" } }] },
+    { field: "supplier_schedule_assertion", state: "unresolved", evidence: [{ quote: qualitativeText.split("\n")[1],
+      source: { providerSourceId: "qualitative", location: "Body line 2" } }] },
+    { field: "lead_weeks", state: "unknown", evidence: [] },
+  ]);
+  const qualitativeReview = await reviewLiveFollowupReply(ctx, qualitativeFollow.id, qualitativeReply.sha256);
+  const qualitativeRevision = await acceptLiveFollowupForecast(ctx, qualitativeFollow.id, {
+    reviewedSha256: qualitativeReview.sha256, priorRevisionId: revision.id, reason: "Review supplier assertions" });
+  expect(qualitativeRevision.result).toMatchObject({ forecast: null, previous: { forecast: { week: 46 } },
+    changeFromPreviousWeeks: null });
+  expect(qualitativeRevision.supplierAssertions).toMatchObject([
+    { field: "supplier_capacity_assertion", state: "provisional", evidence: [{ source: { location: "Body line 1" } }] },
+    { field: "supplier_schedule_assertion", state: "provisional", evidence: [{ source: { location: "Body line 2" } }] },
+  ]);
+  const qualitativeAssessment = await showLiveFollowupAssessment(ctx, qualitativeFollow.id);
+  expect(qualitativeAssessment).toMatchObject({ closure: null, assessment: { objective: { status: "open" }, selection: null,
+    assessments: [{ forecast: { week: 46 } }, { forecast: null, viability: "unknown",
+      supplierAssertions: [{ field: "supplier_capacity_assertion" }, { field: "supplier_schedule_assertion" }] }] } });
+  expect(qualitativeAssessment.assessment.assessments[1]!.evidence.capacity).toMatchObject({ state: "unknown" });
+  expect(await exportLiveFollowupRegisterCsv(ctx, qualitativeFollow.id)).toContain("supplier_schedule_assertion");
+  const alternateWording = "The foundry has reserved us a slot.\nOur delivery target still looks achievable.";
+  model.mockResolvedValueOnce(anthropic([
+    { field: "supplier_capacity_assertion", state: "proposed", value: "A foundry slot is reserved", citations: [{ line: 1 }] },
+    { field: "supplier_schedule_assertion", state: "proposed", value: "Delivery target appears achievable", citations: [{ line: 2 }] },
+  ]));
+  await expect(interpretGmailText(avery, "reply", { messageId: "alternate", text: alternateWording }, options, async () => {}, "followup"))
+    .resolves.toMatchObject({ facts: [
+      { field: "supplier_capacity_assertion", evidence: [{ quote: alternateWording.split("\n")[0] }] },
+      { field: "supplier_schedule_assertion", evidence: [{ quote: alternateWording.split("\n")[1] }] },
+    ] });
   await db.query("delete from gc_gmail_test_inquiries where id = $1", [draft.id]);
   expect((await db.query("select 1 from gc_gmail_followup_replies where followup_id = $1", [follow.id])).rowCount).toBe(0);
   expect((await db.query("select 1 from gc_gmail_followup_closures where followup_id = $1", [follow.id])).rowCount).toBe(0);

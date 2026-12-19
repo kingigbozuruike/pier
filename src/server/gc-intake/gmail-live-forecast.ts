@@ -37,6 +37,7 @@ interface Row {
 interface StoredBaseline { packageCode: PackageCode; baseline: ProcurementBaseline; reason: string; createdBy: string; createdAt: string; sourceRegisterSha256: string }
 interface Revision {
   id: string; priorRevisionId: string | null; registerSha256: string; replyMessageId: string; evidence: ReplyPackageFacts;
+  supplierAssertions?: RegisterFact[];
   qualifications: Record<string, string>; result: ReturnType<typeof deriveProcurementForecast>; reason: string;
   acceptedBy: string; acceptedAt: string;
 }
@@ -221,6 +222,9 @@ export async function acceptLiveFollowupForecast(ctx: LiveContext, followupId: s
     const result = deriveProcurementForecast({ baseline: row.forecast_baseline.baseline, current: evidence, previous: tip.evidence });
     const revision: Revision = { id: randomUUID(), priorRevisionId: prior, registerSha256: sha,
       replyMessageId: review.reviewed_register.messageId, evidence, qualifications, result, reason,
+      supplierAssertions: review.reviewed_register.proposal.facts.filter((fact) =>
+        ["supplier_schedule_assertion", "supplier_capacity_assertion"].includes(fact.field) &&
+        fact.state !== "unknown" && fact.evidence.length > 0),
       acceptedBy: ctx.actor.userId, acceptedAt: new Date().toISOString() };
     await client.query("update gc_gmail_test_inquiries set forecast_revisions = forecast_revisions || $2::jsonb where id = $1",
       [row.id, JSON.stringify([revision])]);
@@ -262,9 +266,12 @@ function followupAssessment(row: Row, review: FollowupReview) {
   const assessed = assessProcurementOptions({ scenario, referenceOptionId: previous.id,
     options: [option(previous, "Earlier supplier response"), option(current, "Follow-up supplier response")] });
   const byId = new Map([[previous.id, previous], [current.id, current]]);
-  const assessment = { ...assessed, assessments: assessed.assessments.map((item) => {
+  const assessment = { ...assessed, objective: { status: "open" as const,
+    reason: "Supplier assertions are not verified capacity, a commitment or a revised numeric forecast" },
+  assessments: assessed.assessments.map((item) => {
     const evidence = byId.get(item.id)!.evidence;
-    return { ...item, reviewedEvidence: { leadWeeks: evidence.leadWeeks, basis: evidence.basis, certainty: evidence.certainty } };
+    return { ...item, reviewedEvidence: { leadWeeks: evidence.leadWeeks, basis: evidence.basis, certainty: evidence.certainty },
+      supplierAssertions: byId.get(item.id)!.supplierAssertions ?? [] };
   }) };
   return { assessment, sha256: canonicalHash(assessment), forecastRevisionId: current.id };
 }
