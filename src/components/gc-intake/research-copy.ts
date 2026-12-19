@@ -42,5 +42,6 @@ export const citationLabel = (url: string) => {
   const bare = url.replace(/^https?:\/\//, "");
   const [host, ...rest] = bare.split("/");
   const path = rest.join("/");
-  return path ? `${host}/${path.slice(0, 24)}${path.length > 24 ? "…" : ""}` : host!;
+  // A zero-width space after each slash lets a narrow card wrap between segments, never mid-word.
+  return path ? `${host}!\u200B/${path.slice(0, 24).split("/").join("/\u200B")}${path.length > 24 ? "…" : ""}`.replace("!\u200B", "") : host!;
 };

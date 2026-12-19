@@ -34,13 +34,13 @@ export function ResearchNotes({ notes, enabled, reason, canAct, projectId, run, 
             placeholder={"Are there public notices of steel mill outages for this delivery window?\nIs there a published building-code change affecting metal deck?"} />
         </label>
         <p className="text-xs text-muted">{costLine(costMicros)}</p>
-        <p className="text-xs text-muted">{modeChoiceCopy}</p>
         <label className="block text-xs text-muted">Optional: paste sources instead of searching
           <textarea name="sources" className="input mt-1 block min-h-20 w-full font-mono text-xs"
             placeholder={"https://example.gov/notice\nPasted text of that page, at least a sentence."} />
           <span className="text-xs text-muted">Separate sources with a blank line. Pasted text lets Pier check that
             every quote really appears in the source.</span>
         </label>
+        <p className="text-xs text-muted">{modeChoiceCopy}</p>
         <div className="flex flex-wrap gap-2">
           <button className="btn btn-primary" name="mode" value="search" disabled={pending || !canAct}>
             {pending ? "Researching…" : researchModes.search}
@@ -72,7 +72,7 @@ export function ResearchNotes({ notes, enabled, reason, canAct, projectId, run, 
             {note.citations.map((citation) => <li key={citation.url} className="wrap-anywhere">
               <span className="font-medium">{citation.title}</span>{" · "}
               <a href={citation.url} target="_blank" rel="noreferrer" title={citation.url}
-                className="break-all underline">{citationLabel(citation.url)}</a>
+                className="underline [overflow-wrap:normal]">{citationLabel(citation.url)}</a>
               {citation.publishedOrUpdated ? ` · published ${citation.publishedOrUpdated}` : ""}
               <span className="block text-muted">“{citation.quote}”</span>
               {note.mode === "tool" ? <span className="block text-warning">

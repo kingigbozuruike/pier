@@ -30,7 +30,9 @@ it("says what accepting a note does, and that it still feeds nothing", () => {
 });
 
 it("keeps a citation readable at 390: host and path start visible, full URL behind the link", () => {
-  expect(citationLabel("https://www.example.gov/notices/2026/steel-mill-outage")).toBe("www.example.gov/notices/2026/steel-mill-…");
+  const z = "\u200B";
+  expect(citationLabel("https://www.example.gov/notices/2026/steel-mill-outage"))
+    .toBe(`www.example.gov/notices/${z}2026/${z}steel-mill-…`);
   expect(citationLabel("https://example.gov/")).toBe("example.gov");
   expect(citationLabel("https://example.gov")).toBe("example.gov");
 });
