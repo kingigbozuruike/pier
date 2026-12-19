@@ -468,7 +468,10 @@ export async function recordLiveFollowupReply(
         throw new Error("Follow-up reply target changed");
       }
     });
-    if (!proposal.facts.length) throw new Error("Reply has no source-backed facts");
+    if (!proposal.facts.some((fact) => ["lead_weeks", "lead_basis", "certainty", "exclusions"].includes(fact.field) &&
+        fact.state !== "unknown" && fact.evidence.length > 0)) {
+      throw new Error("Reply has no cited decision evidence");
+    }
     const reply = { messageId, threadId: selected.threadId, correlatedTo: row.rfc_message_id,
       attestation: { counterpartSentMessageId: attestedId, bodySha256: attestedBody, attestedBy: ctx.actor.userId }, proposal } satisfies Register;
     return { reply, retention: recheck.original };

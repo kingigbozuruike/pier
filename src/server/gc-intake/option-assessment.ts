@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 const text = z.string().trim().min(1).max(500);
+const scenarioText = z.string().trim().min(1).max(1000);
 const week = z.number().int().min(0).max(10000);
 const source = z.strictObject({ artifactId: text, providerSourceId: text, location: text });
 const unknown = z.strictObject({ state: z.literal("unknown"), reason: text, source: source.optional() });
@@ -8,18 +9,22 @@ const fact = <T extends z.ZodType>(value: T) => z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("known"), value, source }), unknown,
 ]);
 const constraint = fact(z.boolean());
-const lead = fact(z.strictObject({ weeks: week.refine((value) => value > 0), basis: text,
-  classification: z.enum(["estimate", "commitment"]) }));
+const lead = z.discriminatedUnion("state", [
+  z.strictObject({ state: z.literal("known"),
+    value: z.strictObject({ weeks: week.refine((value) => value > 0), basis: text,
+      classification: z.enum(["estimate", "commitment"]) }), source, basisSource: source.optional() }),
+  unknown,
+]);
 const cost = fact(z.strictObject({ minorUnits: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   currency: z.string().regex(/^[A-Z]{3}$/) }));
 const scenarioSchema = z.strictObject({
-  unit: z.literal("project_week"), origin: text, startWeek: week, requiredWeek: week, leadTimeBasis: text,
+  unit: z.literal("project_week"), origin: scenarioText, startWeek: week, requiredWeek: week, leadTimeBasis: text,
   dependency: z.discriminatedUnion("kind", [
-    z.strictObject({ kind: z.literal("sequential"), rationale: text }),
-    z.strictObject({ kind: z.literal("overlap"), weeks: week, rationale: text }),
-    z.strictObject({ kind: z.literal("unknown"), reason: text }),
+    z.strictObject({ kind: z.literal("sequential"), rationale: scenarioText }),
+    z.strictObject({ kind: z.literal("overlap"), weeks: week, rationale: scenarioText }),
+    z.strictObject({ kind: z.literal("unknown"), reason: scenarioText }),
   ]),
-  rationale: text,
+  rationale: scenarioText,
 });
 const optionSchema = z.strictObject({
   id: text, name: text,
@@ -60,7 +65,8 @@ export function assessProcurementOptions(input: OptionAssessmentInput) {
     }
     if (scenario.dependency.kind === "unknown") gaps.push({ field: "dependency", reason: scenario.dependency.reason });
     const matchingBasis = option.lead.state === "known" && option.lead.value.basis === scenario.leadTimeBasis;
-    if (option.lead.state === "known" && !matchingBasis) gaps.push({ field: "lead", reason: "Lead-time basis does not match the scenario", source: option.lead.source });
+    if (option.lead.state === "known" && !matchingBasis) gaps.push({ field: "lead", reason: "Lead-time basis does not match the scenario",
+      source: option.lead.basisSource ?? option.lead.source });
     const calculatedWeek = scenario.dependency.kind !== "unknown" && option.lead.state === "known" && matchingBasis
       ? scenario.startWeek + option.lead.value.weeks - overlap : null;
     if (calculatedWeek !== null && calculatedWeek > 10000) throw new Error("Forecast exceeds project-week horizon");

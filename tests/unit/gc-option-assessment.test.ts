@@ -58,9 +58,23 @@ describe("evidence-linked option assessment", () => {
   });
 
   it("does not project a lead from a different trigger", () => {
-    const alternate = { ...option("alternate", 20), lead: known({ weeks: 20, basis: "order", classification: "estimate" as const }), forecast: null };
+    const basisSource = { ...source, location: "Line 4" };
+    const alternate = { ...option("alternate", 20), lead: { ...known({ weeks: 20, basis: "order", classification: "estimate" as const }),
+      basisSource }, forecast: null };
     const result = assessProcurementOptions({ scenario, referenceOptionId: "alternate", options: [alternate] });
     expect(result.assessments[0]).toMatchObject({ forecast: null, viability: "unknown",
-      mostConsequentialGap: { field: "lead", reason: "Lead-time basis does not match the scenario", source } });
+      mostConsequentialGap: { field: "lead", reason: "Lead-time basis does not match the scenario", source: basisSource } });
+  });
+
+  it("accepts baseline scenario text through 1000 characters without widening option or source limits", () => {
+    const long = "x".repeat(1000);
+    const input = { scenario: { ...scenario, origin: long, rationale: long,
+      dependency: { kind: "sequential" as const, rationale: long } }, referenceOptionId: "current", options: [option("current", 40)] };
+    expect(assessProcurementOptions(input).scenario).toMatchObject({ origin: long, rationale: long,
+      dependency: { rationale: long } });
+    expect(() => assessProcurementOptions({ ...input, scenario: { ...input.scenario, origin: long + "x" } })).toThrow();
+    expect(() => assessProcurementOptions({ ...input, options: [{ ...option("current", 40), name: "x".repeat(501) }] })).toThrow();
+    expect(() => assessProcurementOptions({ ...input, options: [{ ...option("current", 40),
+      compliance: { state: "known", value: true, source: { ...source, location: "x".repeat(501) } } }] })).toThrow();
   });
 });

@@ -14,6 +14,7 @@ import { interpretGmailText } from "../../src/server/gc-intake/model-interpretat
 import { googleGmailLiveTestTransport } from "../../src/server/mail/gmail-google-transport";
 import { requireGmailRetentionHealthy } from "../../src/server/mail/gmail-pilot-retention";
 import { gmailRedirectUri, type GmailProviderRequest } from "../../src/server/mail/gmail-readonly";
+import { canonicalHash } from "../../src/server/sourcing/canonical";
 import { anthropicMessages } from "../../src/server/model/anthropic";
 import { avery, ORG_A } from "./helpers";
 
@@ -229,8 +230,9 @@ it("runs Gmail candidate text, model proposal, exact approval, Gmail send and an
     .toEqual([{ status: "provider_accepted", registered: true }]);
   const registerDigest = (await showLiveInquiry(ctx, draft.id)).registerSha256!;
   const assume = (value: number) => ({ kind: "assumption" as const, value, rationale: "Fictional plan" });
-  const plan = { packageCode: "steel" as const, timeBasis: { unit: "project_week" as const, origin: "Project start" }, startWeek: assume(16),
-    requiredWeek: assume(48), originalLeadWeeks: assume(34), dependency: { kind: "sequential" as const, rationale: "Assumed" }, reason: "Planning basis" };
+  const longText = "x".repeat(650);
+  const plan = { packageCode: "steel" as const, timeBasis: { unit: "project_week" as const, origin: longText }, startWeek: assume(16),
+    requiredWeek: assume(48), originalLeadWeeks: assume(34), dependency: { kind: "sequential" as const, rationale: longText }, reason: longText };
   await expect(createLiveForecastBaseline(ctx, draft.id, "0".repeat(64), plan)).rejects.toThrow("not reviewed");
   await expect(acceptLiveForecastRevision(ctx, draft.id, { registerSha256: registerDigest, priorRevisionId: null, reason: "No baseline" }))
     .rejects.toThrow("No forecast baseline");
@@ -417,6 +419,18 @@ it("runs Gmail candidate text, model proposal, exact approval, Gmail send and an
   await db.query(`update gc_gmail_pilot_items set recorded_at = recorded_at + interval '2 days', expires_at = expires_at + interval '2 days'
     where org_id = $1 and binding_id = $2 and review_message_id = 'reply2'`, [ORG_A, bindingId]);
   expect(model).toHaveBeenCalledTimes(beforeModel);
+  const acknowledgment = "Thanks, I'll check.";
+  metadata.ack = { threadId: "t-inquiry", headers: headers2.map((item) => item.name === "Message-ID"
+    ? { ...item, value: "<ack@counterpart.example>" } : item) };
+  texts.ack = acknowledgment;
+  history.push(["ack"]);
+  await expect(live(followThreads).pollRetained(operator)).resolves.toBe("advanced");
+  model.mockResolvedValueOnce(anthropic([{ field: "lead_weeks", state: "unknown", citations: [] }]));
+  await expect(recordLiveFollowupReply(followCtx, follow.id, "ack",
+    { counterpartSentMessageId: "<ack@counterpart.example>", bodySha256: sha(acknowledgment) }, options))
+    .rejects.toThrow("no cited decision evidence");
+  expect(model).toHaveBeenCalledTimes(beforeModel + 1);
+  expect((await db.query("select 1 from gc_gmail_followup_replies where followup_id = $1", [follow.id])).rowCount).toBe(0);
   const updatedFacts = replyFacts.map((fact) => fact.field === "lead_weeks" ? { ...fact, value: 40 } : fact);
   let dropFollowLease = true;
   const racingFollow = { ...followCtx, db: { connect: () => db.connect(), query: async (...args: Parameters<typeof db.query>) => {
@@ -447,6 +461,23 @@ it("runs Gmail candidate text, model proposal, exact approval, Gmail send and an
   expect((await showLiveForecast(ctx, draft.id)).revisions).toHaveLength(2);
   const assessed = await showLiveFollowupAssessment(ctx, follow.id);
   expect(assessed.assessment.assessments).toHaveLength(2);
+  expect(assessed.assessment.scenario).toMatchObject({ origin: longText, rationale: longText,
+    dependency: { rationale: longText } });
+  expect(assessed.sha256).toBe(canonicalHash(assessed.assessment));
+  expect(assessed.assessment.assessments[0]).toMatchObject({ reviewedEvidence: {
+    leadWeeks: { value: 30, source: { providerSourceId: "reply1", location: "Body line 1" } },
+    basis: { source: { providerSourceId: "reply1", location: "Body lines 2–3" } },
+    certainty: { source: { providerSourceId: "reply1", location: "Body lines 4–5" } },
+  } });
+  expect(assessed.assessment.assessments[1]).toMatchObject({ reviewedEvidence: {
+    leadWeeks: { value: 40, source: { providerSourceId: "reply2", location: "Body line 1" } },
+    basis: { value: "After we sign the subcontract", source: { providerSourceId: "reply2", location: "Body lines 2–3" } },
+    certainty: { value: "estimate", source: { providerSourceId: "reply2", location: "Body lines 4–5" } },
+  } });
+  expect(assessed.assessment.assessments[1]).toMatchObject({ evidence: { lead: {
+    source: { providerSourceId: "reply2", location: "Body line 1" },
+    basisSource: { providerSourceId: "reply2", location: "Body lines 2–3" },
+  } } });
   expect(assessed.assessment.assessments.map((item) => item.viability)).toEqual(["unknown", "unknown"]);
   expect(assessed.assessment.selection).toBeNull();
   await expect(closeLiveFollowup(ctx, follow.id, { forecastRevisionId: changed.id, assessmentSha256: "0".repeat(64), resolution: "resolved", note: "Done" }))
@@ -462,8 +493,12 @@ it("runs Gmail candidate text, model proposal, exact approval, Gmail send and an
   await expect(closeLiveFollowup(ctx, follow.id, { forecastRevisionId: changed.id, assessmentSha256: assessed.sha256,
     resolution: "unresolved", note: "Again" }))
     .rejects.toThrow("not recorded");
-  expect(await exportLiveFollowupRegisterCsv(ctx, follow.id)).toContain("Human reviewed; no order.");
+  const exported = await exportLiveFollowupRegisterCsv(ctx, follow.id);
+  expect(exported).toContain("Human reviewed; no order.");
+  expect(exported).toContain(JSON.stringify(assessed.assessment).replaceAll('"', '""'));
+  expect(exported).toContain(`,${assessed.sha256},${assessed.sha256},unresolved,`);
   expect(await showLiveFollowupAssessment(ctx, follow.id)).toMatchObject({ closure: { assessment_sha256: assessed.sha256, resolution: "unresolved" } });
+  expect((await showLiveFollowupAssessment(ctx, follow.id)).closure?.assessment).toEqual(assessed.assessment);
   await db.query("delete from gc_gmail_test_inquiries where id = $1", [draft.id]);
   expect((await db.query("select 1 from gc_gmail_followup_replies where followup_id = $1", [follow.id])).rowCount).toBe(0);
   expect((await db.query("select 1 from gc_gmail_followup_closures where followup_id = $1", [follow.id])).rowCount).toBe(0);

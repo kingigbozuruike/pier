@@ -4,7 +4,7 @@ The new product direction is commercial GC preconstruction: project email → pr
 
 ## On main
 
-Baseline verified against `origin/main` at [`56202bd`](https://github.com/kingigbozuruike/pier/commit/56202bdb1ebf463b2ec209481a630f72061e5749). “On main” means integrated into the repository, not deployed to a live environment.
+Baseline verified against `origin/main` at [`d6c959c`](https://github.com/kingigbozuruike/pier/commit/d6c959ca29846741c47d1b1e1a32f237ec0923dc). “On main” means integrated into the repository, not deployed to a live environment.
 
 | Scope | Integrated behavior |
 | --- | --- |
@@ -37,12 +37,13 @@ Baseline verified against `origin/main` at [`56202bd`](https://github.com/kingig
 | Live pilot forecast ([pier#60](https://github.com/kingigbozuruike/pier/pull/60), migration 0029) | Immutable assumed baseline and append-only revisions as jsonb on the Gmail pilot inquiry row, pinned to the exact reviewed register digest and reply message; shares its 168h expiry, cascade and retention sweep. Local CLI `forecast-baseline\|accept\|show\|export`; database only, never applied to the real pilot database from CI. |
 | Interpretation budget ([pier#61](https://github.com/kingigbozuruike/pier/pull/61)) | Owner-approved $6 aggregate ceiling, tight per-call reservations settled to actual, no call-count limit, preserved legacy reservations and sticky halt. Before pilot use, confirm the existing ledger and Anthropic workspace limit separately. |
 | Live threaded follow-up ([pier#62](https://github.com/kingigbozuruike/pier/pull/62), migration 0030) | Exact forecast-pinned approval and send to the original counterpart, Gmail thread and reference pinning, uncertain-never-resent and Sent-copy confirmation. Mismatched returned threads are recorded and never resent. Not verified with real Gmail. |
+| Live follow-up closeout ([pier#63](https://github.com/kingigbozuruike/pier/pull/63), migration 0031) | Separate reviewed reply, append-only forecast revision, historical-response assessment, explicit human closure and CSV in the expiring pilot store. No live follow-up reply or closeout has been run on this code. |
 
 Start in [sourcing](../src/server/sourcing/), [the worker entry point](../scripts/worker.ts), [the package solver](../src/server/comparison/sourcing-plan.ts), or [SQL migrations](../db/migrations/). The [operator golden test](../tests/integration/sourcing-golden.test.ts) exercises three lots, zero sends before approval, the exact unfiltered set of six approved requests with no duplicate sends across a restart, email and text-PDF replies, and an automatic USD 95 internal plan without buyer entry after approval. The [buyer browser replay](../tests/e2e/sourcing-run.spec.ts) uses a different fixture and reaches a USD 223 plan after one approval and six invented replies.
 
 ## In flight
 
-The closeout candidate (migration 0031) admits references to the accepted follow-up, captures an attested, source-span-interpreted reply separately from the original reviewed register, requires exact human review, appends a forecast revision and supports an exact human closure and CSV. Assessment compares the earlier and follow-up responses as historical scenarios; unsupported compliance, capacity, specification, approval and cost remain unknown, and no independent supplier option is invented. Closure explicitly records resolved or unresolved; unresolved option facts prevent resolved closure. The exact retained pointer is rechecked after token refresh and the transport readiness gate, immediately before each full-body fetch. See [operator gates](gc-gmail-live-test.md#follow-up-reply-and-closeout-candidate-migration-0031). Candidate head and its exact checks are recorded in the PR; the closeout is not shipped until merged. No real follow-up reply, model call or closeout has been run on this code.
+The follow-up evidence correction candidate rejects replies with no cited lead, basis, certainty or exclusion evidence without consuming the one-reply slot; allows assessment of the full text accepted by the frozen baseline; and preserves separate reviewed lead, basis and certainty sources in the hashed assessment and export. A rejected interpretation can still incur a settled model reservation. It does not modify existing pilot or closure history; the export identifies any historical closure's own assessment digest separately. See [operator gates](gc-gmail-live-test.md#follow-up-reply-and-closeout-migration-0031). The fixes are not on main until their PR is merged.
 
 On main the hosted `Playwright e2e` job is a successful, explicitly labelled pause step; its check name stays unchanged, but no browser test runs. Restore the original job when King authorizes the MVP end-to-end pass.
 
