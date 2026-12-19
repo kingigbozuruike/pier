@@ -89,14 +89,22 @@ const metadata = listing.extend({
 const base64url = /^[A-Za-z0-9_-]*={0,2}$/;
 const textPart = z.strictObject({
   mimeType: z.string().max(100),
-  filename: z.literal("").optional(),
-  body: z.strictObject({ size: z.int().min(0).max(131072), data: z.string().max(174763).regex(base64url).optional() }),
+  filename: z.string().max(200).optional(),
+  body: z.strictObject({ size: z.int().min(0).max(131072), data: z.string().max(174763).regex(base64url).optional(),
+    attachmentId: z.string().min(1).max(2048).optional() }),
 });
+/**
+ * A Gmail part, one level of container children deep: enough for the two envelopes a normal message
+ * arrives in — `multipart/alternative` over its text parts, or `multipart/mixed` over that
+ * alternative plus the attachments.
+ */
+const textNode = textPart.extend({ parts: z.array(textPart).max(50).optional() });
 const textMessage = listing.extend({
   labelIds: z.array(z.string().max(128)).max(100).optional(),
-  payload: textPart.extend({ parts: z.array(textPart).max(2).optional() }),
+  payload: textNode.extend({ parts: z.array(textNode).max(50).optional() }),
 });
-export const gmailTextFields = "id,threadId,labelIds,payload(mimeType,filename,body,parts(mimeType,filename,body))";
+export const gmailTextFields = "id,threadId,labelIds,payload(mimeType,filename,body,parts(mimeType,filename,body,"
+  + "parts(mimeType,filename,body)))";
 export const gmailAttachmentFields = "id,threadId,labelIds,payload(parts(mimeType,filename,body(attachmentId,size)))";
 /**
  * A message's parts as Gmail reports them: containers, bodies and inline parts mixed together. This
@@ -148,15 +156,54 @@ export interface GmailAttachmentPart {
   attachmentId: string;
 }
 
-function plainPart(payload: z.infer<typeof textMessage>["payload"]) {
-  const parts = payload.parts ?? [];
-  if (payload.mimeType === "text/plain" && !parts.length) return payload.body;
-  const kinds = parts.map((part) => part.mimeType);
-  if (payload.mimeType !== "multipart/alternative" || !kinds.includes("text/plain") ||
-      kinds.some((kind) => kind !== "text/plain" && kind !== "text/html") || new Set(kinds).size !== kinds.length) {
-    throw new Error("Unsupported Gmail text structure");
+type TextPart = z.infer<typeof textPart>;
+type TextNode = z.infer<typeof textNode>;
+
+/** A part that carries the message body itself: plain text, no file name, no children of its own. */
+const isBodyPart = (part: TextPart) => part.mimeType === "text/plain" && !part.filename;
+const isHtmlPart = (part: TextPart) => part.mimeType === "text/html" && !part.filename;
+/** A named file — an attachment or an inlined image, never a body, whatever its declared type. */
+const isFilePart = (part: TextPart) => !!part.filename;
+const isForwardedMessage = (part: TextPart) =>
+  part.mimeType === "message/rfc822" || part.mimeType === "message/global";
+
+/** The one plain body of a `multipart/alternative`, or null when its children are not that shape. */
+function alternativeBody(part: TextNode): TextPart["body"] | null {
+  const children = part.parts ?? [];
+  const plain = children.filter(isBodyPart);
+  const html = children.filter(isHtmlPart);
+  const rest = children.filter((child) => !isBodyPart(child) && !isHtmlPart(child));
+  return part.mimeType === "multipart/alternative" && plain.length === 1 && html.length <= 1 && !rest.length
+    ? plain[0]!.body : null;
+}
+
+/**
+ * The message's own plain body, from the two envelopes Gmail uses: a bare `text/plain`, a
+ * `multipart/alternative` over its text parts, or a `multipart/mixed` whose single body sits beside
+ * attachments. Exactly one body is admitted. A part with a file name, a forwarded message or any
+ * other structure is never read as the body, and an ambiguous or missing body fails closed.
+ */
+function plainPart(payload: TextNode) {
+  if (isBodyPart(payload) && !(payload.parts?.length)) return payload.body;
+  const children = payload.parts ?? [];
+  if (payload.mimeType === "multipart/alternative") {
+    const body = alternativeBody(payload);
+    if (body) return body;
   }
-  return parts.find((part) => part.mimeType === "text/plain")!.body;
+  if (payload.mimeType === "multipart/mixed") {
+    const bodies: TextPart["body"][] = [];
+    for (const child of children) {
+      if (isBodyPart(child)) { bodies.push(child.body); continue; }
+      if (isHtmlPart(child) || isFilePart(child)) continue;
+      if (child.mimeType === "multipart/alternative" && !isForwardedMessage(child)) {
+        const body = alternativeBody(child);
+        if (body) { bodies.push(body); continue; }
+      }
+      throw new Error("Unsupported Gmail text structure");
+    }
+    if (bodies.length === 1) return bodies[0]!;
+  }
+  throw new Error("Unsupported Gmail text structure");
 }
 
 export type GmailHeaderPage = Array<{
