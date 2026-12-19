@@ -6,6 +6,7 @@ import { CreatePanel } from "@/components/workspace/create-panel";
 import { DirectoryEmpty, DirectoryLoading, DirectoryRow, DirectorySurface } from "@/components/workspace/directory";
 import type { Actor } from "@/server/actor";
 import { requireActor } from "@/server/auth/session";
+import { readingEnabled } from "@/server/project-intake/reading";
 import { listProjects } from "@/server/projects/service";
 
 export default async function ProjectsPage() {
@@ -23,7 +24,7 @@ async function ProjectsDirectory({ actor }: { actor: Actor }) {
   const projects = await listProjects(actor);
   const createProject = (
     <CreatePanel title="New project" description="Set up a workspace for one awarded job.">
-      <CreateProjectForm />
+      <CreateProjectForm reading={readingEnabled().enabled} />
     </CreatePanel>
   );
 

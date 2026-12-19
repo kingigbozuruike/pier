@@ -1,10 +1,10 @@
-import { z } from "zod";
 import type pg from "pg";
 import { requireProject, type ProjectRef } from "../access";
 import type { Actor } from "../actor";
 import { recordAudit } from "../audit";
-import { getPool, withTx } from "../db/pool";
+import { getPool, withTx, type Db } from "../db/pool";
 import { invalid } from "../errors";
+import { projectProfileSchema, type ProjectProfile } from "../project-intake/profile";
 import { fieldErrorsFrom } from "../validation";
 
 export interface ProjectSummary extends ProjectRef {
@@ -29,34 +29,34 @@ export async function getProject(actor: Actor, projectId: string): Promise<Proje
   return requireProject(getPool(), actor, projectId);
 }
 
-const createProjectSchema = z.object({
-  name: z.string().trim().min(1, "Enter a project name").max(200, "Keep the name under 200 characters"),
-  jobReference: z.string().trim().max(100, "Keep the job reference under 100 characters").optional(),
-});
+export type NewProject = ProjectProfile;
 
+/** The same short form the GC fills in, whether it creates a project directly or with documents. */
 export async function createProject(actor: Actor, input: unknown): Promise<ProjectRef> {
-  const parsed = createProjectSchema.safeParse(input);
+  const parsed = projectProfileSchema.safeParse(input);
   if (!parsed.success) throw invalid("Check the project details", fieldErrorsFrom(parsed.error));
   return withTx((tx) => createProjectInTx(tx, actor, parsed.data));
 }
 
-export async function createProjectInTx(tx: pg.PoolClient, actor: Actor, { name, jobReference }: z.infer<typeof createProjectSchema>): Promise<ProjectRef> {
+export async function createProjectInTx(tx: Db | pg.PoolClient, actor: Actor, project: NewProject): Promise<ProjectRef> {
+  const { name, jobReference } = project;
   const { rows } = await tx.query(
-    `insert into projects (org_id, name, job_reference, created_by)
-     values ($1, $2, $3, $4) returning id, name, job_reference`,
-    [actor.orgId, name, jobReference || null, actor.userId],
+    `insert into projects (org_id, name, job_reference, location, owner_name, architect_name, project_type, design_phase, created_by)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9) returning id, name, job_reference`,
+    [actor.orgId, name, jobReference || null, project.location || null, project.owner || null,
+      project.architect || null, project.projectType ?? null, project.phase ?? null, actor.userId],
   );
-  const project = rows[0];
+  const created = rows[0];
   await tx.query(`insert into project_members (org_id, project_id, user_id) values ($1, $2, $3)`, [
     actor.orgId,
-    project.id,
+    created.id,
     actor.userId,
   ]);
   await recordAudit(tx, actor, {
     eventType: "project.created",
     entityType: "project",
-    entityId: project.id,
-    projectId: project.id,
+    entityId: created.id,
+    projectId: created.id,
   });
-  return { id: project.id, name: project.name, jobReference: project.job_reference };
+  return { id: created.id, name: created.name, jobReference: created.job_reference };
 }

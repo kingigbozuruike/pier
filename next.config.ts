@@ -12,9 +12,13 @@ const nextConfig: NextConfig = {
   agentRules: false,
   serverExternalPackages: ["pg", "pdfjs-dist"],
   allowedDevOrigins: devOrigins,
+  // The floating Next badge covers real UI in design screenshots; it is a dev-only affordance.
+  devIndicators: false,
   experimental: {
     agentUpgrade: false,
-    serverActions: { bodySizeLimit: "12mb", allowedOrigins: devOrigins },
+    // Eight documents of 10 MB each plus the form fields: the upload bound the form states,
+      // so an oversized set reaches Pier's own field errors instead of a framework rejection.
+      serverActions: { bodySizeLimit: "90mb", allowedOrigins: devOrigins },
   },
   async headers() {
     return [
