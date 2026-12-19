@@ -77,7 +77,7 @@ The fictional register has four packages: Structural steel (week 50 → 56, eigh
 - Read-only. Approving a decision, queueing and dispatching a follow-up, accepting a reply into the forecast and closing an item still happen through the existing services and their exact-approval gates.
 - The forecast is a package-dependency calculation, not a full critical path or an approved plan. Prior forecasts are stored revisions ("Previously recorded forecast"); pier#55's recalculated comparison is not shown as history.
 - No price, comparison across counterparties or public-source evidence is recorded, so none is displayed. The only date outside the forecast is the request's return-by date; it is not a delivery date, an award or a commitment.
-- Browser checks are paused. Focused checks: `npm test -- tests/unit/gc-reply-clock.test.ts tests/unit/gc-workspace-alternatives.test.ts tests/unit/gc-workspace-summary.test.ts tests/integration/gc-workspace.test.ts` against a disposable local database, plus `npm run typecheck`, `npm run lint` and `npm run build`.
+- Browser coverage: `tests/e2e/gc-mvp-path.spec.ts` drives intake to registered forecast, the register CSV, the reply clock and the closed live gate in one run at 1280px and 390px. Focused checks: `npm test -- tests/unit/gc-reply-clock.test.ts tests/unit/gc-workspace-alternatives.test.ts tests/unit/gc-workspace-summary.test.ts tests/integration/gc-workspace.test.ts` against a disposable local database, plus `npm run typecheck`, `npm run lint` and `npm run build`.
 
 ## Live Gmail pilot bridge
 

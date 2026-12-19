@@ -204,7 +204,7 @@ npm run gc-gmail:local -- followup-export <followupId> > followup-register.csv
 | Public-source research | Not built. There is no web client in `src/server/` and the model call sends no tools. | Explicitly state that no public evidence was retrieved. |
 | Verified package codes | A package code is a source token from the body table; nothing verifies it against a drawing or sheet. | Packages stay "Provisional". |
 | Canonical intake record | A live intake row is a rehearsal in the expiring store; only a `create` decision outlives it. | Show the expiry and the audit line. |
-| Browser CI | Playwright e2e is paused by King's instruction, so no hosted browser run backs this demo. | Record the manual screens at 1280 and 390. |
+| Browser CI | Playwright e2e runs the full browser suite, including the continuous GC path spec (`tests/e2e/gc-mvp-path.spec.ts`). The live demo steps are outside CI because they need the Gmail and model gates. | Record the manual screens at 1280 and 390. |
 
 ## Evidence to keep per run
 
