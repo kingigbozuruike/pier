@@ -222,3 +222,36 @@ it("shows a reply clock only for an inquiry the pilot actually delivered", async
   expect(sentRow[header.indexOf("days_before_return_by")]).not.toContain("'");
   expect(sentRow[header.indexOf("reply_received_at")]).toBe("");
 });
+
+it("reads a pilot row whose stored baseline is incomplete instead of taking the page down", async () => {
+  const db = getPool();
+  const binding = bindingOf(randomUUID());
+  const projectId = randomUUID();
+  await db.query("insert into projects (id,org_id,name,created_by) values ($1,$2,'Live Bare Baseline Pilot',$3)", [projectId, ORG_A, avery.userId]);
+  await db.query(
+    `insert into gc_gmail_readonly_accounts (org_id,binding_id,user_id,provider_subject,mailbox_address,sealed_refresh_token,history_id)
+     values ($1,$2,$3,'sub',$4,$5,'1')`,
+    [ORG_A, binding.bindingId, avery.userId, binding.email, "x".repeat(64)]);
+  await db.query("insert into gc_gmail_retention_health(singleton,worker_id,healthy_at) values (true,$1,clock_timestamp())", [randomUUID()]);
+
+  const inquiryId = randomUUID();
+  const envelope = { purpose: "pier_gmail_test_inquiry", from: binding.email, to: "trade@example.invalid",
+    subject: "Pier test inquiry SUM-105: lead times", bodyText: "Fictional test inquiry only.",
+    rfcMessageId: "<pier-test-bare-baseline@pier.local>", projectId, source: { messageId: "msg-bare", proposalSha256: "a".repeat(64) } };
+  await db.query(
+    `insert into gc_gmail_test_inquiries
+       (id,org_id,binding_id,project_id,source_message_key,proposal,envelope,envelope_sha256,status,created_at,expires_at,
+        forecast_baseline,forecast_baseline_sha256,forecast_revisions)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,'draft',clock_timestamp(),$9,$10,$11,$12)`,
+    [inquiryId, ORG_A, binding.bindingId, projectId, canonicalHash("bare-baseline"), { messageId: "msg-bare", proposal: { facts: [] } },
+      envelope, canonicalHash(envelope), new Date(Date.now() + 6 * 60 * 60 * 1000),
+      { packageCode: "steel", ...baseline }, "d".repeat(64), JSON.stringify([revision(randomUUID(), null, 34)])]);
+
+  const workspace = await loadGcWorkspace(avery, projectId, createLiveWorkspaceAdapter({ db: getPool(), binding }));
+  expect(workspace.packages).toHaveLength(1);
+  const pkg = workspace.packages[0]!;
+  expect(pkg).toMatchObject({ name: "Trade package (not yet interpreted)", code: null, codeVerified: false,
+    baseline: null, needByWeek: null, steps: null });
+  expect(pkg.status).not.toBe("expired");
+  expect(pkg.nextAction).not.toMatch(/week/);
+});
