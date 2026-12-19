@@ -219,8 +219,9 @@ describe("golden path: one package, three RFQs, three quotes, reviewed export", 
     await expect(db.query(`delete from comparison_snapshot_inputs where snapshot_id = $1`, [first.snapshotId])).rejects.toThrow();
     const audit = await db.query(`select event_type, metadata from audit_events where package_id = $1 and event_type in ('recommendation.reviewed', 'comparison.exported') order by occurred_at`, [pkg]);
     expect(audit.rows.map((r) => r.event_type)).toEqual(["recommendation.reviewed", "comparison.exported", "comparison.exported", "recommendation.reviewed", "recommendation.reviewed", "comparison.exported"]);
-    // Audit metadata carries ids and hashes, never the reasons or prices.
-    expect(JSON.stringify(audit.rows)).not.toMatch(/Lowest landed|1766/);
+    // Audit metadata carries ids and hashes, never the reasons or prices. The amount is matched with
+    // its decimals: a bare `1766` also occurs inside a hex digest and would fail by chance.
+    expect(JSON.stringify(audit.rows)).not.toMatch(/Lowest landed|1766\.50/);
   });
 });
 
