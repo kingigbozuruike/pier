@@ -1,0 +1,210 @@
+# Summit Office Development: MVP demo runbook
+
+One scripted operator run of the GC procurement loop against the dedicated Gmail pilot mailbox, from a project email to a register CSV and the audit history. It is a **runbook, not authorization**: it makes real provider, model and send calls, so each live step needs the approval noted for it, and nothing here is permission to run against a customer mailbox.
+
+**Pinned at:** `main` `866660b9` ("Record a live body-only intake from the pilot store (#73)"). Migration set applied through `0034_gc_gmail_live_intakes.sql`.
+
+**Fictional run.** The project is Summit Office Development, every counterparty address is fictional, the one real address is the founder-controlled test recipient, and the only durable writes outside the expiring pilot store are a `projects` row from a `create` intake decision.
+
+## What this run proves, and what it does not
+
+| Stages | Path |
+| --- | --- |
+| Project email → live intake → provisional packages | Live Gmail text read, one metered interpretation, deterministic body scan |
+| Exact inquiry approval → live send → reply record/review | Live Gmail transport, durable $6 interpretation ledger |
+| Baseline → forecast revision (34 → 40 weeks ⇒ week 56 behind a week-48 need) | Deterministic forecast over stored facts; no model |
+| Options/assessment → follow-up approval/send → reply → closure | Live Gmail transport, pure option assessment |
+| Register CSV → audit history | Read-only read model, exported by the guarded CLI on the live path |
+
+Not built, and therefore not in this run: attachments (the live transport cannot fetch one), a second counterparty or any price comparison, and public-source research. See [what remains unbuilt](#what-remains-unbuilt).
+
+## Preconditions (once per machine)
+
+| Step | Command | Gate |
+| --- | --- | --- |
+| Pilot database | `docker run -d --rm --name pier-pilot-pg -p 54329:5432 -e POSTGRES_USER=pier -e POSTGRES_PASSWORD=pier_local_only -e POSTGRES_DB=pier_dev postgres:16-alpine` | none; it is a disposable loopback database |
+| Schema | `DATABASE_URL=postgres://pier:pier_local_only@127.0.0.1:54329/pier_gmail_local npm run db:migrate` | none |
+| App | `npm ci && npm run dev` | none |
+| Mailbox consent | `npm run gc-gmail:local -- connect` | `PIER_GMAIL_LOCAL_ENABLE=1`, plus `PIER_GMAIL_CLIENT_ID`, `PIER_GMAIL_CLIENT_SECRET`, `PIER_GMAIL_TOKEN_ENCRYPTION_KEY`, `PIER_GMAIL_ORG_ID`, `PIER_GMAIL_OPERATOR_ID`, `PIER_GMAIL_BINDING_ID`, `PIER_GMAIL_MAILBOX_ADDRESS`. Opens the browser for Google consent; read-only scope. |
+| Retention worker | `PIER_GMAIL_RETENTION_ENABLE=1 npm run gc-gmail:retention -- watch` | `PIER_GMAIL_DATABASE_URL`; foreground process, keep it running for the whole demo. Without a fresh lease (≤90 s) every live screen and step refuses to read. |
+
+**Environment for the workspace and the CLI.** The page needs `PIER_MODE=local`, `DATABASE_URL` naming `pier_gmail_local`, `PIER_GMAIL_ORG_ID` / `PIER_GMAIL_BINDING_ID` / `PIER_GMAIL_MAILBOX_ADDRESS` matching the signed-in admin's org, plus `PIER_GMAIL_CLIENT_ID`, `PIER_GMAIL_CLIENT_SECRET` and a 32-byte base64 `PIER_GMAIL_TOKEN_ENCRYPTION_KEY`. The CLI additionally needs `PIER_GMAIL_DATABASE_URL`, `PIER_GMAIL_OPERATOR_ID` and, for every action that reads, a mode-`0600` `PIER_GMAIL_POLICY_FILE` naming the project, its job IDs and the subject phrases.
+
+| Flag | Opens | Steps |
+| --- | --- | --- |
+| `PIER_GMAIL_LOCAL_ENABLE=1` | the pilot CLI at all | every CLI step |
+| `PIER_GMAIL_LIVE_TEST=1` | live-test transport, the workspace approve/send and the pilot write steps | 1–13 |
+| `PIER_GMAIL_READ_ENABLE=1` | retained text reads and Sent-copy read-back | 2, 4, 6, 10 |
+| `PIER_GMAIL_MODEL_ENABLE=1` **and** `PIER_ANTHROPIC_PRICING_CONFIRMED` equal to the pinned Anthropic line **and** `ANTHROPIC_API_KEY` | the one metered interpretation per message | 2, 6, 10 |
+| `PIER_GMAIL_SEND_ENABLE=1` **and** `PIER_GMAIL_TEST_RECIPIENT` | any send, to that one address only | 5, 9 |
+| `PIER_GMAIL_RETENTION_ENABLE=1` | the expiry sweep | the whole run |
+
+**Ledger.** One durable $6.00 cap (`interpretationCapMicros`) covers every interpretation in this run: the intake, the reply, and the follow-up reply. Each call reserves its worst case before the provider call and refuses rather than overspending, so check the remaining balance in the intake card's ledger line before starting and expect to use three charges. Reading the screens spends nothing.
+
+**Retention clock.** Every pilot row expires 168 hours after it is written, so a run started on 2026-12-19 is gone on 2026-12-26 unless King approves a longer retention. Expiry is enforced on read even if the sweeper is down, and a lapsed row makes the retention lease unhealthy, which blocks the next live step. Finish and export evidence in the same week.
+
+## The run
+
+Each step names where it happens, what it needs, what a correct result looks like, and when to stop.
+
+### 1. The project message arrives — live read
+
+- **Where:** terminal, then `/projects/<projectId>/gc/live` in the browser.
+- **Do:** the counterpart sends the Summit Office package email (subject naming the job, body holding the `package_code,project_name,job_reference,scope,need_by_week,depends_on` table) to the connected pilot mailbox. Then `npm run gc-gmail:local -- poll` (metadata only) and confirm the message is retained.
+- **Gates:** live-test, read for the body in step 2.
+- **Expected:** `Gmail supervised metadata poll: advanced`. The message appears as retained evidence, with no body read yet and nothing written to the project.
+- **Abort if:** the poll reports anything but `advanced`, the lease is stale, or the message lands outside the policy's project/subject phrases — a message the policy does not admit cannot start the demo.
+- **Live.** Spends nothing.
+
+### 2. Live intake — one interpretation, one decision
+
+- **Where:** `/projects/<projectId>/gc/live`, the **Live intake** card.
+- **Do:** paste the Gmail message ID, **Inspect a message** (reads the retained body behind the read gate and shows From, Subject, Message-ID, thread and body digest), **Attest this exact body**, then **Record intake**.
+- **Gates:** live-test, read, model.
+- **Expected:** the card shows the ledger line with the remaining balance before recording; after recording, the interpreted facts (project name, job reference) with their quotes and `artifact · location`, the packages read from the body table, and the three digests under "Show full digests". The decision then offers **Create a project** (name and job reference prefilled from the interpretation and editable), **Link an existing project** (a project picker by name and job reference) and **Reject**; each needs a reason and the exact-digest attestation.
+- **Abort if:** the digest shown is not the digest attested, the ledger refuses the call, or the model returns facts the body does not carry — stop and keep the row undecided rather than approving a guess.
+- **Live.** One charge against the $6 cap. A `create` decision is the only canonical write in the whole run; a `reject` leaves an audit line and nothing else.
+
+### 3. Provisional packages
+
+- **Where:** the same card, "Packages from the body".
+- **Do:** read the rows and their `Body line N` locations.
+- **Expected:** the sheet's own tokens (`steel`, `cooling`, `switchgear`, `roofing`) with scope, need-by week and dependencies, labelled "Provisional: read from the body table, not verified against a drawing or sheet". A body without the exact header, with a malformed row, a duplicate code, an unreadable week or a dependency loop shows "No explicit package table in the message body" instead of a guess.
+- **Abort if:** a package appears that the body table does not contain.
+- **Live data, deterministic read.** Spends nothing.
+
+### 4. Inquiry proposal and exact approval
+
+- **Where:** CLI `propose`, then the workspace.
+
+```sh
+npm run gc-gmail:local -- propose <messageId> <projectId> <bodySha256>
+```
+
+- **Gates:** live-test, read, model; `PIER_GMAIL_TEST_RECIPIENT`.
+- **Expected:** the proposed envelope names the exact recipient, subject, body, no attachments, the pinned package and the live transport mode, and the register shows the request with "No return-by date: nothing sent". The return-by date is five working days after the draft instant and is frozen in the approved body and digest.
+- **Then approve in the UI:** **Review exact inquiry** → **Approve** (nothing is sent) → the digest is written to the row.
+- **Abort if:** the recipient is not the test address, the body carries an attachment, or the page shows a stale digest — approving a stale digest is refused by design and is a stop signal, not a retry.
+- **Live.** One charge against the $6 cap.
+
+### 5. Live send
+
+- **Where:** the workspace, **Approve and send live** (a second confirmation).
+- **Gates:** live-test, read, send, `PIER_GMAIL_TEST_RECIPIENT`.
+- **Expected:** Gmail accepts once; the Sent-copy read-back stores the RFC Message-ID and provider thread; the card shows the receipt. A rejected or `uncertain` outcome is terminal in the screen — there is no resend button.
+- **Abort if:** the send result is `uncertain`, the thread differs from the stored one, or the recipient differs: stop the run and record the state, never retry blindly.
+- **Live.** Sends a real email to the founder-controlled test address. Spends nothing from the model ledger.
+
+### 6. The reply is recorded and reviewed
+
+- **Where:** the workspace reply form.
+- **Do:** the counterpart replies in the same thread; the operator enters the reply's Gmail message ID, inspects the retained body, attests the counterpart's Sent-Copy Message-ID against that body digest, and records. Reviewing is a separate step that attests the recorded digest.
+- **Gates:** live-test, read, model.
+- **Expected:** the correlated reply keeps the cited lead, basis, certainty and exclusions with their quotes, and stays unreviewed — feeding no forecast — until the review step is accepted.
+- **Abort if:** the reply is quarantined (wrong thread, sender or references), the reply cites no lead figure, or the attestation digest does not match. An uncited acknowledgement cannot consume the reply slot.
+- **Live.** One charge against the $6 cap.
+
+### 7. Baseline and forecast
+
+- **Where:** CLI `forecast-baseline`, then `forecast-accept`, both mirrored by the workspace's guarded form.
+
+```sh
+npm run gc-gmail:local -- forecast-baseline <inquiryId> <registerSha256> baseline.json
+npm run gc-gmail:local -- forecast-accept  <inquiryId> <registerSha256> none "Assumed 34-week lead from the sheet"
+```
+
+`baseline.json` carries `packageCode`, `timeBasis` (`project_week` plus its origin), `startWeek`, `requiredWeek`, `originalLeadWeeks`, a `dependency` (`sequential`, `overlap` with weeks, or `unknown`) and a `reason`.
+
+- **Expected:** with `startWeek` 16, `originalLeadWeeks` 34 and `requiredWeek` 48, the register reads **week 50, two weeks past the need-by week** for a package-dependency scope only. Accepting the reviewed reply's 40-week fact as the next revision moves it to **week 56, eight weeks past the week-48 need, +6 weeks against the previous revision**, and the earlier revision stays as "Previously recorded forecast".
+- **Abort if:** the revision is offered from a stale register digest, the reply's lead is `conflicting`, or the current forecast cannot be calculated — the screen must then read **Unknown** with the missing fact named, and no date is shown. That unknown is the correct honest outcome, not a retry prompt.
+- **Live data, deterministic calculation.** Spends nothing.
+
+### 8. Options and assessment
+
+- **Where:** CLI `followup-assess` (and the workspace assessment panel).
+
+```sh
+npm run gc-gmail:local -- followup-assess <inquiryId>
+```
+
+- **Expected:** options compare only supplier statements already accepted into forecast revisions, each labelled "Not a commitment", with compliance, capacity, specification, approval and cost all `unknown`. The recommendation is a specific question to the counterpart, never an award.
+- **Abort if:** an option implies a comparison across counterparties or a price — neither is recorded, so it cannot be shown honestly.
+- **Deterministic.** Spends nothing.
+
+### 9. Follow-up approval and send
+
+- **Where:** the workspace follow-up card.
+
+```sh
+npm run gc-gmail:local -- followup-draft <inquiryId> <forecastRevisionId> "<objective>" "<selection>" body.txt
+```
+
+- **Gates:** live-test for the draft, then approve (nothing sent) and **Approve and send live** for the one threaded send with `PIER_GMAIL_SEND_ENABLE=1`.
+- **Expected:** the draft pins the prior revision and the current accepted revision; approval writes the exact digest; the send goes once into the existing thread and the receipt is stored. The clock reads "Follow-up: nothing sent" until that send is accepted.
+- **Abort if:** the thread or recipient differs, the revision moved after approval, or the outcome is `uncertain`.
+- **Live.** One real send to the test address.
+
+### 10. Follow-up reply, revised forecast and reassessment
+
+- **Where:** the workspace.
+
+```sh
+npm run gc-gmail:local -- followup-reply <followupId> <reviewedRegisterSha> <counterpartSentMessageId> <bodySha256>
+npm run gc-gmail:local -- followup-review <followupId> <reviewedSha256>
+npm run gc-gmail:local -- followup-forecast <followupId> <reviewedSha256> <priorRevisionId> "<reason>"
+```
+
+- **Gates:** live-test, read, model for the reply; the rest is live-test only.
+- **Expected:** the reply is interpreted once, reviewed, accepted as the next revision, and the assessment is recomputed from the historical responses. The objective stays open unless the evidence meets it.
+- **Abort if:** the reply cannot be correlated, the revision is refused, or the assessment would need a fact the reply does not carry.
+- **Live.** One charge against the $6 cap.
+
+### 11. Closure
+
+- **Where:** the workspace closure form.
+
+```sh
+npm run gc-gmail:local -- followup-close <followupId> <forecastRevisionId> <assessmentSha256> resolved|unresolved "<note>"
+```
+
+- **Expected:** a `resolved` closure reads "Objective resolved; …"; an `unresolved` closure reads "Closed unresolved; objective still open" and keeps carrying its clock, so open work never loses its deadline. Sending is never treated as closing.
+- **Abort if:** the showcased outcome is only reachable with an unresolved closure — say so on camera rather than marking it resolved.
+- **Live write to the pilot store only.**
+
+### 12. Register CSV and audit history
+
+- **Where:** CLI for the live rows, the screen for the canonical register.
+
+```sh
+npm run gc-gmail:local -- forecast-export <inquiryId> > register.csv
+npm run gc-gmail:local -- followup-export <followupId> > followup-register.csv
+```
+
+- **Expected:** the CSV carries the same values the screen showed, including `reply_received_at` only when a reply actually answered the request the clock reads, and `days_before_return_by` as a signed number. On the live pilot screen, **Audit history** lists the recorded actions with actor and time.
+- **Honest limit:** the workspace's **Export CSV** button and `/projects/<projectId>/gc/register` export the *canonical* register, which holds no pilot rows by construction. On the live path the CSV comes from the CLI commands above.
+- **Abort if:** the CSV rows disagree with the screen — that is a defect, not a demo.
+
+### 13. Restart check, then closeout
+
+- **Restart check:** stop and start `npm run dev`, reload `/projects/<projectId>/gc/live`. The pilot rows, digests, revisions and closure must return unchanged; the lease must be re-established by the running retention worker.
+- **Closeout, in this order:**
+  1. Export and store the evidence: register CSVs, digests, revision IDs, closure note.
+  2. `npm run gc-gmail:local -- disconnect` — deletes the account, cursor, admission markers and pilot data atomically, then the Google grant.
+  3. Stop the retention worker (Ctrl-C) and the dev server.
+  4. `docker stop pier-pilot-pg` and delete its volume; the pilot database is disposable and must not outlive the demo.
+  5. Confirm the mailbox holds no Pier-stored copy: the pilot tables are gone and the only surviving artifact is the `projects` row a `create` decision wrote.
+
+## What remains unbuilt
+
+| Item | State | What the demo says instead |
+| --- | --- | --- |
+| Attachments | Not read, not stored. The live transport has no attachment scope and the pilot row holds none. | Say so; the body table is the only package source. |
+| Second counterparty / price comparison | Not built. One inquiry and one counterpart per package, and register facts carry no price. | No like-for-like set exists, so no comparison is shown. |
+| Public-source research | Not built. There is no web client in `src/server/` and the model call sends no tools. | Explicitly state that no public evidence was retrieved. |
+| Verified package codes | A package code is a source token from the body table; nothing verifies it against a drawing or sheet. | Packages stay "Provisional". |
+| Canonical intake record | A live intake row is a rehearsal in the expiring store; only a `create` decision outlives it. | Show the expiry and the audit line. |
+| Browser CI | Playwright e2e is paused by King's instruction, so no hosted browser run backs this demo. | Record the manual screens at 1280 and 390. |
+
+## Evidence to keep per run
+
+The `main` SHA and migration set, the ledger balance before and after, the message IDs and body digests, the proposal and package-table digests, the approved inquiry and follow-up digests, every forecast revision ID with its week, the assessment digest, the closure note, both CSVs, screenshots at 1280 and 390 of each screen state, and the list of human touches — which should be approvals and decisions only, never a typed fact that the evidence did not carry.
