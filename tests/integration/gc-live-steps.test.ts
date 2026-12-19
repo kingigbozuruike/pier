@@ -106,7 +106,8 @@ it("drives the guarded pilot steps from the workspace with exact digests", async
   const pkg = workspace.packages[0]!;
   expect(pkg.steps).toMatchObject({
     draftFollowup: { forecastRevisionId: first.id },
-    acceptInquiryRevision: { registerSha256: reviewedSha, priorRevisionId: first.id },
+    acceptInquiryRevision: { digest: reviewedSha, priorRevisionId: first.id, citedLeadWeeks: "40",
+      citedBasis: "After approved submittals", certainty: "estimate", nextWeek: 56 },
     acceptFollowupRevision: null,
     closeFollowup: null,
   });

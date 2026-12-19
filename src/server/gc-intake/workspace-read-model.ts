@@ -110,11 +110,25 @@ export interface GcLiveStepsView {
   /** Draft the follow-up from the current accepted revision (no provider or model call). */
   draftFollowup: { forecastRevisionId: string } | null;
   /** Accept the reviewed reply as the next forecast revision. */
-  acceptInquiryRevision: { registerSha256: string; priorRevisionId: string | null } | null;
+  acceptInquiryRevision: GcAcceptStepView | null;
   /** Accept the reviewed follow-up reply as the next forecast revision. */
-  acceptFollowupRevision: { reviewedSha256: string; priorRevisionId: string } | null;
+  acceptFollowupRevision: GcAcceptStepView | null;
   /** Close the follow-up against the exact stored assessment digest. */
   closeFollowup: { assessmentSha256: string; forecastRevisionId: string; resolvable: boolean } | null;
+}
+
+/** What an exact acceptance would apply, so the dialog can show the evidence and its effect. */
+export interface GcAcceptStepView {
+  digest: string;
+  priorRevisionId: string | null;
+  replyId: string;
+  receivedAt: Date | null;
+  citedLeadWeeks: string;
+  citedBasis: string;
+  certainty: string;
+  nextWeek: number | null;
+  weeksBeyondNeed: number | null;
+  changeFromPreviousWeeks: number | null;
 }
 
 export interface GcPackageView {
@@ -125,6 +139,8 @@ export interface GcPackageView {
   /** True only when this row's facts are backed by that canonical package code. */
   codeVerified: boolean;
   sourceLabel: string;
+  /** The job reference recorded in the evidence, when rows differ only by job. */
+  jobReference: string | null;
   status: GcPackageStatus;
   needByWeek: number | null;
   nextAction: string;
@@ -370,6 +386,7 @@ type BaselinePackage = NonNullable<Awaited<ReturnType<typeof readBaselinePackage
 
 function buildPackage(input: {
   id: string; name: string; code: PackageCode | null; codeVerified: boolean; sourceLabel: string;
+  jobReference?: string | null;
   data: BaselinePackage | null; expiresAt: Date | null; now: Date; audit: GcAuditEntry[];
 }): GcPackageView {
   const { data } = input;
@@ -392,7 +409,7 @@ function buildPackage(input: {
   }
   return {
     id: input.id, name: input.name, code: input.code, codeVerified: input.codeVerified, sourceLabel: input.sourceLabel,
-    status, needByWeek: data?.baseline.baseline.requiredWeek.value ?? null, nextAction: action,
+    jobReference: input.jobReference ?? null, status, needByWeek: data?.baseline.baseline.requiredWeek.value ?? null, nextAction: action,
     baseline: data?.baseline ?? null, revisions: data?.revisions ?? [], current: data?.current ?? null,
     prior: data?.prior ?? null, decision: data?.decision ?? null, followup: data?.followup ?? null,
     audit: input.audit.filter((entry) => ids.has(entry.entityId)

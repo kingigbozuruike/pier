@@ -4,12 +4,20 @@ import type { LiveFollowupEnvelope } from "./gmail-live-followup";
 import type { ProcurementBaseline } from "./procurement-forecast";
 import type { PackageCode } from "./proposal";
 import type { ReplyPackageFacts } from "./reply-facts";
-import { liveFollowupCloseTarget } from "./gmail-live-forecast";
+import { liveFollowupCloseTarget, liveReplyFacts } from "./gmail-live-forecast";
+import { deriveProcurementForecast } from "./procurement-forecast";
 import {
   packageNames, type ForecastResult, type GcAuditEntry, type GcDecisionView, type GcFollowupView,
-  type GcLiveInquiryView, type GcLiveStepsView, type GcPackageView, type GcRevisionView, type GcWorkspaceAdapter,
+  type GcAcceptStepView, type GcLiveInquiryView, type GcLiveStepsView, type GcPackageView, type GcRevisionView,
+  type GcWorkspaceAdapter,
 } from "./workspace-read-model";
 import { nextAction, packageStatus, sortPackages, type GcFollowupState } from "./workspace-summary";
+
+interface LiveFact {
+  field: string;
+  state: string;
+  evidence: { value?: string | number; quote: string; source: { artifactId: string; providerSourceId: string; location: string } }[];
+}
 
 interface LiveBaseline {
   packageCode: PackageCode;
@@ -39,6 +47,7 @@ interface InquiryRow {
   provider_message_id: string | null;
   provider_thread_id: string | null;
   rfc_message_id: string | null;
+  reviewed_facts: LiveFact[] | null;
   register_sha256: string | null;
   register_reviewed_by: string | null;
   forecast_baseline: LiveBaseline | null;
@@ -67,6 +76,7 @@ interface ReplyRow {
   reply_sha256: string;
   created_at: Date;
   reviewed_sha256: string | null;
+  reviewed_register: { proposal?: { facts?: LiveFact[] } } | null;
   reviewed_by: string | null;
   reviewed_at: Date | null;
   resolution: "resolved" | "unresolved" | null;
@@ -157,6 +167,36 @@ function auditFor(inquiry: InquiryRow, followup: FollowupRow | null, reply: Repl
   return entries.sort((a, b) => b.occurredAt.getTime() - a.occurredAt.getTime());
 }
 
+function jobReferenceFor(inquiry: InquiryRow) {
+  const match = /Job reference:\s*([A-Za-z0-9._-]{2,32})/.exec(inquiry.envelope.bodyText ?? "");
+  return match ? match[1]! : null;
+}
+
+const cited = (facts: LiveFact[] | null | undefined, field: string) => {
+  const fact = facts?.find((item) => item.field === field);
+  if (!fact || fact.state === "unknown") return "Not provided";
+  const values = [...new Set(fact.evidence.flatMap((item) => item.value === undefined ? [] : [String(item.value)]))];
+  return values.length ? values.join(" / ") : "Unreadable";
+};
+
+/** What an exact acceptance would apply, derived from the reviewed facts and the pinned baseline. */
+function acceptView(input: {
+  digest: string; priorRevisionId: string | null; replyId: string; receivedAt: Date | null;
+  facts: LiveFact[] | null | undefined; baseline: LiveBaseline | null; previousWeek: number | null;
+}): GcAcceptStepView | null {
+  if (!input.baseline || !input.facts) return null;
+  const facts = new Map(input.facts.map((fact) => [fact.field, { ...fact }]));
+  const { evidence } = liveReplyFacts(input.baseline.packageCode, input.replyId, facts);
+  const forecast = deriveProcurementForecast({ baseline: input.baseline.baseline, current: evidence }).forecast;
+  return {
+    digest: input.digest, priorRevisionId: input.priorRevisionId, replyId: input.replyId, receivedAt: input.receivedAt,
+    citedLeadWeeks: cited(input.facts, "lead_weeks"), citedBasis: cited(input.facts, "lead_basis"),
+    certainty: cited(input.facts, "certainty"), nextWeek: forecast?.week ?? null,
+    weeksBeyondNeed: forecast?.weeksBeyondNeed ?? null,
+    changeFromPreviousWeeks: forecast && input.previousWeek !== null ? forecast.week - input.previousWeek : null,
+  };
+}
+
 /** Which guarded pilot steps are still actionable, from stored digests only. */
 async function stepsFor({ inquiry, followup, reply, binding, db }: {
   inquiry: InquiryRow; followup: FollowupRow | null; reply: ReplyRow | null;
@@ -166,12 +206,17 @@ async function stepsFor({ inquiry, followup, reply, binding, db }: {
   const accepted = new Set(inquiry.forecast_revisions.map((item) => item.registerSha256));
   const hasBaseline = !!inquiry.forecast_baseline;
   const reviewedRegister = !!inquiry.register_reviewed_by && !!inquiry.register_sha256;
+  const previousWeek = tip?.result.forecast?.week ?? null;
   const draftFollowup = hasBaseline && reviewedRegister && tip && !followup ? { forecastRevisionId: tip.id } : null;
   const acceptInquiryRevision = hasBaseline && reviewedRegister && inquiry.register_sha256 && !accepted.has(inquiry.register_sha256)
-    ? { registerSha256: inquiry.register_sha256, priorRevisionId: tip?.id ?? null } : null;
+    ? acceptView({ digest: inquiry.register_sha256, priorRevisionId: tip?.id ?? null,
+      replyId: (inquiry.envelope.subject ?? "Recorded reply").slice(0, 120), receivedAt: inquiry.created_at,
+      facts: inquiry.reviewed_facts, baseline: inquiry.forecast_baseline, previousWeek }) : null;
   const acceptFollowupRevision = hasBaseline && tip && followup?.status === "provider_accepted" && reply?.reviewed_sha256
     && tip.id === followup.forecast_revision_id && !accepted.has(reply.reviewed_sha256)
-    ? { reviewedSha256: reply.reviewed_sha256, priorRevisionId: tip.id } : null;
+    ? acceptView({ digest: reply.reviewed_sha256, priorRevisionId: tip.id, replyId: reply.reply.messageId,
+      receivedAt: reply.created_at, facts: reply.reviewed_register?.proposal?.facts ?? null, baseline: inquiry.forecast_baseline,
+      previousWeek }) : null;
   const readyToClose = !!followup && followup.status === "provider_accepted" && !!reply?.reviewed_at && !!tip
     && tip.id !== followup.forecast_revision_id && !reply.closed_at;
   let closeFollowup: GcLiveStepsView["closeFollowup"] = null;
@@ -198,7 +243,9 @@ export function createLiveWorkspaceAdapter(ctx: LiveWorkspaceSource): GcWorkspac
       const [inquiries, followups, health] = await Promise.all([
         ctx.db.query<InquiryRow>(
           `select id, status, envelope, envelope_sha256, approved_by, approved_at, provider_message_id, provider_thread_id,
-                  rfc_message_id, register_sha256, register_reviewed_by, forecast_baseline, forecast_revisions,
+                  rfc_message_id,
+                  (select jsonb_agg(fact) from jsonb_array_elements(register->'proposal'->'facts') as fact) as reviewed_facts,
+                  register_sha256, register_reviewed_by, forecast_baseline, forecast_revisions,
                   created_at, expires_at
              from gc_gmail_test_inquiries
             where (org_id,binding_id) = ($1,$2) and project_id = $3 order by created_at desc, id`,
@@ -215,7 +262,8 @@ export function createLiveWorkspaceAdapter(ctx: LiveWorkspaceSource): GcWorkspac
       const leaseHealthy = !!lease && lease.getTime() > now.getTime() - 90_000;
       const inquiryIds = inquiries.rows.map((row) => row.id);
       const replies = inquiryIds.length ? (await ctx.db.query<ReplyRow>(
-        `select r.followup_id, r.reply, r.reply_sha256, r.created_at, v.reviewed_sha256, v.reviewed_by, v.reviewed_at,
+        `select r.followup_id, r.reply, r.reply_sha256, r.created_at, v.reviewed_sha256, v.reviewed_register,
+                v.reviewed_by, v.reviewed_at,
                 c.resolution, c.note, c.closed_at, c.closed_by
            from gc_gmail_followup_replies r
            join gc_gmail_test_followups f on f.id = r.followup_id
@@ -280,7 +328,7 @@ export function createLiveWorkspaceAdapter(ctx: LiveWorkspaceSource): GcWorkspac
         packages.push({
           id: inquiry.id, name: baselineRow ? packageNames[baselineRow.packageCode] : "Trade package (not yet interpreted)",
           code: baselineRow?.packageCode ?? null, codeVerified: !!baselineRow,
-          sourceLabel: "Live Gmail pilot register", status, needByWeek: baselineRow?.baseline.requiredWeek.value ?? null,
+          sourceLabel: "Live Gmail pilot register", jobReference: jobReferenceFor(inquiry), status, needByWeek: baselineRow?.baseline.requiredWeek.value ?? null,
           nextAction: nextAction({ status, decision: decision?.status ?? null, followup: followupView?.state ?? null,
             weeksBeyondNeed: forecast?.weeksBeyondNeed ?? null, closureResolution: closure?.resolution ?? null }),
           baseline: baselineRow ? { id: `live-baseline-${inquiry.id}`, baseline: baselineRow.baseline,

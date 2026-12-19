@@ -4,7 +4,7 @@ import { useActionState, useEffect, useRef, useState } from "react";
 import { ReviewDialog } from "@/components/sourcing/review-dialog";
 import { Callout } from "@/components/ui";
 import { INITIAL_ACTION_STATE, type ActionState } from "@/server/action-state";
-import type { GcLiveStepsView } from "@/server/gc-intake/workspace-read-model";
+import type { GcAcceptStepView, GcLiveStepsView } from "@/server/gc-intake/workspace-read-model";
 
 type Step = "draft" | "accept" | "close";
 
@@ -19,6 +19,42 @@ interface StepView {
   attest: string;
   submit: string;
   pinned: string;
+  rows?: { label: string; value: string }[];
+  caveat?: string;
+}
+
+const week = (value: number | null) => value === null ? "not calculated" : `week ${value}`;
+
+function acceptRows(step: GcAcceptStepView, prior: string | null) {
+  const effect = step.nextWeek === null ? "The forecast stays unknown with this evidence."
+    : `${week(step.nextWeek)}${step.weeksBeyondNeed === null ? "" : step.weeksBeyondNeed > 0 ? `, ${step.weeksBeyondNeed} weeks past the need-by` : `, ${Math.abs(step.weeksBeyondNeed)} weeks inside the need-by`}`;
+  const change = step.changeFromPreviousWeeks === null ? null
+    : `(${step.changeFromPreviousWeeks >= 0 ? "+" : ""}${step.changeFromPreviousWeeks} weeks against the pinned forecast)`;
+  return [
+    { label: "Recorded reply", value: step.replyId },
+    ...(step.receivedAt ? [{ label: "Recorded at", value: step.receivedAt.toISOString().slice(0, 16).replace("T", " ") + " UTC" }] : []),
+    { label: "Cited lead time", value: `${step.citedLeadWeeks} weeks · supplier assertion, unverified` },
+    { label: "Cited lead basis", value: `${step.citedBasis} · supplier assertion, unverified` },
+    { label: "Cited certainty", value: step.certainty },
+    { label: "Effect on the forecast", value: `${effect}${change ? ` ${change}` : ""}` },
+    ...(prior ? [{ label: "Supersedes", value: `Forecast revision ${prior.slice(0, 8)}` }] : []),
+    { label: "Decision scope", value: "Accepting applies this evidence to the forecast only — not a plan, design approval or authority to send." },
+  ];
+}
+
+function acceptStep(target: "inquiry" | "followup", refId: string, view: GcAcceptStepView): StepView {
+  return {
+    kind: "accept", refId, submit: "Accept this revision",
+    title: target === "inquiry" ? "Accept the reviewed reply as a forecast revision"
+      : "Accept the reviewed follow-up reply as a forecast revision",
+    summary: "Appends an immutable forecast revision from the reply you reviewed. It rechecks the digest and the pinned revision.",
+    hidden: { target, sha256: view.digest, priorRevisionId: view.priorRevisionId ?? "" },
+    fields: [{ name: "reason", label: "Why this evidence is accepted" }],
+    attest: "I reviewed the cited evidence behind this exact digest.",
+    pinned: `Reviewed reply digest ${view.digest.slice(0, 8)}`,
+    rows: acceptRows(view, view.priorRevisionId),
+    caveat: "Uncited or unknown fields stay unknown; this does not accept a plan, design or any authority to send.",
+  };
 }
 
 function stepsFor(steps: GcLiveStepsView, refId: string): StepView[] {
@@ -34,28 +70,8 @@ function stepsFor(steps: GcLiveStepsView, refId: string): StepView[] {
       pinned: `Pinned forecast revision ${steps.draftFollowup.forecastRevisionId.slice(0, 8)}`,
     });
   }
-  if (steps.acceptInquiryRevision) {
-    list.push({
-      kind: "accept", refId, title: "Accept the reviewed reply as a forecast revision", submit: "Accept this revision",
-      summary: "Appends an immutable forecast revision from the register you reviewed. It rechecks the digest and the pinned revision.",
-      hidden: { target: "inquiry", sha256: steps.acceptInquiryRevision.registerSha256,
-        priorRevisionId: steps.acceptInquiryRevision.priorRevisionId ?? "" },
-      fields: [{ name: "reason", label: "Why this evidence is accepted" }],
-      attest: "I reviewed the cited evidence behind this exact digest.",
-      pinned: `Reviewed register digest ${steps.acceptInquiryRevision.registerSha256.slice(0, 8)}`,
-    });
-  }
-  if (steps.acceptFollowupRevision) {
-    list.push({
-      kind: "accept", refId, title: "Accept the reviewed follow-up reply as a forecast revision", submit: "Accept this revision",
-      summary: "Appends an immutable forecast revision from the reviewed follow-up reply. It rechecks the digest and the pinned revision.",
-      hidden: { target: "followup", sha256: steps.acceptFollowupRevision.reviewedSha256,
-        priorRevisionId: steps.acceptFollowupRevision.priorRevisionId },
-      fields: [{ name: "reason", label: "Why this evidence is accepted" }],
-      attest: "I reviewed the cited evidence behind this exact digest.",
-      pinned: `Reviewed reply digest ${steps.acceptFollowupRevision.reviewedSha256.slice(0, 8)}`,
-    });
-  }
+  if (steps.acceptInquiryRevision) list.push(acceptStep("inquiry", refId, steps.acceptInquiryRevision));
+  if (steps.acceptFollowupRevision) list.push(acceptStep("followup", refId, steps.acceptFollowupRevision));
   if (steps.closeFollowup) {
     list.push({
       kind: "close", refId, title: "Close the follow-up", submit: "Record the closure",
@@ -118,6 +134,10 @@ function StepDialog({ step, action, close }: { step: StepView; action: (state: A
       <input type="hidden" name="refId" value={step.refId} />
       {Object.entries(step.hidden).map(([name, value]) => <input key={name} type="hidden" name={name} value={value} />)}
       <p className="text-xs text-muted">{step.pinned}</p>
+      {step.rows ? <dl className="grid gap-2 text-sm">{step.rows.map((row) => <div key={row.label}>
+        <dt className="text-xs text-muted">{row.label}</dt>
+        <dd className="wrap-anywhere">{row.value}</dd>
+      </div>)}</dl> : null}
       {step.fields.map((field) => <label key={field.name} className="block text-sm">
         <span className="text-xs text-muted">{field.label}</span>
         {field.multiline ? <textarea name={field.name} rows={4} required className="mt-1 w-full rounded border border-divider bg-panel p-2" />
@@ -131,7 +151,7 @@ function StepDialog({ step, action, close }: { step: StepView; action: (state: A
           {option.label}
         </label>)}
       </fieldset> : null}
-      <Callout tone="info">This writes the expiring pilot store only. Nothing is sent and no supplier, spend or purchase is connected.</Callout>
+      <Callout tone="info">{step.caveat ?? "This writes the expiring pilot store only. Nothing is sent and no supplier, spend or purchase is connected."}</Callout>
       <label className="flex min-h-11 items-center gap-3 text-sm">
         <input type="checkbox" name="confirmed" value="on" className="size-5 shrink-0 accent-primary" required />
         {step.attest}
