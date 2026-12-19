@@ -198,10 +198,11 @@ export async function decideLiveIntake(projectId: string, _state: ActionState, f
     if (form.get("confirmed") !== "on") throw new Error("Review the exact proposal digest before deciding.");
     const kind = form.get("kind");
     if (kind !== "create" && kind !== "link" && kind !== "reject") throw new Error("Choose create, link or reject.");
+    const reason = (form.get("reason") ?? "").toString().trim();
+    if (!reason) throw new Error("Give the reason you decided this way.");
     const actor = await authorized();
     const decided = await decideIntakeFromWorkspace(await createLiveContext(actor, projectId), text(form, "refId"), {
-      kind, proposalSha256: text(form, "sha256"), packagesSha256: text(form, "packagesSha256"),
-      reason: text(form, "reason"),
+      kind, proposalSha256: text(form, "sha256"), packagesSha256: text(form, "packagesSha256"), reason,
       ...(kind === "create" ? { name: text(form, "name"), jobReference: text(form, "jobReference") } : {}),
       ...(kind === "link" ? { projectId: text(form, "linkProjectId") } : {}),
     });

@@ -10,6 +10,7 @@ import { canViewGcWorkspace } from "@/server/gc-intake/workspace-access";
 import { loadGcWorkspace } from "@/server/gc-intake/workspace-read-model";
 import { createLiveWorkspaceAdapter } from "@/server/gc-intake/workspace-live";
 import { nativeNotFound } from "@/server/not-found";
+import { listProjects } from "@/server/projects/service";
 import { approveLiveDraft, decideLiveIntake, inspectLiveIntake, inspectLiveReply, recordLiveIntake, submitLiveDraft,
   submitLiveStep } from "./actions";
 
@@ -38,5 +39,7 @@ export default async function LiveGcWorkspacePage({ params }: { params: Promise<
       step: submitLiveStep.bind(null, projectId), inspect: inspectLiveReply.bind(null, projectId),
       intake: { inspect: inspectLiveIntake.bind(null, projectId), record: recordLiveIntake.bind(null, projectId),
         decide: decideLiveIntake.bind(null, projectId) }, policy,
+      linkableProjects: (await listProjects(actor)).map((project) => ({ id: project.id, name: project.name,
+        jobReference: project.jobReference ?? null })),
       readEnabled: policy.read, model: { enabled: policy.interpret, reason: policy.modelReason, ledgerMicros } }} />;
 }

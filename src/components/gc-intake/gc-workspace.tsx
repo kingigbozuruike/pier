@@ -162,6 +162,8 @@ export interface GcLiveActionSet {
   send: (state: ActionState, form: FormData) => Promise<ActionState>;
   step?: (state: ActionState, form: FormData) => Promise<ActionState>;
   inspect?: (state: ActionState, form: FormData) => Promise<ActionState>;
+  /** Projects the operator may link an intake to, shown by name and job reference. */
+  linkableProjects?: { id: string; name: string; jobReference: string | null }[];
   /** Body-only live intake: inspect a retained message, record it, then decide create/link/reject. */
   intake?: {
     inspect: (state: ActionState, form: FormData) => Promise<ActionState>;
@@ -229,7 +231,7 @@ export function GcWorkspaceView({ workspace, attentionOnly, liveActions, liveHre
         </EmptyState></Card>}
       </section>
       {decisionPackages.map((pkg) => <DecisionDetail key={pkg.id} pkg={pkg} transport={workspace.transport} />)}
-      {liveActions?.intake ? <LiveIntakes intakes={workspace.liveIntakes ?? []}
+      {liveActions?.intake ? <LiveIntakes intakes={workspace.liveIntakes ?? []} projects={liveActions.linkableProjects ?? []}
         canAct={liveActions.policy.approve} canRecord={liveActions.policy.interpret && liveActions.readEnabled}
         reason={liveActions.policy.reason} recordReason={liveActions.model.reason}
         ledgerMicros={liveActions.model.ledgerMicros} inspect={liveActions.intake.inspect}

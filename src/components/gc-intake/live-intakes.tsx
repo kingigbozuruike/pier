@@ -3,6 +3,7 @@
 import { useActionState, useRef, useState } from "react";
 import { Badge, Card, CardHeader, formatDateTime } from "@/components/ui";
 import { INITIAL_ACTION_STATE, type ActionState } from "@/server/action-state";
+import { factLabel, intakeCopy, intakeNotice, shortDigest } from "@/components/gc-intake/live-intake-copy";
 import type { GcLiveIntakeView } from "@/server/gc-intake/workspace-read-model";
 
 type Action = (state: ActionState, form: FormData) => Promise<ActionState>;
@@ -12,21 +13,21 @@ type Action = (state: ActionState, form: FormData) => Promise<ActionState>;
  * from its body, and the operator's exact create/link/reject decision. No attachment is fetched,
  * nothing is sent, and the record stays in the expiring pilot store.
  */
-export function LiveIntakes({ intakes, canAct, canRecord, reason, recordReason, ledgerMicros,
+export function LiveIntakes({ intakes, projects, canAct, canRecord, reason, recordReason, ledgerMicros,
   inspect, record, decide }: {
-  intakes: GcLiveIntakeView[]; canAct: boolean; canRecord: boolean; reason: string; recordReason: string;
+  intakes: GcLiveIntakeView[]; projects: { id: string; name: string; jobReference: string | null }[];
+  canAct: boolean; canRecord: boolean; reason: string; recordReason: string;
   ledgerMicros: number | null; inspect: Action; record: Action; decide: Action;
 }) {
-  const left = ledgerMicros === null ? "" : ` — $6 cap, $${(ledgerMicros / 1_000_000).toFixed(2)} left`;
   return <Card>
     <CardHeader title="Live intake"
       description="One project message, interpreted once under the read and model gates. Attachments are not read and nothing is sent." />
     <div className="space-y-4 p-4 text-sm">
       {!canRecord ? <p className="text-xs text-muted">
         {recordReason || "Recording an intake needs the mail read gate and the model gate."}
-      </p> : <RecordIntakeForm action={record} inspect={inspect} notice={`Recording interprets this message once${left}. It reads the body only.`} />}
-      {intakes.length ? intakes.map((intake) => <IntakeCard key={intake.id} intake={intake} canAct={canAct} reason={reason}
-        action={decide} />) : <p className="text-xs text-muted">
+      </p> : <RecordIntakeForm action={record} inspect={inspect} notice={intakeNotice(ledgerMicros)} />}
+      {intakes.length ? intakes.map((intake) => <IntakeCard key={intake.id} intake={intake} projects={projects}
+        canAct={canAct} reason={reason} action={decide} />) : <p className="text-xs text-muted">
         No live intake recorded for this workspace yet.
       </p>}
     </div>
@@ -61,30 +62,32 @@ function RecordIntakeForm({ action, inspect, notice }: { action: Action; inspect
       {inspectState.message && !inspectState.ok ? <p className="text-xs text-warning" role="alert">{inspectState.message}</p> : null}
     </form> : null}
     {details ? <div className="space-y-2 rounded bg-rail p-3 text-xs">
-      <p className="font-medium">From {details.from} · “{details.subject}”</p>
-      <p>Message-ID <code className="break-all">{details.messageId}</code> · thread <code className="break-all">{details.threadId}</code></p>
-      <p>Body digest <code className="break-all">{details.sha256}</code></p>
+      <p><span className="font-medium">{intakeCopy.inspectedFrom} {details.from}</span> · {intakeCopy.inspectedSubject} “{details.subject}”</p>
+      <p>{intakeCopy.messageIdLabel} <code className="break-all">{details.messageId}</code> · {intakeCopy.threadLabel}{" "}
+        <code className="break-all">{details.threadId}</code></p>
+      <p>{intakeCopy.bodyDigestLabel} <code className="break-all">{details.sha256}</code></p>
       <p className="whitespace-pre-wrap break-words">{details.text}</p>
-      <p>Attesting pins this body digest. The interpretation reads this text once; it fetches no attachment and sends nothing.</p>
+      <p>{intakeCopy.attestSentence}</p>
       <button type="button" className="btn btn-secondary" onClick={() => { setCaptured(details.sha256 ?? ""); }}>
-        Attest this exact body
+        {intakeCopy.attestButton}
       </button>
-      {details.sha256 === digest && captured ? <p className="text-success">Body digest attested.</p> : null}
+      {details.sha256 === digest && captured ? <p className="text-success">{intakeCopy.attested}</p> : null}
     </div> : null}
     <form action={submit} className="space-y-2">
       <input type="hidden" name="messageId" value={details?.messageId ?? ""} />
       <input type="hidden" name="sha256" value={digest} />
-      <p className="text-xs text-muted">The digest is filled in only by attesting the body you just read. Nothing is recorded without it.</p>
+      <p className="text-xs text-muted">{intakeCopy.digestNote}</p>
       <label className="flex items-start gap-2 text-xs">
         <input type="checkbox" name="confirmed" className="mt-0.5" disabled={!digest} />
-        <span>I reviewed this exact message. This reads the body only, fetches no attachment and sends nothing.</span>
+        <span>{intakeCopy.confirmSentence}</span>
       </label>
       <button className="btn btn-primary" disabled={pending || !digest}>{pending ? "Recording…" : "Record intake"}</button>
     </form>
   </div>;
 }
 
-function IntakeCard({ intake, canAct, reason, action }: { intake: GcLiveIntakeView; canAct: boolean; reason: string; action: Action }) {
+function IntakeCard({ intake, projects, canAct, reason, action }: { intake: GcLiveIntakeView;
+  projects: { id: string; name: string; jobReference: string | null }[]; canAct: boolean; reason: string; action: Action }) {
   const [state, submit, pending] = useActionState(action, INITIAL_ACTION_STATE);
   const [kind, setKind] = useState<"create" | "link" | "reject">("create");
   const undecided = !intake.decision;
@@ -100,7 +103,7 @@ function IntakeCard({ intake, canAct, reason, action }: { intake: GcLiveIntakeVi
     </div>
     <dl className="grid gap-3 min-[640px]:grid-cols-2">
       {intake.facts.map((fact) => <div key={`${fact.field}:${fact.location}`} className="min-w-0">
-        <dt className="text-xs text-muted">{fact.field.replaceAll("_", " ")}</dt>
+        <dt className="text-xs text-muted">{factLabel(fact.field)}</dt>
         <dd className="wrap-anywhere">
           <span className="font-medium">{fact.value ?? fact.state}</span>
           <span className="block text-xs text-muted">“{fact.quote}” · {fact.location}</span>
@@ -118,9 +121,12 @@ function IntakeCard({ intake, canAct, reason, action }: { intake: GcLiveIntakeVi
         <li className="text-muted">Provisional: read from the body table, not verified against a drawing or sheet.</li>
       </ul> : <p className="mt-1 text-xs text-muted">{intake.packages.reason ?? "Packages not read from this message"}.</p>}
     </div>
-    <p className="text-xs text-muted">Proposal digest <code className="break-all">{intake.proposalSha256}</code> ·
-      package-table digest <code className="break-all">{intake.packagesSha256}</code> ·
-      body digest <code className="break-all">{intake.bodySha256}</code> · expires {formatDateTime(intake.expiresAt)}</p>
+    <p className="text-xs text-muted">Expires {formatDateTime(intake.expiresAt)}</p>
+    <Digests entries={[
+      { label: "Proposal digest", value: intake.proposalSha256 },
+      { label: "Package-table digest", value: intake.packagesSha256 },
+      { label: "Body digest", value: intake.bodySha256 },
+    ]} />
     {intake.decision ? <p className="text-xs">Decided {intake.decision.kind} by {intake.decision.decidedByName} ·{" "}
       {formatDateTime(intake.decision.decidedAt)} · {intake.decision.reason}</p> : null}
     {undecided ? (canAct ? <form action={submit} className="space-y-2 border-t border-divider pt-3">
@@ -139,21 +145,40 @@ function IntakeCard({ intake, canAct, reason, action }: { intake: GcLiveIntakeVi
           <input name="jobReference" className="input mt-1 block" required defaultValue={intake.facts.find((fact) => fact.field === "job_reference")?.value ?? ""} />
         </label>
       </div> : null}
-      {kind === "link" ? <label className="block text-xs text-muted">Existing project ID
-        <input name="linkProjectId" className="input mt-1 block font-mono text-xs" required placeholder="project uuid" />
+      {kind === "create" ? <p className="text-xs text-muted">{intakeCopy.createPrefillNote}</p> : null}
+      {kind === "link" ? <label className="block text-xs text-muted">Existing project
+        <select name="linkProjectId" className="input mt-1 block" required defaultValue="">
+          <option value="" disabled>Choose the project this message belongs to</option>
+          {projects.map((project) => <option key={project.id} value={project.id}>
+            {project.name}{project.jobReference ? ` · ${project.jobReference}` : ""} · {project.id.slice(0, 8)}
+          </option>)}
+        </select>
       </label> : null}
+      {kind === "reject" ? <p className="text-xs text-muted">Reject keeps the message out of every project. The record stays in the pilot store with your reason and is deleted when it expires.</p> : null}
       <label className="block text-xs text-muted">Reason
-        <input name="reason" className="input mt-1 block" required defaultValue="Reviewed the exact proposal and its source facts." />
+        <input name="reason" className="input mt-1 block" required placeholder={intakeCopy.reasonPlaceholder} />
       </label>
       <input type="hidden" name="refId" value={intake.id} />
       <input type="hidden" name="sha256" value={intake.proposalSha256} />
       <input type="hidden" name="packagesSha256" value={intake.packagesSha256} />
       <label className="flex items-start gap-2 text-xs">
         <input type="checkbox" name="confirmed" className="mt-0.5" />
-        <span>I decided against this exact proposal digest. Creating or linking writes the project only; it sends nothing.</span>
+        <span>{intakeCopy.decisionConfirmSentence}</span>
       </label>
       <button className="btn btn-primary" disabled={pending}>{pending ? "Recording…" : "Record decision"}</button>
       {state.message ? <p className={state.ok ? "text-xs text-success" : "text-xs text-warning"} role="status">{state.message}</p> : null}
     </form> : <p className="text-xs text-muted">{reason}</p>) : null}
   </section>;
+}
+
+function Digests({ entries }: { entries: { label: string; value: string }[] }) {
+  return <div className="text-xs text-muted">
+    <p>{entries.map((entry) => `${entry.label} ${shortDigest(entry.value)}`).join(" · ")}</p>
+    <details className="mt-1">
+      <summary className="cursor-pointer text-link">Show full digests</summary>
+      <ul className="mt-1 space-y-1">{entries.map((entry) => <li key={entry.label}>
+        {entry.label}: <code className="break-all">{entry.value}</code>
+      </li>)}</ul>
+    </details>
+  </div>;
 }
