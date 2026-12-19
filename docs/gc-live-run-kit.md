@@ -2,7 +2,7 @@
 
 One authorised live run of the GC procurement loop against the dedicated Gmail pilot mailbox, from the
 architect's project email to a register CSV, a closure and the audit history. It is written from the code at
-`61500617`, not from the older prose, and it is **a script, not authorisation**: every live step below needs the
+`b4789b29`, not from the older prose, and it is **a script, not authorisation**: every live step below needs the
 specific approval named in [§2](#2-approvals-king-must-give-before-any-live-step).
 
 Companion documents: [participant playbook](demo/summit/participant-playbook.md) (what the humans send),
@@ -67,7 +67,7 @@ Per-stage gates, as the code enforces them:
 
 | Stage | live-test | read | model | send | attachments | retention |
 |---|---|---|---|---|---|---|
-| 1 `poll` | ✓ | ✓ | | | | ✓ |
+| 1 `poll` | | ✓ | | | | ✓ |
 | 2 intake (UI) | ✓ | ✓ | ✓ | | ✓ (for attachment text) | ✓ |
 | 4 `propose` | ✓ | ✓ | ✓ | | | ✓ |
 | 5 approve (UI) | ✓ | | | | | ✓ |
@@ -83,7 +83,12 @@ Per-stage gates, as the code enforces them:
 | 12 `followup-close` | ✓ | | | | | ✓ |
 | 13 `forecast-export` / `followup-export` | ✓ | | | | | ✓ |
 
-`followup-assess` takes a **follow-up** id, not an inquiry id.
+Two notes on this matrix:
+
+- `poll` does **not** need the live-test gate: it is a metadata read, and `PIER_GMAIL_LIVE_TEST` only changes
+  whether the poll also loads known threads, so replies already in a Pier thread are classified `known` rather
+  than merely excluded. Leave it on for the run so the reply correlation is exercised.
+- `followup-assess` takes a **follow-up** id, not an inquiry id.
 
 ## 4. Preconditions, once per run
 
@@ -323,8 +328,9 @@ npm run gc-gmail:local -- followup-forecast <followupId> <reviewedSha256> <prior
 The same three steps are available in the UI (**Record the follow-up reply** → review → **Accept the
 reviewed follow-up reply as a forecast revision**).
 
-- **Expected:** a second revision at **week 56, eight weeks past the need, +6 weeks against week 50**, with
-  week 50 kept as "Previously recorded forecast".
+- **Expected:** the package's **What changed** card reads `week 50 → week 56 · 8 weeks past need · +6 weeks
+  later than before`, and the earlier revision stays in the record (its week is what the left-hand side of that
+  line, and the CSV's `prior_forecast_week`, come from).
 - **Read this before the run:** the forecast refuses to project when the revised reply's `lead_basis` does not
   equal the baseline's basis string. The playbook's revision says "from release of approved shop drawings and
   mill order placement" while its first reply said "…, not from award", so at this revision the honest outcome
