@@ -203,6 +203,8 @@ export interface GcLiveIntakeView {
   facts: { field: string; state: string; value: string | null; quote: string; location: string }[];
   packages: {
     state: "found" | "not_read";
+    /** The artifact the table came from, so the card can name it instead of saying "the body". */
+    source: string | null;
     reason: string | null;
     items: { code: string; scope: string | null; needByWeek: number | null; dependsOn: string | null; location: string }[];
   };

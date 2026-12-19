@@ -119,14 +119,16 @@ it("reads the one package table a message carries, whichever artifact holds it",
     { artifact: "Attachment packages.csv", text: `${header}\nsteel,Summit,SUM-104,Framing,48,` },
   ]);
   expect(fromAttachment).toMatchObject({ state: "found" });
+  expect(fromAttachment).toMatchObject({ source: "Attachment packages.csv" });
   expect(fromAttachment.state === "found" ? fromAttachment.packages[0]!.location : "")
-    .toBe("Attachment packages.csv · Body line 2");
+    .toBe("Attachment packages.csv · line 2");
 
   const twoTables = readPackageTableFromSources([
     { artifact: "Message body", text: `${header}\nsteel,Summit,SUM-104,Framing,48,` },
     { artifact: "Attachment packages.csv", text: `${header}\nroofing,Summit,SUM-104,Deck,44,steel` },
   ]);
-  expect(twoTables).toEqual({ state: "not_read", reason: "More than one artifact carries a package table" });
+  expect(twoTables).toEqual({ state: "not_read", reason: "Message body and Attachment packages.csv both carry a "
+    + "package table. None is used: reject this intake or ask for one source with a single table." });
 
   const none = readPackageTableFromSources([
     { artifact: "Message body", text: "Fictional project note." },

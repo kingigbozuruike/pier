@@ -270,7 +270,9 @@ function toLiveIntakeView(row: Awaited<ReturnType<typeof listLiveIntakes>>[numbe
     facts: row.proposal.facts.flatMap((fact) => fact.evidence.map((item) => ({
       field: fact.field, state: fact.state, value: item.value === undefined ? null : String(item.value),
       quote: item.quote, location: `${item.source.providerSourceId} · ${item.source.location}` }))),
-    packages: { state: row.packages.state, reason: row.packages.state === "not_read" ? row.packages.reason : null,
+    packages: { state: row.packages.state,
+      source: row.packages.state === "found" ? row.packages.source ?? null : null,
+      reason: row.packages.state === "not_read" ? row.packages.reason : null,
       items: row.packages.state === "found" ? row.packages.packages : [] },
     attachmentDeclared: row.attachment_declared_count,
     attachments: attachments.map((item) => ({ filename: item.filename, mimeType: item.mime_type,

@@ -20,6 +20,9 @@ export const intakeCopy = {
   attachmentsHeading: "Attachments from the same message",
   attachmentsNote: "Read for text only, from this exact message, at the same 168-hour retention. The original file is not stored and no attachment is interpreted by the model.",
   attachmentsUnread: "No text could be read from this file; its name, type, size and digest are kept.",
+  /** The provisional caveat, naming the artifact the table was read from. */
+  packagesCaveat: (source: string | null) =>
+    `Provisional: read from the table in ${source ?? "the message body"}, not verified against a drawing or sheet.`,
   attachmentsInspectNote: "Names, types and sizes only until you record: the text is read then, and each file's digest is pinned with the record.",
   attachmentsOff: "Attachments are not read for this workspace: the attachment gate is off, so only the message body is read.",
   attachmentsCapped: (read: number, declared: number) =>

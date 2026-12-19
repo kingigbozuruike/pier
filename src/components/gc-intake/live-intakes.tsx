@@ -131,14 +131,14 @@ function IntakeCard({ intake, projects, canAct, reason, action }: { intake: GcLi
       </div>)}
     </dl>
     <div>
-      <h4 className="text-sm font-semibold">Packages from the body</h4>
+      <h4 className="text-sm font-semibold">Packages found</h4>
       {intake.packages.state === "found" ? <ul className="mt-1 space-y-1 text-xs">
         {intake.packages.items.map((item) => <li key={item.code}>
           <span className="font-medium">{item.code}</span> · {item.scope ?? "scope not stated"}
           {item.needByWeek !== null ? ` · need-by week ${item.needByWeek}` : ""}
           {item.dependsOn ? ` · depends on ${item.dependsOn}` : ""} <span className="text-muted">· {item.location}</span>
         </li>)}
-        <li className="text-muted">Provisional: read from the body table, not verified against a drawing or sheet.</li>
+        <li className="text-muted">{intakeCopy.packagesCaveat(intake.packages.source)}</li>
       </ul> : <p className="mt-1 text-xs text-muted">{intake.packages.reason ?? "Packages not read from this message"}.</p>}
     </div>
     {intake.attachments.length ? <div className="space-y-1">
@@ -152,6 +152,7 @@ function IntakeCard({ intake, projects, canAct, reason, action }: { intake: GcLi
           <p className="wrap-anywhere">
             <span className="font-medium">{file.filename}</span> · {file.mimeType} · {Math.ceil(file.sizeBytes / 1024)} KB
             {" · "}<code className="break-all">{shortDigest(file.sha256)}</code>
+            {file.state === "text_read" ? "" : <span className="ml-1 font-medium">Not read</span>}
             {file.state === "text_read" ? "" : ` · ${file.reason ?? intakeCopy.attachmentsUnread}`}
           </p>
           {file.truncated ? <p className="text-xs text-warning">{intakeCopy.attachmentsTruncated(32768)}</p> : null}
