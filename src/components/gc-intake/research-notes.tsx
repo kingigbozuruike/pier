@@ -3,7 +3,10 @@
 import { useActionState } from "react";
 import { Badge, Card, CardHeader, formatDateTime } from "@/components/ui";
 import { INITIAL_ACTION_STATE, type ActionState } from "@/server/action-state";
-import { acceptNoteCopy, researchModes, type StoredResearchNote } from "@/server/gc-intake/web-research";
+import type { StoredResearchNote } from "@/server/gc-intake/web-research";
+import {
+  acceptNoteCopy, citationLabel, modeChoiceCopy, researchBoundCopy, researchModes,
+} from "@/components/gc-intake/research-copy";
 
 type Action = (state: ActionState, form: FormData) => Promise<ActionState>;
 
@@ -11,10 +14,8 @@ type Action = (state: ActionState, form: FormData) => Promise<ActionState>;
  * Unverified public-source research: one metered run against the operator's own questions, then a
  * human accept or dismiss per note. A note never becomes a fact, a forecast input or a decision.
  */
-/** What one run can cost, before the button: a single call, at most three searches, inside the $6 cap. */
-const costLine = (remainingMicros: number | null) => "One call per run with at most three searches"
-  + (remainingMicros === null ? "" : `, charged to the same $6 ledger ($${(remainingMicros / 1_000_000).toFixed(2)} left)`)
-  + ". Searching sends your questions and this project's stored facts; pasting sends those plus the text you paste.";
+/** What one run can reserve, before the button. */
+const costLine = researchBoundCopy;
 
 export function ResearchNotes({ notes, enabled, reason, canAct, projectId, run, review, costMicros }: {
   notes: StoredResearchNote[]; enabled: boolean; reason: string; canAct: boolean; projectId: string;
@@ -33,6 +34,7 @@ export function ResearchNotes({ notes, enabled, reason, canAct, projectId, run, 
             placeholder={"Are there public notices of steel mill outages for this delivery window?\nIs there a published building-code change affecting metal deck?"} />
         </label>
         <p className="text-xs text-muted">{costLine(costMicros)}</p>
+        <p className="text-xs text-muted">{modeChoiceCopy}</p>
         <label className="block text-xs text-muted">Optional: paste sources instead of searching
           <textarea name="sources" className="input mt-1 block min-h-20 w-full font-mono text-xs"
             placeholder={"https://example.gov/notice\nPasted text of that page, at least a sentence."} />
@@ -68,7 +70,9 @@ export function ResearchNotes({ notes, enabled, reason, canAct, projectId, run, 
           </div>
           <ul className="space-y-1 text-xs">
             {note.citations.map((citation) => <li key={citation.url} className="wrap-anywhere">
-              <span className="font-medium">{citation.title}</span>{" · "}<code className="break-all">{citation.url}</code>
+              <span className="font-medium">{citation.title}</span>{" · "}
+              <a href={citation.url} target="_blank" rel="noreferrer" title={citation.url}
+                className="break-all underline">{citationLabel(citation.url)}</a>
               {citation.publishedOrUpdated ? ` · published ${citation.publishedOrUpdated}` : ""}
               <span className="block text-muted">“{citation.quote}”</span>
               {note.mode === "tool" ? <span className="block text-warning">
@@ -96,7 +100,9 @@ export function ResearchNotes({ notes, enabled, reason, canAct, projectId, run, 
               {reviewState.message}
             </p> : null}
         </section>)}
-      </div> : <p className="text-xs text-muted">No research notes for this project yet.</p>}
+      </div> : <p className="text-xs text-muted">No research notes for this project yet.
+        {state.data?.dropped ? ` The last run dropped ${state.data.dropped} for missing or unusable sources.` : ""}
+      </p>}
     </div>
   </Card>;
 }

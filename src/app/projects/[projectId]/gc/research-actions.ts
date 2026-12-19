@@ -61,7 +61,7 @@ export async function runResearch(projectId: string, _state: ActionState, form: 
     async () => undefined);
     const saved = await recordResearchRun(getPool(), actor, projectId, result);
     revalidatePath(`/projects/${projectId}/gc`);
-    return { ok: true, message: saved.ids.length
+    return { ok: true, data: { dropped: String(saved.dropped) }, message: saved.ids.length
       ? `${saved.ids.length} unverified note${saved.ids.length === 1 ? "" : "s"} recorded`
         + `${saved.dropped ? `, ${saved.dropped} dropped for missing or unusable sources` : ""}.`
         + `${saved.gaps.length ? ` Gaps: ${saved.gaps.join(" ")}` : ""}`
