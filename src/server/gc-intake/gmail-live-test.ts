@@ -467,10 +467,12 @@ export async function recordLiveFollowupReply(
           current.rfc_message_id !== row.rfc_message_id || current.inquiry_rfc_message_id !== row.inquiry_rfc_message_id) {
         throw new Error("Follow-up reply target changed");
       }
-    });
-    if (!proposal.facts.some((fact) => ["lead_weeks", "lead_basis", "certainty", "exclusions"].includes(fact.field) &&
+    }, "followup");
+    if (!proposal.facts.some((fact) => ["lead_weeks", "lead_basis", "certainty", "exclusions",
+      "supplier_schedule_assertion", "supplier_capacity_assertion"].includes(fact.field) &&
         fact.state !== "unknown" && fact.evidence.length > 0)) {
-      throw new Error("Reply has no cited decision evidence");
+      throw Object.assign(new Error("Reply has no cited decision evidence"),
+        { diagnostic: "substantive_evidence: no cited decision evidence" });
     }
     const reply = { messageId, threadId: selected.threadId, correlatedTo: row.rfc_message_id,
       attestation: { counterpartSentMessageId: attestedId, bodySha256: attestedBody, attestedBy: ctx.actor.userId }, proposal } satisfies Register;
