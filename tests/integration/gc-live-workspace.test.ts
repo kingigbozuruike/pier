@@ -9,6 +9,7 @@ import type { ReplyPackageFacts } from "../../src/server/gc-intake/reply-facts";
 import { loadGcWorkspace } from "../../src/server/gc-intake/workspace-read-model";
 import { createLiveWorkspaceAdapter } from "../../src/server/gc-intake/workspace-live";
 import { canonicalHash } from "../../src/server/sourcing/canonical";
+import { anthropicPricing } from "../../src/server/gc-intake/model-interpretation";
 import { avery, ORG_A } from "./helpers";
 
 const bindingOf = (bindingId: string) => ({ bindingId, orgId: ORG_A, email: `pilot-${bindingId}@example.invalid` });
@@ -146,11 +147,16 @@ it("maps the pilot store into the workspace, approves exact drafts, and marks ex
   expect(JSON.stringify(withheld)).not.toContain("Fictional test inquiry only");
 });
 
-it("keeps approval and send behind the local live gates", async () => {
-  expect(liveActionPolicy({})).toMatchObject({ approve: false, send: false });
+it("keeps approval, send and reply interpretation behind the local live gates", async () => {
+  expect(liveActionPolicy({})).toMatchObject({ approve: false, send: false, interpret: false });
   expect(liveActionPolicy({ PIER_GMAIL_LOCAL_ENABLE: "1", PIER_GMAIL_LIVE_TEST: "1" }))
-    .toMatchObject({ approve: true, send: false });
+    .toMatchObject({ approve: true, send: false, interpret: false });
   expect(liveActionPolicy({ PIER_GMAIL_LOCAL_ENABLE: "1", PIER_GMAIL_LIVE_TEST: "1", PIER_GMAIL_READ_ENABLE: "1",
     PIER_GMAIL_SEND_ENABLE: "1", PIER_GMAIL_TEST_RECIPIENT: "trade@example.invalid" }))
-    .toMatchObject({ approve: true, send: true });
+    .toMatchObject({ approve: true, send: true, interpret: false });
+  expect(liveActionPolicy({ PIER_GMAIL_LOCAL_ENABLE: "1", PIER_GMAIL_LIVE_TEST: "1", PIER_GMAIL_MODEL_ENABLE: "1",
+    ANTHROPIC_API_KEY: "test-key", PIER_ANTHROPIC_PRICING_CONFIRMED: anthropicPricing }))
+    .toMatchObject({ interpret: true, read: false });
+  expect(liveActionPolicy({ PIER_GMAIL_LOCAL_ENABLE: "1", PIER_GMAIL_LIVE_TEST: "1", PIER_GMAIL_READ_ENABLE: "1" }))
+    .toMatchObject({ read: true, interpret: false });
 });

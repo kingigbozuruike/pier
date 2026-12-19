@@ -7,6 +7,8 @@ import { getConfig } from "@/server/config";
 import { createLiveContext, liveActionPolicy } from "@/server/gc-intake/live-local";
 import { approveDraftFromWorkspace, deliverDraftFromWorkspace } from "@/server/gc-intake/live-workspace-actions";
 import { acceptRevisionFromWorkspace, closeFollowupFromWorkspace, draftFollowupFromWorkspace } from "@/server/gc-intake/live-workspace-steps";
+import { inspectReplyFromWorkspace, recordReplyFromWorkspace, reviewReplyFromWorkspace,
+  type ReplyTarget } from "@/server/gc-intake/live-workspace-replies";
 import { canViewGcWorkspace } from "@/server/gc-intake/workspace-access";
 
 const conflict = /changed|stale|uncertain|different thread|unavailable|not approvable|already/i;
@@ -106,7 +108,44 @@ export async function submitLiveStep(projectId: string, _state: ActionState, for
       revalidatePath(`/projects/${projectId}/gc/live`);
       return { ok: true, message: "Closure recorded. Closure is not trade or design approval." };
     }
+    if (kind === "review-reply") {
+      const target = form.get("target");
+      if (target !== "inquiry" && target !== "followup") throw new Error("Choose which reply to review.");
+      await reviewReplyFromWorkspace(ctx, projectId, target, refId, text(form, "sha256"));
+      revalidatePath(`/projects/${projectId}/gc/live`);
+      return { ok: true, message: "Reply reviewed against that exact digest." };
+    }
+    if (kind === "record-reply") {
+      if (!policy.read) return failure(new Error("Recording a reply needs the mail read gate."));
+      if (!policy.interpret) return failure(new Error(policy.modelReason));
+      const target = form.get("target");
+      if (target !== "inquiry" && target !== "followup") throw new Error("Choose which reply to record.");
+      const recorded = await recordReplyFromWorkspace(ctx, projectId, target, refId, {
+        messageId: text(form, "messageId"), counterpartSentMessageId: text(form, "counterpartSentMessageId"),
+        bodySha256: text(form, "sha256"),
+      }, process.env.ANTHROPIC_API_KEY?.trim() ?? "");
+      revalidatePath(`/projects/${projectId}/gc/live`);
+      return { ok: true, message: `Reply recorded ${recorded.sha256.slice(0, 8)}. Review it against that digest before it feeds a forecast.` };
+    }
     throw new Error("That pilot step is not available from the workspace.");
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+export async function inspectLiveReply(projectId: string, _state: ActionState, form: FormData): Promise<ActionState> {
+  try {
+    const policy = liveActionPolicy();
+    if (!policy.approve) return failure(new Error(policy.reason));
+    if (!policy.read) return failure(new Error("Inspecting a retained reply needs the mail read gate."));
+    const target = form.get("target");
+    if (target !== "inquiry" && target !== "followup") return failure(new Error("Choose which reply to inspect."));
+    const actor = await authorized();
+    const inspected = await inspectReplyFromWorkspace(await createLiveContext(actor, projectId), projectId,
+      target as ReplyTarget, text(form, "refId"), text(form, "messageId"));
+    return { ok: true, data: { messageId: inspected.messageId, sha256: inspected.bodySha256,
+      from: inspected.from.join(" ") || "Not recorded", subject: inspected.subject.join(" ") || "Not recorded",
+      text: inspected.text } };
   } catch (error) {
     return failure(error);
   }

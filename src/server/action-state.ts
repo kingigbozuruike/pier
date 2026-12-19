@@ -9,6 +9,8 @@ export interface ActionState {
   conflict?: boolean;
   /** Submitted text values, so a rejected form can be re-shown as entered. */
   values?: Record<string, string>;
+  /** Read-only evidence a step returns to the next confirmation (for example an inspected body and digest). */
+  data?: Record<string, string>;
 }
 
 export function textValues(formData: FormData): Record<string, string> {

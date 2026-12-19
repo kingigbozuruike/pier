@@ -29,7 +29,8 @@ function acceptRows(step: GcAcceptStepView, prior: string | null) {
   const effect = step.nextWeek === null ? "The forecast stays unknown with this evidence."
     : `${week(step.nextWeek)}${step.weeksBeyondNeed === null ? "" : step.weeksBeyondNeed > 0 ? `, ${step.weeksBeyondNeed} weeks past the need-by` : `, ${Math.abs(step.weeksBeyondNeed)} weeks inside the need-by`}`;
   const change = step.changeFromPreviousWeeks === null ? null
-    : `(${step.changeFromPreviousWeeks >= 0 ? "+" : ""}${step.changeFromPreviousWeeks} weeks against the pinned forecast)`;
+    : step.changeFromPreviousWeeks === 0 ? "(No change from the pinned forecast)"
+    : `(${step.changeFromPreviousWeeks > 0 ? "+" : ""}${step.changeFromPreviousWeeks} weeks against the pinned forecast)`;
   return [
     { label: "Recorded reply", value: step.replyId },
     ...(step.receivedAt ? [{ label: "Recorded at", value: step.receivedAt.toISOString().slice(0, 16).replace("T", " ") + " UTC" }] : []),

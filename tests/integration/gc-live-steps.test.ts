@@ -142,6 +142,23 @@ it("drives the guarded pilot steps from the workspace with exact digests", async
   expect(after.packages[0]!.steps?.acceptInquiryRevision).toBeNull();
   expect(after.packages[0]!.current!.result.forecast!.week).toBe(56);
 
+  // A recorded but unreviewed reply must carry its row id, otherwise the review form posts an empty refId.
+  const pendingId = randomUUID();
+  const pendingRegister = register("msg-3");
+  const pendingSha = canonicalHash(pendingRegister);
+  await healthy();
+  await getPool().query(
+    `insert into gc_gmail_test_inquiries
+       (id,org_id,binding_id,project_id,source_message_key,proposal,envelope,envelope_sha256,status,approved_by,approved_at,
+        provider_message_id,provider_thread_id,rfc_message_id,reply_message_key,register,register_sha256,created_at,expires_at)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,'provider_accepted',$9,clock_timestamp(),'18f0c0ffee1234567','18f0c0ffee7654321',
+        '<pier-test-9@pier.local>',$10,$11,$12,clock_timestamp(),clock_timestamp() + interval '30 hours')`,
+    [pendingId, ORG_A, bindingId, projectId, "9".repeat(64), { messageId: "msg-3", proposal: { facts: [] } }, envelope,
+      canonicalHash(envelope), avery.userId, "8".repeat(64), JSON.stringify(pendingRegister), pendingSha]);
+  const pending = (await load()).packages.find((item) => item.id === pendingId)!.steps!;
+  expect(pending.recordInquiryReply).toBeNull();
+  expect(pending.reviewInquiryReply).toEqual({ refId: pendingId, registerSha256: pendingSha });
+
   await expect(withLease(() => closeFollowupFromWorkspace(ctx, randomUUID(), randomUUID(), { forecastRevisionId: accepted.revisionId,
     assessmentSha256: "f".repeat(64), resolution: "unresolved", note: "Not enough evidence" })))
     .rejects.toThrow(/does not belong to this project/);
