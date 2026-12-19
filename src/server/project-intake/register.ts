@@ -131,6 +131,9 @@ export function mergeReadings(documents: ReadDocument[], unreadable: UnreadableD
       ["dependency", dependsOn], ["readiness", readiness]] as const) {
       if (value.state === "conflicting") ambiguities.push(`Documents disagree about the ${label}.`);
     }
+    if (members.some((member) => member.item.needBy?.ambiguous)) {
+      ambiguities.push("The quoted source carries several dates and does not say which is the required-on-site date.");
+    }
     if (needBy.state === "supported" && needBy.value.week !== null && needBy.value.date !== null && start) {
       const computed = projectWeek(start, needBy.value.date);
       if (computed !== null && computed !== needBy.value.week) {
@@ -161,6 +164,8 @@ export function mergeReadings(documents: ReadDocument[], unreadable: UnreadableD
       pkg.scope.state === "missing" ? "scope" : null,
       pkg.quantity.state === "missing" ? "quantity" : null,
       pkg.needBy.state === "missing" ? "required-on-site date" : null,
+      pkg.needBy.state === "supported" && pkg.needBy.value.date === null && pkg.needBy.value.week === null
+        ? "required-on-site date" : null,
       pkg.readiness.state === "missing" ? "design readiness" : null,
     ].filter((field): field is string => field !== null);
     if (absent.length) {

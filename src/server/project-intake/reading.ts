@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { Actor } from "../actor";
-import { datesInQuote, weeksInQuote } from "./dates";
+import { dateByHint, datesInQuote, weeksInQuote, type DateHint } from "./dates";
 import { isPackageCode } from "../gc-intake/proposal";
 import { haltInterpretationBudget, recordInterpretationUsage, releaseInterpretationBudget,
   reserveInterpretationBudget } from "../gc-intake/interpretation-budget";
@@ -33,7 +33,7 @@ export const readinessStates = ["not_started", "schematic", "design_development"
 export interface CitedText { line: number; quote: string; /** The extracted text, when the quote carries one. */ text: string | null }
 export interface CitedDate extends CitedText { date: string }
 /** A required-on-site date and/or the project week the document states. Either may be absent. */
-export interface CitedNeedBy extends CitedText { date: string | null; week: number | null }
+export interface CitedNeedBy extends CitedText { date: string | null; week: number | null; ambiguous: boolean }
 export interface CitedQuantity extends Omit<CitedText, "text"> { value: number; unit: string }
 export interface CitedCode extends CitedText { code: string }
 export interface CitedReadiness extends CitedText { state: (typeof readinessStates)[number] }
@@ -73,10 +73,6 @@ const cited = z.strictObject({
   text: z.string().trim().min(1).max(200).nullable().default(null),
 });
 const citedDate = cited.extend({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullish() });
-const citedNeedBy = cited.extend({
-  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullish(),
-  week: z.int().min(1).max(156).nullish(),
-});
 const citedQuantity = cited.extend({ value: z.number().positive().max(1e9), unit: z.string().trim().min(1).max(40) });
 const citedReadiness = cited.extend({ state: z.enum(readinessStates) });
 
@@ -91,7 +87,11 @@ const rawReading = z.strictObject({
     code: z.string().trim().max(64).nullish(),
     scope: cited.nullish(),
     quantity: citedQuantity.nullish(),
-    need_by: citedNeedBy.nullish(),
+    need_by: cited.extend({
+      date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullish(),
+      week: z.int().min(1).max(156).nullish(),
+      ambiguous: z.boolean().nullish().transform((value) => value ?? false),
+    }).nullish(),
     depends_on: cited.extend({ code: z.string().trim().max(64) }).nullish(),
     readiness: citedReadiness.nullish(),
   })).max(maxPackages),
@@ -111,7 +111,7 @@ export const storedReadingSchema = z.strictObject({
     code: z.string().max(64), label: z.string().max(120),
     scope: cited.nullable(), quantity: citedQuantity.nullable(),
     needBy: cited.extend({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(),
-      week: z.int().min(1).max(156).nullable() }).nullable(),
+      week: z.int().min(1).max(156).nullable(), ambiguous: z.boolean().nullish().transform((value) => value ?? false) }).nullable(),
     dependsOn: cited.extend({ code: z.string().max(64) }).nullable(), readiness: citedReadiness.nullable(),
   })).max(maxPackages),
   informationNeeded: z.array(z.string()).max(10),
@@ -164,8 +164,10 @@ export function readingEnabled(env: Record<string, string | undefined> = process
  * text says; a document may write the date in prose, and a format Pier did not expect is not a
  * reason to lose the whole reading.
  */
+interface CitedDateValue { line: number; quote: string; text: null; date: string | null; ambiguous: boolean }
+
 function citeDate(value: { line: number; quote: string; date?: string | null } | null | undefined,
-  lines: string[], label: string): { line: number; quote: string; text: null; date: string | null } | null {
+  lines: string[], label: string, hint: DateHint): CitedDateValue | null {
   const anchored = anchor(value, lines, label);
   if (!anchored) return null;
   const written = datesInQuote(anchored.quote);
@@ -174,23 +176,30 @@ function citeDate(value: { line: number; quote: string; date?: string | null } |
     if (!written.includes(anchored.date)) {
       throw new ReadingRefused(`The reading's date for ${label} is not the date in its quote.`);
     }
-    return { line: anchored.line, quote: anchored.quote, text: null, date: anchored.date };
+    return { line: anchored.line, quote: anchored.quote, text: null, date: anchored.date, ambiguous: false };
   }
-  return { line: anchored.line, quote: anchored.quote, text: null, date: written[0] ?? null };
+  if (written.length <= 1) {
+    return { line: anchored.line, quote: anchored.quote, text: null, date: written[0] ?? null, ambiguous: false };
+  }
+  // Several dates and no stated value: take the one the words point at, or leave it unresolved.
+  const chosen = dateByHint(anchored.quote, hint);
+  return { line: anchored.line, quote: anchored.quote, text: null, date: chosen, ambiguous: chosen === null };
 }
 
 /** A required-on-site date, a stated project week, or both, each only where the quote supports it. */
-function citeNeedBy(value: { line: number; quote: string; date?: string | null; week?: number | null } | null | undefined,
+function citeNeedBy(value: { line: number; quote: string; date?: string | null; week?: number | null;
+  ambiguous?: boolean | null } | null | undefined,
   lines: string[], label: string): CitedNeedBy | null {
-  const date = citeDate(value, lines, label);
+  const date = citeDate(value, lines, label, "need_by");
   if (!date) return null;
   const written = value ? weeksInQuote(value.quote) : [];
   if (value?.week && written.length && !written.includes(value.week)) {
     throw new ReadingRefused(`The reading's week for ${label} is not the week in its quote.`);
   }
   const week = value?.week ?? written[0] ?? null;
-  if (!date.date && week === null) return null;
-  return { line: date.line, quote: date.quote, text: null, date: date.date, week };
+  const ambiguous = date.ambiguous || (value?.ambiguous === true && date.date === null);
+  if (!date.date && week === null && !ambiguous) return null;
+  return { line: date.line, quote: date.quote, text: null, date: date.date, week, ambiguous };
 }
 
 const normalise = (value: string) => value.replace(/\s+/g, " ").trim();
@@ -246,7 +255,8 @@ export function validateReading(raw: unknown, lines: string[]): DocumentReading 
   }
   const reading = rawReading.parse(parsed);
   const project = reading.project ?? {};
-  const startDate = citeDate(project.start_date, lines, "the project start date");
+  const startDate = citeDate(project.start_date, lines, "the project start date", "start");
+  const startAmbiguous = startDate?.ambiguous === true;
   const packages: PackageCandidate[] = [];
   const codes = new Set<string>();
   for (const item of reading.packages) {
@@ -284,7 +294,8 @@ export function validateReading(raw: unknown, lines: string[]): DocumentReading 
         : null,
     },
     packages,
-    informationNeeded: reading.information_needed ?? [],
+    informationNeeded: [...(reading.information_needed ?? []),
+      ...(startAmbiguous ? ["The quoted source carries several dates and does not say which is the project start."] : [])],
   };
 }
 

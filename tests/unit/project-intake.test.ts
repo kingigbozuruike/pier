@@ -121,6 +121,33 @@ it("accepts the date the model means when its quoted row carries more than one d
   }), text.split("\n"))).toThrow(/not the date in its quote/);
 });
 
+it("resolves several dates by what the words say, and flags what it cannot resolve", () => {
+  const text = [
+    "Notice to proceed 2027-01-04; structural steel required on site 2027-11-29.",
+    "Milestones: 2027-04-19 design development; 2027-09-20 switchgear.",
+  ].join("\n");
+  const reading = validateReading(envelope({
+    document_type: "schedule",
+    project: { name: null, job_reference: null, location: null, owner: null, architect: null,
+      start_date: { line: 1, quote: "Notice to proceed 2027-01-04; structural steel required on site 2027-11-29." } },
+    packages: [
+      { label: "Structural steel", code: "steel", scope: null, quantity: null,
+        need_by: { line: 1, quote: "Notice to proceed 2027-01-04; structural steel required on site 2027-11-29." },
+        depends_on: null, readiness: null },
+      { label: "Electrical switchgear", code: "switchgear", scope: null, quantity: null,
+        need_by: { line: 2, quote: "Milestones: 2027-04-19 design development; 2027-09-20 switchgear." },
+        depends_on: null, readiness: null },
+    ],
+    information_needed: [],
+  }), text.split("\n"));
+  // The words decide: "start" belongs to the notice to proceed, "required … on site" to the steel.
+  expect(reading.project.startDate?.date).toBe("2027-01-04");
+  expect(reading.packages[0]!.needBy).toMatchObject({ date: "2027-11-29", ambiguous: false });
+  // Two dates and no word to tell them apart: nothing is picked.
+  expect(reading.packages[1]!.needBy).toMatchObject({ date: null, ambiguous: true });
+  expect(reading.informationNeeded.join(" ")).not.toContain("project start");
+});
+
 it("accepts a reading whose every quote is in the document", () => {
   const text = schematicNarrative();
   const steel = cited(text, "The steel package is approximately");
@@ -234,7 +261,7 @@ it("merges documents into one register and flags a disagreement instead of picki
     { id: "doc-2", filename: "schedule.csv", reading: reading("schedule", [{
       code: "steel", label: "Structural steel", scope: null,
       quantity: { value: 2650, unit: "short tons", ...plain(scope) },
-      needBy: { date: "2027-11-29", week: null, ...plain({ line: scheduleRow.line, quote: "Structural steel required on site,2027-11-29" }) },
+      needBy: { date: "2027-11-29", week: null, ambiguous: false, ...plain({ line: scheduleRow.line, quote: "Structural steel required on site,2027-11-29" }) },
       dependsOn: null, readiness: null,
     }], plainDate({ line: cited(schedule, "Notice to proceed").line, quote: "Notice to proceed,2027-01-04", date: summitStart })) },
   ];
@@ -257,7 +284,7 @@ it("leaves weeks empty when no document cites a project start date", () => {
   const scheduleRow = cited(schedule, "Structural steel required on site");
   const merged = mergeReadings([{ id: "doc-2", filename: "schedule.csv", reading: reading("schedule", [{
     code: "steel", label: "Structural steel", scope: null, quantity: null,
-    needBy: { date: "2027-11-29", week: null, ...plain({ line: scheduleRow.line, quote: "Structural steel required on site,2027-11-29" }) },
+    needBy: { date: "2027-11-29", week: null, ambiguous: false, ...plain({ line: scheduleRow.line, quote: "Structural steel required on site,2027-11-29" }) },
     dependsOn: null, readiness: null,
   }]) }]);
   const steel = merged.packages[0]!;

@@ -1,6 +1,7 @@
 import { ArrowLeft, FileText, Info, ShieldAlert } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { projectIntakeCopy } from "@/components/project-intake/copy";
 import { ReadDocumentsForm } from "@/components/project-intake/read-documents";
 import { Badge, Callout, Card, CardHeader, EmptyState, PageHeader, formatDateTime } from "@/components/ui";
 import { requireActor } from "@/server/auth/session";
@@ -91,8 +92,9 @@ const asText = <T,>(value: MergedValue<T>, map: (item: T) => string): MergedValu
       : { ...value, alternatives: value.alternatives.map((item) => ({ ...item, value: { text: map(item.value), extracted: true } })) };
 
 const weekOf = (value: { date: string | null; week: number | null }) =>
-  value.date === null ? `Project week ${value.week ?? "not stated"}`
-    : value.week === null ? value.date : `${value.date} · project week ${value.week}`;
+  value.date === null && value.week === null ? "Not resolved: the source carries several dates"
+    : value.date === null ? `Project week ${value.week}`
+      : value.week === null ? value.date : `${value.date} · project week ${value.week}`;
 
 export default async function ProjectIntakePage({ params, searchParams }: {
   params: Promise<{ projectId: string }>;
@@ -133,15 +135,12 @@ export default async function ProjectIntakePage({ params, searchParams }: {
         actions={<Link href={`/projects/${project.id}/gc`} className="btn btn-secondary">GC workspace</Link>}
       />
       {reading === "failed" ? (
-        <Callout tone="warning" title="The reading did not complete" role="alert">
-          The documents were kept and are still unread. Nothing was recorded from that attempt; use Read documents below
-          to try again, and the page will show the exact reason if it fails.
+        <Callout tone="warning" title={projectIntakeCopy.failedTitle} role="alert">
+          {projectIntakeCopy.failedBody}
         </Callout>
       ) : null}
-      <Callout title="Provisional, cited and unreviewed">
-        Pier read the documents this project arrived with and proposes candidate packages. Every value below quotes
-        the line it came from. Missing values stay empty, documents that disagree are flagged, and nothing here approves
-        a specification, commits a quantity or authorises an inquiry.
+      <Callout title={projectIntakeCopy.bannerTitle}>
+        {hasReadings ? projectIntakeCopy.readBanner : projectIntakeCopy.unreadBanner}
       </Callout>
       {view.pending ? (
         <Card className="mt-4">

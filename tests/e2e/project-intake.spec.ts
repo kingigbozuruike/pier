@@ -42,6 +42,8 @@ test("creates a project from the short form with its documents and shows them un
   await expect(page.getByText("Document reading is switched off for this workspace.")).toBeVisible();
   await expect(page.getByText("Not read yet: read the documents to classify them and propose packages.").first()).toBeVisible();
   await expect(page.getByText("Provisional, cited and unreviewed")).toBeVisible();
+  await expect(page.getByText("Nothing has been read yet.", { exact: false })).toBeVisible();
+  await expect(page.getByText("Pier read the documents this project arrived with", { exact: false })).toHaveCount(0);
 
   // A failed reading attempt is reported on the page, never silently dropped.
   const intakeUrl = page.url();

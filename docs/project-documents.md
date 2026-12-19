@@ -35,6 +35,8 @@ no such surface at all.
 | XLSX | the first worksheet, in sheet order |
 
 The bytes decide the type and the file name must agree, so a renamed binary is refused instead of stored.
+The form's server action accepts up to 90 MB so that eight 10 MB documents reach Pier's own field errors
+rather than a framework rejection.
 A file whose text cannot be read is kept and recorded as unreadable with the reason; it never becomes an
 empty reading. Text is bounded at 32 768 characters per document, and a document larger than 10 MB is
 refused at upload.
@@ -65,7 +67,10 @@ The reader is the same deterministic reader the live attachment intake uses
 
 Dates are read from the quote, not from the model's formatting: `2028-09-01`, `1 September 2028`,
 `Sept 1, 2028` and a stated `week 48` all parse, and a model value that contradicts its own quote is
-refused. A need-by may carry a date, a stated week, or both; when both are stated and disagree, or when
+refused. When the model gives no date and the quote carries several, the words decide: a required-on-site
+date follows "required", "need", "install", "deliver" or "on site", and a project start follows "notice to
+proceed", "start" or "commence". If the words do not say, nothing is picked — the field is left unresolved
+and the package is flagged. A need-by may carry a date, a stated week, or both; when both are stated and disagree, or when
 a stated week disagrees with the week its own date computes to, the package is flagged.
 
 Project weeks are computed only from a cited start date: week 1 begins on that date and a date before it

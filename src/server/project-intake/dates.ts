@@ -28,26 +28,34 @@ const monthOf = (name: string) => months[name.replace(/\.$/, "").toLowerCase()] 
  * Every written date in the text, in the order they appear, as calendar dates. A row that carries a
  * procurement start and a required-on-site date has two, and the model's own value says which it means.
  */
-export function datesInQuote(quote: string): string[] {
-  const found: string[] = [];
-  const iso = /\b(\d{4})-(\d{2})-(\d{2})\b/g;
-  for (const match of quote.matchAll(iso)) {
+export interface DateMatch { date: string; index: number; end: number }
+
+/** Every written date with its position, so a field can tell which one the sentence is about. */
+export function dateMatchesInQuote(quote: string): DateMatch[] {
+  const found: DateMatch[] = [];
+  for (const match of quote.matchAll(/\b(\d{4})-(\d{2})-(\d{2})\b/g)) {
     const value = calendar(Number(match[1]), Number(match[2]), Number(match[3]));
-    if (value) found.push(value);
+    if (value) found.push({ date: value, index: match.index ?? 0, end: (match.index ?? 0) + match[0].length });
   }
   const dayFirst = new RegExp(`\\b(\\d{1,2})\\s+(${monthPattern})\\s*,?\\s*(\\d{4})\\b`, "gi");
   for (const match of quote.matchAll(dayFirst)) {
     const month = monthOf(match[2]!);
     const value = month === null ? null : calendar(Number(match[3]), month, Number(match[1]));
-    if (value) found.push(value);
+    if (value) found.push({ date: value, index: match.index ?? 0, end: (match.index ?? 0) + match[0].length });
   }
   const monthFirst = new RegExp(`\\b(${monthPattern})\\s+(\\d{1,2})\\s*,?\\s*(\\d{4})\\b`, "gi");
   for (const match of quote.matchAll(monthFirst)) {
     const month = monthOf(match[1]!);
     const value = month === null ? null : calendar(Number(match[3]), month, Number(match[2]));
-    if (value) found.push(value);
+    if (value) found.push({ date: value, index: match.index ?? 0, end: (match.index ?? 0) + match[0].length });
   }
-  return [...new Set(found)];
+  const seen = new Set<string>();
+  return found.filter((item) => seen.has(`${item.date}:${item.index}`) ? false : (seen.add(`${item.date}:${item.index}`), true))
+    .sort((a, b) => a.index - b.index);
+}
+
+export function datesInQuote(quote: string): string[] {
+  return [...new Set(dateMatchesInQuote(quote).map((item) => item.date))];
 }
 
 export const dateInQuote = (quote: string): string | null => datesInQuote(quote)[0] ?? null;
@@ -60,3 +68,27 @@ export function weeksInQuote(quote: string): number[] {
 }
 
 export const weekInQuote = (quote: string): number | null => weeksInQuote(quote)[0] ?? null;
+
+/**
+ * Which date a sentence is about when it carries several. A required-on-site date follows words like
+ * "required", "need", "install" or "on site"; a project start follows "notice to proceed", "start" or
+ * "commence". When the words do not say, the answer is null: Pier does not take the first date and
+ * hope.
+ */
+export type DateHint = "need_by" | "start";
+const hints: Record<DateHint, RegExp> = {
+  need_by: /(required|need|install|deliver|delivery|on[ -]?site|site)/i,
+  start: /(notice to proceed|\bntp\b|start|commence|begin|award|execut)/i,
+};
+
+export function dateByHint(quote: string, hint: DateHint): string | null {
+  const matches = dateMatchesInQuote(quote);
+  if (matches.length <= 1) return matches[0]?.date ?? null;
+  // Only the words between the previous date and this one count, so a sentence about one date
+  // cannot lend its meaning to the next.
+  const matching = matches.filter((item, position) => {
+    const previous = position ? matches[position - 1]!.end : 0;
+    return hints[hint].test(quote.slice(Math.max(previous, item.index - 60), item.index));
+  });
+  return matching.length === 1 ? matching[0]!.date : null;
+}
