@@ -65,25 +65,38 @@ const header = (selected: GmailHeaderPage[number], name: string) =>
   selected.headers.filter((item) => item.name.toLowerCase() === name.toLowerCase()).map(({ value }) => value.trim());
 
 async function retainedPointer(ctx: LiveContext, messageId: string) {
-  const { rowCount } = await ctx.db.query(
+  const { rows } = await ctx.db.query<{ recorded_at: string; expires_at: string }>(
     `with item as materialized (
-       select i.expires_at from gc_gmail_pilot_items i
+       select i.recorded_at, i.expires_at from gc_gmail_pilot_items i
         where (i.org_id,i.binding_id,i.message_key,i.review_message_id) = ($1,$2,$3,$4)
           and i.disposition in ('candidate','ambiguous')
         for share of i nowait
      ), lease as materialized (
        select h.healthy_at from gc_gmail_retention_health h where exists (select 1 from item) for share of h nowait
      ), locked_state as materialized (
-       select item.expires_at, lease.healthy_at, least(
+       select item.recorded_at, item.expires_at, lease.healthy_at, least(
          (select min(expires_at) from gc_gmail_pilot_items),
          (select min(expires_at) from gc_gmail_admission_markers),
          (select min(expires_at) from gc_gmail_test_inquiries)) as earliest
        from item cross join lease
      ), checked as materialized (select *, clock_timestamp() as at from locked_state)
-     select 1 from checked where expires_at > at and healthy_at > at - interval '90 seconds' and earliest > at`,
+     select recorded_at::text, expires_at::text from checked
+      where expires_at > at and healthy_at > at - interval '90 seconds' and earliest > at`,
     [...scope(ctx), gmailPilotMessageKey(messageId), messageId],
   );
-  if (rowCount !== 1) throw new Error("Gmail message is not retained for review");
+  if (rows.length !== 1) throw new Error("Gmail message is not retained for review");
+  return rows[0]!;
+}
+
+async function retainedPointerRecheck(ctx: LiveContext, messageId: string) {
+  const original = await retainedPointer(ctx, messageId);
+  const recheck = async () => {
+    const current = await retainedPointer(ctx, messageId);
+    if (current.recorded_at !== original.recorded_at || current.expires_at !== original.expires_at) {
+      throw new Error("Gmail retained message changed");
+    }
+  };
+  return Object.assign(recheck, { original });
 }
 
 async function loadInquiry(ctx: LiveContext, id: string, db: pg.Pool | pg.PoolClient = ctx.db, lock = false) {
@@ -138,10 +151,10 @@ function draftEnvelope(ctx: LiveContext, proposal: Proposal, projectId: string, 
 
 export async function inspectLiveMessage(ctx: LiveContext, messageId: string) {
   return ctx.pilot.liveTest(async (connector) => {
-    await retainedPointer(ctx, messageId);
+    const recheck = await retainedPointerRecheck(ctx, messageId);
     const selected = await connector.inspectTestMessage(ctx.operator, messageId, ctx.ready);
-    const text = await connector.readTestText(ctx.operator, selected, ctx.ready);
-    await retainedPointer(ctx, messageId);
+    const text = await connector.readTestText(ctx.operator, selected, ctx.ready, recheck);
+    await recheck();
     return {
       bindingId: ctx.binding.bindingId, messageId, threadId: selected.threadId,
       from: header(selected, "From"), subject: header(selected, "Subject"), rfcMessageId: header(selected, "Message-ID"),
@@ -176,9 +189,9 @@ export async function proposeLiveInquiry(
         selected = await connector.inspectTestMessage(ctx.operator, request.messageId, ctx.ready);
         return selected;
       },
-      async plainText() {
+      async plainText(_request, recheck) {
         if (!selected) throw new Error("Gmail metadata missing");
-        const bytes = Buffer.from(await connector.readTestText(ctx.operator, selected, ctx.ready), "utf8");
+        const bytes = Buffer.from(await connector.readTestText(ctx.operator, selected, ctx.ready, recheck), "utf8");
         return { id: selected.messageId, threadId: selected.threadId, labelIds: selected.labelIds,
           payload: { mimeType: "text/plain", body: { size: bytes.length, data: bytes.toString("base64url") } } };
       },
@@ -319,7 +332,7 @@ export async function recordLiveReply(
   }
   const rfc = row.rfc_message_id;
   const register = await ctx.pilot.liveTest(async (connector) => {
-    await retainedPointer(ctx, messageId);
+    const recheck = await retainedPointerRecheck(ctx, messageId);
     const selected = await connector.inspectTestMessage(ctx.operator, messageId, ctx.ready);
     const headers = admissionHeaders(selected);
     const replyIds = header(selected, "Message-ID");
@@ -331,11 +344,11 @@ export async function recordLiveReply(
               : selected.labelIds.some((label) => blockedLabels.includes(label)) ? "excluded_label"
                 : replyIds.length !== 1 || replyIds[0] !== attestedId ? "counterpart_unattested" : null;
     if (reason) throw new Error(`Reply quarantined: ${reason}`);
-    await retainedPointer(ctx, messageId);
-    const text = await connector.readTestText(ctx.operator, selected, ctx.ready);
+    await recheck();
+    const text = await connector.readTestText(ctx.operator, selected, ctx.ready, recheck);
     if (bodySha256(text) !== attestedBody) throw new Error("Reply quarantined: counterpart_unattested");
     const proposal = await interpretGmailText(ctx.actor, "reply", { messageId, text }, model,
-      () => retainedPointer(ctx, messageId));
+      recheck);
     if (!proposal.facts.length) throw new Error("Reply has no source-backed facts");
     return {
       messageId, threadId: selected.threadId, correlatedTo: rfc,
@@ -430,8 +443,8 @@ export async function recordLiveFollowupReply(
   const attestedBody = z.string().regex(digest).parse(attestation.bodySha256);
   const attestedId = z.string().regex(/^<[^<>\s]{1,500}>$/).parse(attestation.counterpartSentMessageId.trim());
   const row = await followupReplyTarget(ctx, followupId);
-  const reply = await ctx.pilot.liveTest(async (connector) => {
-    await retainedPointer(ctx, messageId);
+  const { reply, retention } = await ctx.pilot.liveTest(async (connector) => {
+    const recheck = await retainedPointerRecheck(ctx, messageId);
     const selected = await connector.inspectTestMessage(ctx.operator, messageId, ctx.ready);
     const headers = admissionHeaders(selected);
     const replyIds = header(selected, "Message-ID");
@@ -444,11 +457,11 @@ export async function recordLiveFollowupReply(
               : selected.labelIds.some((label) => blockedLabels.includes(label)) ? "excluded_label"
                 : replyIds.length !== 1 || replyIds[0] !== attestedId ? "counterpart_unattested" : null;
     if (reason) throw new Error(`Reply quarantined: ${reason}`);
-    await retainedPointer(ctx, messageId);
-    const text = await connector.readTestText(ctx.operator, selected, ctx.ready);
+    await recheck();
+    const text = await connector.readTestText(ctx.operator, selected, ctx.ready, recheck);
     if (bodySha256(text) !== attestedBody) throw new Error("Reply quarantined: counterpart_unattested");
     const proposal = await interpretGmailText(ctx.actor, "reply", { messageId, text }, model, async () => {
-      await retainedPointer(ctx, messageId);
+      await recheck();
       const current = await followupReplyTarget(ctx, row.id);
       if (current.envelope_sha256 !== row.envelope_sha256 || current.provider_thread_id !== row.provider_thread_id ||
           current.rfc_message_id !== row.rfc_message_id || current.inquiry_rfc_message_id !== row.inquiry_rfc_message_id) {
@@ -456,8 +469,9 @@ export async function recordLiveFollowupReply(
       }
     });
     if (!proposal.facts.length) throw new Error("Reply has no source-backed facts");
-    return { messageId, threadId: selected.threadId, correlatedTo: row.rfc_message_id,
+    const reply = { messageId, threadId: selected.threadId, correlatedTo: row.rfc_message_id,
       attestation: { counterpartSentMessageId: attestedId, bodySha256: attestedBody, attestedBy: ctx.actor.userId }, proposal } satisfies Register;
+    return { reply, retention: recheck.original };
   });
   const sha256 = canonicalHash(reply);
   const { rowCount } = await ctx.db.query(
@@ -469,7 +483,8 @@ export async function recordLiveFollowupReply(
      ), item as materialized (
        select p.expires_at from gc_gmail_pilot_items p
         where (p.org_id,p.binding_id,p.message_key,p.review_message_id) = ($2,$3,$7,$8)
-          and p.disposition in ('candidate','ambiguous') for share of p nowait
+          and p.disposition in ('candidate','ambiguous') and p.recorded_at = $12::timestamptz and p.expires_at = $13::timestamptz
+        for share of p nowait
      ), lease as materialized (
        select h.healthy_at from gc_gmail_retention_health h where exists (select 1 from item) for share of h nowait
      ), checked as materialized (
@@ -484,7 +499,7 @@ export async function recordLiveFollowupReply(
          and healthy_at > at - interval '90 seconds' and earliest > at
        on conflict (followup_id) do nothing`,
     [row.id, ...scope(ctx), row.envelope_sha256, row.provider_thread_id, row.rfc_message_id,
-      gmailPilotMessageKey(messageId), messageId, reply, sha256, row.inquiry_rfc_message_id]);
+      gmailPilotMessageKey(messageId), messageId, reply, sha256, row.inquiry_rfc_message_id, retention.recorded_at, retention.expires_at]);
   if (rowCount !== 1) throw new Error("Follow-up reply was not recorded");
   return { reply, sha256, reviewed: false };
 }

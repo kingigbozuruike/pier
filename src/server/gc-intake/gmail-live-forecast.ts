@@ -269,18 +269,19 @@ export async function showLiveFollowupAssessment(ctx: LiveContext, followupId: s
   const review = await followupReview(ctx, followupId);
   const row = await load(ctx, review.inquiry_id, false);
   const assessment = followupAssessment(row, review);
-  const { rows } = await ctx.db.query<{ assessment: unknown; assessment_sha256: string; note: string; closed_by: string; closed_at: Date }>(
-    "select assessment, assessment_sha256, note, closed_by, closed_at from gc_gmail_followup_closures where followup_id = $1",
+  const { rows } = await ctx.db.query<{ assessment: unknown; assessment_sha256: string; resolution: string; note: string; closed_by: string; closed_at: Date }>(
+    "select assessment, assessment_sha256, resolution, note, closed_by, closed_at from gc_gmail_followup_closures where followup_id = $1",
     [review.id]);
   return { ...assessment, closure: rows[0] ?? null };
 }
 
 export async function closeLiveFollowup(ctx: LiveContext, followupId: string, input: {
-  forecastRevisionId: string; assessmentSha256: string; note: string;
+  forecastRevisionId: string; assessmentSha256: string; resolution: "resolved" | "unresolved"; note: string;
 }) {
   liveAdmin(ctx);
   const revisionId = z.uuid().parse(input.forecastRevisionId);
   const sha = digest.parse(input.assessmentSha256);
+  const resolution = z.enum(["resolved", "unresolved"]).parse(input.resolution);
   const note = text.parse(input.note);
   await requireGmailRetentionHealthy(ctx.db);
   const client = await ctx.db.connect();
@@ -291,15 +292,20 @@ export async function closeLiveFollowup(ctx: LiveContext, followupId: string, in
     await lockedLease(client);
     const current = followupAssessment(row, review);
     if (current.sha256 !== sha || current.forecastRevisionId !== revisionId) throw new Error("Follow-up assessment is stale");
+    const latest = current.assessment.assessments.find((item) => item.id === revisionId);
+    if (resolution === "resolved" && (!latest || latest.viability !== "conditionally_viable" || !latest.forecast ||
+        latest.gaps.length || latest.blocks.length)) {
+      throw new Error("Follow-up cannot be resolved without reviewed, cited decision evidence and a forecast");
+    }
     const { rowCount } = await client.query(
-      `insert into gc_gmail_followup_closures (followup_id,reply_id,forecast_revision_id,assessment,assessment_sha256,note,closed_by)
-       select $1,$2,$3,$4,$5,$6,$7
+      `insert into gc_gmail_followup_closures (followup_id,reply_id,forecast_revision_id,assessment,assessment_sha256,resolution,note,closed_by)
+       select $1,$2,$3,$4,$5,$6,$7,$8
        where exists (select 1 from gc_gmail_retention_health h where h.healthy_at > clock_timestamp() - interval '90 seconds')
        on conflict (followup_id) do nothing`,
-      [review.id, review.reply_id, revisionId, current.assessment, sha, note, ctx.actor.userId]);
+      [review.id, review.reply_id, revisionId, current.assessment, sha, resolution, note, ctx.actor.userId]);
     if (rowCount !== 1) throw new Error("Follow-up closure was not recorded");
     await client.query("commit");
-    return { forecastRevisionId: revisionId, assessmentSha256: sha, note, closedBy: ctx.actor.userId };
+    return { forecastRevisionId: revisionId, assessmentSha256: sha, resolution, note, closedBy: ctx.actor.userId };
   } catch (error) {
     await client.query("rollback").catch(() => undefined);
     throw error;
@@ -350,16 +356,16 @@ export async function exportLiveFollowupRegisterCsv(ctx: LiveContext, followupId
   const review = await followupReview(ctx, followupId);
   const row = await load(ctx, review.inquiry_id, false);
   const assessment = followupAssessment(row, review);
-  const { rows } = await ctx.db.query<{ assessment_sha256: string; note: string; closed_by: string; closed_at: Date }>(
-    "select assessment_sha256, note, closed_by, closed_at from gc_gmail_followup_closures where followup_id = $1", [review.id]);
+  const { rows } = await ctx.db.query<{ assessment_sha256: string; resolution: string; note: string; closed_by: string; closed_at: Date }>(
+    "select assessment_sha256, resolution, note, closed_by, closed_at from gc_gmail_followup_closures where followup_id = $1", [review.id]);
   const closure = rows[0];
   const current = row.forecast_revisions.at(-1)!;
   const headers = ["project_id", "inquiry_id", "followup_id", "reply_message_id", "reviewed_sha256", "forecast_revision_id",
-    "prior_revision_id", "reply_evidence", "qualifications", "forecast", "assessment", "assessment_sha256", "closure_note",
+    "prior_revision_id", "reply_evidence", "qualifications", "forecast", "assessment", "assessment_sha256", "closure_resolution", "closure_note",
     "closed_by", "closed_at", "expires_at"];
   const values = [row.project_id, row.id, review.id, review.reviewed_register.messageId, review.reviewed_sha256, current.id,
     current.priorRevisionId, JSON.stringify(current.evidence), JSON.stringify(current.qualifications), JSON.stringify(current.result),
-    JSON.stringify(assessment.assessment), assessment.sha256, closure?.note, closure?.closed_by, closure?.closed_at?.toISOString(),
+    JSON.stringify(assessment.assessment), assessment.sha256, closure?.resolution, closure?.note, closure?.closed_by, closure?.closed_at?.toISOString(),
     row.expires_at.toISOString()];
   return `${headers.join(",")}\r\n${values.map(cell).join(",")}\r\n`;
 }

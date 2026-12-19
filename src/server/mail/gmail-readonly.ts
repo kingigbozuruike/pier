@@ -272,7 +272,7 @@ export class GmailReadOnlyConnector {
     return selected;
   }
 
-  async readTestText(operator: GmailOperator, selected: GmailHeaderPage[number], ready: () => Promise<void>) {
+  async readTestText(operator: GmailOperator, selected: GmailHeaderPage[number], ready: () => Promise<void>, eligible: () => Promise<void>) {
     if (!this.config.testSendGrant) throw new Error("Gmail test session disabled");
     if (selected.labelIds.some((label) => ["SENT", "SPAM", "TRASH", "DRAFT"].includes(label))) {
       throw new Error("Gmail test message is excluded");
@@ -283,6 +283,7 @@ export class GmailReadOnlyConnector {
     await ready();
     const { auth } = await this.access(operator);
     await ready();
+    await eligible();
     const body = await this.decode(await this.call(message, auth), textMessage);
     if (body.id !== selected.messageId || body.threadId !== selected.threadId ||
         (body.labelIds ?? []).some((label) => ["SENT", "SPAM", "TRASH", "DRAFT"].includes(label))) {

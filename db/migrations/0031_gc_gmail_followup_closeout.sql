@@ -21,6 +21,7 @@ create table gc_gmail_followup_closures (
   forecast_revision_id uuid not null,
   assessment jsonb not null check (jsonb_typeof(assessment) = 'object'),
   assessment_sha256 text not null check (assessment_sha256 ~ '^[0-9a-f]{64}$'),
+  resolution text not null check (resolution in ('resolved', 'unresolved')),
   note text not null check (length(btrim(note)) between 1 and 1000),
   closed_by uuid not null references users(id),
   closed_at timestamptz not null default now()

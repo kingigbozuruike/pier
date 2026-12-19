@@ -68,7 +68,7 @@ const arity: Record<string, number> = {
   "forecast-baseline": 3, "forecast-accept": 4, "forecast-show": 1, "forecast-export": 1,
   "followup-draft": 5, "followup-approve": 2, "followup-send": 1, "followup-show": 1,
   "followup-reply": 4, "followup-review": 2, "followup-forecast": 4, "followup-assess": 1,
-  "followup-close": 4, "followup-export": 1,
+  "followup-close": 5, "followup-export": 1,
 };
 const live = new Set(["inspect", "propose", "approve", "send", "reply", "review", "show",
   "forecast-baseline", "forecast-accept", "forecast-show", "forecast-export",
@@ -196,7 +196,8 @@ async function main() {
     } else if (action === "followup-assess") {
       print(await showLiveFollowupAssessment(ctx, args[0]!));
     } else if (action === "followup-close") {
-      print(await closeLiveFollowup(ctx, args[0]!, { forecastRevisionId: args[1]!, assessmentSha256: args[2]!, note: args[3]! }));
+      print(await closeLiveFollowup(ctx, args[0]!, { forecastRevisionId: args[1]!, assessmentSha256: args[2]!,
+        resolution: z.enum(["resolved", "unresolved"]).parse(args[3]), note: args[4]! }));
     } else if (action === "followup-export") {
       process.stdout.write(await exportLiveFollowupRegisterCsv(ctx, args[0]!));
     } else if (action === "forecast-export") {

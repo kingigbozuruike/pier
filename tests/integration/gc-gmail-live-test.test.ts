@@ -92,6 +92,9 @@ it("runs Gmail candidate text, model proposal, exact approval, Gmail send and an
   let raw = "";
   let sends = 0;
   let forceThread: string | undefined;
+  let removeReplyOnRefresh = false;
+  let refreshesBeforeCleanup = 0;
+  let removedPointer: Record<string, unknown> | undefined;
   const sentBodies: { raw: string; threadId?: string }[] = [];
   const metadata: Record<string, { threadId: string; labelIds?: string[]; headers: { name: string; value: string }[] }> = {
     intake1: { threadId: "t-intake", headers: [{ name: "From", value: "planner@example.invalid" }, { name: "To", value: email },
@@ -102,7 +105,13 @@ it("runs Gmail candidate text, model proposal, exact approval, Gmail send and an
   let cursor = 200;
   const gmail = vi.fn<typeof globalThis.fetch>(async (input, init) => {
     const url = new URL(String(input));
-    if (url.pathname === "/token") return Response.json(grant);
+    if (url.pathname === "/token") {
+      if (removeReplyOnRefresh && ++refreshesBeforeCleanup === 2) {
+        removedPointer = (await db.query(`delete from gc_gmail_pilot_items
+          where org_id = $1 and binding_id = $2 and review_message_id = 'reply2' returning *`, [ORG_A, bindingId])).rows[0];
+      }
+      return Response.json(grant);
+    }
     if (url.pathname.endsWith("/history")) {
       const ids = history.shift() ?? [];
       return Response.json({ historyId: String(++cursor), history: ids.length
@@ -351,6 +360,16 @@ it("runs Gmail candidate text, model proposal, exact approval, Gmail send and an
   await expect(live(followThreads).pollRetained(operator)).resolves.toBe("advanced");
   const followCtx = { ...ctx, pilot: live(followThreads) };
   const followAttested = { counterpartSentMessageId: "<follow-reply@counterpart.example>", bodySha256: sha(followReply) };
+  const fullReadsBefore = gmail.mock.calls.filter(([url]) => new URL(String(url)).searchParams.get("format") === "full").length;
+  removeReplyOnRefresh = true;
+  await expect(recordLiveFollowupReply(followCtx, follow.id, "reply2", followAttested, options)).rejects.toThrow("not retained");
+  removeReplyOnRefresh = false;
+  expect(removedPointer).toBeDefined();
+  expect((await db.query("select 1 from gc_gmail_retention_health where healthy_at > clock_timestamp() - interval '90 seconds'")).rowCount).toBe(1);
+  expect(gmail.mock.calls.filter(([url]) => new URL(String(url)).searchParams.get("format") === "full")).toHaveLength(fullReadsBefore);
+  await db.query(`insert into gc_gmail_pilot_items (org_id,binding_id,message_key,disposition,review_message_id,recorded_at,expires_at)
+    values ($1,$2,$3,$4,$5,$6,$7)`, [removedPointer!.org_id, removedPointer!.binding_id, removedPointer!.message_key,
+    removedPointer!.disposition, removedPointer!.review_message_id, removedPointer!.recorded_at, removedPointer!.expires_at]);
   const beforeModel = model.mock.calls.length;
   metadata.reply2!.threadId = "t-wrong";
   await expect(recordLiveFollowupReply(followCtx, follow.id, "reply2", followAttested, options)).rejects.toThrow("thread_mismatch");
@@ -412,17 +431,21 @@ it("runs Gmail candidate text, model proposal, exact approval, Gmail send and an
   expect(assessed.assessment.assessments).toHaveLength(2);
   expect(assessed.assessment.assessments.map((item) => item.viability)).toEqual(["unknown", "unknown"]);
   expect(assessed.assessment.selection).toBeNull();
-  await expect(closeLiveFollowup(ctx, follow.id, { forecastRevisionId: changed.id, assessmentSha256: "0".repeat(64), note: "Done" }))
+  await expect(closeLiveFollowup(ctx, follow.id, { forecastRevisionId: changed.id, assessmentSha256: "0".repeat(64), resolution: "resolved", note: "Done" }))
     .rejects.toThrow("stale");
   await expect(closeLiveFollowup({ ...ctx, actor: { ...avery, role: "buyer" } }, follow.id,
-    { forecastRevisionId: changed.id, assessmentSha256: assessed.sha256, note: "Done" })).rejects.toThrow("administrator");
+    { forecastRevisionId: changed.id, assessmentSha256: assessed.sha256, resolution: "unresolved", note: "Done" })).rejects.toThrow("administrator");
   await expect(showLiveFollowupAssessment({ ...ctx, binding: { ...binding, bindingId: randomUUID() } }, follow.id))
     .rejects.toThrow("no exact reviewed reply");
-  await closeLiveFollowup(ctx, follow.id, { forecastRevisionId: changed.id, assessmentSha256: assessed.sha256, note: "Human reviewed; no order." });
-  await expect(closeLiveFollowup(ctx, follow.id, { forecastRevisionId: changed.id, assessmentSha256: assessed.sha256, note: "Again" }))
+  await expect(closeLiveFollowup(ctx, follow.id, { forecastRevisionId: changed.id, assessmentSha256: assessed.sha256,
+    resolution: "resolved", note: "Not enough evidence" })).rejects.toThrow("cannot be resolved");
+  await closeLiveFollowup(ctx, follow.id, { forecastRevisionId: changed.id, assessmentSha256: assessed.sha256,
+    resolution: "unresolved", note: "Human reviewed; no order." });
+  await expect(closeLiveFollowup(ctx, follow.id, { forecastRevisionId: changed.id, assessmentSha256: assessed.sha256,
+    resolution: "unresolved", note: "Again" }))
     .rejects.toThrow("not recorded");
   expect(await exportLiveFollowupRegisterCsv(ctx, follow.id)).toContain("Human reviewed; no order.");
-  expect(await showLiveFollowupAssessment(ctx, follow.id)).toMatchObject({ closure: { assessment_sha256: assessed.sha256 } });
+  expect(await showLiveFollowupAssessment(ctx, follow.id)).toMatchObject({ closure: { assessment_sha256: assessed.sha256, resolution: "unresolved" } });
   await db.query("delete from gc_gmail_test_inquiries where id = $1", [draft.id]);
   expect((await db.query("select 1 from gc_gmail_followup_replies where followup_id = $1", [follow.id])).rowCount).toBe(0);
   expect((await db.query("select 1 from gc_gmail_followup_closures where followup_id = $1", [follow.id])).rowCount).toBe(0);
