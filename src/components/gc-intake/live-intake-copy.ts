@@ -36,10 +36,12 @@ export const intakeCopy = {
   },
 } as const;
 
-/** The metered-call sentence, with the ledger balance when it is known. */
-export function intakeNotice(ledgerMicros: number | null) {
+/** The metered-call sentence, with the ledger balance when it is known and what this run reads. */
+export function intakeNotice(ledgerMicros: number | null, attachmentsEnabled = false) {
   const left = ledgerMicros === null ? "" : ` — $6 cap, $${(ledgerMicros / 1_000_000).toFixed(2)} left`;
-  return `Recording interprets this message once against the pilot ledger${left}. It reads the body only, fetches no attachment and sends nothing.`;
+  return attachmentsEnabled
+    ? `Recording interprets this message once against the pilot ledger${left}. It reads the body and this message's attachments as text only, and sends nothing.`
+    : `Recording interprets this message once against the pilot ledger${left}. It reads the body only, fetches no attachment and sends nothing.`;
 }
 
 /** Sentence case for a fact key: `project_name` reads `Project name`. */

@@ -26,6 +26,9 @@ it("pins the attestation copy, its cost line and that nothing is sent", () => {
       + "It reads the body only, fetches no attachment and sends nothing.");
   expect(intakeNotice(null)).toContain("reads the body only, fetches no attachment and sends nothing");
   expect(intakeNotice(null)).not.toContain("left");
+  expect(intakeNotice(6_000_000, true))
+    .toBe("Recording interprets this message once against the pilot ledger — $6 cap, $6.00 left. "
+      + "It reads the body and this message's attachments as text only, and sends nothing.");
 });
 
 it("keeps the decision honest: a digest attestation, an empty reason and an editable identity", () => {

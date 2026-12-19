@@ -26,7 +26,7 @@ export function LiveIntakes({ intakes, rejected, attachmentsEnabled, projects, c
     <div className="space-y-4 p-4 text-sm">
       {!canRecord ? <p className="text-xs text-muted">
         {recordReason || "Recording an intake needs the mail read gate and the model gate."}
-      </p> : <RecordIntakeForm action={record} inspect={inspect} notice={intakeNotice(ledgerMicros)}
+      </p> : <RecordIntakeForm action={record} inspect={inspect} notice={intakeNotice(ledgerMicros, attachmentsEnabled)}
         attachmentsEnabled={attachmentsEnabled} />}
       {intakes.length ? intakes.map((intake) => <IntakeCard key={intake.id} intake={intake} projects={projects}
         canAct={canAct} reason={reason} action={decide} />) : <p className="text-xs text-muted">
