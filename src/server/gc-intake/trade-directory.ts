@@ -140,6 +140,23 @@ export function approvedAddresses(directory: readonly TradeDirectoryContact[]) {
 }
 
 /**
+ * Whether a reply may be attributed to this contact. Gmail cannot send from a `+` alias unless the
+ * operator has verified that alias for Send mail as, so a plus-addressed contact also accepts its own
+ * base mailbox — the bare address with no tag — and nothing else. A different tag, a different base
+ * mailbox or another domain never matches. Attribution still needs the thread, the references and the
+ * attested Sent-copy Message-ID; the sender alone is never sufficient.
+ */
+export function replySenderMatches(directoryAddress: string, from: string): boolean {
+  const contact = directoryAddress.trim().toLowerCase();
+  const sender = from.trim().toLowerCase();
+  if (contact === sender) return true;
+  const at = contact.lastIndexOf("@");
+  const tag = at < 0 ? -1 : contact.indexOf("+", 0);
+  if (at < 1 || tag < 1 || tag > at) return false;
+  return sender === `${contact.slice(0, tag)}${contact.slice(at)}`;
+}
+
+/**
  * Resolve one address against the allowlist. An address that is not on it resolves to null, which
  * every send path treats as a refusal — never as a fallback to another recipient.
  */

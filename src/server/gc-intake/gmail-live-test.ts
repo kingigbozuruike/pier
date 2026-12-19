@@ -13,7 +13,7 @@ import type { GmailReadOnlyPilot } from "./gmail-readonly-pilot";
 import { interpretationDiagnostic, interpretGmailText, type AnthropicMessages } from "./model-interpretation";
 import { isPackageCode } from "./proposal";
 import { returnByDate } from "./reply-clock";
-import { approvedRecipient, contactForPackage, type TradeDirectoryContact } from "./trade-directory";
+import { approvedRecipient, contactForPackage, replySenderMatches, type TradeDirectoryContact } from "./trade-directory";
 
 export type LiveContext = {
   db: pg.Pool;
@@ -34,6 +34,9 @@ type ModelOptions = { enabled: true; provider: AnthropicMessages };
 type Proposal = Awaited<ReturnType<typeof interpretGmailText>>;
 type Register = {
   messageId: string; threadId: string; correlatedTo: string;
+  /** The sender header the reply actually carried, kept beside the contact it is attributed to. */
+  from?: string;
+  counterparty?: LiveCounterparty | null;
   attestation: { counterpartSentMessageId: string; bodySha256: string; attestedBy: string };
   proposal: Proposal;
 };
@@ -399,7 +402,7 @@ export async function recordLiveReply(
     const replyIds = header(selected, "Message-ID");
     const reason = headers.invalid ? "invalid_metadata"
       : selected.threadId !== row.provider_thread_id ? "thread_mismatch"
-        : headers.from.toLowerCase() !== row.envelope.to ? "sender_mismatch"
+        : !replySenderMatches(row.envelope.to, headers.from) ? "sender_mismatch"
           : headers.to.length !== 1 || headers.to[0]!.toLowerCase() !== row.envelope.from ? "recipient_mismatch"
             : headers.inReplyTo !== rfc || !headers.references?.includes(rfc) ? "reference_mismatch"
               : selected.labelIds.some((label) => blockedLabels.includes(label)) ? "excluded_label"
@@ -413,6 +416,9 @@ export async function recordLiveReply(
     if (!proposal.facts.length) throw new Error("Reply has no source-backed facts");
     return {
       messageId, threadId: selected.threadId, correlatedTo: rfc,
+      // Who actually answered, and the contact the thread attributes it to. A plus-addressed contact
+      // may answer from its base mailbox, so the sender is kept beside the contact it stands for.
+      from: headers.from, counterparty: row.envelope.counterparty ?? null,
       attestation: { counterpartSentMessageId: attestedId, bodySha256: attestedBody, attestedBy: ctx.actor.userId },
       proposal,
     } satisfies Register;
@@ -511,7 +517,7 @@ export async function recordLiveFollowupReply(
     const replyIds = header(selected, "Message-ID");
     const reason = headers.invalid ? "invalid_metadata"
       : selected.threadId !== row.provider_thread_id ? "thread_mismatch"
-        : headers.from.toLowerCase() !== row.envelope.to ? "sender_mismatch"
+        : !replySenderMatches(row.envelope.to, headers.from) ? "sender_mismatch"
           : headers.to.length !== 1 || headers.to[0]!.toLowerCase() !== row.envelope.from ? "recipient_mismatch"
             : headers.inReplyTo !== row.rfc_message_id || !headers.references?.includes(row.rfc_message_id) ||
               headers.references.some((ref) => ref !== row.rfc_message_id && ref !== row.inquiry_rfc_message_id) ? "reference_mismatch"

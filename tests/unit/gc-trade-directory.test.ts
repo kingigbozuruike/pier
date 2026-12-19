@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import {
   approvedAddresses, approvedRecipient, contactForPackage, contactsForPackage, parseTradeDirectory, readTradeDirectoryCsv,
+  replySenderMatches,
 } from "../../src/server/gc-intake/trade-directory";
 
 const file = (path: string) => readFileSync(path);
@@ -96,4 +97,19 @@ it("reads the protected policy and the directory artifact it names", async () =>
   await expect(readPilotPolicy(policyFile)).rejects.toThrow("not a protected bounded file");
   expect(() => parsePilotPolicy({ projects: [], directoryFile: "x.csv" })).toThrow();
   expect(() => parsePilotPolicy({ directories: [] })).toThrow();
+});
+
+it("accepts a plus-addressed contact's own base mailbox and nothing else", () => {
+  const contact = "kingparamount101+steel-a@gmail.com";
+  expect(replySenderMatches(contact, "kingparamount101+steel-a@gmail.com")).toBe(true);
+  expect(replySenderMatches(contact, "KingParamount101+Steel-A@Gmail.com")).toBe(true);
+  // Gmail cannot send from a + alias without a verified alias, so the plain base mailbox answers.
+  expect(replySenderMatches(contact, "kingparamount101@gmail.com")).toBe(true);
+  // Another tag on the same mailbox, another mailbox, or another domain is not this contact.
+  expect(replySenderMatches(contact, "kingparamount101+steel-b@gmail.com")).toBe(false);
+  expect(replySenderMatches(contact, "someone@gmail.com")).toBe(false);
+  expect(replySenderMatches(contact, "kingparamount101@elsewhere.test")).toBe(false);
+  // A contact with no tag only answers from its exact address.
+  expect(replySenderMatches("trade@example.test", "trade@example.test")).toBe(true);
+  expect(replySenderMatches("trade@example.test", "sales@example.test")).toBe(false);
 });
