@@ -6,6 +6,7 @@ import { closePool, getPool } from "../../src/server/db/pool";
 import { approveInquiry, dispatchNextInquiry, getInquiryReview } from "../../src/server/gc-intake/inquiry";
 import { deriveProcurementForecast } from "../../src/server/gc-intake/procurement-forecast";
 import { appendForecastRevision, createForecastBaseline, getForecastHistory } from "../../src/server/gc-intake/forecast-history";
+import { approveDecisionDraft, authorizeSyntheticFollowupParticipant, createDecisionDraft, getDecisionDraft } from "../../src/server/gc-intake/decision-approval";
 import { canonicalHash } from "../../src/server/sourcing/canonical";
 import { decideIntake, ingestSyntheticFixture } from "../../src/server/gc-intake/service";
 import { getInquiryRegister, getTradeReply, ingestSyntheticTradeReply, type SyntheticTradeReply } from "../../src/server/gc-intake/trade-replies";
@@ -33,6 +34,58 @@ async function scenario(dispatch = true) {
     ingest: (input: SyntheticTradeReply) => ingestSyntheticTradeReply(store, avery, mailbox, input),
   };
 }
+
+it("pins synthetic follow-up approval to an authorized participant, exact draft and current forecast", async () => {
+  const x = await scenario();
+  const fixture = await x.fixture();
+  await x.ingest(fixture);
+  const reply = (await getInquiryRegister(avery, x.intakeId))!.current;
+  const assume = (value: number) => ({ kind: "assumption" as const, value, rationale: "Fixture" });
+  const base = await createForecastBaseline(avery, PROJECT_A, { inquiryId: x.approval, packageCode: "metal_deck", reason: "Fixture",
+    baseline: { timeBasis: { unit: "project_week", origin: "Project start" }, startWeek: assume(16),
+      requiredWeek: assume(48), originalLeadWeeks: assume(34), leadTimeBasis: "After verified field dimensions",
+      dependency: { kind: "sequential", rationale: "Fixture" } } });
+  const forecast = await appendForecastRevision(avery, PROJECT_A, base.id, { replyId: reply.id,
+    snapshotSha256: canonicalHash(reply.register_snapshot), priorRevisionId: null, reason: "Accept fixture" });
+  const inquiry = await x.outbox();
+  await expectAppError(authorizeSyntheticFollowupParticipant(avery, PROJECT_A, x.approval, "0".repeat(64)), "conflict");
+  const target = await authorizeSyntheticFollowupParticipant(avery, PROJECT_A, x.approval, inquiry.approval_sha256);
+  await expectAppError(authorizeSyntheticFollowupParticipant(avery, PROJECT_A, x.approval, inquiry.approval_sha256), "conflict");
+  const input = { forecastRevisionId: forecast.id, priorDraftId: null, participantId: target.id, ownerId: avery.userId,
+    selection: "Ask about schedule", objective: "Clarify release trigger", subject: "Fictional follow-up", body: "Please clarify the trigger." };
+  await expectAppError(createDecisionDraft(avery, PROJECT_A, base.id, { ...input, participantId: randomUUID() }), "not_found");
+  const first = await createDecisionDraft(avery, PROJECT_A, base.id, input);
+  expect(first.payload).toMatchObject({ participant: inquiry.envelope.recipient, mode: "synthetic_test_only",
+    forecastRevisionId: forecast.id, replySha256: canonicalHash(reply.register_snapshot), ownerId: avery.userId, attachments: [] });
+  await expectAppError(approveDecisionDraft(avery, PROJECT_A, base.id, first.id, "0".repeat(64)), "conflict");
+  await expectAppError(approveDecisionDraft(jordan, PROJECT_A, base.id, first.id, first.sha256), "not_found");
+  const approvals = await Promise.allSettled([
+    approveDecisionDraft(avery, PROJECT_A, base.id, first.id, first.sha256),
+    approveDecisionDraft(avery, PROJECT_A, base.id, first.id, first.sha256),
+  ]);
+  expect(approvals.filter((item) => item.status === "fulfilled")).toHaveLength(1);
+  expect(approvals.filter((item) => item.status === "rejected")).toHaveLength(1);
+  await expectAppError(approveDecisionDraft(avery, PROJECT_A, base.id, first.id, first.sha256), "conflict");
+  await closePool();
+  expect((await getDecisionDraft(avery, PROJECT_A, base.id, first.id)).status).toBe("approved");
+  await expectAppError(createDecisionDraft(avery, PROJECT_A, base.id, { ...input, priorDraftId: first.id }), "conflict");
+  const second = await createDecisionDraft(avery, PROJECT_A, base.id, { ...input, priorDraftId: first.id, selection: "Ask about capacity" });
+  expect((await getDecisionDraft(avery, PROJECT_A, base.id, first.id)).status).toBe("stale");
+  await expectAppError(approveDecisionDraft(avery, PROJECT_A, base.id, first.id, first.sha256), "conflict");
+  await approveDecisionDraft(avery, PROJECT_A, base.id, second.id, second.sha256);
+  const revised = { ...fixture, providerMessageId: randomUUID(), priorProviderMessageId: fixture.providerMessageId, inReplyTo: null };
+  await x.ingest(revised);
+  expect((await getDecisionDraft(avery, PROJECT_A, base.id, second.id)).status).toBe("stale");
+  await expectAppError(approveDecisionDraft(avery, PROJECT_A, base.id, second.id, second.sha256), "conflict");
+  const latest = (await getInquiryRegister(avery, x.intakeId))!.current;
+  const nextForecast = await appendForecastRevision(avery, PROJECT_A, base.id, { replyId: latest.id,
+    snapshotSha256: canonicalHash(latest.register_snapshot), priorRevisionId: forecast.id, reason: "Accept revised fixture" });
+  expect((await getDecisionDraft(avery, PROJECT_A, base.id, second.id)).status).toBe("stale");
+  await expectAppError(createDecisionDraft(avery, PROJECT_A, base.id, { ...input, priorDraftId: second.id }), "conflict");
+  const third = await createDecisionDraft(avery, PROJECT_A, base.id, { ...input, priorDraftId: second.id, forecastRevisionId: nextForecast.id });
+  expect((await getDecisionDraft(avery, PROJECT_A, base.id, third.id)).status).toBe("draft");
+  expect(await x.outbox()).toEqual(inquiry);
+});
 
 it("accepts exact correlated evidence into immutable forecast history with a stable baseline", async () => {
   const x = await scenario();
