@@ -5,6 +5,7 @@ import { getConfig } from "@/server/config";
 import { getPool } from "@/server/db/pool";
 import { AppError } from "@/server/errors";
 import { remainingInterpretationMicros } from "@/server/gc-intake/interpretation-budget";
+import { projectMemberOptions } from "@/server/gc-intake/live-internal-requests";
 import { livePagePolicy, liveWorkspaceConfigured, localLiveConfig } from "@/server/gc-intake/live-local";
 import { canViewGcWorkspace } from "@/server/gc-intake/workspace-access";
 import { loadGcWorkspace } from "@/server/gc-intake/workspace-read-model";
@@ -41,5 +42,6 @@ export default async function LiveGcWorkspacePage({ params }: { params: Promise<
         decide: decideLiveIntake.bind(null, projectId) }, policy,
       linkableProjects: (await listProjects(actor)).map((project) => ({ id: project.id, name: project.name,
         jobReference: project.jobReference ?? null })),
+      members: await projectMemberOptions(getPool(), actor, projectId).catch(() => []),
       readEnabled: policy.read, model: { enabled: policy.interpret, reason: policy.modelReason, ledgerMicros } }} />;
 }

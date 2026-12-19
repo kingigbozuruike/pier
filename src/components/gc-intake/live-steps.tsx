@@ -2,11 +2,11 @@
 
 import { useActionState, useEffect, useRef, useState } from "react";
 import { ReviewDialog } from "@/components/sourcing/review-dialog";
-import { Callout } from "@/components/ui";
+import { Badge, Callout } from "@/components/ui";
 import { INITIAL_ACTION_STATE, type ActionState } from "@/server/action-state";
 import type { GcAcceptStepView, GcLiveStepsView } from "@/server/gc-intake/workspace-read-model";
 
-type Step = "draft" | "accept" | "close";
+type Step = "draft" | "accept" | "close" | "rebaseline" | "confirm" | "resolve-confirm";
 
 interface StepView {
   kind: Step;
@@ -14,8 +14,9 @@ interface StepView {
   title: string;
   summary: string;
   hidden: Record<string, string>;
-  fields: { name: string; label: string; multiline?: boolean; required?: boolean }[];
+  fields: { name: string; label: string; multiline?: boolean; required?: boolean; value?: string }[];
   choices?: { name: string; legend: string; options: { value: string; label: string }[] };
+  select?: { name: string; label: string; options: { value: string; label: string }[] };
   attest: string;
   submit: string;
   pinned: string;
@@ -58,17 +59,41 @@ function acceptStep(target: "inquiry" | "followup", refId: string, view: GcAccep
   };
 }
 
-function stepsFor(steps: GcLiveStepsView, refId: string): StepView[] {
+export interface LiveStepChoices {
+  /** Project members who can be asked for an internal confirmation. */
+  members: { id: string; name: string }[];
+}
+
+function stepsFor(steps: GcLiveStepsView, refId: string, members: { id: string; name: string }[]): StepView[] {
   const list: StepView[] = [];
-  if (steps.draftFollowup) {
+  if (steps.rebaseline) {
     list.push({
-      kind: "draft", refId, title: "Draft the follow-up", submit: "Record the exact draft",
-      summary: "Writes the follow-up draft from the register you reviewed. Nothing is sent, and approval is a separate step.",
+      kind: "rebaseline", refId, title: "Change the need-by week", submit: "Record the re-baseline",
+      summary: "The owner moved the required installation date. This appends the next baseline version and keeps the "
+        + "current one as history; any approval pinned to the old version must be renewed.",
+      hidden: { priorBaselineVersion: String(steps.rebaseline.priorBaselineVersion) },
+      fields: [{ name: "requiredWeek", label: "New need-by project week", value: String(steps.rebaseline.currentRequiredWeek) },
+        { name: "reason", label: "Why the need-by date moved" }],
+      attest: "I recorded the owner's changed need-by date and its reason.",
+      pinned: `Baseline version ${steps.rebaseline.priorBaselineVersion} · need-by week ${steps.rebaseline.currentRequiredWeek}`,
+      caveat: "This writes the expiring pilot store only. It does not change a supplier statement and nothing is sent.",
+    });
+  }
+  if (steps.draftFollowup) {
+    const prefill = steps.draftFollowup.prefill;
+    list.push({
+      kind: "draft", refId, title: prefill ? "Draft the chase (no reply yet)" : "Draft the follow-up",
+      submit: "Record the exact draft",
+      summary: prefill
+        ? "Proposes a chase from the unanswered request. Nothing is sent, scheduled or repeated: edit the text and approve this exact draft yourself."
+        : "Writes the follow-up draft from the register you reviewed. Nothing is sent, and approval is a separate step.",
       hidden: { forecastRevisionId: steps.draftFollowup.forecastRevisionId },
-      fields: [{ name: "objective", label: "Objective" }, { name: "selection", label: "The next question" },
-        { name: "bodyText", label: "Exact message body", multiline: true }],
+      fields: [{ name: "objective", label: "Objective", value: prefill?.objective },
+        { name: "selection", label: "The next question", value: prefill?.selection },
+        { name: "bodyText", label: "Exact message body", multiline: true, value: prefill?.bodyText }],
       attest: "I reviewed this objective, question and exact body.",
       pinned: `Pinned forecast revision ${steps.draftFollowup.forecastRevisionId.slice(0, 8)}`,
+      ...(prefill ? { caveat: prefill.basis } : {}),
     });
   }
   if (steps.acceptInquiryRevision) list.push(acceptStep("inquiry", refId, steps.acceptInquiryRevision));
@@ -86,19 +111,68 @@ function stepsFor(steps: GcLiveStepsView, refId: string): StepView[] {
       pinned: `Assessment digest ${steps.closeFollowup.assessmentSha256.slice(0, 8)}`,
     });
   }
+  if (steps.requestConfirmation) {
+    list.push({
+      kind: "confirm", refId, title: "Request an internal confirmation", submit: "Record the request",
+      summary: "Asks one project member to confirm an ambiguous scope, contact or date. It is a record in Pier; no email "
+        + "is sent and the counterpart never sees it.",
+      hidden: { missingFacts: steps.requestConfirmation.missing.length
+        ? steps.requestConfirmation.missing.join(",") : "-" },
+      fields: [{ name: "question", label: "What must they confirm", multiline: true,
+        value: steps.requestConfirmation.suggestedQuestion }, { name: "dueOn", label: "Due date (YYYY-MM-DD)" }],
+      select: { name: "assigneeId", label: "Ask", options: members.map((member) => ({ value: member.id, label: member.name })) },
+      attest: "I chose the person and the question; the record is internal only.",
+      pinned: steps.requestConfirmation.missing.length
+        ? `Missing from the record: ${steps.requestConfirmation.missing.join(", ")}`
+        : "No missing fact recorded for this package",
+    });
+  }
   return list;
 }
 
-export function LiveSteps({ steps, refId, enabled, reason, action }: {
+export function LiveSteps({ steps, refId, enabled, reason, action, members = [] }: {
   steps: GcLiveStepsView; refId: string; enabled: boolean; reason: string;
   action: (state: ActionState, form: FormData) => Promise<ActionState>;
+  members?: { id: string; name: string }[];
 }) {
-  const list = stepsFor(steps, refId);
-  if (!list.length) return null;
+  const list = stepsFor(steps, refId, members);
+  const requests = steps.internalRequests ?? [];
+  if (!list.length && !requests.length) return null;
   return <div className="space-y-3 border-t border-divider pt-3">
     <h3 className="font-semibold">Guarded pilot steps</h3>
     <p className="text-xs text-muted">These write only the expiring pilot store. Each rechecks the exact digest it attests.</p>
+    {requests.length ? <div className="space-y-2">
+      <h4 className="text-sm font-semibold">Internal confirmations</h4>
+      {requests.map((request) => <InternalRequestRow key={request.id} request={request}
+        enabled={enabled} reason={reason} action={action} />)}
+    </div> : null}
     {list.map((step) => <StepRow key={`${step.kind}:${step.title}`} step={step} enabled={enabled} reason={reason} action={action} />)}
+  </div>;
+}
+
+const requestTone = { open: "warning", answered: "success", withdrawn: "neutral" } as const;
+
+/** One internal confirmation request and the way to close it, never a send. */
+function InternalRequestRow({ request, enabled, reason, action }: {
+  request: GcLiveStepsView["internalRequests"][number]; enabled: boolean; reason: string;
+  action: (state: ActionState, form: FormData) => Promise<ActionState>;
+}) {
+  return <div className="rounded-lg border border-divider p-3 text-xs">
+    <div className="flex flex-wrap items-center gap-2">
+      <Badge tone={requestTone[request.status]}>{request.status === "open" ? "Open" : request.status === "answered" ? "Answered" : "Withdrawn"}</Badge>
+      <span className="text-muted">{request.assigneeName} · due {request.dueOn}</span>
+    </div>
+    <p className="mt-1">{request.question}</p>
+    {request.missingFacts.length ? <p className="text-muted">Missing: {request.missingFacts.join(", ")}</p> : null}
+    {request.status === "open" ? <StepRow enabled={enabled} reason={reason} action={action} step={{
+      kind: "resolve-confirm", refId: request.id, title: "Close this confirmation", submit: "Record the outcome",
+      summary: "Records what the project member confirmed, or withdraws the request. Nothing is sent.",
+      hidden: {}, fields: [{ name: "note", label: "What was confirmed, or why it is withdrawn", multiline: true }],
+      choices: { name: "status", legend: "Outcome", options: [
+        { value: "answered", label: "Answered — the fact is confirmed" },
+        { value: "withdrawn", label: "Withdrawn — no longer needed" }] },
+      attest: "I recorded that outcome.", pinned: `Request ${request.id.slice(0, 8)}`,
+    }} /> : null}
   </div>;
 }
 
@@ -141,9 +215,18 @@ function StepDialog({ step, action, close }: { step: StepView; action: (state: A
       </div>)}</dl> : null}
       {step.fields.map((field) => <label key={field.name} className="block text-sm">
         <span className="text-xs text-muted">{field.label}</span>
-        {field.multiline ? <textarea name={field.name} rows={4} required className="mt-1 w-full rounded border border-divider bg-panel p-2" />
-          : <input name={field.name} required className="mt-1 w-full rounded border border-divider bg-panel p-2" />}
+        {field.multiline ? <textarea name={field.name} rows={6} required defaultValue={field.value}
+          className="mt-1 w-full rounded border border-divider bg-panel p-2" />
+          : <input name={field.name} required defaultValue={field.value}
+            className="mt-1 w-full rounded border border-divider bg-panel p-2" />}
       </label>)}
+      {step.select ? <label className="block text-sm">
+        <span className="text-xs text-muted">{step.select.label}</span>
+        <select name={step.select.name} required defaultValue={step.select.options[0]?.value}
+          className="mt-1 w-full rounded border border-divider bg-panel p-2">
+          {step.select.options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+        </select>
+      </label> : null}
       {step.choices ? <fieldset className="space-y-2">
         <legend className="text-xs text-muted">{step.choices.legend}</legend>
         {step.choices.options.map((option, index) => <label key={option.value} className="flex min-h-11 items-center gap-3 text-sm">

@@ -5,6 +5,7 @@ import { readDecisionDraft } from "./decision-approval";
 import { readFollowupState } from "./followup-result";
 import { deriveProcurementForecast, type ProcurementBaseline } from "./procurement-forecast";
 import type { PackageCode } from "./proposal";
+import { releaseReadiness, type ReleaseReadiness } from "./release-readiness";
 import { replyClock, returnByDate, type ReplyClock } from "./reply-clock";
 import type { SupplierComparison } from "./supplier-comparison";
 import type { ReplyPackageFacts } from "./reply-facts";
@@ -42,6 +43,8 @@ export interface GcRevisionView {
   acceptedByName: string;
   result: ForecastResult;
   evidence: ReplyPackageFacts;
+  /** Which recorded baseline version this revision was computed against; the first is 1. */
+  baselineVersion: number;
   reply: GcReplyRef;
   sources: GcSourceLink[];
 }
@@ -114,8 +117,18 @@ export interface GcLiveInquiryView {
  * a step absent here is either done, stale, or still a CLI-only step.
  */
 export interface GcLiveStepsView {
-  /** Draft the follow-up from the current accepted revision (no provider or model call). */
-  draftFollowup: { forecastRevisionId: string } | null;
+  /**
+   * Draft the follow-up from the current accepted revision (no provider or model call). When the
+   * request is past its return-by date the step prefills a context-specific chase for exact human
+   * approval; nothing is sent, scheduled or repeated on a timer.
+   */
+  draftFollowup: { forecastRevisionId: string; prefill: GcDraftPrefill | null } | null;
+  /** Change the need-by date, appending a new baseline version and keeping the last as history. */
+  rebaseline: { priorBaselineVersion: number; currentRequiredWeek: number } | null;
+  /** Raise one internal confirmation request for a project member about an ambiguous fact. */
+  requestConfirmation: { suggestedQuestion: string; missing: string[] } | null;
+  /** Open internal confirmation requests recorded for this package. */
+  internalRequests: GcInternalRequestView[];
   /** Accept the reviewed reply as the next forecast revision. */
   acceptInquiryRevision: GcAcceptStepView | null;
   /** Accept the reviewed follow-up reply as the next forecast revision. */
@@ -158,6 +171,25 @@ export interface GcAcceptStepView {
   changeFromPreviousWeeks: number | null;
 }
 
+/** A proposed follow-up body, offered as an editable draft and never sent on its own. */
+export interface GcDraftPrefill {
+  objective: string;
+  selection: string;
+  bodyText: string;
+  /** Why this draft was proposed: the unanswered request and the fact it asks about. */
+  basis: string;
+}
+
+export interface GcInternalRequestView {
+  id: string;
+  question: string;
+  missingFacts: string[];
+  assigneeName: string;
+  dueOn: string;
+  status: "open" | "answered" | "withdrawn";
+  createdAt: Date;
+}
+
 export interface GcPackageView {
   /** Stable register identity, not a package code. */
   id: string;
@@ -175,7 +207,13 @@ export interface GcPackageView {
   /** Live pilot only: prices across independent counterparties, or why they cannot be compared. */
   comparison?: SupplierComparison;
   nextAction: string;
-  baseline: { id: string; baseline: ProcurementBaseline; reason: string; createdAt: Date; createdByName: string } | null;
+  /** The release-readiness record for this package, or null when no baseline is recorded. */
+  readiness: ReleaseReadiness | null;
+  baseline: { id: string; baseline: ProcurementBaseline; reason: string; createdAt: Date; createdByName: string;
+    /** The recorded baseline version; 1 unless the need-by date was re-baselined. */
+    version?: number;
+    /** Earlier baseline versions, newest first, kept as history after a re-baseline. */
+    history?: GcBaselineHistoryEntry[] } | null;
   revisions: GcRevisionView[];
   current: GcRevisionView | null;
   prior: GcRevisionView | null;
@@ -186,6 +224,14 @@ export interface GcPackageView {
   inquiry: GcLiveInquiryView | null;
   /** Present only for a pilot-backed package whose evidence is still readable. */
   steps: GcLiveStepsView | null;
+}
+
+export interface GcBaselineHistoryEntry {
+  version: number;
+  requiredWeek: number;
+  reason: string;
+  supersededAt: Date;
+  supersededReason: string;
 }
 
 export interface GcAuditEntry {
@@ -202,6 +248,10 @@ export interface GcAuditEntry {
 export interface GcLiveIntakeView {
   id: string;
   source: { messageId: string; threadId: string; from: string; subject: string };
+  /** The earlier intake on the same thread this record replaces, when the operator recorded one. */
+  supersedes: { id: string; subject: string; decidedAt: Date | null } | null;
+  /** The newer intake on the same thread that replaces this record, when one exists. */
+  supersededBy: { id: string; subject: string; decidedAt: Date | null } | null;
   bodySha256: string;
   proposalSha256: string;
   /** The deterministic package read the decision also pins, so a later scan cannot be substituted. */
@@ -347,7 +397,7 @@ async function readRevisions(db: Db, actor: Actor, baselineId: string) {
     return [{
       id: row.id, ordinal: row.ordinal, replyId: row.reply_id, snapshotSha256: row.reply_sha256,
       reason: row.reason, acceptedAt: row.accepted_at, acceptedByName: row.accepted_by_name,
-      result: row.result, evidence: row.evidence,
+      result: row.result, evidence: row.evidence, baselineVersion: 1,
       reply: { id: reply.id, receivedAt: reply.received_at, senderAddress: reply.sender_address,
         href: `/gc-intake/replies/${reply.id}` },
       sources: sources.rows.filter((source) => source.reply_id === row.reply_id).map((source) => ({
@@ -478,6 +528,16 @@ function buildPackage(input: {
     expiresAt: input.expiresAt, now: input.now,
   });
   const clock = requestClock(data, input.now);
+  const certainty = data?.current?.evidence.certainty;
+  const readiness = data ? releaseReadiness({
+    baseline: data.baseline.baseline,
+    revision: data.current ? { forecast: data.current.result.forecast, unknowns: data.current.result.unknowns,
+      certainty: certainty?.state === "found" ? certainty.value : null } : null,
+    decision: data.decision ? { status: data.decision.status, approvedAt: data.decision.approvedAt,
+      approvedByName: data.decision.approvedByName } : null,
+    followup: data.followup ? { state: data.followup.state, closureResolution: data.followup.closure?.resolution ?? null } : null,
+    clock,
+  }) : null;
   const action = summarizeNextAction({ status, decision: data?.decision?.status ?? null,
     followup: data?.followup?.state ?? null, weeksBeyondNeed: forecast?.weeksBeyondNeed ?? null,
     closureResolution: data?.followup?.closure?.resolution ?? null, clock });
@@ -491,7 +551,7 @@ function buildPackage(input: {
   return {
     id: input.id, name: input.name, code: input.code, codeVerified: input.codeVerified, sourceLabel: input.sourceLabel,
     jobReference: input.jobReference ?? null, status, needByWeek: data?.baseline.baseline.requiredWeek.value ?? null,
-    clock, nextAction: action,
+    clock, nextAction: action, readiness,
     baseline: data?.baseline ?? null, revisions: data?.revisions ?? [], current: data?.current ?? null,
     prior: data?.prior ?? null, decision: data?.decision ?? null, followup: data?.followup ?? null,
     audit: input.audit.filter((entry) => ids.has(entry.entityId)

@@ -9,12 +9,13 @@ import { liveFollowupCloseTarget, liveReplyFacts } from "./gmail-live-forecast";
 import { deriveProcurementForecast } from "./procurement-forecast";
 import {
   type ForecastResult, type GcAuditEntry, type GcDecisionView, type GcFollowupView, type GcLiveIntakeView,
-  type GcAcceptStepView, type GcLiveInquiryView, type GcLiveStepsView, type GcPackageView, type GcRevisionView,
-  type GcWorkspaceAdapter,
+  type GcAcceptStepView, type GcDraftPrefill, type GcInternalRequestView, type GcLiveInquiryView, type GcLiveStepsView,
+  type GcPackageView, type GcRevisionView, type GcWorkspaceAdapter,
 } from "./workspace-read-model";
 import { comparePackage } from "./live-comparison";
 import { listRejectedLiveIntakes, listLiveIntakes } from "./gmail-live-intake";
-import { replyClock } from "./reply-clock";
+import { releaseReadiness } from "./release-readiness";
+import { replyClock, type ReplyClock } from "./reply-clock";
 import { nextAction, packageLabel, packageStatus, sortPackages, type GcFollowupState } from "./workspace-summary";
 
 interface LiveFact {
@@ -29,6 +30,16 @@ interface LiveBaseline {
   reason: string;
   createdBy: string;
   createdAt: string;
+  /** The recorded version of this baseline; absent on rows written before a re-baseline existed. */
+  version?: number;
+}
+interface LiveBaselineHistoryEntry {
+  version: number;
+  baseline: ProcurementBaseline;
+  reason: string;
+  supersededAt: string;
+  supersededReason: string;
+  supersededBaselineSha256: string;
 }
 interface LiveRevision {
   id: string;
@@ -40,6 +51,8 @@ interface LiveRevision {
   reason: string;
   acceptedBy: string;
   acceptedAt: string;
+  /** The baseline version this revision was computed against; absent means the first. */
+  baselineVersion?: number;
 }
 interface InquiryRow {
   id: string;
@@ -60,6 +73,8 @@ interface InquiryRow {
   register_sha256: string | null;
   register_reviewed_by: string | null;
   forecast_baseline: LiveBaseline | null;
+  baseline_version: number;
+  baseline_history: LiveBaselineHistoryEntry[];
   forecast_revisions: LiveRevision[];
   created_at: Date;
   expires_at: Date;
@@ -148,7 +163,7 @@ function followupFor(row: FollowupRow, reply: ReplyRow | null, closure: ClosureR
 }
 
 function auditFor(inquiry: InquiryRow, followup: FollowupRow | null, reply: ReplyRow | null,
-  closure: ClosureRow | null, names: Map<string, string>): GcAuditEntry[] {
+  closure: ClosureRow | null, names: Map<string, string>, revisions: LiveRevision[] = []): GcAuditEntry[] {
   const entries: GcAuditEntry[] = [];
   const add = (eventType: string, entityType: string, entityId: string, occurredAt: Date | null, actorId: string | null,
     metadata: Record<string, unknown> = {}) => {
@@ -174,6 +189,12 @@ function auditFor(inquiry: InquiryRow, followup: FollowupRow | null, reply: Repl
     add("gc_forecast.revision_accepted", "gc_forecast_revision", followup.id, reply?.reviewed_at ?? null, reply?.reviewed_by ?? null,
       { snapshotSha256: reply?.reviewed_sha256 ?? "" });
     add("gc_followup.closed", "gc_followup_attempt", followup.id, closure?.closed_at ?? null, closure?.closed_by ?? null);
+  }
+  // Each accepted revision carries its own instants and digest, so the audit export names the
+  // actor who accepted the evidence and the baseline version it was computed against.
+  for (const revision of revisions) {
+    add("gc_forecast.revision_accepted", "gc_forecast_revision", revision.id, new Date(revision.acceptedAt),
+      revision.acceptedBy, { snapshotSha256: revision.registerSha256, baselineVersion: revision.baselineVersion ?? 1 });
   }
   return entries.sort((a, b) => b.occurredAt.getTime() - a.occurredAt.getTime());
 }
@@ -208,17 +229,65 @@ function acceptView(input: {
   };
 }
 
+const ascii = (value: string) => value.replace(/[^\x20-\x7e]/g, " ").replace(/\s+/g, " ").trim();
+
+/** The plain-words name of the fact a forecast is missing, for the chase draft to ask about. */
+function gapPhrase(unknown: string) {
+  if (/lead time is unavailable/i.test(unknown)) return "lead time";
+  if (/basis/i.test(unknown)) return "the trigger the lead time runs from";
+  if (/certainty/i.test(unknown)) return "whether the figure is an estimate or a commitment";
+  if (/dependency/i.test(unknown)) return "the dependency relationship";
+  return "the fact this request was meant to confirm";
+}
+
+/**
+ * The chase a request earns once its return-by date has passed and a fact it asked for is still
+ * missing. It is only ever a draft a person approves: no timer drafts, schedules or sends
+ * anything, and one inquiry carries at most one follow-up, so a chase cannot repeat itself
+ * unattended.
+ */
+function chasePrefill(inquiry: InquiryRow, clock: ReplyClock, name: string, unknowns: readonly string[]):
+  GcDraftPrefill | null {
+  if (!clock.returnBy || clock.daysBeforeReturnBy === null || clock.daysBeforeReturnBy >= 0) return null;
+  if (clock.request !== "inquiry" || !unknowns.length) return null;
+  const subject = ascii(name) || "this package";
+  const fact = gapPhrase(unknowns[0]!);
+  const basis = ascii(inquiry.forecast_baseline?.baseline.leadTimeBasis ?? "");
+  const sentOn = inquiry.approved_at ? inquiry.approved_at.toISOString().slice(0, 10) : "earlier";
+  return {
+    objective: `Confirm the ${subject} ${fact}`,
+    selection: `The ${fact} this request asked for`,
+    bodyText: [
+      `Following up on the ${subject} request sent ${sentOn}: its return-by date of ${clock.returnBy} has passed,`
+        + ` and the record still has no ${fact}.`, "",
+      `Could you confirm, for ${subject}:`,
+      `1. The current lead time in weeks.`,
+      basis ? `2. The point in the work the lead time runs from (${basis}).` : "2. The point in the work the lead time runs from.",
+      "3. Whether those figures are an estimate or a commitment.", "",
+      `A short reply is enough. If you cannot answer now, say when you can and we will re-plan.`,
+    ].join("\n"),
+    basis: `The return-by date ${clock.returnBy} passed and ${fact} is still missing from the record. `
+      + "This text is editable and is not sent until you approve this exact draft.",
+  };
+}
+
 /** Which guarded pilot steps are still actionable, from stored digests only. */
-async function stepsFor({ inquiry, followup, reply, binding, db }: {
+async function stepsFor({ inquiry, followup, reply, binding, db, clock, name, internalRequests }: {
   inquiry: InquiryRow; followup: FollowupRow | null; reply: ReplyRow | null;
   binding: Pick<LiveWorkspaceSource["binding"], "orgId" | "bindingId">; db: pg.Pool;
+  clock: ReplyClock; name: string; internalRequests: GcInternalRequestView[];
 }): Promise<GcLiveStepsView> {
-  const tip = inquiry.forecast_revisions.at(-1) ?? null;
-  const accepted = new Set(inquiry.forecast_revisions.map((item) => item.registerSha256));
+  // A re-baselined record keeps its older revisions as history; only the current version's
+  // revisions can be a forecast, a prior week or an accepted digest.
+  const version = inquiry.baseline_version ?? 1;
+  const active = inquiry.forecast_revisions.filter((item) => (item.baselineVersion ?? 1) === version);
+  const tip = active.at(-1) ?? null;
+  const accepted = new Set(active.map((item) => item.registerSha256));
   const hasBaseline = !!inquiry.forecast_baseline;
   const reviewedRegister = !!inquiry.register_reviewed_by && !!inquiry.register_sha256;
   const previousWeek = tip?.result.forecast?.week ?? null;
-  const draftFollowup = hasBaseline && reviewedRegister && tip && !followup ? { forecastRevisionId: tip.id } : null;
+  const draftFollowup = hasBaseline && reviewedRegister && tip && !followup
+    ? { forecastRevisionId: tip.id, prefill: chasePrefill(inquiry, clock, name, tip.result.unknowns) } : null;
   const acceptInquiryRevision = hasBaseline && reviewedRegister && inquiry.register_sha256 && !accepted.has(inquiry.register_sha256)
     ? acceptView({ digest: inquiry.register_sha256, priorRevisionId: tip?.id ?? null,
       replyId: (inquiry.envelope.subject ?? "Recorded reply").slice(0, 120), receivedAt: inquiry.created_at,
@@ -242,8 +311,29 @@ async function stepsFor({ inquiry, followup, reply, binding, db }: {
   const recordFollowupReply = followup?.status === "provider_accepted" && !reply ? { refId: followup.id } : null;
   const reviewFollowupReply = reply && !reply.reviewed_by && followup
     ? { refId: followup.id, replySha256: reply.reply_sha256 } : null;
-  return { draftFollowup, acceptInquiryRevision, acceptFollowupRevision, closeFollowup,
+  const rebaseline = hasBaseline ? { priorBaselineVersion: version,
+    currentRequiredWeek: inquiry.forecast_baseline!.baseline.requiredWeek.value } : null;
+  return { draftFollowup, acceptInquiryRevision, acceptFollowupRevision, closeFollowup, rebaseline,
+    requestConfirmation: confirmationHint(inquiry), internalRequests,
     recordInquiryReply, recordFollowupReply, reviewInquiryReply, reviewFollowupReply };
+}
+
+/**
+ * An internal confirmation is warranted when the record itself is ambiguous: a fact the model
+ * could not read, a package relationship nobody recorded, or a pinned contact that never was.
+ * The suggestion names what is missing; the operator writes the question and picks the person.
+ */
+function confirmationHint(inquiry: InquiryRow): GcLiveStepsView["requestConfirmation"] {
+  const unknownFacts = (inquiry.reviewed_facts ?? []).filter((fact) => fact.state !== "provisional")
+    .map((fact) => fact.field);
+  const missing = [...new Set([...unknownFacts,
+    ...(inquiry.forecast_baseline?.baseline.dependency.kind === "unknown" ? ["dependency"] : []),
+    ...(inquiry.contact_id ? [] : ["contact"])])];
+  const name = inquiry.forecast_baseline ? packageLabel(inquiry.forecast_baseline.packageCode) : "this package";
+  const question = missing.length
+    ? `Confirm ${missing.join(", ")} for ${name} before it is released`
+    : `Confirm the scope, contact and need-by week for ${name} before it is released`;
+  return { suggestedQuestion: ascii(question).slice(0, 1000), missing };
 }
 
 type LiveAttachmentRow = { intake_id: string; filename: string; mime_type: string; size_bytes: number;
@@ -291,6 +381,10 @@ function toLiveIntakeView(row: Awaited<ReturnType<typeof listLiveIntakes>>[numbe
             : `Pier could not read any text from this ${item.mime_type} file` })),
     decision: row.decision ? { kind: row.decision, projectId: row.project_id, reason: row.decision_reason ?? "",
       decidedByName: row.decided_by_name ?? "Recorded operator", decidedAt: row.decided_at ?? new Date() } : null,
+    supersedes: row.prior_intake_id ? { id: row.prior_intake_id,
+      subject: row.supersedes_subject ?? "Earlier intake on this thread", decidedAt: row.supersedes_decided_at } : null,
+    supersededBy: row.superseded_by_id ? { id: row.superseded_by_id,
+      subject: row.superseded_by_subject ?? "Later intake on this thread", decidedAt: row.superseded_by_decided_at } : null,
     expiresAt: row.expires_at,
   };
 }
@@ -313,8 +407,8 @@ export function createLiveWorkspaceAdapter(ctx: LiveWorkspaceSource): GcWorkspac
                   provider_message_id, provider_thread_id,
                   rfc_message_id, (register is not null) as has_register,
                   (select jsonb_agg(fact) from jsonb_array_elements(register->'proposal'->'facts') as fact) as reviewed_facts,
-                  register_sha256, register_reviewed_by, forecast_baseline, forecast_revisions,
-                  created_at, expires_at
+                  register_sha256, register_reviewed_by, forecast_baseline, baseline_version, baseline_history,
+                  forecast_revisions, created_at, expires_at
              from gc_gmail_test_inquiries
             where (org_id,binding_id) = ($1,$2) and project_id = $3 order by created_at desc, id`,
           [ctx.binding.orgId, ctx.binding.bindingId, projectId]),
@@ -349,6 +443,24 @@ export function createLiveWorkspaceAdapter(ctx: LiveWorkspaceSource): GcWorkspac
         .map((row) => [row.id, row.display_name]) : []);
       const followupByInquiry = new Map(followups.rows.map((row) => [row.inquiry_id, row]));
       const replyByFollowup = new Map(replies.map((row) => [row.followup_id, row]));
+      // Internal confirmations are questions to project members, never email; an open one is part of
+      // the package's state, so the register and the package card show it on the same read.
+      const requestRows = leaseHealthy ? (await ctx.db.query<{
+        id: string; inquiry_id: string | null; question: string; missing_facts: string[]; assignee_name: string | null;
+        due_on: string; status: "open" | "answered" | "withdrawn"; created_at: Date }>(
+        `select r.id, r.inquiry_id, r.question, r.missing_facts, u.display_name as assignee_name,
+                to_char(r.due_on, 'YYYY-MM-DD') as due_on, r.status, r.created_at
+           from gc_internal_requests r left join users u on u.id = r.assignee_id
+          where (r.org_id, r.binding_id) = ($1,$2) and r.project_id = $3 and r.expires_at > clock_timestamp()
+          order by r.status, r.due_on, r.created_at`, [ctx.binding.orgId, ctx.binding.bindingId, projectId])).rows : [];
+      const requestsByInquiry = new Map<string, GcInternalRequestView[]>();
+      for (const row of requestRows) {
+        if (!row.inquiry_id) continue;
+        requestsByInquiry.set(row.inquiry_id, [...(requestsByInquiry.get(row.inquiry_id) ?? []), {
+          id: row.id, question: row.question, missingFacts: row.missing_facts,
+          assigneeName: row.assignee_name ?? "Recorded project member", dueOn: row.due_on, status: row.status,
+          createdAt: row.created_at }]);
+      }
       const packages: GcPackageView[] = [];
       for (const inquiry of inquiries.rows) {
         const followup = followupByInquiry.get(inquiry.id) ?? null;
@@ -360,6 +472,7 @@ export function createLiveWorkspaceAdapter(ctx: LiveWorkspaceSource): GcWorkspac
         // Suppress forecast, evidence, recipient and body in the read model itself; the sweeper is not instant.
         const expired = !leaseHealthy || inquiry.expires_at.getTime() <= now.getTime();
         const baselineRow = expired ? null : inquiry.forecast_baseline;
+        const version = inquiry.baseline_version ?? 1;
         const revisions = (expired ? [] : inquiry.forecast_revisions).map((revision, index): GcRevisionView => {
           const lead = revision.evidence.leadWeeks;
           const source = lead.state !== "conflicting" ? lead.source : null;
@@ -368,14 +481,17 @@ export function createLiveWorkspaceAdapter(ctx: LiveWorkspaceSource): GcWorkspac
             reason: revision.reason, acceptedAt: new Date(revision.acceptedAt),
             acceptedByName: names.get(revision.acceptedBy) ?? "Recorded operator",
             result: revision.result, evidence: revision.evidence,
+            baselineVersion: revision.baselineVersion ?? 1,
             reply: { id: revision.replyMessageId, receivedAt: new Date(revision.acceptedAt),
               senderAddress: "Recorded Gmail reply", href: followup ? `#live-reply-${inquiry.id}` : `#inquiry-${inquiry.id}` },
             sources: source ? [{ role: "attachment", artifactId: source.artifactId, providerSourceId: source.providerSourceId,
               filename: source.providerSourceId, sha256: revision.registerSha256 }] : [],
           };
         });
-        const current = revisions.at(-1) ?? null;
-        const prior = revisions.at(-2) ?? null;
+        // Revisions accepted against an earlier baseline stay visible as history, never as the forecast.
+        const active = revisions.filter((revision) => revision.baselineVersion === version);
+        const current = active.at(-1) ?? null;
+        const prior = active.at(-2) ?? null;
         const tipRevisionId = current?.id ?? null;
         const forecast = current?.result.forecast ?? null;
         const status = packageStatus({ hasBaseline: !!baselineRow,
@@ -384,7 +500,7 @@ export function createLiveWorkspaceAdapter(ctx: LiveWorkspaceSource): GcWorkspac
         const decision = followup && !expired
           ? decisionFor(followup, tipRevisionId, names.get(followup.approved_by ?? followup.created_by) ?? null) : null;
         const followupView = followup && !expired ? followupFor(followup, reply, closure, tipRevisionId, names) : null;
-        const audit = auditFor(inquiry, followup, reply, closure, names);
+        const audit = auditFor(inquiry, followup, reply, closure, names, expired ? [] : inquiry.forecast_revisions);
         const inquiryView: GcLiveInquiryView = {
           id: inquiry.id, status: inquiry.status, envelope: expired ? null : inquiry.envelope, sha256: inquiry.envelope_sha256,
           approvedAt: inquiry.approved_at, approvedByName: inquiry.approved_by ? names.get(inquiry.approved_by) ?? null : null,
@@ -392,12 +508,6 @@ export function createLiveWorkspaceAdapter(ctx: LiveWorkspaceSource): GcWorkspac
             threadId: inquiry.provider_thread_id ?? "", rfcMessageId: inquiry.rfc_message_id } : null,
           registerReviewed: !expired && !!inquiry.register_reviewed_by, expiresAt: inquiry.expires_at, expired,
         };
-        // A pilot row whose stored baseline is incomplete offers no steps: a step needs a real
-        // baseline to recompute against, and one malformed row must not take the whole page down.
-        // A pilot row with a malformed baseline offers no steps: a step needs a real baseline to
-        // recompute against. A row with none at all keeps them, since recording a reply comes first.
-        const steps = expired || (inquiry.forecast_baseline !== null && !inquiry.forecast_baseline.baseline) ? null
-          : await stepsFor({ inquiry, followup, reply, binding: ctx.binding, db: ctx.db });
         // Only a request the counterpart actually received has a clock: a draft, approved, sending or
         // uncertain inquiry asked nobody for anything, so it reads "nothing sent" instead of a countdown.
         const followupSent = followupView?.status === "provider_accepted" && !!followupView.returnBy;
@@ -408,18 +518,38 @@ export function createLiveWorkspaceAdapter(ctx: LiveWorkspaceSource): GcWorkspac
             now, sent: true })
           : replyClock({ request: "inquiry", returnBy: inquirySent ? inquiry.envelope.returnBy ?? null : null,
             replyReceivedAt: inquirySent ? current?.reply.receivedAt ?? null : null, now, sent: inquirySent });
+        const name = baselineRow?.baseline ? packageLabel(baselineRow.packageCode) : "Trade package (not yet interpreted)";
+        // A pilot row whose stored baseline is incomplete offers no steps: a step needs a real
+        // baseline to recompute against, and one malformed row must not take the whole page down.
+        // A row with none at all keeps them, since recording a reply comes first.
+        const steps = expired || (inquiry.forecast_baseline !== null && !inquiry.forecast_baseline.baseline) ? null
+          : await stepsFor({ inquiry, followup, reply, binding: ctx.binding, db: ctx.db, clock, name,
+            internalRequests: requestsByInquiry.get(inquiry.id) ?? [] });
+        const certainty = current?.evidence.certainty;
+        const readiness = baselineRow?.baseline ? releaseReadiness({
+          baseline: baselineRow.baseline,
+          revision: current ? { forecast: current.result.forecast, unknowns: current.result.unknowns,
+            certainty: certainty?.state === "found" ? certainty.value : null } : null,
+          decision: decision ? { status: decision.status, approvedAt: decision.approvedAt,
+            approvedByName: decision.approvedByName } : null,
+          followup: followupView ? { state: followupView.state, closureResolution: closure?.resolution ?? null } : null,
+          clock,
+        }) : null;
         packages.push({
           id: inquiry.id,
-          name: baselineRow?.baseline ? packageLabel(baselineRow.packageCode) : "Trade package (not yet interpreted)",
+          name,
           code: baselineRow?.baseline ? baselineRow.packageCode ?? null : null,
           codeVerified: !!baselineRow?.baseline,
           sourceLabel: "Live Gmail pilot register", jobReference: jobReferenceFor(inquiry), status, needByWeek: baselineRow?.baseline?.requiredWeek?.value ?? null,
-          clock,
+          clock, readiness,
           nextAction: nextAction({ status, decision: decision?.status ?? null, followup: followupView?.state ?? null,
             weeksBeyondNeed: forecast?.weeksBeyondNeed ?? null, closureResolution: closure?.resolution ?? null, clock }),
           baseline: baselineRow?.baseline ? { id: `live-baseline-${inquiry.id}`, baseline: baselineRow.baseline,
             reason: baselineRow.reason, createdAt: new Date(baselineRow.createdAt),
-            createdByName: names.get(baselineRow.createdBy) ?? "Recorded operator" } : null,
+            createdByName: names.get(baselineRow.createdBy) ?? "Recorded operator", version,
+            history: (expired ? [] : inquiry.baseline_history ?? []).slice().reverse().map((entry) => ({
+              version: entry.version, requiredWeek: entry.baseline.requiredWeek.value, reason: entry.reason,
+              supersededAt: new Date(entry.supersededAt), supersededReason: entry.supersededReason })) } : null,
           revisions, current, prior, decision, followup: followupView, audit, inquiry: inquiryView, steps,
         });
       }
