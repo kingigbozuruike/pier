@@ -64,10 +64,10 @@ export function nextAction(input: {
   if (followup === "awaiting_reply") return "Await the counterpart reply";
   if (followup === "open_send_failed_or_uncertain") return "Resolve the delivery outcome";
   if (followup === "reply_matched_forecast_unreviewed") return "Accept the reply into the forecast";
-  if (followup === "not_sent") return "Dispatch the approved follow-up";
-  if (decision === "approved") return "Queue the approved follow-up";
   if (decision === "draft") return "Approve or revise the decision";
   if (decision === "stale") return "Re-draft the decision against current evidence";
+  if (decision === "approved" && followup === "not_sent") return "Dispatch the approved follow-up";
+  if (decision === "approved") return "Queue the approved follow-up";
   return status === "unknown" ? "Provide the missing dependency fact" : "Record a follow-up decision";
 }
 

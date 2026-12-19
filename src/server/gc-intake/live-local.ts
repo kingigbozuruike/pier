@@ -1,0 +1,84 @@
+import type { Actor } from "../actor";
+import { getConfig } from "../config";
+import { getPool } from "../db/pool";
+import { requireGmailRetentionHealthy } from "../mail/gmail-pilot-retention";
+import { googleGmailLiveTestTransport } from "../mail/gmail-google-transport";
+import type { LiveContext } from "./gmail-live-test";
+import { GmailReadOnlyPilot } from "./gmail-readonly-pilot";
+import { randomUUID } from "node:crypto";
+
+export interface LiveLocalConfig {
+  orgId: string;
+  bindingId: string;
+  mailboxAddress: string;
+}
+
+export interface LiveActionPolicy {
+  approve: boolean;
+  send: boolean;
+  reason: string;
+}
+
+const read = (name: string) => process.env[name]?.trim() ?? "";
+
+export function localLiveConfig(): LiveLocalConfig | null {
+  const orgId = read("PIER_GMAIL_ORG_ID");
+  const bindingId = read("PIER_GMAIL_BINDING_ID");
+  const mailboxAddress = read("PIER_GMAIL_MAILBOX_ADDRESS");
+  return orgId && bindingId && mailboxAddress ? { orgId, bindingId, mailboxAddress } : null;
+}
+
+/** The pilot store is a dedicated loopback database (`pier_gmail_local`), never the product database. */
+export function pilotDatabaseConfigured(): boolean {
+  try {
+    const url = new URL(getConfig().databaseUrl);
+    return url.protocol === "postgres:" && url.hostname === "127.0.0.1" && url.pathname === "/pier_gmail_local" && !url.search;
+  } catch {
+    return false;
+  }
+}
+
+export function liveWorkspaceConfigured(): boolean {
+  return getConfig().mode === "local" && pilotDatabaseConfigured() && localLiveConfig() !== null;
+}
+
+/**
+ * Approval writes only the pilot row and needs the live-test gate. Sending additionally needs the
+ * read gate (Sent-copy read-back), the send gate and the one allowed recipient. Nothing else opens them.
+ */
+export function liveActionPolicy(env: Record<string, string | undefined> = process.env): LiveActionPolicy {
+  if (env.PIER_GMAIL_LOCAL_ENABLE !== "1" || env.PIER_GMAIL_LIVE_TEST !== "1") {
+    return { approve: false, send: false, reason: "The local Gmail live-test gate is not enabled for this workspace." };
+  }
+  if (env.PIER_GMAIL_READ_ENABLE !== "1" || env.PIER_GMAIL_SEND_ENABLE !== "1" || !env.PIER_GMAIL_TEST_RECIPIENT) {
+    return { approve: true, send: false,
+      reason: "Approval is available, but a live send needs the read gate, the send gate and the allowed test recipient." };
+  }
+  return { approve: true, send: true, reason: "" };
+}
+
+export async function createLiveContext(actor: Actor, projectId: string): Promise<LiveContext> {
+  if (!liveWorkspaceConfigured()) throw new Error("The local Gmail live workspace is not configured for this database.");
+  const config = localLiveConfig()!;
+  if (config.orgId !== actor.orgId) throw new Error("The Gmail binding belongs to another tenant.");
+  const clientId = read("PIER_GMAIL_CLIENT_ID");
+  const clientSecret = read("PIER_GMAIL_CLIENT_SECRET");
+  const encodedKey = read("PIER_GMAIL_TOKEN_ENCRYPTION_KEY");
+  const encryptionKey = encodedKey ? Buffer.from(encodedKey, "base64") : Buffer.alloc(0);
+  if (!clientId || !clientSecret || encryptionKey.length !== 32 || encryptionKey.toString("base64") !== encodedKey) {
+    throw new Error("Live Gmail credentials are not configured.");
+  }
+  const db = getPool();
+  const operator = { userId: actor.userId, sessionId: randomUUID() };
+  const binding = { orgId: config.orgId, bindingId: config.bindingId, email: config.mailboxAddress };
+  const ready = async () => { await requireGmailRetentionHealthy(db); };
+  const policy = {
+    mailboxAddress: config.mailboxAddress, excludedLabels: ["SPAM", "TRASH", "DRAFT", "SENT"], knownThreads: [],
+    projects: [{ projectId, jobIds: [], expectedSenders: [], subjectPhrases: [] }],
+  };
+  const pilot = new GmailReadOnlyPilot(db, {
+    operator, binding, clientId, clientSecret, encryptionKey, testSendGrant: true as const,
+  }, policy, googleGmailLiveTestTransport(globalThis.fetch, ready));
+  return { db, pilot, operator, binding, policy, ready,
+    actor: { orgId: actor.orgId, userId: actor.userId, role: actor.role, displayName: actor.displayName, orgName: actor.orgName } };
+}

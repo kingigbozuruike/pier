@@ -4,6 +4,7 @@ import { getSessionProvider } from "@/server/auth/session";
 import { getConfig } from "@/server/config";
 import { AppError } from "@/server/errors";
 import { canViewGcWorkspace } from "@/server/gc-intake/workspace-access";
+import { liveWorkspaceConfigured } from "@/server/gc-intake/live-local";
 import { loadGcWorkspace } from "@/server/gc-intake/workspace-read-model";
 import { needsAttention } from "@/server/gc-intake/workspace-summary";
 import { nativeNotFound } from "@/server/not-found";
@@ -25,5 +26,6 @@ export default async function GcWorkspacePage({ params, searchParams }: {
     ? { ...workspace, packages: workspace.packages.filter((pkg) => needsAttention({
       status: pkg.status, decision: pkg.decision?.status ?? null, followup: pkg.followup?.state ?? null })) }
     : workspace;
-  return <GcWorkspaceView workspace={filtered} attentionOnly={attentionOnly} />;
+  const liveHref = liveWorkspaceConfigured() ? `/projects/${projectId}/gc/live` : undefined;
+  return <GcWorkspaceView workspace={filtered} attentionOnly={attentionOnly} liveHref={liveHref} />;
 }

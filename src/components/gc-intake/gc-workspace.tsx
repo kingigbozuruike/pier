@@ -2,6 +2,8 @@ import { AlertTriangle, ArrowLeft, Ban, CircleCheck, Clock, Download, FileText, 
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { Badge, Callout, Card, CardHeader, EmptyState, formatDateTime, PageHeader, type Tone } from "@/components/ui";
+import { LiveDraftActions, type LiveActionPolicyView, type LiveDraft } from "@/components/gc-intake/live-actions";
+import type { ActionState } from "@/server/action-state";
 import { assessRecordedAlternatives } from "@/server/gc-intake/workspace-alternatives";
 import { packageCountLine } from "@/server/gc-intake/workspace-summary";
 import type {
@@ -52,8 +54,10 @@ const digestLabels: Record<string, string> = {
 };
 
 const auditLabels: Record<string, string> = {
+  "gc_inquiry.drafted": "Inquiry drafted",
   "gc_inquiry.approved": "Inquiry approved",
-  "gc_inquiry.provider_accepted": "Inquiry accepted by simulator, no email delivered",
+  "gc_inquiry.provider_accepted": "Inquiry send recorded",
+  "gc_inquiry.uncertain": "Inquiry delivery unknown",
   "gc_trade_reply.matched": "Reply matched",
   "gc_forecast.baseline_created": "Forecast baseline recorded",
   "gc_forecast.revision_accepted": "Forecast revision accepted",
@@ -61,7 +65,7 @@ const auditLabels: Record<string, string> = {
   "gc_decision.drafted": "Follow-up decision drafted",
   "gc_decision.approved": "Follow-up decision approved",
   "gc_followup.queued": "Follow-up attempt queued",
-  "gc_followup.provider_accepted": "Follow-up accepted by simulator, no email delivered",
+  "gc_followup.provider_accepted": "Follow-up send recorded",
   "gc_followup.invalidated": "Follow-up attempt invalidated",
   "gc_followup.uncertain": "Follow-up delivery unknown",
   "gc_followup.closed": "Follow-up closed",
@@ -70,6 +74,62 @@ const auditLabels: Record<string, string> = {
 function codeText(pkg: GcPackageView) {
   if (pkg.code && pkg.codeVerified) return `Code ${pkg.code}`;
   return pkg.code ? "No package code · synthetic sheet row" : "No package code";
+}
+
+function draftStatus(raw: string): LiveDraft["status"] {
+  const known: LiveDraft["status"][] = ["draft", "approved", "sending", "provider_accepted", "uncertain", "thread_mismatch", "expired"];
+  return known.includes(raw as LiveDraft["status"]) ? raw as LiveDraft["status"] : "uncertain";
+}
+
+function LivePilotCard({ pkg, actions, expiresAt, asOf }: { pkg: GcPackageView; actions: GcLiveActionSet;
+  expiresAt: Date | null; asOf: Date }) {
+  const inquiry = pkg.inquiry;
+  const followup = pkg.followup;
+  const decision = pkg.decision;
+  const expires = inquiry?.expiresAt ?? expiresAt;
+  const expired = expires ? expires.getTime() <= asOf.getTime() : false;
+  return <Card>
+    <CardHeader title={`${pkg.name} · Live Gmail pilot actions`}
+      description={expired ? "The pilot rows for this package have expired; no approval or send is possible."
+        : "Exact approval and the existing live-gated send. Each action rechecks the digest, recipient and pinned basis."} />
+    <div className="space-y-4 p-4 text-sm">
+      {inquiry ? <section>
+        <h3 className="font-semibold">Initial inquiry</h3>
+        {inquiry.envelope ? <p className="text-xs text-muted">Recipient {inquiry.envelope.to} · subject “{inquiry.envelope.subject}” · see the exact message</p>
+          : <p className="text-xs text-muted">The exact message is no longer retained.</p>}
+        <div className="mt-2"><LiveDraftActions draft={{
+          kind: "inquiry", refId: inquiry.id, sha256: inquiry.sha256, status: expired || inquiry.expired ? "expired" : inquiry.status,
+          recipient: inquiry.envelope?.to ?? "Not retained", subject: inquiry.envelope?.subject ?? "Not retained",
+          body: inquiry.envelope?.bodyText ?? "",
+          pinned: inquiry.registerReviewed ? "Reviewed Gmail register" : "Gmail proposal (unreviewed)",
+          receipt: inquiry.sent?.messageId ?? null,
+        }} policy={actions.policy} approve={actions.approve} send={actions.send} /></div>
+      </section> : null}
+      {!decision && !expired ? <p className="text-xs text-muted">
+        No follow-up yet. It needs a reviewed reply and an accepted forecast revision first; recording a pilot reply stays a
+        guarded operator step, not a browser action.
+      </p> : null}
+      {decision && followup ? <section>
+        <h3 className="font-semibold">Follow-up</h3>
+        <p className="text-xs text-muted">Pinned forecast revision {(followup.pinnedForecastRevisionId ?? followup.forecastRevisionId)?.slice(0, 8) ?? "not recorded"} ·
+          exact payload digest frozen</p>
+        <div className="mt-2"><LiveDraftActions draft={{
+          kind: "followup", refId: decision.id, sha256: decision.payloadSha256, status: expired ? "expired" : draftStatus(followup.status),
+          recipient: decision.payload.participant.email, subject: decision.payload.subject, body: decision.payload.body,
+          pinned: `Forecast revision ${(followup.pinnedForecastRevisionId ?? followup.forecastRevisionId)?.slice(0, 8) ?? "not recorded"}`,
+          receipt: followup.providerMessageId,
+        }} policy={actions.policy} approve={actions.approve} send={actions.send} /></div>
+      </section> : null}
+      {expired ? null : !actions.policy.approve ? <p className="text-xs text-muted">
+        Nothing here is enabled: exact approval unlocks only when the operator enables the local Gmail live-test gate
+        (<code>PIER_GMAIL_LOCAL_ENABLE=1</code>, <code>PIER_GMAIL_LIVE_TEST=1</code>). Approval never sends.
+      </p> : !actions.policy.send ? <p className="text-xs text-muted">
+        Live send stays closed until the operator also sets the read gate, the send gate and one allowed test recipient
+        (<code>PIER_GMAIL_READ_ENABLE=1</code>, <code>PIER_GMAIL_SEND_ENABLE=1</code>, <code>PIER_GMAIL_TEST_RECIPIENT</code>).
+        Approval never sends on its own.
+      </p> : null}
+    </div>
+  </Card>;
 }
 
 function StatusBadge({ status }: { status: GcPackageStatus }) {
@@ -87,7 +147,15 @@ function Digests({ entries }: { entries: { label: string; value: string }[] }) {
   </details>;
 }
 
-export function GcWorkspaceView({ workspace, attentionOnly }: { workspace: GcWorkspace; attentionOnly: boolean }) {
+export interface GcLiveActionSet {
+  approve: (state: ActionState, form: FormData) => Promise<ActionState>;
+  send: (state: ActionState, form: FormData) => Promise<ActionState>;
+  policy: LiveActionPolicyView;
+}
+
+export function GcWorkspaceView({ workspace, attentionOnly, liveActions, liveHref }: {
+  workspace: GcWorkspace; attentionOnly: boolean; liveActions?: GcLiveActionSet; liveHref?: string;
+}) {
   const base = `/projects/${workspace.project.id}/gc`;
   const anchor = workspace.packages.find((pkg) => pkg.baseline)?.baseline?.baseline.timeBasis.origin;
   const sourceNote = [...new Set(workspace.packages.map((pkg) => pkg.sourceLabel))].join(" · ");
@@ -100,16 +168,27 @@ export function GcWorkspaceView({ workspace, attentionOnly }: { workspace: GcWor
         </Link>}
         title="GC procurement workspace"
         description={<>{workspace.project.name}{workspace.project.jobReference ? <> · Job <span className="font-mono break-all">{workspace.project.jobReference}</span></> : null}</>}
-        actions={workspace.packages.length ? <a className="btn btn-secondary" download href={`${base}/register`}>
-          <Download aria-hidden="true" className="size-4" /> Export CSV
-        </a> : undefined}
+        actions={(workspace.packages.length || liveHref) ? <div className="flex flex-wrap items-center gap-2">
+          {liveHref ? <Link href={liveHref} className="btn btn-secondary">Live pilot</Link> : null}
+          {workspace.packages.length && workspace.transport !== "live" ? <a className="btn btn-secondary" download href={`${base}/register`}>
+            <Download aria-hidden="true" className="size-4" /> Export CSV
+          </a> : null}
+        </div> : undefined}
       />
       <Callout tone="warning" title="Synthetic workspace">
-        Every record below is fictional demo data. Transport is <strong>{workspace.transport === "live" ? "Live" : "Simulated"}</strong> —
-        no email is delivered and no supplier, spend or purchase is connected. Supplier statements are unverified assertions,
-        not commitments or confirmed capacity.
+        Every project record below is fictional demo data; no supplier, spend or purchase is connected. Transport is{" "}
+        <strong>{workspace.transport === "live" ? "Live" : "Simulated"}</strong> —{" "}
+        {workspace.transport === "live"
+          ? "a real email goes only to the founder-controlled test address below, and nothing is sent until the separate send step after an exact approval."
+          : "no email is delivered."}{" "}
+        Supplier statements are unverified assertions, not commitments or confirmed capacity.
         {workspace.label ? ` Source: ${workspace.label}.` : null}
       </Callout>
+      {workspace.transport === "live" && workspace.expiresAt ? <Callout tone="warning" title="Live pilot rows expire">
+        These records live in the dedicated Gmail pilot store and are deleted after {formatDateTime(workspace.expiresAt)}.
+        After that the register shows <strong>Expired</strong> and no forecast; nothing is copied into the product tables,
+        so live pilot rows are not in the CSV export.
+      </Callout> : null}
       <section id="register" aria-labelledby="register-heading" className="space-y-3 scroll-mt-24">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -130,6 +209,8 @@ export function GcWorkspaceView({ workspace, attentionOnly }: { workspace: GcWor
         </EmptyState></Card>}
       </section>
       {decisionPackages.map((pkg) => <DecisionDetail key={pkg.id} pkg={pkg} transport={workspace.transport} />)}
+      {liveActions ? workspace.packages.filter((pkg) => pkg.inquiry || pkg.decision).map((pkg) =>
+        <LivePilotCard key={`live-${pkg.id}`} pkg={pkg} actions={liveActions} expiresAt={workspace.expiresAt} asOf={workspace.asOf} />) : null}
       <ProjectAudit audit={workspace.audit} />
     </div>
   );
@@ -425,9 +506,11 @@ function FollowThrough({ pkg, transport }: { pkg: GcPackageView; transport: GcWo
     { label: "Proposed", done: !!decision, detail: decision ? `drafted ${formatDateTime(decision.createdAt)} by ${decision.createdByName}` : null },
     { label: "Approved", done: !!decision?.approvedAt,
       detail: decision?.approvedAt ? `${decision.approvedByName ?? "Recorded approver"} · ${formatDateTime(decision.approvedAt)}${decision.status === "stale" ? " · approved, then superseded by a later reply" : ""}` : null },
-    { label: "Queued", done: !!followup, detail: followup ? `${formatDateTime(followup.queuedAt)} by ${followup.queuedByName}` : null },
-    { label: "Accepted by simulator", done: followup?.status === "provider_accepted",
-      detail: followup?.providerMessageId ? `no email delivered · receipt ${followup.providerMessageId}` : null },
+    { label: "Queued", done: !!followup && followup.status !== "draft" && followup.status !== "approved",
+      detail: followup?.status === "draft" ? null : followup?.status === "approved" ? "approved — no send attempt recorded yet"
+        : followup ? `${formatDateTime(followup.queuedAt)} by ${followup.queuedByName}` : null },
+    { label: transport === "live" ? "Send recorded by Gmail" : "Accepted by simulator", done: followup?.status === "provider_accepted",
+      detail: followup?.providerMessageId ? (transport === "live" ? `live receipt ${followup.providerMessageId}` : `no email delivered · receipt ${followup.providerMessageId}`) : null },
     { label: "Reply", done: !!followup?.replyHref, detail: followup?.replyHref ? "matched reply recorded" : null },
     { label: "Closed", done: !!followup?.closure,
       detail: followup?.closure ? `${followup.closure.closedByName} · ${formatDateTime(followup.closure.closedAt)}` : null },
@@ -455,16 +538,23 @@ function FollowThrough({ pkg, transport }: { pkg: GcPackageView; transport: GcWo
           </li>)}
         </ol>
         {followup?.state === "closed" ? null : <p className="mt-1 text-xs text-muted">
-          {followup ? followupStageLabels[followup.state] : decision?.status === "approved" ? "Approved — no send attempt recorded yet." : "Not approved — nothing can be sent."}
+          {followup ? (followup.status === "draft" ? "Draft — awaiting exact approval."
+            : followup.status === "approved" ? "Approved — no send attempt recorded yet."
+            : followupStageLabels[followup.state])
+            : decision?.status === "approved" ? "Approved — no send attempt recorded yet." : "Not approved — nothing can be sent."}
         </p>}
       </div>
       {followup ? <>
         <dl className="grid gap-3 min-[640px]:grid-cols-2">
-          <CardCell label="Attempt">Queued {formatDateTime(followup.queuedAt)} by {followup.queuedByName}</CardCell>
+          <CardCell label="Attempt">{followup.status === "draft" ? "None yet"
+            : followup.status === "approved" ? "Approved — no attempt recorded"
+            : `Queued ${formatDateTime(followup.queuedAt)} by ${followup.queuedByName}`}</CardCell>
           <CardCell label="Receipt">
-            {followup.status === "provider_accepted" ? "Accepted by simulator, no email delivered"
+            {followup.status === "provider_accepted" ? (transport === "live" ? "Send recorded by Gmail" : "Accepted by simulator, no email delivered")
               : followup.status === "uncertain" ? "Delivery unknown — not a failure"
-              : followup.status === "invalidated" ? "Invalidated before dispatch" : followup.status.replaceAll("_", " ")}
+              : followup.status === "invalidated" ? "Invalidated before dispatch"
+              : followup.status === "draft" || followup.status === "approved" || followup.status === "sending" ? "Not sent yet"
+              : followup.status.replaceAll("_", " ")}
             <span className="block text-xs text-muted">{followup.providerMessageId ? `Receipt ${followup.providerMessageId}` : "No provider receipt"}</span>
           </CardCell>
         </dl>
@@ -511,7 +601,9 @@ function FollowThrough({ pkg, transport }: { pkg: GcPackageView; transport: GcWo
           </span>
         </p>
         <Digests entries={[{ label: "Decision payload", value: decision.payloadSha256 }]} />
-        <p className="mt-1 text-xs text-muted">Read-only view: the approval was recorded through the existing exact-approval flow. This screen cannot approve or send.</p>
+        <p className="mt-1 text-xs text-muted">{transport === "live"
+          ? "This recorded approval view does not send. Use the live pilot actions below, where approval and send are separate steps."
+          : "Read-only view: the approval was recorded through the existing exact-approval flow. This screen cannot approve or send."}</p>
       </div> : null}
     </div>
   </Card></section>;

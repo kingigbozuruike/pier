@@ -1,0 +1,152 @@
+import { randomUUID } from "node:crypto";
+import { afterEach, expect, it } from "vitest";
+import { closePool, getPool } from "../../src/server/db/pool";
+import type { LiveContext } from "../../src/server/gc-intake/gmail-live-test";
+import { approveDraftFromWorkspace } from "../../src/server/gc-intake/live-workspace-actions";
+import { liveActionPolicy } from "../../src/server/gc-intake/live-local";
+import { deriveProcurementForecast, type ProcurementBaseline } from "../../src/server/gc-intake/procurement-forecast";
+import type { ReplyPackageFacts } from "../../src/server/gc-intake/reply-facts";
+import { loadGcWorkspace } from "../../src/server/gc-intake/workspace-read-model";
+import { createLiveWorkspaceAdapter } from "../../src/server/gc-intake/workspace-live";
+import { canonicalHash } from "../../src/server/sourcing/canonical";
+import { avery, ORG_A } from "./helpers";
+
+const bindingOf = (bindingId: string) => ({ bindingId, orgId: ORG_A, email: `pilot-${bindingId}@example.invalid` });
+const assumed = (value: number) => ({ kind: "assumption" as const, value, rationale: "Fictional plan" });
+const source = { artifactId: "gmail:register", providerSourceId: "lead_weeks", location: "Lead weeks: line 1" };
+const evidence = (lead: number): ReplyPackageFacts => ({
+  code: "steel", leadWeeks: { state: "found", value: lead, source },
+  basis: { state: "found", value: "After approved submittals", source },
+  certainty: { state: "found", value: "estimate", source },
+  exclusions: { state: "missing", source },
+});
+const baseline: ProcurementBaseline = {
+  timeBasis: { unit: "project_week", origin: "Notice to proceed" },
+  startWeek: assumed(16), requiredWeek: assumed(48), originalLeadWeeks: assumed(34),
+  dependency: { kind: "sequential", rationale: "Assumed release after design" },
+  leadTimeBasis: "After approved submittals",
+};
+const revision = (id: string, priorRevisionId: string | null, lead: number) => ({
+  id, priorRevisionId, registerSha256: canonicalHash({ id }), replyMessageId: `<reply-${id}@example.invalid>`,
+  evidence: evidence(lead),
+  result: deriveProcurementForecast({ baseline, current: evidence(lead),
+    previous: priorRevisionId ? evidence(lead - 6) : undefined }),
+  reason: "Accept the fictional reply", acceptedBy: avery.userId, acceptedAt: new Date().toISOString(),
+});
+
+afterEach(async () => { await getPool().query("delete from gc_gmail_retention_health"); });
+
+it("maps the pilot store into the workspace, approves exact drafts, and marks expired rows", async () => {
+  const db = getPool();
+  const binding = bindingOf(randomUUID());
+  const projectId = randomUUID();
+  await db.query("insert into projects (id,org_id,name,created_by) values ($1,$2,'Live Summit Pilot',$3)", [projectId, ORG_A, avery.userId]);
+  await db.query(
+    `insert into gc_gmail_readonly_accounts (org_id,binding_id,user_id,provider_subject,mailbox_address,sealed_refresh_token,history_id)
+     values ($1,$2,$3,'sub',$4,$5,'1')`,
+    [ORG_A, binding.bindingId, avery.userId, binding.email, "x".repeat(64)]);
+  await db.query("insert into gc_gmail_retention_health(singleton,worker_id,healthy_at) values (true,$1,clock_timestamp())", [randomUUID()]);
+
+  const inquiryId = randomUUID();
+  const envelope = { purpose: "pier_gmail_test_inquiry", from: binding.email, to: "trade@example.invalid",
+    subject: "Pier test inquiry SUM-104: lead times", bodyText: "Fictional test inquiry only.",
+    rfcMessageId: "<pier-test-1@pier.local>", projectId, source: { messageId: "msg-1", proposalSha256: "a".repeat(64) } };
+  const envelopeSha = canonicalHash(envelope);
+  const first = revision(randomUUID(), null, 34);
+  const tip = revision(randomUUID(), first.id, 40);
+  const expiry = new Date(Date.now() + 6 * 60 * 60 * 1000);
+  await db.query(
+    `insert into gc_gmail_test_inquiries
+       (id,org_id,binding_id,project_id,source_message_key,proposal,envelope,envelope_sha256,status,created_at,expires_at,
+        forecast_baseline,forecast_baseline_sha256,forecast_revisions)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,'draft',clock_timestamp(),$9,$10,$11,$12)`,
+    [inquiryId, ORG_A, binding.bindingId, projectId, "b".repeat(64), { messageId: "msg-1", proposal: { facts: [] } },
+      envelope, envelopeSha, expiry,
+      { packageCode: "steel", baseline, reason: "Fictional baseline", createdBy: avery.userId,
+        createdAt: new Date().toISOString(), sourceRegisterSha256: "c".repeat(64) },
+      "d".repeat(64), JSON.stringify([first, tip])]);
+  const followupEnvelope = { purpose: "pier_gmail_test_followup", from: binding.email, to: "trade@example.invalid",
+    subject: "Re: Pier test inquiry SUM-104: lead times", bodyText: "Please confirm a revised lead time.",
+    rfcMessageId: "<pier-test-followup@pier.local>", inReplyTo: envelope.rfcMessageId, references: envelope.rfcMessageId,
+    projectId, source: { inquiryId, threadId: "thread-1", forecastRevisionId: tip.id, registerSha256: tip.registerSha256,
+      ownerId: avery.userId }, objective: "Get a cited lead", selection: "Ask for a revised lead" };
+  const followupId = randomUUID();
+  await db.query(
+    `insert into gc_gmail_test_followups
+       (id,org_id,binding_id,inquiry_id,forecast_revision_id,envelope,envelope_sha256,status,created_by)
+     values ($1,$2,$3,$4,$5,$6,$7,'draft',$8)`,
+    [followupId, ORG_A, binding.bindingId, inquiryId, tip.id, followupEnvelope, canonicalHash(followupEnvelope), avery.userId]);
+
+  await closePool();
+  const workspace = await loadGcWorkspace(avery, projectId, createLiveWorkspaceAdapter({ db: getPool(), binding }));
+  expect(workspace).toMatchObject({ transport: "live", label: expect.stringContaining("Live Gmail test pilot") });
+  expect(workspace.expiresAt!.getTime()).toBe(expiry.getTime());
+  expect(workspace.packages.map((pkg) => pkg.status)).toEqual(["exposed"]);
+
+  const pkg = workspace.packages[0]!;
+  expect(pkg).toMatchObject({ code: "steel", codeVerified: true, status: "exposed", needByWeek: 48 });
+  expect(pkg.current!.result.forecast!.week).toBe(56);
+  expect(pkg.revisions).toHaveLength(2);
+  expect(pkg.inquiry).toMatchObject({ id: inquiryId, status: "draft", sha256: envelopeSha, approvedAt: null, sent: null });
+  expect(pkg.decision).toMatchObject({ id: followupId, status: "draft", payloadSha256: canonicalHash(followupEnvelope) });
+  expect(pkg.followup).toMatchObject({ state: "not_sent", transport: "live", attemptId: followupId });
+  expect(pkg.audit.map((entry) => entry.eventType)).toEqual(expect.arrayContaining(["gc_inquiry.drafted", "gc_decision.drafted"]));
+
+  const ctx = { db: getPool(), pilot: {} as never, operator: { userId: avery.userId, sessionId: "workspace" },
+    binding, actor: avery, policy: { projects: [] }, ready: async () => undefined } as unknown as LiveContext;
+  await approveDraftFromWorkspace(ctx, projectId, "inquiry", inquiryId, envelopeSha);
+  await approveDraftFromWorkspace(ctx, projectId, "followup", followupId, canonicalHash(followupEnvelope));
+  await expect(approveDraftFromWorkspace(ctx, projectId, "followup", followupId, canonicalHash(followupEnvelope)))
+    .rejects.toThrow(/not approvable/);
+  await expect(approveDraftFromWorkspace(ctx, randomUUID(), "inquiry", inquiryId, envelopeSha))
+    .rejects.toThrow(/does not belong to this project/);
+
+  const expiredId = randomUUID();
+  const expiredEnvelope = { ...envelope, rfcMessageId: "<pier-test-expired@pier.local>", source: { messageId: "msg-2", proposalSha256: "e".repeat(64) } };
+  await getPool().query(
+    `insert into gc_gmail_test_inquiries
+       (id,org_id,binding_id,project_id,source_message_key,proposal,envelope,envelope_sha256,status,created_at,expires_at,
+        forecast_baseline,forecast_baseline_sha256,forecast_revisions)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,'draft',clock_timestamp() - interval '3 hours',clock_timestamp() - interval '1 hour',
+        $9,$10,$11)`,
+    [expiredId, ORG_A, binding.bindingId, projectId, "f".repeat(64), { messageId: "msg-2", proposal: { facts: [] } },
+      expiredEnvelope, canonicalHash(expiredEnvelope),
+      { packageCode: "steel", baseline, reason: "Fictional baseline", createdBy: avery.userId,
+        createdAt: new Date().toISOString(), sourceRegisterSha256: "c".repeat(64) },
+      "d".repeat(64), JSON.stringify([first, tip])]);
+  await expect(approveDraftFromWorkspace(ctx, projectId, "inquiry", expiredId, canonicalHash(expiredEnvelope)))
+    .rejects.toThrow(/not healthy/);
+
+  const approved = await loadGcWorkspace(avery, projectId, createLiveWorkspaceAdapter({ db: getPool(), binding }));
+  expect(approved.packages.map((pkg) => pkg.status)).toEqual(["exposed", "expired"]);
+  const expired = approved.packages[1]!;
+  expect(expired).toMatchObject({ status: "expired", nextAction: "Source evidence expired",
+    baseline: null, current: null, prior: null, decision: null, followup: null, needByWeek: null });
+  expect(expired.revisions).toEqual([]);
+  expect(expired.inquiry).toMatchObject({ id: expiredId, status: "draft", expired: true, envelope: null,
+    sent: null, registerReviewed: false });
+  const approvedPackage = approved.packages.find((item) => item.id === inquiryId)!;
+  expect(approvedPackage.inquiry).toMatchObject({ status: "approved", approvedByName: "Avery Chen" });
+  expect(approvedPackage.followup?.status).toBe("approved");
+  expect(approvedPackage.decision?.status).toBe("approved");
+  expect(approvedPackage.nextAction).toBe("Dispatch the approved follow-up");
+
+  await getPool().query("delete from gc_gmail_retention_health");
+  const withheld = await loadGcWorkspace(avery, projectId, createLiveWorkspaceAdapter({ db: getPool(), binding }));
+  expect(withheld.label).toContain("retention lease unavailable");
+  for (const item of withheld.packages) {
+    expect(item).toMatchObject({ baseline: null, current: null, decision: null, followup: null });
+    expect(item.revisions).toEqual([]);
+    expect(item.inquiry?.envelope).toBeNull();
+  }
+  expect(JSON.stringify(withheld)).not.toContain("Fictional test inquiry only");
+});
+
+it("keeps approval and send behind the local live gates", async () => {
+  expect(liveActionPolicy({})).toMatchObject({ approve: false, send: false });
+  expect(liveActionPolicy({ PIER_GMAIL_LOCAL_ENABLE: "1", PIER_GMAIL_LIVE_TEST: "1" }))
+    .toMatchObject({ approve: true, send: false });
+  expect(liveActionPolicy({ PIER_GMAIL_LOCAL_ENABLE: "1", PIER_GMAIL_LIVE_TEST: "1", PIER_GMAIL_READ_ENABLE: "1",
+    PIER_GMAIL_SEND_ENABLE: "1", PIER_GMAIL_TEST_RECIPIENT: "trade@example.invalid" }))
+    .toMatchObject({ approve: true, send: true });
+});
