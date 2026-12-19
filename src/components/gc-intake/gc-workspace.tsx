@@ -554,7 +554,8 @@ function FollowThrough({ pkg, transport }: { pkg: GcPackageView; transport: GcWo
         <CardCell label="Next question">{decision.payload.selection}</CardCell>
         <CardCell label="Objective">{decision.payload.objective}</CardCell>
         <CardCell label="Owner">{decision.payload.ownerName}</CardCell>
-        <CardCell label="Due date">Not recorded</CardCell>
+        <CardCell label="Return-by date and clock">{pkg.followup?.returnBy
+          ? `${pkg.followup.returnBy} · ${pkg.clock.text}` : "Not recorded"}</CardCell>
       </dl> : null}
       <div>
         <h3 className="text-sm font-semibold">Status chain</h3>
