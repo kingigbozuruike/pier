@@ -11,7 +11,7 @@ import {
   type GcAcceptStepView, type GcLiveInquiryView, type GcLiveStepsView, type GcPackageView, type GcRevisionView,
   type GcWorkspaceAdapter,
 } from "./workspace-read-model";
-import { listLiveIntakes } from "./gmail-live-intake";
+import { listRejectedLiveIntakes, listLiveIntakes } from "./gmail-live-intake";
 import { replyClock } from "./reply-clock";
 import { nextAction, packageLabel, packageStatus, sortPackages, type GcFollowupState } from "./workspace-summary";
 
@@ -240,6 +240,23 @@ async function stepsFor({ inquiry, followup, reply, binding, db }: {
     recordInquiryReply, recordFollowupReply, reviewInquiryReply, reviewFollowupReply };
 }
 
+function toLiveIntakeView(row: Awaited<ReturnType<typeof listLiveIntakes>>[number]): GcLiveIntakeView {
+  return {
+    id: row.id,
+    source: { messageId: row.source_message_id, threadId: row.headers.threadId, from: row.headers.from,
+      subject: row.headers.subject },
+    bodySha256: row.body_sha256, proposalSha256: row.proposal_sha256, packagesSha256: row.packages_sha256,
+    facts: row.proposal.facts.flatMap((fact) => fact.evidence.map((item) => ({
+      field: fact.field, state: fact.state, value: item.value === undefined ? null : String(item.value),
+      quote: item.quote, location: `${item.source.providerSourceId} · ${item.source.location}` }))),
+    packages: { state: row.packages.state, reason: row.packages.state === "not_read" ? row.packages.reason : null,
+      items: row.packages.state === "found" ? row.packages.packages : [] },
+    decision: row.decision ? { kind: row.decision, projectId: row.project_id, reason: row.decision_reason ?? "",
+      decidedByName: row.decided_by_name ?? "Recorded operator", decidedAt: row.decided_at ?? new Date() } : null,
+    expiresAt: row.expires_at,
+  };
+}
+
 export interface LiveWorkspaceSource {
   db: pg.Pool;
   binding: { orgId: string; bindingId: string };
@@ -361,21 +378,12 @@ export function createLiveWorkspaceAdapter(ctx: LiveWorkspaceSource): GcWorkspac
         });
       }
       const project = await requireProject(ctx.db, actor, projectId);
-      const liveIntakes: GcLiveIntakeView[] = leaseHealthy ? (await listLiveIntakes(
-        { db: ctx.db, binding: ctx.binding } as never, projectId)).map((row) => ({
-        id: row.id,
-        source: { messageId: row.source_message_id, threadId: row.headers.threadId, from: row.headers.from,
-          subject: row.headers.subject },
-        bodySha256: row.body_sha256, proposalSha256: row.proposal_sha256, packagesSha256: row.packages_sha256,
-        facts: row.proposal.facts.flatMap((fact) => fact.evidence.map((item) => ({
-          field: fact.field, state: fact.state, value: item.value === undefined ? null : String(item.value),
-          quote: item.quote, location: `${item.source.providerSourceId} · ${item.source.location}` }))),
-        packages: { state: row.packages.state, reason: row.packages.state === "not_read" ? row.packages.reason : null,
-          items: row.packages.state === "found" ? row.packages.packages : [] },
-        decision: row.decision ? { kind: row.decision, projectId: row.project_id, reason: row.decision_reason ?? "",
-          decidedByName: row.decided_by_name ?? "Recorded operator", decidedAt: row.decided_at ?? new Date() } : null,
-        expiresAt: row.expires_at,
-      })) : [];
+      const intakeCtx = { db: ctx.db, binding: ctx.binding } as never;
+      const liveIntakes: GcLiveIntakeView[] = leaseHealthy
+        ? (await listLiveIntakes(intakeCtx, projectId)).map(toLiveIntakeView) : [];
+      // A rejected intake belongs to no project, so its one-line audit record is shared by the workspace.
+      const rejectedIntakes = leaseHealthy
+        ? (await listRejectedLiveIntakes(intakeCtx)).map(toLiveIntakeView) : [];
       const label = leaseHealthy ? "Live Gmail test pilot (expires ≤168h)"
         : "Live Gmail test pilot (content withheld: retention lease unavailable)";
       return {
@@ -383,7 +391,7 @@ export function createLiveWorkspaceAdapter(ctx: LiveWorkspaceSource): GcWorkspac
         project,
         packages: sortPackages(packages), audit: packages.flatMap((pkg) => pkg.audit)
           .sort((a, b) => b.occurredAt.getTime() - a.occurredAt.getTime()).slice(0, 100),
-        liveIntakes,
+        liveIntakes, rejectedIntakes,
         expiresAt: inquiries.rows.reduce<Date | null>((earliest, row) =>
           !earliest || row.expires_at < earliest ? row.expires_at : earliest, null), asOf: now,
       };

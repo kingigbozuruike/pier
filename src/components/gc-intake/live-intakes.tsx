@@ -13,9 +13,10 @@ type Action = (state: ActionState, form: FormData) => Promise<ActionState>;
  * from its body, and the operator's exact create/link/reject decision. No attachment is fetched,
  * nothing is sent, and the record stays in the expiring pilot store.
  */
-export function LiveIntakes({ intakes, projects, canAct, canRecord, reason, recordReason, ledgerMicros,
+export function LiveIntakes({ intakes, rejected, projects, canAct, canRecord, reason, recordReason, ledgerMicros,
   inspect, record, decide }: {
-  intakes: GcLiveIntakeView[]; projects: { id: string; name: string; jobReference: string | null }[];
+  intakes: GcLiveIntakeView[]; rejected: GcLiveIntakeView[];
+  projects: { id: string; name: string; jobReference: string | null }[];
   canAct: boolean; canRecord: boolean; reason: string; recordReason: string;
   ledgerMicros: number | null; inspect: Action; record: Action; decide: Action;
 }) {
@@ -30,6 +31,17 @@ export function LiveIntakes({ intakes, projects, canAct, canRecord, reason, reco
         canAct={canAct} reason={reason} action={decide} />) : <p className="text-xs text-muted">
         No live intake recorded for this workspace yet.
       </p>}
+      {rejected.length ? <div className="space-y-1 border-t border-divider pt-3">
+        <h3 className="text-sm font-semibold">{intakeCopy.rejectedHeading}</h3>
+        <p className="text-xs text-muted">{intakeCopy.rejectedDescription}</p>
+        <ul className="space-y-1 text-xs">
+          {rejected.map((intake) => <li key={intake.id}>
+            Intake rejected · message <code className="break-all">{intake.source.messageId}</code>
+            {intake.decision ? ` · ${intake.decision.decidedByName} · ${formatDateTime(intake.decision.decidedAt)} · ${intake.decision.reason}` : null}
+          </li>)}
+        </ul>
+        <p className="text-xs text-muted">{intakeCopy.rejectKeptLine}</p>
+      </div> : null}
     </div>
   </Card>;
 }
@@ -154,7 +166,7 @@ function IntakeCard({ intake, projects, canAct, reason, action }: { intake: GcLi
           </option>)}
         </select>
       </label> : null}
-      {kind === "reject" ? <p className="text-xs text-muted">Reject keeps the message out of every project. The record stays in the pilot store with your reason and is deleted when it expires.</p> : null}
+      {kind === "reject" ? <p className="text-xs text-muted">{intakeCopy.rejectNote}</p> : null}
       <label className="block text-xs text-muted">Reason
         <input name="reason" className="input mt-1 block" required placeholder={intakeCopy.reasonPlaceholder} />
       </label>

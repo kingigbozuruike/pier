@@ -219,6 +219,8 @@ export interface GcWorkspace {
   audit: GcAuditEntry[];
   /** Live pilot only: undecided intakes and the ones already linked to this project. */
   liveIntakes?: GcLiveIntakeView[];
+  /** Live pilot only: rejected intakes kept as a one-line audit record until the row expires. */
+  rejectedIntakes?: GcLiveIntakeView[];
   /** Null when the source records never expire (canonical tables). */
   expiresAt: Date | null;
   asOf: Date;

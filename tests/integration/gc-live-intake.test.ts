@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { afterEach, expect, it } from "vitest";
 import { closePool, getPool } from "../../src/server/db/pool";
 import { readBodyPackageTable } from "../../src/server/gc-intake/body-packages";
-import { decideLiveIntake, listLiveIntakes } from "../../src/server/gc-intake/gmail-live-intake";
+import { decideLiveIntake, listLiveIntakes, listRejectedLiveIntakes } from "../../src/server/gc-intake/gmail-live-intake";
 import type { LiveContext } from "../../src/server/gc-intake/gmail-live-test";
 import { canonicalHash } from "../../src/server/sourcing/canonical";
 import { avery, ORG_A } from "./helpers";
@@ -112,5 +112,30 @@ it("lists undecided intakes and the ones linked to this project, never another p
   const listed = await listLiveIntakes(x.ctx, x.projectId);
   expect(listed.map((row) => row.id).sort()).toEqual([undecided.id, linked.id].sort());
   expect(listed.find((row) => row.id === linked.id)!.decision).toBe("link");
+  await closePool();
+});
+
+it("keeps one audit line per rejected intake with its actor, time and reason", async () => {
+  const x = await scenario();
+  const undecided = await x.insert();
+  const linked = await x.insert();
+  await decideLiveIntake(x.ctx, linked.id, { kind: "link", proposalSha256: linked.proposalSha256,
+    packagesSha256: linked.packagesSha256, projectId: x.projectId, reason: "Confirmed" });
+  const rejected = await x.insert();
+  await decideLiveIntake(x.ctx, rejected.id, { kind: "reject", proposalSha256: rejected.proposalSha256,
+    packagesSha256: rejected.packagesSha256, reason: "Duplicate package sheet" });
+  const expired = await x.insert({ expiresAt: "2020-01-01T00:00:00Z" });
+  await getPool().query("update gc_gmail_live_intakes set decision = 'reject', decision_reason = 'Lapsed',"
+    + " decision_sha256 = proposal_sha256, decision_packages_sha256 = packages_sha256,"
+    + " decided_by = $2, decided_at = now() where id = $1", [expired.id, avery.userId]);
+
+  const kept = await listRejectedLiveIntakes(x.ctx);
+  expect(kept.map((row) => row.id)).toEqual([rejected.id]);
+  expect(kept[0]).toMatchObject({ decision: "reject", source_message_id: "msg-1",
+    decision_reason: "Duplicate package sheet", decided_by_name: avery.displayName });
+  expect(kept[0]!.decided_at).toBeInstanceOf(Date);
+  // A reject belongs to no project, so it never appears in a project's intake list.
+  expect((await listLiveIntakes(x.ctx, x.projectId)).map((row) => row.id)).not.toContain(rejected.id);
+  expect(undecided.id).not.toBe(rejected.id);
   await closePool();
 });

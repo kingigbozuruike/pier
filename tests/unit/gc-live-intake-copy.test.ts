@@ -38,6 +38,15 @@ it("keeps the decision honest: a digest attestation, an empty reason and an edit
   expect(intakeCopy.reasons.reason).toBe("Give the reason you decided this way.");
 });
 
+it("says a reject leaves a line and what the expiring store keeps", () => {
+  expect(intakeCopy.rejectedHeading).toBe("Rejected intakes");
+  expect(intakeCopy.rejectedDescription)
+    .toBe("Each reject leaves one line with who decided, when and why. The row itself leaves the list.");
+  expect(intakeCopy.rejectKeptLine)
+    .toBe("No project was created or changed. The headers, digests and interpretation stay in the expiring pilot store until it expires.");
+  expect(intakeCopy.rejectNote).toContain("deleted when it expires");
+});
+
 it("reads fact keys and digests the way the card shows them", () => {
   expect(factLabel("project_name")).toBe("Project name");
   expect(factLabel("job_reference")).toBe("Job reference");

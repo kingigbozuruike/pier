@@ -158,6 +158,21 @@ export async function listLiveIntakes(ctx: LiveContext, projectId: string): Prom
   return rows;
 }
 
+/**
+ * The audit line a reject leaves. A rejected intake belongs to no project, so it is not in any
+ * project's list; the workspace keeps one line per reject, with the actor, time and reason, until
+ * the record expires.
+ */
+export async function listRejectedLiveIntakes(ctx: LiveContext, limit = 10): Promise<IntakeRow[]> {
+  const { rows } = await ctx.db.query<IntakeRow>(
+    `${selectIntake}
+      where (i.org_id,i.binding_id) = ($1,$2) and i.decision = 'reject' and i.expires_at > clock_timestamp()
+      order by i.decided_at desc nulls last, i.id limit $3`,
+    [...scope(ctx), limit],
+  );
+  return rows;
+}
+
 export async function inspectLiveIntakeMessage(ctx: LiveContext, id: string) {
   const selected = messageId.parse(id);
   return ctx.pilot.liveTest(async (connector) => {

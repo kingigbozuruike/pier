@@ -17,6 +17,10 @@ export const intakeCopy = {
   digestNote: "The digest is filled in only by attesting the body you just read. Nothing is recorded without it.",
   reasonPlaceholder: "Why this decision is right for this message.",
   createPrefillNote: "Project name and job reference come from the interpretation and are editable; check them before creating.",
+  rejectNote: "Reject keeps the message out of every project. Your reason and the digests stay in the expiring pilot store, and the record is deleted when it expires.",
+  rejectKeptLine: "No project was created or changed. The headers, digests and interpretation stay in the expiring pilot store until it expires.",
+  rejectedHeading: "Rejected intakes",
+  rejectedDescription: "Each reject leaves one line with who decided, when and why. The row itself leaves the list.",
   reasons: {
     attestation: "Review the exact proposal digest before deciding.",
     wrongMessageId: "Use the Gmail message ID, not a subject, link or search text.",
