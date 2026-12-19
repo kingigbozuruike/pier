@@ -34,13 +34,17 @@ Start in [sourcing](../src/server/sourcing/), [the worker entry point](../script
 
 ## In flight
 
-The dedicated live pilot advanced through proposal, approved send and reply correlation after pier#53. The live reply then failed citation validation: the old labelled parser could not accept `30 weeks` or a qualified `estimate.` line. The pier#54 candidate lets the model interpret authored replies, anchors evidence to exact original line ranges, and requires human review before promotion. The focused fixture replays the exact reply and an unlabeled variant; the live reply/register step has not been rerun. One full reservation remains. Pier#51 stays on hold.
+The Scope 3 forecast candidate is based on main `e445ee397a0fd0a3bccc927f43e40a666cea8bb2`; see its PR for the exact candidate head and hosted checks. It adds a pure, package-only calculation over caller-selected source-linked `ReplyPackageFacts`, reusing the existing synthetic inquiry register snapshot and history, not the local Gmail pilot vault. The caller supplies and retains the original baseline, project-week origin, dependency assumption and selected current/previous snapshots; this slice does not persist them, select or approve evidence, or expose a UI. The returned snapshot is detached and deeply frozen; inputs and computed weeks are bounded to project week 10,000. Unknown or mismatched inputs block a projection; computed forecasts are conditional and retain estimate/commitment classification and source pointers. A prior projection is recalculated against the supplied baseline, not a persisted historical forecast. No project critical path, calendar conversion, communication, export or decision workflow is implemented.
+
+The same candidate temporarily replaces the hosted `Playwright e2e` job with a successful, explicitly labelled pause step; its check name stays unchanged, but no browser test runs. Restore the original job when King authorizes the MVP end-to-end pass. Other jobs are unchanged; existing workflow runs are unaffected.
 
 The recovered operator stack (#31–#33) and sourcing redesign (#36–#39) are merged.
 
 ## Validation
 
-The [CI workflow](../.github/workflows/ci.yml) uses Node 24, `npm ci`, typecheck, lint, a production build, `npm test` (unit and Postgres integration), and Chromium Playwright. Match results to the checked revision; do not carry green checks across a push or confuse a review status with an application test.
+The [CI workflow](../.github/workflows/ci.yml) on main uses Node 24, `npm ci`, typecheck, lint, a production build, `npm test` (unit and Postgres integration), and Chromium Playwright. The in-flight candidate pauses hosted Playwright as described above. Match results to the checked revision; do not carry green checks across a push or confuse a review status with an application test.
+
+For the initial Scope 3 candidate, local Node 24 verification passed typecheck, lint, build, and all 364 unit/integration tests against a disposable Postgres, including the synthetic register seam and week 50/56, overlap and unknown cases. Subsequent snapshot and arithmetic hardening passed local typecheck, lint and five focused forecast tests. No browser tests, live data, Gmail, model calls or deployment were run. The final PR head and its hosted results are tracked in the PR.
 
 | Revision | Evidence |
 | --- | --- |
