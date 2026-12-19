@@ -19,7 +19,7 @@ type AttemptStatus = "queued" | "sending" | "provider_accepted" | "invalidated" 
 interface Attempt {
   id: string; baseline_id: string; draft_id: string; payload_sha256: string; status: AttemptStatus;
   attempt_id: string | null; finished_at: Date | null; provider_message_id: string | null; provider_thread_id: string | null;
-  outcome_reason: string | null;
+  outcome_reason: string | null; lease_until: Date | null;
 }
 
 async function requireAdmin(db: Db, actor: Actor) {
@@ -61,13 +61,23 @@ async function finish(db: Db, actor: Actor, row: Attempt, projectId: string, out
 export async function dispatchFollowupAttempt(actor: Actor, projectId: string, attemptId: string,
   adapter = new SyntheticMailAdapter<MailEnvelope>()) {
   if (!isUuid(attemptId)) throw notFound("Follow-up attempt");
-  const claim = await withTx(async (db) => {
+  const claim = await claimAttempt();
+  if (claim.waiting) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    return dispatchFollowupAttempt(actor, projectId, attemptId, adapter);
+  }
+  if (claim.result) return claim.result;
+  return sendClaimed(claim);
+
+  function claimAttempt() {
+  return withTx(async (db) => {
     await requireProject(db, actor, projectId);
     await requireAdmin(db, actor);
     await lock(db, actor);
     const { rows: [row] } = await db.query<Attempt>(
       "select * from gc_followup_attempts where org_id=$1 and project_id=$2 and id=$3 for update", [actor.orgId, projectId, attemptId]);
     if (!row) throw notFound("Follow-up attempt");
+    if (row.status === "sending" && row.lease_until && row.lease_until > new Date()) return { waiting: true as const };
     if (row.status === "sending") {
       return { result: await finish(db, actor, row, projectId, { status: "uncertain", reason: "A previous send attempt did not record its result. Do not resend." }) };
     }
@@ -78,8 +88,9 @@ export async function dispatchFollowupAttempt(actor: Actor, projectId: string, a
         where org_id=$1 and id=$2`, [actor.orgId, row.id, attempt]);
     return { id: row.id, attempt };
   });
-  if (claim.result) return claim.result;
+  }
 
+  function sendClaimed(claim: { id?: string; attempt?: string }) {
   return withTx(async (db) => {
     await requireProject(db, actor, projectId);
     await requireAdmin(db, actor);
@@ -110,6 +121,7 @@ export async function dispatchFollowupAttempt(actor: Actor, projectId: string, a
     }
     return finish(db, actor, row, projectId, outcome);
   });
+  }
 }
 
 export async function readFollowupState(db: Db, actor: Actor, projectId: string, attemptId: string) {

@@ -337,6 +337,17 @@ it("records the follow-up attempt, matched reply, new forecast revision and huma
   expect(adapter.sends).toHaveLength(1);
   expect(await dispatchFollowupAttempt(avery, a.pid, queued.id)).toEqual({ id: queued.id, status: "provider_accepted" });
   expect((await getFollowupState(avery, a.pid, queued.id)).state).toBe("awaiting_reply");
+  const live = await prepare("metal_deck");
+  const liveAttempt = await queueFollowupAttempt(avery, live.pid, live.base.id, live.draft.id);
+  await getPool().query("update gc_followup_attempts set status='sending', attempt_id=$2, lease_until=clock_timestamp()+interval '1 minute' where id=$1",
+    [liveAttempt.id, randomUUID()]);
+  const liveAdapter = new SyntheticMailAdapter<MailEnvelope>();
+  const waiting = dispatchFollowupAttempt(avery, live.pid, liveAttempt.id, liveAdapter);
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  expect((await getPool().query("select status from gc_followup_attempts where id=$1", [liveAttempt.id])).rows[0].status).toBe("sending");
+  await getPool().query("update gc_followup_attempts set status='provider_accepted', lease_until=null, finished_at=now(), provider_message_id='m1', provider_thread_id='t1' where id=$1", [liveAttempt.id]);
+  expect(await waiting).toEqual({ id: liveAttempt.id, status: "provider_accepted" });
+  expect(liveAdapter.sends).toHaveLength(0);
   await expectAppError(closeFollowup(avery, a.pid, queued.id, { resolution: "resolved", reason: "No evidence" }), "conflict");
   await a.revise(40);
   expect((await getFollowupState(avery, a.pid, queued.id)).state).toBe("reply_matched_forecast_unreviewed");
@@ -370,7 +381,7 @@ it("records the follow-up attempt, matched reply, new forecast revision and huma
 
   const c = await prepare();
   const racing = await queueFollowupAttempt(avery, c.pid, c.base.id, c.draft.id);
-  await getPool().query("update gc_followup_attempts set status='sending', attempt_id=$2, lease_until=clock_timestamp()+interval '2 minutes' where id=$1",
+  await getPool().query("update gc_followup_attempts set status='sending', attempt_id=$2, lease_until=clock_timestamp()-interval '1 second' where id=$1",
     [racing.id, randomUUID()]);
   await expectAppError(closeFollowup(avery, c.pid, racing.id, { resolution: "unresolved", reason: "Closing mid-send" }), "conflict");
   const unsent = new SyntheticMailAdapter<MailEnvelope>();
