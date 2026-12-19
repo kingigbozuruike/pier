@@ -8,6 +8,12 @@ import type { GcLiveStepsView } from "@/server/gc-intake/workspace-read-model";
 
 type Action = (state: ActionState, form: FormData) => Promise<ActionState>;
 
+/** The sentence the operator must read before the button that spends: one metered interpretation, nothing sent. */
+export function interpretNotice(ledgerMicros: number | null) {
+  const left = ledgerMicros === null ? "" : ` — $6 cap, $${(ledgerMicros / 1_000_000).toFixed(2)} left`;
+  return `Recording interprets this reply once against the pilot ledger${left}. It reads the reply text and sends nothing.`;
+}
+
 interface ReplyStep {
   target: "inquiry" | "followup";
   refId: string;
@@ -100,7 +106,7 @@ function RecordDialog({ step, label, ledgerMicros, action, inspect, close }: {
         </button>
         {inspected.message && !inspected.ok ? <Callout role="alert" tone={inspected.conflict ? "warning" : "danger"}>
           {inspected.message}{/not retained|not found|thread|unavailable|candidate/i.test(inspected.message)
-            ? " Check that the id is the reply inside this pilot thread and that the pilot retention lease is healthy."
+            ? <>{". "}Check that the id is the reply inside this pilot thread and that the pilot retention lease is healthy.</>
             : ""}
         </Callout> : null}
       </form>
@@ -125,10 +131,9 @@ function RecordDialog({ step, label, ledgerMicros, action, inspect, close }: {
               className="mt-1 w-full rounded border border-divider bg-panel p-2" />
           </label>
           <Callout tone="warning" title="Runs one metered interpretation">
-            Recording interprets this reply once against the pilot ledger — $6 cap
-            {ledgerMicros === null ? "" : `, $${(ledgerMicros / 1_000_000).toFixed(2)} left`}. It reads the reply text and
-            sends nothing. The record also rechecks the thread, sender, recipient, references, labels and this exact body
-            digest first, and a failed recheck records nothing.
+            {interpretNotice(ledgerMicros)}{" "}
+            The record also rechecks the thread, sender, recipient, references, labels and this exact body digest first,
+            and a failed recheck records nothing.
           </Callout>
           <label className="flex min-h-11 items-center gap-3 text-sm">
             <input type="checkbox" name="confirmed" value="on" className="size-5 shrink-0 accent-primary" required />
