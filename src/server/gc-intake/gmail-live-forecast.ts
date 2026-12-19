@@ -255,7 +255,7 @@ function followupAssessment(row: Row, review: FollowupReview) {
     const unknown = { state: "unknown" as const, reason: "Not established by reviewed evidence" };
     return { id: revision.id, name, compliance: unknown, capacity: unknown, specification: unknown, approval: unknown, cost: unknown,
       lead: known ? { state: "known", value: { weeks: leadWeeks.value, basis: basis.value, classification: certainty.value },
-        source: leadWeeks.source } : { state: "unknown", reason: "Lead, basis or certainty is unknown or conflicting" },
+        source: leadWeeks.source, basisSource: basis.source } : { state: "unknown", reason: "Lead, basis or certainty is unknown or conflicting" },
       forecast: revision.result.forecast ? { week: revision.result.forecast.week, status: "conditional",
         scope: "package_dependency_only", ruleVersion: "package-week-v1" } : null };
   };

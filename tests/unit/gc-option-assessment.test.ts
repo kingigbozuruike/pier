@@ -58,10 +58,12 @@ describe("evidence-linked option assessment", () => {
   });
 
   it("does not project a lead from a different trigger", () => {
-    const alternate = { ...option("alternate", 20), lead: known({ weeks: 20, basis: "order", classification: "estimate" as const }), forecast: null };
+    const basisSource = { ...source, location: "Line 4" };
+    const alternate = { ...option("alternate", 20), lead: { ...known({ weeks: 20, basis: "order", classification: "estimate" as const }),
+      basisSource }, forecast: null };
     const result = assessProcurementOptions({ scenario, referenceOptionId: "alternate", options: [alternate] });
     expect(result.assessments[0]).toMatchObject({ forecast: null, viability: "unknown",
-      mostConsequentialGap: { field: "lead", reason: "Lead-time basis does not match the scenario", source } });
+      mostConsequentialGap: { field: "lead", reason: "Lead-time basis does not match the scenario", source: basisSource } });
   });
 
   it("accepts baseline scenario text through 1000 characters without widening option or source limits", () => {

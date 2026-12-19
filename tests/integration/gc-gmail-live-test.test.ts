@@ -474,6 +474,10 @@ it("runs Gmail candidate text, model proposal, exact approval, Gmail send and an
     basis: { value: "After we sign the subcontract", source: { providerSourceId: "reply2", location: "Body lines 2–3" } },
     certainty: { value: "estimate", source: { providerSourceId: "reply2", location: "Body lines 4–5" } },
   } });
+  expect(assessed.assessment.assessments[1]).toMatchObject({ evidence: { lead: {
+    source: { providerSourceId: "reply2", location: "Body line 1" },
+    basisSource: { providerSourceId: "reply2", location: "Body lines 2–3" },
+  } } });
   expect(assessed.assessment.assessments.map((item) => item.viability)).toEqual(["unknown", "unknown"]);
   expect(assessed.assessment.selection).toBeNull();
   await expect(closeLiveFollowup(ctx, follow.id, { forecastRevisionId: changed.id, assessmentSha256: "0".repeat(64), resolution: "resolved", note: "Done" }))
