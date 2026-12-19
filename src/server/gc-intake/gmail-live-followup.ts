@@ -93,14 +93,18 @@ export async function draftLiveFollowup(ctx: LiveContext, inquiryId: string, inp
       throw new Error("Inquiry has no reviewed reply and accepted forecast to follow up on");
     }
     if (tip.id !== parsed.forecastRevisionId) throw new Error("Forecast revision is stale");
+    const returnBy = returnByDate(new Date());
+    const bodyText = `${parsed.bodyText.replace(/\r?\n/g, "\r\n")}\r\n\r\n`
+      + `Please reply by ${returnBy}, or say if you cannot respond by then.`;
+    if (bodyText.length > 2200) throw new Error("Follow-up body is too long to carry a return-by date");
     const envelope: LiveFollowupEnvelope = {
       purpose: "pier_gmail_test_followup", from: inquiry.envelope.from, to: inquiry.envelope.to,
       subject: inquiry.envelope.subject.startsWith("Re: ") ? inquiry.envelope.subject : `Re: ${inquiry.envelope.subject}`,
-      bodyText: parsed.bodyText.replace(/\r?\n/g, "\r\n"), rfcMessageId: `<pier-test-${randomUUID()}@pier.local>`,
+      bodyText, rfcMessageId: `<pier-test-${randomUUID()}@pier.local>`,
       inReplyTo: inquiry.rfc_message_id, references: inquiry.rfc_message_id, projectId: inquiry.project_id,
       source: { inquiryId: inquiry.id, threadId: inquiry.provider_thread_id, forecastRevisionId: tip.id,
         registerSha256: tip.registerSha256, ownerId: ctx.actor.userId },
-      objective: parsed.objective, selection: parsed.selection, returnBy: returnByDate(new Date()),
+      objective: parsed.objective, selection: parsed.selection, returnBy,
     };
     if (!ascii.test(envelope.subject)) throw new Error("Follow-up headers are not sendable");
     const sha256 = canonicalHash(envelope);

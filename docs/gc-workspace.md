@@ -34,7 +34,7 @@ The CSV is generated from the same read model the screen used (`exportWorkspaceR
 
 ## Reply clock
 
-Every inquiry and follow-up envelope now carries a **return-by date**: five working days (Monday to Friday, no holiday calendar) after the request's own recorded receipt, so it is derived from stored evidence rather than the current clock and stays stable if the draft is recomputed. On the live pilot path the inquiry draft stamps it from the draft instant, and the operator approves it with the exact digest as before; a follow-up carries its own return-by date, and a canonical follow-up clock is derived from the recorded accepted send.
+Every inquiry and follow-up envelope now carries a **return-by date**: five working days (Monday to Friday, no holiday calendar) after the request's own recorded receipt, so it is derived from stored evidence rather than the current clock and stays stable if the draft is recomputed. On the live pilot path the inquiry draft stamps it from the draft instant and a follow-up stamps it when drafted, because the pilot store records no separate message receipt instant; both dates are stated in the approved body and frozen in the digest, and the follow-up's own clock reads as pending until its exact send is accepted. A draft, approved, sending or uncertain live inquiry carries no clock at all: nobody has been asked yet, so nothing can be awaiting or overdue. A canonical follow-up clock is derived from the recorded accepted send.
 
 The register shows one clock line per package, and the CSV carries the same values:
 

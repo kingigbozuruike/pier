@@ -336,11 +336,15 @@ export function createLiveWorkspaceAdapter(ctx: LiveWorkspaceSource): GcWorkspac
           registerReviewed: !expired && !!inquiry.register_reviewed_by, expiresAt: inquiry.expires_at, expired,
         };
         const steps = expired ? null : await stepsFor({ inquiry, followup, reply, binding: ctx.binding, db: ctx.db });
+        // Only a request the counterpart actually received has a clock: a draft, approved, sending or
+        // uncertain inquiry asked nobody for anything, so it must not read as awaiting or overdue.
+        const followupSent = followupView?.status === "provider_accepted" && !!followupView.returnBy;
         // Pilot rows keep no separate reply receipt instant, so the clock uses the recorded acceptance instant.
         const clock = replyClock({
-          returnBy: followupView?.status === "provider_accepted" && followupView.returnBy ? followupView.returnBy
-            : expired ? null : inquiry.envelope.returnBy ?? null,
-          replyReceivedAt: followupView?.replyReceivedAt ?? (expired ? null : current?.reply.receivedAt ?? null),
+          returnBy: followupSent ? followupView.returnBy
+            : !expired && inquiry.status === "provider_accepted" ? inquiry.envelope.returnBy ?? null : null,
+          replyReceivedAt: (followupSent ? followupView.replyReceivedAt : null)
+            ?? (!expired && inquiry.status === "provider_accepted" ? current?.reply.receivedAt ?? null : null),
           now,
         });
         packages.push({
