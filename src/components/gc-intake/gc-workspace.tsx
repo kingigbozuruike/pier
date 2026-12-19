@@ -7,6 +7,7 @@ import { LiveIntakes } from "@/components/gc-intake/live-intakes";
 import { LiveReplyStepRows } from "@/components/gc-intake/live-replies";
 import { LiveSteps } from "@/components/gc-intake/live-steps";
 import type { ActionState } from "@/server/action-state";
+import { comparisonNote } from "@/server/gc-intake/supplier-comparison";
 import { assessRecordedAlternatives } from "@/server/gc-intake/workspace-alternatives";
 import { packageCountLine } from "@/server/gc-intake/workspace-summary";
 import type {
@@ -137,11 +138,16 @@ function LivePilotCard({ pkg, actions, expiresAt, asOf }: { pkg: GcPackageView; 
           </ul>
           <p className="mt-1 text-xs text-muted">Lowest is {pkg.comparison.lowest.amount} {pkg.comparison.currency}
             {" "}{pkg.comparison.basis}; the spread is {pkg.comparison.spread}. {pkg.comparison.note}</p>
-        </> : <p className="mt-1 text-xs text-muted">{pkg.comparison.state === "single" ? pkg.comparison.reason
-          : pkg.comparison.state === "incomparable" ? <>{pkg.comparison.reason}{" "}
-            <span className="block">Stated: {pkg.comparison.offers.map((offer) => `${offer.senderDomain} ${offer.amount} `
-              + `${offer.currency} ${offer.basis}`).join("; ")}</span></>
-          : pkg.comparison.reason}</p>}
+        </> : pkg.comparison.state === "incomparable" ? <>
+          <p className="mt-1 text-xs text-muted">{pkg.comparison.reason}</p>
+          <ul className="mt-1 space-y-1 text-xs">
+            {pkg.comparison.offers.map((offer) => <li key={offer.inquiryId}>
+              <span className="font-medium">{offer.senderDomain}</span> states {offer.amount} {offer.currency} {offer.basis}
+              {offer.quote ? <span className="block text-muted">“{offer.quote}”{offer.location ? ` · ${offer.location}` : ""}</span> : null}
+            </li>)}
+          </ul>
+          <p className="mt-1 text-xs text-muted">{comparisonNote}</p>
+        </> : <p className="mt-1 text-xs text-muted">{pkg.comparison.reason}</p>}
       </section> : null}
       {pkg.steps && actions.step ? <LiveSteps steps={pkg.steps} refId={pkg.inquiry?.id ?? pkg.id}
         enabled={!expired && actions.policy.approve} reason={actions.policy.reason} action={actions.step} /> : null}

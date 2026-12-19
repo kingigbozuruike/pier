@@ -75,8 +75,8 @@ export function compareOffers(offers: CounterpartyOffer[]): SupplierComparison {
   const shapes = new Set(shown.map((offer) => `${offer.currency} · ${normalise(offer.basis)}`));
   if (shapes.size > 1) {
     return { state: "incomparable", offers: shown,
-      reason: `The prices are not like for like: ${shown.map((offer) => `${offer.senderDomain} states `
-        + `${offer.amount} ${offer.currency} ${normalise(offer.basis)}`).join("; ")}. Nothing is normalised or converted.` };
+      reason: `The prices are not like for like: ${[...shapes].join(" against ")}. Nothing is normalised or `
+        + "converted, and each statement is listed below as it was written." };
   }
 
   const exclusions = new Set(priced.map((offer) => normalise(offer.exclusions ?? "")).filter(Boolean));

@@ -388,7 +388,9 @@ export function createLiveWorkspaceAdapter(ctx: LiveWorkspaceSource): GcWorkspac
         };
         // A pilot row whose stored baseline is incomplete offers no steps: a step needs a real
         // baseline to recompute against, and one malformed row must not take the whole page down.
-        const steps = expired || !inquiry.forecast_baseline?.baseline ? null
+        // A pilot row with a malformed baseline offers no steps: a step needs a real baseline to
+        // recompute against. A row with none at all keeps them, since recording a reply comes first.
+        const steps = expired || (inquiry.forecast_baseline !== null && !inquiry.forecast_baseline.baseline) ? null
           : await stepsFor({ inquiry, followup, reply, binding: ctx.binding, db: ctx.db });
         // Only a request the counterpart actually received has a clock: a draft, approved, sending or
         // uncertain inquiry asked nobody for anything, so it reads "nothing sent" instead of a countdown.

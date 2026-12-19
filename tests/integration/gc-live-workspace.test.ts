@@ -255,3 +255,33 @@ it("reads a pilot row whose stored baseline is incomplete instead of taking the 
   expect(pkg.status).not.toBe("expired");
   expect(pkg.nextAction).not.toMatch(/week/);
 });
+
+it("keeps the reply steps for a sent inquiry that has no baseline yet", async () => {
+  const db = getPool();
+  const binding = bindingOf(randomUUID());
+  const projectId = randomUUID();
+  await db.query("insert into projects (id,org_id,name,created_by) values ($1,$2,'Live No Baseline Pilot',$3)", [projectId, ORG_A, avery.userId]);
+  await db.query(
+    `insert into gc_gmail_readonly_accounts (org_id,binding_id,user_id,provider_subject,mailbox_address,sealed_refresh_token,history_id)
+     values ($1,$2,$3,'sub',$4,$5,'1')`,
+    [ORG_A, binding.bindingId, avery.userId, binding.email, "x".repeat(64)]);
+  await db.query("insert into gc_gmail_retention_health(singleton,worker_id,healthy_at) values (true,$1,clock_timestamp())", [randomUUID()]);
+
+  const inquiryId = randomUUID();
+  const envelope = { purpose: "pier_gmail_test_inquiry", from: binding.email, to: "trade@example.invalid",
+    subject: "Pier test inquiry SUM-106: lead times", bodyText: "Fictional test inquiry only.",
+    rfcMessageId: "<pier-test-no-baseline@pier.local>", projectId, source: { messageId: "msg-none", proposalSha256: "a".repeat(64) } };
+  await db.query(
+    `insert into gc_gmail_test_inquiries
+       (id,org_id,binding_id,project_id,source_message_key,proposal,envelope,envelope_sha256,status,created_at,expires_at,
+        forecast_baseline,forecast_revisions,provider_message_id,provider_thread_id,approved_by,approved_at)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,'provider_accepted',clock_timestamp(),$9,null,'[]'::jsonb,$10,'thread-1',$11,clock_timestamp())`,
+    [inquiryId, ORG_A, binding.bindingId, projectId, canonicalHash("no-baseline"), { messageId: "msg-none", proposal: { facts: [] } },
+      envelope, canonicalHash(envelope), new Date(Date.now() + 6 * 60 * 60 * 1000), `message-${inquiryId}`, avery.userId]);
+
+  const workspace = await loadGcWorkspace(avery, projectId, createLiveWorkspaceAdapter({ db: getPool(), binding }));
+  const pkg = workspace.packages[0]!;
+  expect(pkg.baseline).toBeNull();
+  expect(pkg.steps?.recordInquiryReply).toEqual({ refId: inquiryId });
+  expect(pkg.steps?.draftFollowup).toBeNull();
+});
