@@ -3,9 +3,10 @@ import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { closePool, getPool } from "../../src/server/db/pool";
 import { decideIntake, ingestSyntheticFixture } from "../../src/server/gc-intake/service";
 import { openGcProject, getProjectDocumentation, readProjectDocuments } from "../../src/server/project-intake/service";
+import { readDocumentWithModel } from "../../src/server/project-intake/reading";
 import { requireFixtureOperator } from "../../src/server/gc-intake/service";
 import { gcFixture } from "../fixtures/gc-intake/mailbox";
-import { schematicNarrative, summitDocuments } from "../fixtures/project-intake/summit";
+import { programMarkdown, schematicNarrative, summitDocuments } from "../fixtures/project-intake/summit";
 import { avery, expectAppError, jordan, sam, tempStore } from "./helpers";
 
 
@@ -143,6 +144,7 @@ function stubProvider(overrides: Record<string, unknown> = {}) {
 }
 
 it("opens a project from the short form and reads its documents into a cited register", async () => {
+  reservations.splice(0);
   const store = await tempStore();
   await requireFixtureOperator(getPool(), avery);
   const { project, documentIds } = await openGcProject(store, avery, {
@@ -208,6 +210,61 @@ it("opens a project from the short form and reads its documents into a cited reg
   // Reading again is a no-op: an accepted reading is never replaced.
   expect(await readProjectDocuments(avery, project.id, store, { enabled: true, provider }))
     .toEqual({ read: 0, unreadable: 0, pending: 0 });
+});
+
+it("reads a project document once even when two people click read at the same time", async () => {
+  reservations.splice(0);
+  const store = await tempStore();
+  const { project } = await openGcProject(store, avery, {
+    profile: { name: `Concurrent ${randomUUID().slice(0, 8)}` },
+    documents: [
+      { filename: "summit-owner-program.md", bytes: Buffer.from(programMarkdown(), "utf8") },
+      { filename: "summit-schematic-narrative.md", bytes: Buffer.from(schematicNarrative(), "utf8") },
+    ],
+  });
+  const { messages, provider } = stubProvider();
+  const [first, second] = await Promise.all([
+    readProjectDocuments(avery, project.id, store, { enabled: true, provider }),
+    readProjectDocuments(avery, project.id, store, { enabled: true, provider }),
+  ]);
+  expect(messages).toHaveBeenCalledTimes(2);
+  expect(first.read + second.read).toBe(2);
+  expect(reservations).toHaveLength(2);
+  const view = await getProjectDocumentation(avery, project.id);
+  expect(view.documents.every((document) => document.reading.state !== "unread")).toBe(true);
+});
+
+it("lets the real pilot owner admin read documents, not just seeded synthetic identities", async () => {
+  const store = await tempStore();
+  const owner = { ...avery, userId: "00000000-0000-4000-b000-0000000000aa", displayName: "Pilot Owner" };
+  await getPool().query(
+    `insert into users (id, email, display_name, is_synthetic) values ($1, $2, $3, false) on conflict (id) do nothing`,
+    [owner.userId, "owner@pilot.example", owner.displayName]);
+  await getPool().query(
+    `insert into memberships (org_id, user_id, role) values ($1, $2, 'admin') on conflict do nothing`,
+    [owner.orgId, owner.userId]);
+  const { project } = await openGcProject(store, owner, {
+    profile: { name: `Pilot owner ${randomUUID().slice(0, 8)}` },
+    documents: [{ filename: "summit-owner-program.md", bytes: Buffer.from(programMarkdown(), "utf8") }],
+  });
+  const { provider } = stubProvider();
+  expect(await readProjectDocuments(owner, project.id, store, { enabled: true, provider }))
+    .toEqual({ read: 1, unreadable: 0, pending: 0 });
+  const view = await getProjectDocumentation(owner, project.id);
+  expect(view.documents[0]!.reading.state).toBe("read");
+});
+
+it("refuses a usage report whose cache tokens outrun the reserved input", async () => {
+  const overrun = {
+    kind: "anthropic-messages" as const,
+    messages: async () => ({
+      id: "msg_cache", type: "message", role: "assistant", model: "claude-haiku-4-5", stop_reason: "end_turn",
+      content: [{ type: "text", text: JSON.stringify({ document_type: "other", project: emptyProject, packages: [], information_needed: [] }) }],
+      usage: { input_tokens: 100, output_tokens: 10, cache_read_input_tokens: 9_000_000 },
+    }),
+  };
+  await expect(readDocumentWithModel(avery, "doc.md", programMarkdown(), { enabled: true, provider: overrun }))
+    .rejects.toThrow(/usage mismatch/);
 });
 
 it("records a reading it cannot verify as unreadable instead of keeping half a package", async () => {

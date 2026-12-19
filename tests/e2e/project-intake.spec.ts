@@ -43,7 +43,14 @@ test("creates a project from the short form with its documents and shows them un
   await expect(page.getByText("Not read yet: read the documents to classify them and propose packages.").first()).toBeVisible();
   await expect(page.getByText("Provisional, cited and unreviewed")).toBeVisible();
 
+  // A failed reading attempt is reported on the page, never silently dropped.
+  const intakeUrl = page.url();
+  await page.goto(`${intakeUrl}?reading=failed`);
+  await expect(page.getByText("The reading did not complete")).toBeVisible();
+  await expect(page.getByText("The documents were kept and are still unread.", { exact: false })).toBeVisible();
+
   // The project page links to the same document view, and the short form did not create packages.
+  await page.goto(intakeUrl);
   await page.getByRole("link", { name: name }).click();
   await expect(page.getByRole("link", { name: "Project documents" })).toHaveAttribute("href", /\/intake$/);
   await page.getByRole("link", { name: "Project documents" }).click();

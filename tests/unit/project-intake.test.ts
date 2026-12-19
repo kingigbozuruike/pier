@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { dateInQuote, weekInQuote } from "../../src/server/project-intake/dates";
 import { documentMimeType, readDocumentText } from "../../src/server/project-intake/documents";
 import { documentTypeLabels, packageCode, ReadingRefused, validateReading } from "../../src/server/project-intake/reading";
 import { mergeReadings, type ReadDocument } from "../../src/server/project-intake/register";
@@ -44,6 +45,80 @@ it("reads the real fixture formats the intake accepts and says when it cannot", 
   expect((await readDocumentText(Buffer.from([0x00, 0x01, 0x02]))).state).toBe("unreadable");
   expect(documentMimeType(Buffer.from("plain,text", "utf8"))).toBe("text/plain");
   expect(documentMimeType(Buffer.from([0x89, 0x50, 0x4e, 0x47]))).toBeNull();
+});
+
+it("reads a date out of the words the document uses instead of insisting on one format", () => {
+  expect(dateInQuote("Required on site 1 September 2028.")).toBe("2028-09-01");
+  expect(dateInQuote("Deliver by Sept 1, 2028 at the latest")).toBe("2028-09-01");
+  expect(dateInQuote("September 14, 2028")).toBe("2028-09-14");
+  expect(dateInQuote("Required on site 2028-09-01")).toBe("2028-09-01");
+  expect(dateInQuote("31 February 2028")).toBeNull();
+  expect(dateInQuote("Required in week 48")).toBeNull();
+  expect(weekInQuote("Required in week 48")).toBe(48);
+  expect(weekInQuote("Week 56, before energization")).toBe(56);
+  expect(weekInQuote("week 999")).toBeNull();
+});
+
+it("takes a prose or week-only need-by from its quote and refuses a contradicting value", () => {
+  const text = [
+    "Structural steel required on site 1 September 2028.",
+    "Switchgear required in week 56.",
+  ].join("\n");
+  const reading = validateReading(envelope({
+    document_type: "schedule",
+    project: { name: null, job_reference: null, location: null, owner: null, architect: null, start_date: null },
+    packages: [
+      { label: "Structural steel", code: "steel", scope: null, quantity: null,
+        need_by: { line: 1, quote: "Structural steel required on site 1 September 2028.", date: "2028-09-01", week: null },
+        depends_on: null, readiness: null },
+      { label: "Electrical switchgear", code: "switchgear", scope: null, quantity: null,
+        need_by: { line: 2, quote: "Switchgear required in week 56.", week: 56 },
+        depends_on: null, readiness: null },
+    ],
+    information_needed: [],
+  }), text.split("\n"));
+  expect(reading.packages[0]!.needBy).toMatchObject({ date: "2028-09-01", week: null });
+  expect(reading.packages[1]!.needBy).toMatchObject({ date: null, week: 56 });
+
+  const conflicting = () => validateReading(envelope({
+    document_type: "schedule",
+    project: { name: null, job_reference: null, location: null, owner: null, architect: null, start_date: null },
+    packages: [{ label: "Structural steel", code: "steel", scope: null, quantity: null,
+      need_by: { line: 1, quote: "Structural steel required on site 1 September 2028.", date: "2028-10-01" },
+      depends_on: null, readiness: null }],
+    information_needed: [],
+  }), text.split("\n"));
+  expect(conflicting).toThrow(/not the date in its quote/);
+
+  const wrongWeek = () => validateReading(envelope({
+    document_type: "schedule",
+    project: { name: null, job_reference: null, location: null, owner: null, architect: null, start_date: null },
+    packages: [{ label: "Electrical switchgear", code: "switchgear", scope: null, quantity: null,
+      need_by: { line: 2, quote: "Switchgear required in week 56.", week: 52 },
+      depends_on: null, readiness: null }],
+    information_needed: [],
+  }), text.split("\n"));
+  expect(wrongWeek).toThrow(/week in its quote/);
+});
+
+it("accepts the date the model means when its quoted row carries more than one date", () => {
+  const row = "package,steel,Structural steel framing,Phase 1-2,,,16,2027-04-19,48,2027-11-29,62,,After approved shop drawings";
+  const text = [row].join("\n");
+  const read = validateReading(envelope({
+    document_type: "schedule",
+    project: { name: null, job_reference: null, location: null, owner: null, architect: null, start_date: null },
+    packages: [{ label: "Structural steel", code: "steel", scope: null, quantity: null,
+      need_by: { line: 1, quote: row, date: "2027-11-29", week: 48 }, depends_on: null, readiness: null }],
+    information_needed: [],
+  }), text.split("\n"));
+  expect(read.packages[0]!.needBy).toMatchObject({ date: "2027-11-29", week: 48 });
+  expect(() => validateReading(envelope({
+    document_type: "schedule",
+    project: { name: null, job_reference: null, location: null, owner: null, architect: null, start_date: null },
+    packages: [{ label: "Structural steel", code: "steel", scope: null, quantity: null,
+      need_by: { line: 1, quote: row, date: "2027-12-01", week: 48 }, depends_on: null, readiness: null }],
+    information_needed: [],
+  }), text.split("\n"))).toThrow(/not the date in its quote/);
 });
 
 it("accepts a reading whose every quote is in the document", () => {
@@ -141,7 +216,7 @@ it("merges documents into one register and flags a disagreement instead of picki
     { id: "doc-2", filename: "schedule.csv", reading: reading("schedule", [{
       code: "steel", label: "Structural steel", scope: null,
       quantity: { value: 2650, unit: "short tons", ...scope },
-      needBy: { date: "2027-11-29", line: scheduleRow.line, quote: "Structural steel required on site,2027-11-29" },
+      needBy: { date: "2027-11-29", week: null, line: scheduleRow.line, quote: "Structural steel required on site,2027-11-29" },
       dependsOn: null, readiness: null,
     }], { line: cited(schedule, "Notice to proceed").line, quote: "Notice to proceed,2027-01-04", date: summitStart }) },
   ];
@@ -163,7 +238,7 @@ it("leaves weeks empty when no document cites a project start date", () => {
   const scheduleRow = cited(schedule, "Structural steel required on site");
   const merged = mergeReadings([{ id: "doc-2", filename: "schedule.csv", reading: reading("schedule", [{
     code: "steel", label: "Structural steel", scope: null, quantity: null,
-    needBy: { date: "2027-11-29", line: scheduleRow.line, quote: "Structural steel required on site,2027-11-29" },
+    needBy: { date: "2027-11-29", week: null, line: scheduleRow.line, quote: "Structural steel required on site,2027-11-29" },
     dependsOn: null, readiness: null,
   }]) }]);
   const steel = merged.packages[0]!;

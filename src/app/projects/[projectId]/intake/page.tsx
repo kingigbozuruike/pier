@@ -52,11 +52,16 @@ function Fact<T>({ label, value, format = String }: {
       <Citations evidence={value.evidence} /></dd></div>;
 }
 
-const weekOf = (value: { date: string; week: number | null }) =>
-  value.week === null ? value.date : `${value.date} · project week ${value.week}`;
+const weekOf = (value: { date: string | null; week: number | null }) =>
+  value.date === null ? `Project week ${value.week ?? "not stated"}`
+    : value.week === null ? value.date : `${value.date} · project week ${value.week}`;
 
-export default async function ProjectIntakePage({ params }: { params: Promise<{ projectId: string }> }) {
+export default async function ProjectIntakePage({ params, searchParams }: {
+  params: Promise<{ projectId: string }>;
+  searchParams: Promise<{ reading?: string }>;
+}) {
   const { projectId } = await params;
+  const { reading } = await searchParams;
   const actor = await requireActor();
   const view = await getProjectDocumentation(actor, projectId).catch((error) => {
     if (error instanceof AppError && error.code === "not_found") notFound();
@@ -84,6 +89,12 @@ export default async function ProjectIntakePage({ params }: { params: Promise<{ 
         description={facts.length ? facts.join(" · ") : "No location, owner or phase recorded yet."}
         actions={<Link href={`/projects/${project.id}/gc`} className="btn btn-secondary">GC workspace</Link>}
       />
+      {reading === "failed" ? (
+        <Callout tone="warning" title="The reading did not complete" role="alert">
+          The documents were kept and are still unread. Nothing was recorded from that attempt; use Read documents below
+          to try again, and the page will show the exact reason if it fails.
+        </Callout>
+      ) : null}
       <Callout title="Provisional, cited and unreviewed">
         Pier read the documents this project arrived with and proposes candidate packages. Every value below quotes
         the line it came from. Missing values stay empty, documents that disagree are flagged, and nothing here approves

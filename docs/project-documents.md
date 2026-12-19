@@ -19,6 +19,12 @@ types a package. The project email path lands in the same project record.
 Nothing on this path approves a specification, commits a quantity, maps a trade contact or authorises an
 inquiry. A package is a proposal until somebody uses it.
 
+## Who may use it
+
+The local workspace's admin: a seeded synthetic identity or the real pilot owner. Each read is still
+authorised through project membership, so a project an admin cannot see is not found. Deployed mode has
+no such surface at all.
+
 ## Formats and reading
 
 | Format | Read as |
@@ -51,6 +57,11 @@ The reader is the same deterministic reader the live attachment intake uses
   Required on site, Depends on` and a schedule with `row_type, id, name, …, required_on_site_week,
   required_on_site_date, depends_on` both reach the same register.
 
+Dates are read from the quote, not from the model's formatting: `2028-09-01`, `1 September 2028`,
+`Sept 1, 2028` and a stated `week 48` all parse, and a model value that contradicts its own quote is
+refused. A need-by may carry a date, a stated week, or both; when both are stated and disagree, or when
+a stated week disagrees with the week its own date computes to, the package is flagged.
+
 Project weeks are computed only from a cited start date: week 1 begins on that date and a date before it
 has no week. No document start date means need-by dates stay calendar dates and the ambiguity is listed.
 
@@ -69,8 +80,11 @@ claude-haiku-4-5 input=1 output=5 cache_write_5m=1.25 cache_write_1h=2 cache_rea
 ```
 
 One reservation per document is taken on the existing aggregate interpretation ledger before the call and
-settled to its actual cost afterwards; a rejected or mismatched response halts the ledger rather than
-guessing. With the gate off, documents stay unread and the page says so — nothing is fabricated.
+settled to its actual cost afterwards, with headroom for cache writes so settlement cannot exceed the
+reservation; a rejected or mismatched response halts the ledger rather than guessing. A per-document
+advisory lock means a second click while a reading is in flight pays nothing and reads nothing twice. With
+the gate off, documents stay unread and the page says so — nothing is fabricated, and a failed attempt is
+reported on the page instead of being dropped.
 
 ## Storage
 
@@ -82,3 +96,11 @@ guessing. With the gate off, documents stay unread and the page says so — noth
 | `gc_document_readings` | one immutable row per document: the classification and cited proposals, or the reason it could not be read |
 
 The merged register is derived from the readings on every read; there is no second copy of a fact to drift.
+
+## Retention
+
+Both tables are permanent project records, not expiring pilot rows: a document and its reading stay for
+the life of the project, are never updated, and are removed only with the project's own records. The
+original bytes remain in the private artifact store under the project, and nothing here is swept on the
+168-hour clock the Gmail pilot store uses. A superseding document is added as a new row; the reading it
+replaces stays as history.

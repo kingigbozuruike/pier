@@ -24,7 +24,7 @@ export interface MergedPackage {
   label: string;
   scope: MergedValue<string>;
   quantity: MergedValue<{ value: number; unit: string }>;
-  needBy: MergedValue<{ date: string; week: number | null }>;
+  needBy: MergedValue<{ date: string | null; week: number | null }>;
   dependsOn: MergedValue<string>;
   readiness: MergedValue<string>;
   documents: string[];
@@ -105,7 +105,8 @@ export function mergeReadings(documents: ReadDocument[], unreadable: UnreadableD
     const quantity = field((item) => item.quantity && { value: { value: item.quantity.value, unit: item.quantity.unit },
       line: item.quantity.line, quote: item.quantity.quote });
     const needBy = field((item) => item.needBy && {
-      value: { date: item.needBy.date, week: start ? projectWeek(start, item.needBy.date) : null },
+      value: { date: item.needBy.date,
+        week: item.needBy.week ?? (start && item.needBy.date ? projectWeek(start, item.needBy.date) : null) },
       line: item.needBy.line, quote: item.needBy.quote,
     });
     const dependsOn = field((item) => quoted(item.dependsOn, item.dependsOn?.code));
@@ -115,6 +116,12 @@ export function mergeReadings(documents: ReadDocument[], unreadable: UnreadableD
     for (const [label, value] of [["scope", scope], ["quantity", quantity], ["need-by date", needBy],
       ["dependency", dependsOn], ["readiness", readiness]] as const) {
       if (value.state === "conflicting") ambiguities.push(`Documents disagree about the ${label}.`);
+    }
+    if (needBy.state === "supported" && needBy.value.week !== null && needBy.value.date !== null && start) {
+      const computed = projectWeek(start, needBy.value.date);
+      if (computed !== null && computed !== needBy.value.week) {
+        ambiguities.push(`The stated project week does not match its own date (week ${computed}).`);
+      }
     }
     if (dependsOn.state === "supported" && !codes.has(dependsOn.value)) {
       ambiguities.push(`Depends on ${dependsOn.value}, which no document names.`);

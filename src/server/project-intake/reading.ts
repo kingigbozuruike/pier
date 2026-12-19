@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { Actor } from "../actor";
-import { isCalendarDate } from "../dates";
+import { datesInQuote, weeksInQuote } from "./dates";
 import { isPackageCode } from "../gc-intake/proposal";
 import { haltInterpretationBudget, recordInterpretationUsage, releaseInterpretationBudget,
   reserveInterpretationBudget } from "../gc-intake/interpretation-budget";
@@ -32,6 +32,8 @@ export const readinessStates = ["not_started", "schematic", "design_development"
 
 export interface CitedText { line: number; quote: string }
 export interface CitedDate extends CitedText { date: string }
+/** A required-on-site date and/or the project week the document states. Either may be absent. */
+export interface CitedNeedBy extends CitedText { date: string | null; week: number | null }
 export interface CitedQuantity extends CitedText { value: number; unit: string }
 export interface CitedCode extends CitedText { code: string }
 export interface CitedReadiness extends CitedText { state: (typeof readinessStates)[number] }
@@ -41,7 +43,7 @@ export interface PackageCandidate {
   label: string;
   scope: CitedText | null;
   quantity: CitedQuantity | null;
-  needBy: CitedDate | null;
+  needBy: CitedNeedBy | null;
   dependsOn: CitedCode | null;
   readiness: CitedReadiness | null;
 }
@@ -68,7 +70,11 @@ const cited = z.strictObject({
   line: z.int().min(1).max(100_000),
   quote: z.string().trim().min(2).max(240),
 });
-const citedDate = cited.extend({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) });
+const citedDate = cited.extend({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullish() });
+const citedNeedBy = cited.extend({
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullish(),
+  week: z.int().min(1).max(156).nullish(),
+});
 const citedQuantity = cited.extend({ value: z.number().positive().max(1e9), unit: z.string().trim().min(1).max(40) });
 const citedReadiness = cited.extend({ state: z.enum(readinessStates) });
 
@@ -83,7 +89,7 @@ const rawReading = z.strictObject({
     code: z.string().trim().max(64).nullish(),
     scope: cited.nullish(),
     quantity: citedQuantity.nullish(),
-    need_by: citedDate.nullish(),
+    need_by: citedNeedBy.nullish(),
     depends_on: cited.extend({ code: z.string().trim().max(64) }).nullish(),
     readiness: citedReadiness.nullish(),
   })).max(maxPackages),
@@ -96,11 +102,14 @@ export const storedReadingSchema = z.strictObject({
   documentType: z.enum(documentTypes),
   project: z.strictObject({
     name: cited.nullable(), jobReference: cited.nullable(), location: cited.nullable(),
-    owner: cited.nullable(), architect: cited.nullable(), startDate: citedDate.nullable(),
+    owner: cited.nullable(), architect: cited.nullable(),
+    startDate: cited.extend({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }).nullable(),
   }),
   packages: z.array(z.strictObject({
     code: z.string().max(64), label: z.string().max(120),
-    scope: cited.nullable(), quantity: citedQuantity.nullable(), needBy: citedDate.nullable(),
+    scope: cited.nullable(), quantity: citedQuantity.nullable(),
+    needBy: cited.extend({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(),
+      week: z.int().min(1).max(156).nullable() }).nullable(),
     dependsOn: cited.extend({ code: z.string().max(64) }).nullable(), readiness: citedReadiness.nullable(),
   })).max(maxPackages),
   informationNeeded: z.array(z.string()).max(10),
@@ -145,6 +154,41 @@ export function readingEnabled(env: Record<string, string | undefined> = process
       : !priced ? "Document reading needs the confirmed Anthropic haiku pricing line."
         : "Document reading needs an Anthropic API key.",
   };
+}
+
+
+/**
+ * A date is read from its own quote. The model's date is accepted only when it agrees with what the
+ * text says; a document may write the date in prose, and a format Pier did not expect is not a
+ * reason to lose the whole reading.
+ */
+function citeDate(value: { line: number; quote: string; date?: string | null } | null | undefined,
+  lines: string[], label: string): { line: number; quote: string; date: string | null } | null {
+  const anchored = anchor(value, lines, label);
+  if (!anchored) return null;
+  const written = datesInQuote(anchored.quote);
+  if (anchored.date) {
+    // A row may carry several dates; the model's own value says which of them it means.
+    if (!written.includes(anchored.date)) {
+      throw new ReadingRefused(`The reading's date for ${label} is not the date in its quote.`);
+    }
+    return { line: anchored.line, quote: anchored.quote, date: anchored.date };
+  }
+  return { line: anchored.line, quote: anchored.quote, date: written[0] ?? null };
+}
+
+/** A required-on-site date, a stated project week, or both, each only where the quote supports it. */
+function citeNeedBy(value: { line: number; quote: string; date?: string | null; week?: number | null } | null | undefined,
+  lines: string[], label: string): CitedNeedBy | null {
+  const date = citeDate(value, lines, label);
+  if (!date) return null;
+  const written = value ? weeksInQuote(value.quote) : [];
+  if (value?.week && written.length && !written.includes(value.week)) {
+    throw new ReadingRefused(`The reading's week for ${label} is not the week in its quote.`);
+  }
+  const week = value?.week ?? written[0] ?? null;
+  if (!date.date && week === null) return null;
+  return { line: date.line, quote: date.quote, date: date.date, week };
 }
 
 const normalise = (value: string) => value.replace(/\s+/g, " ").trim();
@@ -193,8 +237,7 @@ export function validateReading(raw: unknown, lines: string[]): DocumentReading 
   }
   const reading = rawReading.parse(parsed);
   const project = reading.project ?? {};
-  const startDate = anchor(project.start_date, lines, "the project start date");
-  if (startDate && !isCalendarDate(startDate.date)) throw new ReadingRefused("The reading gave an impossible start date.");
+  const startDate = citeDate(project.start_date, lines, "the project start date");
   const packages: PackageCandidate[] = [];
   const codes = new Set<string>();
   for (const item of reading.packages) {
@@ -207,16 +250,13 @@ export function validateReading(raw: unknown, lines: string[]): DocumentReading 
     if (quantity && !numberInQuote(quantity.quote, quantity.value)) {
       throw new ReadingRefused(`The reading's quantity for ${item.label} is not the number in its quote.`);
     }
-    const needBy = anchor(item.need_by, lines, `${item.label} need-by date`);
-    if (needBy && (!isCalendarDate(needBy.date) || !needBy.quote.includes(needBy.date))) {
-      throw new ReadingRefused(`The reading's need-by date for ${item.label} is not in its quote.`);
-    }
     const dependsOn = anchor(item.depends_on, lines, `${item.label} dependency`);
     const dependsCode = dependsOn ? packageCode(dependsOn.code) : null;
     if (dependsOn && !dependsCode) throw new ReadingRefused(`The reading's dependency for ${item.label} is not a package code.`);
     const readiness = anchor(item.readiness, lines, `${item.label} readiness`);
     packages.push({
-      code, label: item.label, scope, quantity, needBy,
+      code, label: item.label, scope, quantity,
+      needBy: citeNeedBy(item.need_by, lines, `${item.label} need-by date`),
       dependsOn: dependsOn && dependsCode ? { ...dependsOn, code: dependsCode } : null,
       readiness,
     });
@@ -230,7 +270,7 @@ export function validateReading(raw: unknown, lines: string[]): DocumentReading 
       location: anchor(project.location, lines, "the location"),
       owner: anchor(project.owner, lines, "the owner"),
       architect: anchor(project.architect, lines, "the architect"),
-      startDate,
+      startDate: startDate && { line: startDate.line, quote: startDate.quote, date: startDate.date! },
     },
     packages,
     informationNeeded: reading.information_needed ?? [],
@@ -247,7 +287,9 @@ function requireProvider(options?: { enabled?: boolean; provider?: AnthropicMess
 
 function actualMicros(raw: unknown, inputBound: number) {
   const { id, model, usage } = usageEnvelope.parse(raw);
-  if (usage.input_tokens > inputBound) throw new Error("Reading usage mismatch");
+  if (usage.input_tokens + (usage.cache_creation_input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0) > inputBound) {
+    throw new Error("Reading usage mismatch");
+  }
   const micros = Math.ceil(usage.input_tokens * 1 + (usage.cache_creation_input_tokens ?? 0) * 1.25 +
     (usage.cache_read_input_tokens ?? 0) * 0.1 + usage.output_tokens * 5);
   return { responseId: id, model, inputTokens: usage.input_tokens, outputTokens: usage.output_tokens,
@@ -276,7 +318,9 @@ export async function readDocumentWithModel(actor: Actor, filename: string, text
   const content = readingPrompt(filename, lines);
   if (Buffer.byteLength(content) > maxReadingBytes) throw new ReadingRefused("The document is too long to read in one pass.");
   const inputBound = Buffer.byteLength(readingSystem) + Buffer.byteLength(content) + 256;
-  const worstCaseMicros = inputBound + readingMaxOutputTokens * 5;
+  // Cache writes bill above the input rate, so the reservation carries that headroom; settlement
+  // can then never exceed what was reserved for the call.
+  const worstCaseMicros = Math.ceil(inputBound * 1.25) + readingMaxOutputTokens * 5 + 1_000;
   if (!Number.isSafeInteger(worstCaseMicros) || worstCaseMicros > 6_000_000) throw new ReadingRefused("The document is too large to price.");
   const reservationId = await reserveInterpretationBudget(actor, worstCaseMicros);
   let raw: unknown;

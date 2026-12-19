@@ -7,7 +7,6 @@ import { getConfig } from "../config";
 import { getPool, isUuid, withTx, type Db } from "../db/pool";
 import { conflict, invalid, notFound } from "../errors";
 import type { AnthropicMessages } from "../gc-intake/model-interpretation";
-import { requireFixtureOperator } from "../gc-intake/service";
 import { createProjectInTx } from "../projects/service";
 import { canonicalHash } from "../sourcing/canonical";
 import type { ObjectStore } from "../storage/object-store";
@@ -44,10 +43,14 @@ export interface ProjectDocumentationView {
   pending: number;
 }
 
+/**
+ * The GC's own project setup and document reading: the local workspace's admin, whether that is a
+ * seeded synthetic identity or the real pilot owner. The project itself is still enforced by
+ * `requireProject` on every read, so this only decides who may start a project at all.
+ */
 export function requireProjectDocumentOperator(actor: Actor) {
   if (getConfig().mode !== "local") throw notFound("Project documents");
   if (actor.role !== "admin") throw notFound("Project documents");
-  return requireFixtureOperator(getPool(), actor);
 }
 
 function parseProfile(raw: unknown): ProjectProfile {
@@ -209,6 +212,27 @@ async function recordReading(db: Db, actor: Actor, projectId: string, documentId
 }
 
 /**
+ * One reading per document at a time, across requests: a second click waits on nothing and pays
+ * nothing while the first is still in flight. The lock lives for the reading, not the request.
+ */
+async function withDocumentLock<T>(documentId: string, fn: () => Promise<T | null>): Promise<T | null> {
+  const client = await getPool().connect();
+  try {
+    const { rows } = await client.query<{ locked: boolean }>(
+      `select pg_try_advisory_lock(hashtext('gc_document_reading'), hashtext($1::text)) as locked`, [documentId]);
+    if (!rows[0]?.locked) return null;
+    try {
+      return await fn();
+    } finally {
+      await client.query(`select pg_advisory_unlock(hashtext('gc_document_reading'), hashtext($1::text))`,
+        [documentId]).catch(() => undefined);
+    }
+  } finally {
+    client.release();
+  }
+}
+
+/**
  * Read every document that has not been read yet, one metered call per document. A document whose
  * bytes hold no text is recorded as unreadable rather than read; a reading that fails validation is
  * recorded as unreadable with its reason. The project and its originals stay whatever happens.
@@ -220,28 +244,35 @@ export async function readProjectDocuments(actor: Actor, projectId: string, stor
   const pending = view.documents.filter((document) => document.reading.state === "unread");
   let read = 0;
   let unreadable = 0;
+  let inFlight = 0;
   for (const document of pending) {
-    const original = await readArtifactOriginal(store, actor, document.artifactId);
-    const text = await readDocumentText(original.bytes);
-    if (text.state === "unreadable") {
-      await withTx((tx) => recordReading(tx, actor, projectId, document.id, { state: "unreadable", reason: text.reason }));
-      unreadable += 1;
-      continue;
-    }
-    try {
-      const { reading } = await readDocumentWithModel(actor, document.filename, text.text, options);
-      await withTx((tx) => recordReading(tx, actor, projectId, document.id, { state: "read", reading, textSha256: text.textSha256 }));
-      read += 1;
-    } catch (error) {
-      if (error instanceof ReadingRefused || (error instanceof z.ZodError)) {
-        await withTx((tx) => recordReading(tx, actor, projectId, document.id, { state: "unreadable", reason: error.message }));
-        unreadable += 1;
-        continue;
+    const outcome = await withDocumentLock(document.id, async () => {
+      const { rowCount } = await getPool().query(
+        `select 1 from gc_document_readings where org_id = $1 and document_id = $2`, [actor.orgId, document.id]);
+      if (rowCount) return "skipped" as const;
+      const original = await readArtifactOriginal(store, actor, document.artifactId);
+      const text = await readDocumentText(original.bytes);
+      if (text.state === "unreadable") {
+        await withTx((tx) => recordReading(tx, actor, projectId, document.id, { state: "unreadable", reason: text.reason }));
+        return "unreadable" as const;
       }
-      throw error;
-    }
+      try {
+        const { reading } = await readDocumentWithModel(actor, document.filename, text.text, options);
+        await withTx((tx) => recordReading(tx, actor, projectId, document.id, { state: "read", reading, textSha256: text.textSha256 }));
+        return "read" as const;
+      } catch (error) {
+        if (error instanceof ReadingRefused || error instanceof z.ZodError) {
+          await withTx((tx) => recordReading(tx, actor, projectId, document.id, { state: "unreadable", reason: error.message }));
+          return "unreadable" as const;
+        }
+        throw error;
+      }
+    });
+    if (outcome === "read") read += 1;
+    else if (outcome === "unreadable") unreadable += 1;
+    else if (outcome === null) inFlight += 1;
   }
-  return { read, unreadable, pending: Math.max(0, pending.length - read - unreadable) };
+  return { read, unreadable, pending: Math.max(0, pending.length - read - unreadable - inFlight) };
 }
 
 export { readingEnabled };
