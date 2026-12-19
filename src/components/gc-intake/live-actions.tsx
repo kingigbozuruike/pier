@@ -20,7 +20,9 @@ export interface LiveDraft {
 export interface LiveActionPolicyView {
   approve: boolean;
   send: boolean;
+  interpret: boolean;
   reason: string;
+  modelReason: string;
 }
 
 export function LiveDraftActions({ draft, policy, approve, send }: {
@@ -89,7 +91,7 @@ function LiveDialog({ mode, draft, action, close }: {
     if (state.ok) close();
   }, [state, close]);
   const label = draft.kind === "inquiry" ? "inquiry" : "follow-up";
-  return <ReviewDialog title={mode === "approve" ? `Review exact ${label}` : `Send live ${label}`} locked={pending} onClose={close}>
+  return <ReviewDialog title={mode === "approve" ? `Review exact ${label}` : `Send live ${label === "inquiry" ? "inquiry" : "follow-up"}`} locked={pending} onClose={close}>
     <form action={submit} className="space-y-4 p-5">
       <input type="hidden" name="kind" value={draft.kind} />
       <input type="hidden" name="refId" value={draft.refId} />

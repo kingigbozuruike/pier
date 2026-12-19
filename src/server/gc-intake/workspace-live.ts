@@ -47,6 +47,7 @@ interface InquiryRow {
   provider_message_id: string | null;
   provider_thread_id: string | null;
   rfc_message_id: string | null;
+  has_register: boolean;
   reviewed_facts: LiveFact[] | null;
   register_sha256: string | null;
   register_reviewed_by: string | null;
@@ -225,7 +226,13 @@ async function stepsFor({ inquiry, followup, reply, binding, db }: {
       .then((target) => ({ ...target }))
       .catch(() => null);
   }
-  return { draftFollowup, acceptInquiryRevision, acceptFollowupRevision, closeFollowup };
+  const recordInquiryReply = inquiry.status === "provider_accepted" && !inquiry.has_register ? { refId: inquiry.id } : null;
+  const reviewInquiryReply = inquiry.has_register && inquiry.register_sha256 && !inquiry.register_reviewed_by
+    ? { registerSha256: inquiry.register_sha256 } : null;
+  const recordFollowupReply = followup?.status === "provider_accepted" && !reply ? { refId: followup.id } : null;
+  const reviewFollowupReply = reply && !reply.reviewed_by ? { replySha256: reply.reply_sha256 } : null;
+  return { draftFollowup, acceptInquiryRevision, acceptFollowupRevision, closeFollowup,
+    recordInquiryReply, recordFollowupReply, reviewInquiryReply, reviewFollowupReply };
 }
 
 export interface LiveWorkspaceSource {
@@ -243,7 +250,7 @@ export function createLiveWorkspaceAdapter(ctx: LiveWorkspaceSource): GcWorkspac
       const [inquiries, followups, health] = await Promise.all([
         ctx.db.query<InquiryRow>(
           `select id, status, envelope, envelope_sha256, approved_by, approved_at, provider_message_id, provider_thread_id,
-                  rfc_message_id,
+                  rfc_message_id, (register is not null) as has_register,
                   (select jsonb_agg(fact) from jsonb_array_elements(register->'proposal'->'facts') as fact) as reviewed_facts,
                   register_sha256, register_reviewed_by, forecast_baseline, forecast_revisions,
                   created_at, expires_at

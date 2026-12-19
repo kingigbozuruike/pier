@@ -115,6 +115,26 @@ export interface GcLiveStepsView {
   acceptFollowupRevision: GcAcceptStepView | null;
   /** Close the follow-up against the exact stored assessment digest. */
   closeFollowup: { assessmentSha256: string; forecastRevisionId: string; resolvable: boolean } | null;
+  /** Record the correlated reply that has not been read yet (needs the read and model gates). */
+  recordInquiryReply: { refId: string } | null;
+  recordFollowupReply: { refId: string } | null;
+  /** Review a recorded reply against its exact digest. */
+  reviewInquiryReply: { registerSha256: string } | null;
+  reviewFollowupReply: { replySha256: string } | null;
+}
+
+/** What an exact acceptance would apply, so the dialog can show the evidence and its effect. */
+export interface GcAcceptStepView {
+  digest: string;
+  priorRevisionId: string | null;
+  replyId: string;
+  receivedAt: Date | null;
+  citedLeadWeeks: string;
+  citedBasis: string;
+  certainty: string;
+  nextWeek: number | null;
+  weeksBeyondNeed: number | null;
+  changeFromPreviousWeeks: number | null;
 }
 
 /** What an exact acceptance would apply, so the dialog can show the evidence and its effect. */

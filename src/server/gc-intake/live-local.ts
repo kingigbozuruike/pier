@@ -5,6 +5,7 @@ import { requireGmailRetentionHealthy } from "../mail/gmail-pilot-retention";
 import { googleGmailLiveTestTransport } from "../mail/gmail-google-transport";
 import type { LiveContext } from "./gmail-live-test";
 import { GmailReadOnlyPilot } from "./gmail-readonly-pilot";
+import { anthropicPricing } from "./model-interpretation";
 import { randomUUID } from "node:crypto";
 
 export interface LiveLocalConfig {
@@ -16,7 +17,10 @@ export interface LiveLocalConfig {
 export interface LiveActionPolicy {
   approve: boolean;
   send: boolean;
+  /** Recording a reply runs one metered model interpretation against the durable $6 ledger. */
+  interpret: boolean;
   reason: string;
+  modelReason: string;
 }
 
 const read = (name: string) => process.env[name]?.trim() ?? "";
@@ -47,14 +51,20 @@ export function liveWorkspaceConfigured(): boolean {
  * read gate (Sent-copy read-back), the send gate and the one allowed recipient. Nothing else opens them.
  */
 export function liveActionPolicy(env: Record<string, string | undefined> = process.env): LiveActionPolicy {
+  const interpret = env.PIER_GMAIL_MODEL_ENABLE === "1" && env.PIER_ANTHROPIC_PRICING_CONFIRMED === anthropicPricing
+    && !!env.ANTHROPIC_API_KEY;
+  const modelReason = interpret ? ""
+    : "Recording a reply needs the model gate, the confirmed Anthropic pricing line and an API key.";
   if (env.PIER_GMAIL_LOCAL_ENABLE !== "1" || env.PIER_GMAIL_LIVE_TEST !== "1") {
-    return { approve: false, send: false, reason: "The local Gmail live-test gate is not enabled for this workspace." };
+    return { approve: false, send: false, interpret: false, modelReason,
+      reason: "The local Gmail live-test gate is not enabled for this workspace." };
   }
   if (env.PIER_GMAIL_READ_ENABLE !== "1" || env.PIER_GMAIL_SEND_ENABLE !== "1" || !env.PIER_GMAIL_TEST_RECIPIENT) {
-    return { approve: true, send: false,
-      reason: "Approval is available, but a live send needs the read gate, the send gate and the allowed test recipient." };
+    return { approve: true, send: false, interpret,
+      reason: "Approval is available, but a live send needs the read gate, the send gate and the allowed test recipient.",
+      modelReason };
   }
-  return { approve: true, send: true, reason: "" };
+  return { approve: true, send: true, interpret, reason: "", modelReason };
 }
 
 export async function createLiveContext(actor: Actor, projectId: string): Promise<LiveContext> {

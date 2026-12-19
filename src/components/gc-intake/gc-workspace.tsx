@@ -3,6 +3,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { Badge, Callout, Card, CardHeader, EmptyState, formatDateTime, PageHeader, type Tone } from "@/components/ui";
 import { LiveDraftActions, type LiveActionPolicyView, type LiveDraft } from "@/components/gc-intake/live-actions";
+import { LiveReplyStepRows } from "@/components/gc-intake/live-replies";
 import { LiveSteps } from "@/components/gc-intake/live-steps";
 import type { ActionState } from "@/server/action-state";
 import { assessRecordedAlternatives } from "@/server/gc-intake/workspace-alternatives";
@@ -123,12 +124,14 @@ function LivePilotCard({ pkg, actions, expiresAt, asOf }: { pkg: GcPackageView; 
       </section> : null}
       {pkg.steps && actions.step ? <LiveSteps steps={pkg.steps} refId={pkg.inquiry?.id ?? pkg.id}
         enabled={!expired && actions.policy.approve} reason={actions.policy.reason} action={actions.step} /> : null}
+      {pkg.steps && actions.step && actions.inspect ? <LiveReplyStepRows steps={pkg.steps}
+        canReview={!expired && actions.policy.approve} canRecord={!expired && actions.policy.interpret}
+        reviewReason={actions.policy.reason} recordReason={actions.model.reason}
+        action={actions.step} inspect={actions.inspect} /> : null}
       {expired ? null : !actions.policy.approve ? <p className="text-xs text-muted">
-        Nothing here is enabled: exact approval unlocks only when the operator enables the local Gmail live-test gate
-        (<code>PIER_GMAIL_LOCAL_ENABLE=1</code>, <code>PIER_GMAIL_LIVE_TEST=1</code>). Approval never sends.
+        Nothing here is enabled: the operator has not opened the local Gmail live-test gate for this workspace.
       </p> : !actions.policy.send ? <p className="text-xs text-muted">
-        Live send stays closed until the operator also sets the read gate, the send gate and one allowed test recipient
-        (<code>PIER_GMAIL_READ_ENABLE=1</code>, <code>PIER_GMAIL_SEND_ENABLE=1</code>, <code>PIER_GMAIL_TEST_RECIPIENT</code>).
+        Live send stays closed until the operator also opens the mail read and send gates and names one allowed test recipient.
         Approval never sends on its own.
       </p> : null}
     </div>
@@ -154,6 +157,8 @@ export interface GcLiveActionSet {
   approve: (state: ActionState, form: FormData) => Promise<ActionState>;
   send: (state: ActionState, form: FormData) => Promise<ActionState>;
   step?: (state: ActionState, form: FormData) => Promise<ActionState>;
+  inspect?: (state: ActionState, form: FormData) => Promise<ActionState>;
+  model: { enabled: boolean; reason: string };
   policy: LiveActionPolicyView;
 }
 
