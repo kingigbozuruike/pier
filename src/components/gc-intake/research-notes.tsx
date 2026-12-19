@@ -3,7 +3,7 @@
 import { useActionState } from "react";
 import { Badge, Card, CardHeader, formatDateTime } from "@/components/ui";
 import { INITIAL_ACTION_STATE, type ActionState } from "@/server/action-state";
-import type { StoredResearchNote } from "@/server/gc-intake/web-research";
+import { acceptNoteCopy, researchModes, type StoredResearchNote } from "@/server/gc-intake/web-research";
 
 type Action = (state: ActionState, form: FormData) => Promise<ActionState>;
 
@@ -39,9 +39,14 @@ export function ResearchNotes({ notes, enabled, reason, canAct, projectId, run, 
           <span className="text-xs text-muted">Separate sources with a blank line. Pasted text lets Pier check that
             every quote really appears in the source.</span>
         </label>
-        <button className="btn btn-primary" disabled={pending || !canAct}>
-          {pending ? "Researching…" : "Run research"}
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button className="btn btn-primary" name="mode" value="search" disabled={pending || !canAct}>
+            {pending ? "Researching…" : researchModes.search}
+          </button>
+          <button className="btn btn-secondary" name="mode" value="pasted" disabled={pending || !canAct}>
+            {pending ? "Researching…" : researchModes.pasted}
+          </button>
+        </div>
         {!canAct ? <p className="text-xs text-muted">{reason}</p> : null}
         {state.message ? <p className={state.ok ? "text-xs text-success" : "text-xs text-warning"} role="status">
           {state.message}
@@ -64,7 +69,7 @@ export function ResearchNotes({ notes, enabled, reason, canAct, projectId, run, 
           <ul className="space-y-1 text-xs">
             {note.citations.map((citation) => <li key={citation.url} className="wrap-anywhere">
               <span className="font-medium">{citation.title}</span>{" · "}<code className="break-all">{citation.url}</code>
-              {citation.publishedOrUpdated ? ` · ${citation.publishedOrUpdated}` : ""}
+              {citation.publishedOrUpdated ? ` · published ${citation.publishedOrUpdated}` : ""}
               <span className="block text-muted">“{citation.quote}”</span>
               {note.mode === "tool" ? <span className="block text-warning">
                 Tool mode cannot re-check this quote against the page; open the source before relying on it.</span> : null}
@@ -74,6 +79,7 @@ export function ResearchNotes({ notes, enabled, reason, canAct, projectId, run, 
             {note.mode === "tool" ? "Searched on the web; quotes are the model's, so check the source." : "Read from pasted source text; each quote was found there."}
             {" · "}Expires {formatDateTime(note.expiresAt)}
           </p>
+          {note.reviewedState === null ? <p className="text-xs text-muted">{acceptNoteCopy}</p> : null}
           {note.reviewedState === null && canAct ? <form action={reviewSubmit} className="flex gap-2">
             <input type="hidden" name="projectId" value={projectId} />
             <input type="hidden" name="noteId" value={note.id} />
@@ -85,9 +91,10 @@ export function ResearchNotes({ notes, enabled, reason, canAct, projectId, run, 
             {note.reviewedState === "accepted" ? "Accepted" : "Dismissed"} by {note.reviewedByName} ·{" "}
             {note.reviewedAt ? formatDateTime(note.reviewedAt) : ""}
           </p> : null}
-          {reviewState.message ? <p className={reviewState.ok ? "text-xs text-success" : "text-xs text-warning"} role="status">
-            {reviewState.message}
-          </p> : null}
+          {reviewState.message && reviewState.data?.noteId === note.id
+            ? <p className={reviewState.ok ? "text-xs text-success" : "text-xs text-warning"} role="status">
+              {reviewState.message}
+            </p> : null}
         </section>)}
       </div> : <p className="text-xs text-muted">No research notes for this project yet.</p>}
     </div>

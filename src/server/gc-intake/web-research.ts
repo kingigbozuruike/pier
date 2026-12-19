@@ -18,6 +18,10 @@ import { anthropicPricing, type AnthropicMessages, type AnthropicMessagesRequest
  * source text is in hand. That difference is why a note is never more than an unverified note.
  */
 export const researchModel = "claude-sonnet-4-6";
+/** What the two run modes are called, and what accepting a note means, as the card states them. */
+export const researchModes = { search: "Search the web", pasted: "Use pasted sources only" } as const;
+export const acceptNoteCopy =
+  "Marks this reviewed by you and keeps it as an unverified note until it expires; it feeds nothing.";
 const maxOutputTokens = 1024;
 const maxSearches = 3;
 const maxQuestions = 3;

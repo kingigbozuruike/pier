@@ -38,7 +38,12 @@ export async function runResearch(projectId: string, _state: ActionState, form: 
     const actor = await authorized();
     const workspace = await loadGcWorkspace(actor, projectId);
     const asked = researchQuestions(String(form.get("questions") ?? "").split("\n"));
-    const sources = pastedSources(String(form.get("sources") ?? ""));
+    const mode = form.get("mode");
+    if (mode !== "search" && mode !== "pasted") throw new Error("Choose whether to search the web or read pasted sources.");
+    const pasted = pastedSources(String(form.get("sources") ?? ""));
+    if (mode === "pasted" && !pasted.length) throw new Error("Paste at least one source to read.");
+    if (mode === "search" && pasted.length) throw new Error("Clear the pasted sources before searching.");
+    const sources = mode === "pasted" ? pasted : [];
     // Only stored facts: the need-by week and the latest accepted revision's own projection.
     const packages = workspace.packages.map((pkg) => {
       const forecast = pkg.revisions.at(-1)?.result.forecast ?? null;
@@ -74,7 +79,7 @@ export async function reviewResearch(projectId: string, _state: ActionState, for
     if (state !== "accepted" && state !== "dismissed") throw new Error("Choose accept or dismiss.");
     await reviewResearchNote(getPool(), actor, projectId, noteId, state);
     revalidatePath(`/projects/${projectId}/gc`);
-    return { ok: true, message: state === "accepted"
+    return { ok: true, data: { noteId }, message: state === "accepted"
       ? "Accepted as an unverified note. It still feeds no forecast." : "Dismissed." };
   } catch (error) {
     return failure(error);
