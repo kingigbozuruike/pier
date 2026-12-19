@@ -1,0 +1,32 @@
+import { notFound } from "next/navigation";
+import { GcWorkspaceView } from "@/components/gc-intake/gc-workspace";
+import { getSessionProvider } from "@/server/auth/session";
+import { getConfig } from "@/server/config";
+import { getPool } from "@/server/db/pool";
+import { AppError } from "@/server/errors";
+import { liveActionPolicy, liveWorkspaceConfigured, localLiveConfig } from "@/server/gc-intake/live-local";
+import { canViewGcWorkspace } from "@/server/gc-intake/workspace-access";
+import { loadGcWorkspace } from "@/server/gc-intake/workspace-read-model";
+import { createLiveWorkspaceAdapter } from "@/server/gc-intake/workspace-live";
+import { nativeNotFound } from "@/server/not-found";
+import { approveLiveDraft, submitLiveDraft } from "./actions";
+
+export const metadata = { title: "Live GC workspace" };
+
+export default async function LiveGcWorkspacePage({ params }: { params: Promise<{ projectId: string }> }) {
+  if (!liveWorkspaceConfigured()) nativeNotFound();
+  const actor = await getSessionProvider().getActor();
+  if (!canViewGcWorkspace(actor, getConfig().mode)) nativeNotFound();
+  const binding = localLiveConfig()!;
+  if (binding.orgId !== actor.orgId) nativeNotFound();
+  const { projectId } = await params;
+  const workspace = await loadGcWorkspace(actor, projectId,
+    createLiveWorkspaceAdapter({ db: getPool(), binding })).catch((error: unknown) => {
+    if (error instanceof AppError && error.code === "not_found") notFound();
+    throw error;
+  });
+  return <GcWorkspaceView workspace={workspace} attentionOnly={false}
+    liveHref={`/projects/${projectId}/gc`}
+    liveActions={{ approve: approveLiveDraft.bind(null, projectId), send: submitLiveDraft.bind(null, projectId),
+      policy: liveActionPolicy() }} />;
+}

@@ -46,6 +46,7 @@ describe("GC workspace register states", () => {
     expect(nextAction({ status: "exposed", decision: "draft", followup: null })).toBe("Approve or revise the decision");
     expect(nextAction({ status: "exposed", decision: "stale", followup: null })).toBe("Re-draft the decision against current evidence");
     expect(nextAction({ status: "exposed", decision: "approved", followup: null })).toBe("Queue the approved follow-up");
+    expect(nextAction({ status: "exposed", decision: "draft", followup: "not_sent" })).toBe("Approve or revise the decision");
     expect(nextAction({ status: "exposed", decision: "approved", followup: "not_sent" })).toBe("Dispatch the approved follow-up");
     expect(nextAction({ status: "exposed", decision: "approved", followup: "awaiting_reply" })).toBe("Await the counterpart reply");
     expect(nextAction({ status: "exposed", decision: "approved", followup: "open_send_failed_or_uncertain" })).toBe("Resolve the delivery outcome");

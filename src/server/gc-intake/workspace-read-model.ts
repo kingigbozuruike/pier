@@ -79,8 +79,23 @@ export interface GcFollowupView {
   providerThreadId: string | null;
   outcomeReason: string | null;
   replyHref: string | null;
+  /** The accepted revision produced by the matched reply, when one exists. */
   forecastRevisionId: string | null;
+  /** The revision the exact draft was pinned to at approval time. */
+  pinnedForecastRevisionId: string | null;
   closure: { resolution: "resolved" | "unresolved"; note: string; closedAt: Date; closedByName: string } | null;
+}
+
+export interface GcLiveInquiryView {
+  id: string;
+  status: "draft" | "approved" | "sending" | "provider_accepted" | "uncertain";
+  envelope: { from: string; to: string; subject: string; bodyText: string; projectId: string };
+  sha256: string;
+  approvedAt: Date | null;
+  approvedByName: string | null;
+  sent: { messageId: string; threadId: string; rfcMessageId: string | null } | null;
+  registerReviewed: boolean;
+  expiresAt: Date;
 }
 
 export interface GcPackageView {
@@ -101,6 +116,8 @@ export interface GcPackageView {
   decision: GcDecisionView | null;
   followup: GcFollowupView | null;
   audit: GcAuditEntry[];
+  /** Present only for a pilot-backed package: the exact initial inquiry and its receipt. */
+  inquiry: GcLiveInquiryView | null;
 }
 
 export interface GcAuditEntry {
@@ -298,6 +315,7 @@ async function readLatestFollowup(db: Db, actor: Actor, baselineId: string): Pro
     providerThreadId: state.attempt.provider_thread_id, outcomeReason: state.attempt.outcome_reason,
     replyHref: state.reply ? `/gc-intake/replies/${state.reply.id}` : null,
     forecastRevisionId: state.revision?.id ?? null,
+    pinnedForecastRevisionId: null,
     closure: closure ? { resolution: closure.resolution, note: closure.note, closedAt: closure.closed_at,
       closedByName: closure.closed_by_name } : null,
   };
@@ -358,6 +376,7 @@ function buildPackage(input: {
     prior: data?.prior ?? null, decision: data?.decision ?? null, followup: data?.followup ?? null,
     audit: input.audit.filter((entry) => ids.has(entry.entityId)
       || (data && (entry.metadata.baselineId === data.baseline.id || entry.metadata.inquiryId === data.inquiryId))),
+    inquiry: null,
   };
 }
 

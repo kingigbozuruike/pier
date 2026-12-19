@@ -1,0 +1,267 @@
+import type pg from "pg";
+import { requireProject } from "../access";
+import type { LiveFollowupEnvelope } from "./gmail-live-followup";
+import type { ProcurementBaseline } from "./procurement-forecast";
+import type { PackageCode } from "./proposal";
+import type { ReplyPackageFacts } from "./reply-facts";
+import {
+  packageNames, type ForecastResult, type GcAuditEntry, type GcDecisionView, type GcFollowupView,
+  type GcLiveInquiryView, type GcPackageView, type GcRevisionView, type GcWorkspaceAdapter,
+} from "./workspace-read-model";
+import { nextAction, packageStatus, sortPackages, type GcFollowupState } from "./workspace-summary";
+
+interface LiveBaseline {
+  packageCode: PackageCode;
+  baseline: ProcurementBaseline;
+  reason: string;
+  createdBy: string;
+  createdAt: string;
+}
+interface LiveRevision {
+  id: string;
+  priorRevisionId: string | null;
+  registerSha256: string;
+  replyMessageId: string;
+  evidence: ReplyPackageFacts;
+  result: ForecastResult;
+  reason: string;
+  acceptedBy: string;
+  acceptedAt: string;
+}
+interface InquiryRow {
+  id: string;
+  status: "draft" | "approved" | "sending" | "provider_accepted" | "uncertain";
+  envelope: { from: string; to: string; subject: string; bodyText: string; projectId: string };
+  envelope_sha256: string;
+  approved_by: string | null;
+  approved_at: Date | null;
+  provider_message_id: string | null;
+  provider_thread_id: string | null;
+  rfc_message_id: string | null;
+  register_sha256: string | null;
+  register_reviewed_by: string | null;
+  forecast_baseline: LiveBaseline | null;
+  forecast_revisions: LiveRevision[];
+  created_at: Date;
+  expires_at: Date;
+}
+interface FollowupRow {
+  id: string;
+  inquiry_id: string;
+  status: "draft" | "approved" | "sending" | "provider_accepted" | "thread_mismatch" | "uncertain";
+  envelope: LiveFollowupEnvelope;
+  envelope_sha256: string;
+  created_by: string;
+  created_at: Date;
+  approved_by: string | null;
+  approved_at: Date | null;
+  provider_message_id: string | null;
+  provider_thread_id: string | null;
+  rfc_message_id: string | null;
+  forecast_revision_id: string;
+}
+interface ReplyRow {
+  followup_id: string;
+  reply: { messageId: string; threadId: string };
+  reply_sha256: string;
+  created_at: Date;
+  reviewed_sha256: string | null;
+  reviewed_by: string | null;
+  reviewed_at: Date | null;
+  resolution: "resolved" | "unresolved" | null;
+  note: string | null;
+  closed_at: Date | null;
+  closed_by: string | null;
+}
+interface ClosureRow {
+  resolution: "resolved" | "unresolved";
+  note: string;
+  closed_at: Date;
+  closed_by: string;
+}
+
+const followupState = (row: FollowupRow, reply: ReplyRow | null, closure: ClosureRow | null, tipRevisionId: string | null): GcFollowupState => {
+  if (closure) return "closed";
+  if (row.status === "uncertain" || row.status === "thread_mismatch") return "open_send_failed_or_uncertain";
+  if (row.status !== "provider_accepted") return "not_sent";
+  if (!reply) return "awaiting_reply";
+  return reply.reviewed_at && tipRevisionId && tipRevisionId !== row.forecast_revision_id
+    ? "ready_to_close" : "reply_matched_forecast_unreviewed";
+};
+
+function decisionFor(row: FollowupRow, tipRevisionId: string | null, reviewerName: string | null): GcDecisionView {
+  return {
+    id: row.id,
+    status: row.status === "draft" ? "draft" : row.forecast_revision_id === tipRevisionId ? "approved" : "stale",
+    payloadSha256: row.envelope_sha256,
+    createdAt: row.created_at,
+    createdByName: reviewerName ?? "Recorded operator",
+    approvedAt: row.approved_at,
+    approvedByName: row.approved_by ? reviewerName : null,
+    payload: {
+      selection: row.envelope.selection, objective: row.envelope.objective,
+      subject: row.envelope.subject, body: row.envelope.bodyText,
+      ownerName: reviewerName ?? "Recorded owner",
+      participant: { name: "Fictional trade counterpart", email: row.envelope.to },
+      attachments: 0,
+    },
+  };
+}
+
+function followupFor(row: FollowupRow, reply: ReplyRow | null, closure: ClosureRow | null,
+  tipRevisionId: string | null, names: Map<string, string>): GcFollowupView {
+  return {
+    attemptId: row.id, status: row.status, state: followupState(row, reply, closure, tipRevisionId), transport: "live",
+    queuedAt: row.created_at, queuedByName: names.get(row.created_by) ?? "Recorded operator",
+    finishedAt: row.provider_message_id ? row.created_at : null,
+    providerMessageId: row.provider_message_id, providerThreadId: row.provider_thread_id,
+    outcomeReason: row.status === "uncertain" ? "Delivery unknown — do not resend; check Sent mail."
+      : row.status === "thread_mismatch" ? "Gmail accepted the message on a different thread. Do not resend." : null,
+    replyHref: reply ? `#live-reply-${row.inquiry_id}` : null,
+    forecastRevisionId: reply?.reviewed_at && tipRevisionId ? tipRevisionId : null,
+    pinnedForecastRevisionId: row.forecast_revision_id,
+    closure: closure ? { resolution: closure.resolution, note: closure.note, closedAt: closure.closed_at,
+      closedByName: names.get(closure.closed_by) ?? "Recorded operator" } : null,
+  };
+}
+
+function auditFor(inquiry: InquiryRow, followup: FollowupRow | null, reply: ReplyRow | null,
+  closure: ClosureRow | null, names: Map<string, string>): GcAuditEntry[] {
+  const entries: GcAuditEntry[] = [];
+  const add = (eventType: string, entityType: string, entityId: string, occurredAt: Date | null, actorId: string | null,
+    metadata: Record<string, unknown> = {}) => {
+    if (!occurredAt) return;
+    entries.push({ id: `${entityId}:${eventType}`, eventType, entityType, entityId,
+      actorName: names.get(actorId ?? "") ?? "Recorded operator", occurredAt, metadata });
+  };
+  add("gc_inquiry.drafted", "gc_inquiry", inquiry.id, inquiry.created_at, null, { envelopeSha256: inquiry.envelope_sha256 });
+  add("gc_inquiry.approved", "gc_inquiry", inquiry.id, inquiry.approved_at, inquiry.approved_by,
+    { approvalSha256: inquiry.envelope_sha256 });
+  add(inquiry.status === "uncertain" ? "gc_inquiry.uncertain" : "gc_inquiry.provider_accepted", "gc_inquiry", inquiry.id,
+    inquiry.provider_message_id ? inquiry.approved_at : null, inquiry.approved_by, { envelopeSha256: inquiry.envelope_sha256 });
+  if (followup) {
+    add("gc_decision.drafted", "gc_decision_draft", followup.id, followup.created_at, followup.created_by,
+      { payloadSha256: followup.envelope_sha256 });
+    add("gc_decision.approved", "gc_decision_draft", followup.id, followup.approved_at, followup.approved_by,
+      { payloadSha256: followup.envelope_sha256 });
+    add(followup.status === "uncertain" || followup.status === "thread_mismatch" ? "gc_followup.uncertain" : "gc_followup.provider_accepted",
+      "gc_followup_attempt", followup.id, followup.provider_message_id || followup.status === "uncertain" ? followup.approved_at : null,
+      followup.approved_by, { payloadSha256: followup.envelope_sha256 });
+    if (reply) add("gc_trade_reply.matched", "gc_trade_reply", reply.followup_id, reply.created_at, null,
+      { snapshotSha256: reply.reply_sha256 });
+    add("gc_forecast.revision_accepted", "gc_forecast_revision", followup.id, reply?.reviewed_at ?? null, reply?.reviewed_by ?? null,
+      { snapshotSha256: reply?.reviewed_sha256 ?? "" });
+    add("gc_followup.closed", "gc_followup_attempt", followup.id, closure?.closed_at ?? null, closure?.closed_by ?? null);
+  }
+  return entries.sort((a, b) => b.occurredAt.getTime() - a.occurredAt.getTime());
+}
+
+export interface LiveWorkspaceSource {
+  db: pg.Pool;
+  binding: { orgId: string; bindingId: string };
+}
+
+export function createLiveWorkspaceAdapter(ctx: LiveWorkspaceSource): GcWorkspaceAdapter {
+  return {
+    label: "Live Gmail test pilot (expires ≤168h)",
+    transport: "live",
+    async load(actor, projectId) {
+      if (actor.orgId !== ctx.binding.orgId) throw new Error("The Gmail binding belongs to another tenant.");
+      const now = new Date();
+      const [inquiries, followups] = await Promise.all([
+        ctx.db.query<InquiryRow>(
+          `select id, status, envelope, envelope_sha256, approved_by, approved_at, provider_message_id, provider_thread_id,
+                  rfc_message_id, register_sha256, register_reviewed_by, forecast_baseline, forecast_revisions,
+                  created_at, expires_at
+             from gc_gmail_test_inquiries
+            where (org_id,binding_id) = ($1,$2) and project_id = $3 order by created_at desc, id`,
+          [ctx.binding.orgId, ctx.binding.bindingId, projectId]),
+        ctx.db.query<FollowupRow>(
+          `select f.id, f.inquiry_id, f.status, f.envelope, f.envelope_sha256, f.created_by, f.created_at,
+                  f.approved_by, f.approved_at, f.provider_message_id, f.provider_thread_id, f.rfc_message_id, f.forecast_revision_id
+             from gc_gmail_test_followups f join gc_gmail_test_inquiries i on i.id = f.inquiry_id
+            where (f.org_id,f.binding_id) = ($1,$2) and i.project_id = $3 order by f.created_at desc, f.id`,
+          [ctx.binding.orgId, ctx.binding.bindingId, projectId]),
+      ]);
+      const inquiryIds = inquiries.rows.map((row) => row.id);
+      const replies = inquiryIds.length ? (await ctx.db.query<ReplyRow>(
+        `select r.followup_id, r.reply, r.reply_sha256, r.created_at, v.reviewed_sha256, v.reviewed_by, v.reviewed_at,
+                c.resolution, c.note, c.closed_at, c.closed_by
+           from gc_gmail_followup_replies r
+           join gc_gmail_test_followups f on f.id = r.followup_id
+           left join gc_gmail_followup_reviews v on v.reply_id = r.id
+           left join gc_gmail_followup_closures c on c.followup_id = f.id
+          where (f.org_id,f.binding_id) = ($1,$2) and f.inquiry_id = any($3::uuid[])`,
+        [ctx.binding.orgId, ctx.binding.bindingId, inquiryIds])).rows : [];
+      const nameIds = [...new Set([
+        ...inquiries.rows.flatMap((row) => [row.approved_by, row.register_reviewed_by]),
+        ...followups.rows.flatMap((row) => [row.created_by, row.approved_by, row.envelope.source.ownerId]),
+        ...replies.flatMap((row) => [row.reviewed_by, row.closed_by]),
+      ].filter((id): id is string => !!id))];
+      const names = new Map<string, string>(nameIds.length ? (await ctx.db.query<{ id: string; display_name: string }>(
+        "select id, display_name from users where id = any($1::uuid[])", [nameIds])).rows
+        .map((row) => [row.id, row.display_name]) : []);
+      const followupByInquiry = new Map(followups.rows.map((row) => [row.inquiry_id, row]));
+      const replyByFollowup = new Map(replies.map((row) => [row.followup_id, row]));
+      const packages = inquiries.rows.map((inquiry): GcPackageView => {
+        const followup = followupByInquiry.get(inquiry.id) ?? null;
+        const reply = followup ? replyByFollowup.get(followup.id) ?? null : null;
+        const closure = reply && reply.resolution && reply.closed_at && reply.closed_by
+          ? { resolution: reply.resolution, note: reply.note ?? "", closed_at: reply.closed_at, closed_by: reply.closed_by }
+          : null;
+        const baselineRow = inquiry.forecast_baseline;
+        const revisions = inquiry.forecast_revisions.map((revision, index): GcRevisionView => {
+          const lead = revision.evidence.leadWeeks;
+          const source = lead.state !== "conflicting" ? lead.source : null;
+          return {
+            id: revision.id, ordinal: index, replyId: revision.replyMessageId, snapshotSha256: revision.registerSha256,
+            reason: revision.reason, acceptedAt: new Date(revision.acceptedAt),
+            acceptedByName: names.get(revision.acceptedBy) ?? "Recorded operator",
+            result: revision.result, evidence: revision.evidence,
+            reply: { id: revision.replyMessageId, receivedAt: new Date(revision.acceptedAt),
+              senderAddress: "Recorded Gmail reply", href: followup ? `#live-reply-${inquiry.id}` : `#inquiry-${inquiry.id}` },
+            sources: source ? [{ role: "attachment", artifactId: source.artifactId, providerSourceId: source.providerSourceId,
+              filename: source.providerSourceId, sha256: revision.registerSha256 }] : [],
+          };
+        });
+        const current = revisions.at(-1) ?? null;
+        const prior = revisions.at(-2) ?? null;
+        const tipRevisionId = current?.id ?? null;
+        const forecast = current?.result.forecast ?? null;
+        const status = packageStatus({ hasBaseline: !!baselineRow,
+          forecast: forecast ? { week: forecast.week, weeksBeyondNeed: forecast.weeksBeyondNeed } : null,
+          dependency: baselineRow?.baseline.dependency.kind ?? null, expiresAt: inquiry.expires_at, now });
+        const decision = followup ? decisionFor(followup, tipRevisionId, names.get(followup.approved_by ?? followup.created_by) ?? null) : null;
+        const followupView = followup ? followupFor(followup, reply, closure, tipRevisionId, names) : null;
+        const audit = auditFor(inquiry, followup, reply, closure, names);
+        const inquiryView: GcLiveInquiryView = {
+          id: inquiry.id, status: inquiry.status, envelope: inquiry.envelope, sha256: inquiry.envelope_sha256,
+          approvedAt: inquiry.approved_at, approvedByName: inquiry.approved_by ? names.get(inquiry.approved_by) ?? null : null,
+          sent: inquiry.provider_message_id ? { messageId: inquiry.provider_message_id,
+            threadId: inquiry.provider_thread_id ?? "", rfcMessageId: inquiry.rfc_message_id } : null,
+          registerReviewed: !!inquiry.register_reviewed_by, expiresAt: inquiry.expires_at,
+        };
+        return {
+          id: inquiry.id, name: baselineRow ? packageNames[baselineRow.packageCode] : "Trade package (not yet interpreted)",
+          code: baselineRow?.packageCode ?? null, codeVerified: !!baselineRow,
+          sourceLabel: "Live Gmail pilot register", status, needByWeek: baselineRow?.baseline.requiredWeek.value ?? null,
+          nextAction: nextAction({ status, decision: decision?.status ?? null, followup: followupView?.state ?? null,
+            weeksBeyondNeed: forecast?.weeksBeyondNeed ?? null, closureResolution: closure?.resolution ?? null }),
+          baseline: baselineRow ? { id: `live-baseline-${inquiry.id}`, baseline: baselineRow.baseline,
+            reason: baselineRow.reason, createdAt: new Date(baselineRow.createdAt),
+            createdByName: names.get(baselineRow.createdBy) ?? "Recorded operator" } : null,
+          revisions, current, prior, decision, followup: followupView, audit, inquiry: inquiryView,
+        };
+      });
+      const project = await requireProject(ctx.db, actor, projectId);
+      return {
+        label: "Live Gmail test pilot (expires ≤168h)", transport: "live",
+        project,
+        packages: sortPackages(packages), audit: packages.flatMap((pkg) => pkg.audit)
+          .sort((a, b) => b.occurredAt.getTime() - a.occurredAt.getTime()).slice(0, 100),
+        expiresAt: inquiries.rows.reduce<Date | null>((earliest, row) =>
+          !earliest || row.expires_at < earliest ? row.expires_at : earliest, null), asOf: now,
+      };
+    },
+  };
+}
