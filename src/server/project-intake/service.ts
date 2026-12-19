@@ -45,7 +45,7 @@ export interface ProjectDocumentationView {
 
 /**
  * The GC's own project setup and document reading: the local workspace's admin, whether that is a
- * seeded synthetic identity or the real pilot owner. The project itself is still enforced by
+ * seeded local identity or the real pilot owner. The project itself is still enforced by
  * `requireProject` on every read, so this only decides who may start a project at all.
  */
 export function requireProjectDocumentOperator(actor: Actor) {

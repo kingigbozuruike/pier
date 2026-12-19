@@ -22,7 +22,7 @@ inquiry. A package is a proposal until somebody uses it.
 
 ## Who may use it
 
-The local workspace's admin: a seeded synthetic identity or the real pilot owner. Each read is still
+The local workspace's admin: a seeded local identity or the real pilot owner. Each read is still
 authorised through project membership, so a project an admin cannot see is not found. Deployed mode has
 no such surface at all.
 
