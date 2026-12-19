@@ -56,6 +56,22 @@ describe("offline Gmail admission", () => {
     expect(fixtures.getCandidateExcerpt).not.toHaveBeenCalled();
   });
 
+  it("treats the base mailbox as the plus-addressed directory contact whose thread it answers", async () => {
+    const aliased = { ...policy, knownThreads: [{ projectId: PROJECT_A, threadId: "known",
+      sender: "kingparamount101+steel-a@gmail.com", referenceIds: ["<approved@example.invalid>"] }] };
+    const base = "kingparamount101@gmail.com";
+    const headers = {
+      baseSender: header("See attached", { inReplyTo: "<approved@example.invalid>", from: base, authenticatedSender: base }),
+      otherTag: header("See attached", { inReplyTo: "<approved@example.invalid>", from: "kingparamount101+steel-b@gmail.com",
+        authenticatedSender: "kingparamount101+steel-b@gmail.com" }),
+      otherDomain: header("See attached", { inReplyTo: "<approved@example.invalid>", from: "king@example.invalid",
+        authenticatedSender: "king@example.invalid" }),
+    };
+    const results = await admitGmailBatch(getPool(), { orgId: ORG_A, bindingId: randomUUID() }, fixture(headers),
+      Object.keys(headers).map((messageId) => ({ messageId, threadId: "known" })), aliased, opts);
+    expect(results.map(({ decision }) => decision.reason)).toEqual(["known_reply", "participant_mismatch", "participant_mismatch"]);
+  });
+
   it("uses independent project signals, bounds candidate excerpts and persists only expiring disposition markers", async () => {
     const headers = {
       first: header("GC-123 initial request"),

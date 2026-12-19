@@ -2,6 +2,7 @@ import { anthropicMessages } from "../model/anthropic";
 import { approveLiveInquiry, sendLiveInquiry, type LiveContext } from "./gmail-live-test";
 import { approveLiveFollowup, sendLiveFollowup } from "./gmail-live-followup";
 import { decideLiveIntake, inspectLiveIntakeMessage, recordLiveIntake } from "./gmail-live-intake";
+import { approvedAddresses } from "./trade-directory";
 
 const digest = /^[a-f0-9]{64}$/;
 
@@ -32,9 +33,11 @@ export async function approveDraftFromWorkspace(ctx: LiveContext, projectId: str
 }
 
 export async function deliverDraftFromWorkspace(ctx: LiveContext, projectId: string, kind: "inquiry" | "followup",
-  id: string, recipient: string) {
+  id: string) {
   await requireProjectRow(ctx, kind, id, projectId);
-  return kind === "inquiry" ? sendLiveInquiry(ctx, id, recipient) : sendLiveFollowup(ctx, id, recipient);
+  if (!ctx.directory.length) throw new Error(ctx.directoryError ?? "No approved trade directory contact is configured.");
+  const allowlist = approvedAddresses(ctx.directory);
+  return kind === "inquiry" ? sendLiveInquiry(ctx, id, allowlist) : sendLiveFollowup(ctx, id, allowlist);
 }
 
 /** Reads the retained project message so the operator can attest the exact body before recording it. */

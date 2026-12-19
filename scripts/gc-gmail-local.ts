@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { open, readFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import pg from "pg";
 import { z } from "zod";
 import { closePool, isUuid } from "../src/server/db/pool";
@@ -22,6 +22,8 @@ import {
 } from "../src/server/mail/gmail-google-transport";
 import { connectLocalGmail } from "../src/server/mail/gmail-local-control";
 import { requireGmailRetentionHealthy } from "../src/server/mail/gmail-pilot-retention";
+import { readPilotPolicy } from "../src/server/gc-intake/pilot-policy";
+import { approvedAddresses } from "../src/server/gc-intake/trade-directory";
 
 function required(name: string) {
   const value = process.env[name];
@@ -37,34 +39,20 @@ function openLocalBrowser(url: URL) {
   });
 }
 
-const reviewPolicy = z.array(z.object({
-  projectId: z.uuid(),
-  jobIds: z.array(z.string().trim().min(2).max(64)).min(1).max(20),
-  subjectPhrases: z.array(z.string().trim().min(3).max(128)).min(1).max(20),
-}).strict()).min(1).max(20);
-
+/**
+ * The protected policy names the projects this run may read and the approved trade directory every
+ * inquiry recipient comes from. The directory's addresses are the whole pilot allowlist.
+ */
 async function loadReviewPolicy(db: pg.Pool, orgId: string) {
-  const file = await open(required("PIER_GMAIL_POLICY_FILE"), "r");
-  try {
-    const info = await file.stat();
-    if (!info.isFile() || (info.mode & 0o077) !== 0 || info.size < 1 || info.size > 16384) {
-      throw new Error("Local Gmail policy is not a protected bounded file");
-    }
-    const text = Buffer.alloc(16_385);
-    const { bytesRead } = await file.read(text, 0, text.length, 0);
-    if (bytesRead !== info.size) throw new Error("Local Gmail policy changed while reading");
-    const projects = reviewPolicy.parse(JSON.parse(text.subarray(0, bytesRead).toString("utf8")));
-    const ids = [...new Set(projects.map(({ projectId }) => projectId))];
-    const { rowCount } = await db.query("select id from projects where org_id = $1 and id = any($2::uuid[])", [orgId, ids]);
-    if (rowCount !== projects.length) throw new Error("Local Gmail project policy is not scoped to the binding tenant");
-    return projects.map((project) => ({ ...project, expectedSenders: [] }));
-  } finally {
-    await file.close();
-  }
+  const policy = await readPilotPolicy(required("PIER_GMAIL_POLICY_FILE"));
+  const ids = [...new Set(policy.projects.map(({ projectId }) => projectId))];
+  const { rowCount } = await db.query("select id from projects where org_id = $1 and id = any($2::uuid[])", [orgId, ids]);
+  if (rowCount !== ids.length) throw new Error("Local Gmail project policy is not scoped to the binding tenant");
+  return policy;
 }
 
 const arity: Record<string, number> = {
-  connect: 0, disconnect: 0, poll: 0, inspect: 1, propose: 3, approve: 2, send: 1, reply: 4, review: 2, show: 1,
+  connect: 0, disconnect: 0, poll: 0, inspect: 1, propose: 5, approve: 2, send: 1, reply: 4, review: 2, show: 1,
   "forecast-baseline": 3, "forecast-accept": 4, "forecast-show": 1, "forecast-export": 1,
   "followup-draft": 5, "followup-approve": 2, "followup-send": 1, "followup-show": 1,
   "followup-reply": 4, "followup-review": 2, "followup-forecast": 4, "followup-assess": 1,
@@ -120,7 +108,10 @@ async function main() {
          join orgs o on o.id = m.org_id where m.org_id = $1 and m.user_id = $2 and m.role = 'admin'`, [orgId, userId],
     );
     if (!member) throw new Error("Local Gmail operator is not authorized");
-    const projects = reads.has(action) ? await loadReviewPolicy(db, orgId) : [];
+    const { projects: policyProjects, directory } = reads.has(action) ? await loadReviewPolicy(db, orgId)
+      : { projects: [], directory: [] };
+    // The admission signal expects a sender list; the pilot policy has none, so the filter stays empty.
+    const projects = policyProjects.map((project) => ({ ...project, expectedSenders: [] }));
     const ready = async () => {
       if (stopped.signal.aborted) throw new Error("Gmail operation stopped");
       await requireGmailRetentionHealthy(db);
@@ -138,7 +129,7 @@ async function main() {
       operator, binding, clientId, clientSecret, encryptionKey, ...(liveTest ? { testSendGrant: true as const } : {}),
     }, policy, transport);
     const ctx: LiveContext = {
-      db, pilot, operator, binding, policy, ready,
+      db, pilot, operator, binding, policy, ready, directory,
       actor: { orgId, userId, role: "admin", displayName: member.name, orgName: member.org_name },
     };
     const model = () => ({ enabled: true as const, provider: anthropicMessages(required("ANTHROPIC_API_KEY")) });
@@ -157,13 +148,13 @@ async function main() {
     } else if (action === "inspect") {
       print(await inspectLiveMessage(ctx, args[0]!));
     } else if (action === "propose") {
-      print(await proposeLiveInquiry(ctx, { messageId: args[0]!, projectId: args[1]!, bodySha256: args[2]!,
-        recipient: required("PIER_GMAIL_TEST_RECIPIENT") }, model()));
+      print(await proposeLiveInquiry(ctx, { messageId: args[0]!, projectId: args[1]!, packageCode: args[2]!,
+        contactId: args[3]!, bodySha256: args[4]! }, model()));
     } else if (action === "approve") {
       await approveLiveInquiry(ctx, args[0]!, args[1]!);
       console.log("Exact inquiry approved. Nothing was sent.");
     } else if (action === "send") {
-      print(await sendLiveInquiry(ctx, args[0]!, required("PIER_GMAIL_TEST_RECIPIENT")));
+      print(await sendLiveInquiry(ctx, args[0]!, approvedAddresses(ctx.directory)));
     } else if (action === "reply") {
       print(await recordLiveReply(ctx, args[0]!, args[1]!,
         { counterpartSentMessageId: args[2]!, bodySha256: args[3]! }, model()));
@@ -183,7 +174,7 @@ async function main() {
       await approveLiveFollowup(ctx, args[0]!, args[1]!);
       console.log("Exact follow-up approved. Nothing was sent.");
     } else if (action === "followup-send") {
-      print(await sendLiveFollowup(ctx, args[0]!, required("PIER_GMAIL_TEST_RECIPIENT")));
+      print(await sendLiveFollowup(ctx, args[0]!, approvedAddresses(ctx.directory)));
     } else if (action === "followup-show") {
       print(await showLiveFollowup(ctx, args[0]!));
     } else if (action === "followup-reply") {

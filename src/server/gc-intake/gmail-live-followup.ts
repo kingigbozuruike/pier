@@ -5,6 +5,7 @@ import { requireGmailRetentionHealthy } from "../mail/gmail-pilot-retention";
 import { canonicalHash } from "../sourcing/canonical";
 import type { LiveContext } from "./gmail-live-test";
 import { returnByDate } from "./reply-clock";
+import { approvedRecipient } from "./trade-directory";
 
 const ascii = /^[\x20-\x7e]+$/;
 const line = z.string().trim().min(1).max(300).refine((value) => ascii.test(value));
@@ -157,9 +158,11 @@ async function readBack(ctx: LiveContext, row: Row, inquiryThreadId: string) {
   return ids[0]!;
 }
 
-export async function sendLiveFollowup(ctx: LiveContext, followupId: string, allowedRecipient: string) {
-  const allowed = z.string().trim().toLowerCase().max(254).pipe(z.email()).refine((value) => ascii.test(value)).parse(allowedRecipient);
+/** A follow-up goes to the same approved directory contact the inquiry went to, and nowhere else. */
+export async function sendLiveFollowup(ctx: LiveContext, followupId: string, allowlist: readonly string[]) {
   const current = await load(ctx, followupId);
+  const allowed = approvedRecipient(allowlist, current.envelope.to);
+  if (!allowed) throw new Error("Follow-up is not an approved exact send for the allowed recipient");
   if (current.status === "thread_mismatch") throw new Error("Gmail accepted the follow-up on a different thread. Do not resend; check Sent mail.");
   if (current.status === "provider_accepted") {
     const inquiry = await inquiryState(ctx, current.inquiry_id, ctx.db, false);

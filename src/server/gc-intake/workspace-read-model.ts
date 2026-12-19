@@ -94,7 +94,10 @@ export interface GcLiveInquiryView {
   id: string;
   status: "draft" | "approved" | "sending" | "provider_accepted" | "uncertain";
   /** Null once the pilot row lapsed: the exact message, recipient and body are no longer read. */
-  envelope: { from: string; to: string; subject: string; bodyText: string; projectId: string; returnBy?: string | null } | null;
+  envelope: { from: string; to: string; subject: string; bodyText: string; projectId: string; returnBy?: string | null;
+    /** The package and directory contact the approved digest pins; absent on an older unpinned row. */
+    package?: { code: string; scope: string; needByWeek: number | null };
+    counterparty?: { id: string; trade: string; company: string; address: string } } | null;
   sha256: string;
   approvedAt: Date | null;
   approvedByName: string | null;

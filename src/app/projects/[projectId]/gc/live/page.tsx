@@ -5,7 +5,7 @@ import { getConfig } from "@/server/config";
 import { getPool } from "@/server/db/pool";
 import { AppError } from "@/server/errors";
 import { remainingInterpretationMicros } from "@/server/gc-intake/interpretation-budget";
-import { liveActionPolicy, liveWorkspaceConfigured, localLiveConfig } from "@/server/gc-intake/live-local";
+import { livePagePolicy, liveWorkspaceConfigured, localLiveConfig } from "@/server/gc-intake/live-local";
 import { canViewGcWorkspace } from "@/server/gc-intake/workspace-access";
 import { loadGcWorkspace } from "@/server/gc-intake/workspace-read-model";
 import { createLiveWorkspaceAdapter } from "@/server/gc-intake/workspace-live";
@@ -28,7 +28,7 @@ export default async function LiveGcWorkspacePage({ params }: { params: Promise<
     if (error instanceof AppError && error.code === "not_found") notFound();
     throw error;
   });
-  const policy = liveActionPolicy();
+  const policy = await livePagePolicy();
   const ledgerMicros = policy.interpret && policy.read
     ? await (async () => { const client = await getPool().connect();
       try { return await remainingInterpretationMicros(client); } finally { client.release(); } })().catch(() => null)
