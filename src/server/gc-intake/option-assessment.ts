@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 const text = z.string().trim().min(1).max(500);
+const scenarioText = z.string().trim().min(1).max(1000);
 const week = z.number().int().min(0).max(10000);
 const source = z.strictObject({ artifactId: text, providerSourceId: text, location: text });
 const unknown = z.strictObject({ state: z.literal("unknown"), reason: text, source: source.optional() });
@@ -13,13 +14,13 @@ const lead = fact(z.strictObject({ weeks: week.refine((value) => value > 0), bas
 const cost = fact(z.strictObject({ minorUnits: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   currency: z.string().regex(/^[A-Z]{3}$/) }));
 const scenarioSchema = z.strictObject({
-  unit: z.literal("project_week"), origin: text, startWeek: week, requiredWeek: week, leadTimeBasis: text,
+  unit: z.literal("project_week"), origin: scenarioText, startWeek: week, requiredWeek: week, leadTimeBasis: text,
   dependency: z.discriminatedUnion("kind", [
-    z.strictObject({ kind: z.literal("sequential"), rationale: text }),
-    z.strictObject({ kind: z.literal("overlap"), weeks: week, rationale: text }),
-    z.strictObject({ kind: z.literal("unknown"), reason: text }),
+    z.strictObject({ kind: z.literal("sequential"), rationale: scenarioText }),
+    z.strictObject({ kind: z.literal("overlap"), weeks: week, rationale: scenarioText }),
+    z.strictObject({ kind: z.literal("unknown"), reason: scenarioText }),
   ]),
-  rationale: text,
+  rationale: scenarioText,
 });
 const optionSchema = z.strictObject({
   id: text, name: text,

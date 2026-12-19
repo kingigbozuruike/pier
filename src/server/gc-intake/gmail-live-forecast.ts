@@ -259,8 +259,13 @@ function followupAssessment(row: Row, review: FollowupReview) {
       forecast: revision.result.forecast ? { week: revision.result.forecast.week, status: "conditional",
         scope: "package_dependency_only", ruleVersion: "package-week-v1" } : null };
   };
-  const assessment = assessProcurementOptions({ scenario, referenceOptionId: previous.id,
+  const assessed = assessProcurementOptions({ scenario, referenceOptionId: previous.id,
     options: [option(previous, "Earlier supplier response"), option(current, "Follow-up supplier response")] });
+  const byId = new Map([[previous.id, previous], [current.id, current]]);
+  const assessment = { ...assessed, assessments: assessed.assessments.map((item) => {
+    const evidence = byId.get(item.id)!.evidence;
+    return { ...item, reviewedEvidence: { leadWeeks: evidence.leadWeeks, basis: evidence.basis, certainty: evidence.certainty } };
+  }) };
   return { assessment, sha256: canonicalHash(assessment), forecastRevisionId: current.id };
 }
 
@@ -361,11 +366,13 @@ export async function exportLiveFollowupRegisterCsv(ctx: LiveContext, followupId
   const closure = rows[0];
   const current = row.forecast_revisions.at(-1)!;
   const headers = ["project_id", "inquiry_id", "followup_id", "reply_message_id", "reviewed_sha256", "forecast_revision_id",
-    "prior_revision_id", "reply_evidence", "qualifications", "forecast", "assessment", "assessment_sha256", "closure_resolution", "closure_note",
+    "prior_revision_id", "reply_evidence", "qualifications", "forecast", "assessment", "assessment_sha256",
+    "closure_assessment_sha256", "closure_resolution", "closure_note",
     "closed_by", "closed_at", "expires_at"];
   const values = [row.project_id, row.id, review.id, review.reviewed_register.messageId, review.reviewed_sha256, current.id,
     current.priorRevisionId, JSON.stringify(current.evidence), JSON.stringify(current.qualifications), JSON.stringify(current.result),
-    JSON.stringify(assessment.assessment), assessment.sha256, closure?.resolution, closure?.note, closure?.closed_by, closure?.closed_at?.toISOString(),
+    JSON.stringify(assessment.assessment), assessment.sha256, closure?.assessment_sha256, closure?.resolution, closure?.note,
+    closure?.closed_by, closure?.closed_at?.toISOString(),
     row.expires_at.toISOString()];
   return `${headers.join(",")}\r\n${values.map(cell).join(",")}\r\n`;
 }
