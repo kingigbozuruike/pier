@@ -163,7 +163,8 @@ function parseJson(text: string) {
  * Validate what came back. A note survives only with a citation whose URL the run actually saw, and —
  * in pasted mode — whose quote is really in the source text. Anything else is dropped and counted.
  */
-export function validateResearch(raw: unknown, allowedUrls: Set<string>, sources: PastedSource[]) {
+export function validateResearch(raw: unknown, allowedUrls: Set<string>, sources: PastedSource[],
+  citedText: Map<string, string> = new Map()) {
   const shape = z.object({ notes: z.array(z.unknown()).max(20).default([]),
     gaps: z.array(z.string().min(1).max(maxNoteChars)).max(10).default([]) }).parse(raw);
   const notes: ResearchNote[] = [];
@@ -176,8 +177,12 @@ export function validateResearch(raw: unknown, allowedUrls: Set<string>, sources
     if (forbidden.test(text) || money.test(text)) { dropped += 1; continue; }
     const citations = value.citations.filter((entry) => allowedUrls.has(entry.url)).map((entry) => {
       const source = sources.find((item) => item.url === entry.url);
+      const provider = citedText.get(entry.url);
+      // grounded is null when nothing lets Pier check the quote, which is only the tool-mode case.
+      const grounded = source ? source.text.includes(entry.quote)
+        : provider ? provider.includes(entry.quote) : null;
       return { url: entry.url, title: entry.title, quote: entry.quote,
-        publishedOrUpdated: entry.publishedOrUpdated ?? null, grounded: source ? source.text.includes(entry.quote) : null };
+        publishedOrUpdated: entry.publishedOrUpdated ?? null, grounded };
     }).filter((entry) => entry.grounded !== false);
     const kept = citations.slice(0, 3);
     if (!kept.length) { dropped += 1; continue; }
@@ -228,16 +233,29 @@ export async function researchPublicSources(
   }
   const text = envelope.parse(raw).content.flatMap((block) => block.type === "text" ? [block.text] : []).join("\n");
   const seen = new Set<string>();
+  const citedText = new Map<string, string>();
   if (!sources.length) {
-    for (const block of envelope.parse(raw).content) {
+    const parsed = envelope.parse(raw);
+    for (const block of parsed.content) {
       if (block.type !== "web_search_tool_result") continue;
       const results = (block as { content?: { url?: unknown }[] }).content ?? [];
       for (const result of results) if (typeof result.url === "string") seen.add(result.url);
     }
+    // A search result the model quoted carries its own cited text, which lets Pier check the quote
+    // even in tool mode. Where the provider sends none, the URL check is all there is.
+    for (const block of parsed.content) {
+      if (block.type !== "text") continue;
+      const citations = (block as { citations?: { url?: unknown; cited_text?: unknown }[] }).citations ?? [];
+      for (const citation of citations) {
+        if (typeof citation.url === "string" && typeof citation.cited_text === "string") {
+          citedText.set(citation.url, `${citedText.get(citation.url) ?? ""} ${citation.cited_text}`.trim());
+        }
+      }
+    }
   }
   for (const source of sources) seen.add(source.url);
   if (!seen.size) throw new Error("Research returned no sources");
-  const validated = validateResearch(parseJson(text), seen, sources);
+  const validated = validateResearch(parseJson(text), seen, sources, citedText);
   await recheck();
   return { ...validated, mode: sources.length ? "pasted_sources" : "tool",
     promptSha256: createHash("sha256").update(Buffer.from(researchSystem + content, "utf8")).digest("hex"),
@@ -272,6 +290,9 @@ export async function recordResearchRun(db: Db, actor: Actor, projectId: string,
 }
 
 export async function listResearchNotes(db: Db, orgId: string, projectId: string): Promise<StoredResearchNote[]> {
+  // The canonical database has no pilot sweeper, so an expired note is deleted when the workspace is
+  // read rather than left to look like a note that is still usable.
+  await db.query("delete from gc_research_notes where org_id = $1 and expires_at <= clock_timestamp()", [orgId]);
   const { rows } = await db.query<{
     id: string; package_code: string | null; question: string; finding: string; citations: ResearchCitation[];
     mode: "tool" | "pasted_sources"; created_at: Date; expires_at: Date;
@@ -287,13 +308,14 @@ export async function listResearchNotes(db: Db, orgId: string, projectId: string
     reviewedAt: row.reviewed_at, reviewedByName: row.display_name }));
 }
 
-export async function reviewResearchNote(db: Db, actor: Actor, id: string,
+export async function reviewResearchNote(db: Db, actor: Actor, projectId: string, id: string,
   state: "accepted" | "dismissed") {
-  if (!/^[0-9a-f-]{36}$/.test(id)) throw new Error("Research note unavailable");
+  if (!/^[0-9a-f-]{36}$/.test(id) || !/^[0-9a-f-]{36}$/.test(projectId)) throw new Error("Research note unavailable");
   const { rowCount } = await db.query(
     `update gc_research_notes set reviewed_by = $3, reviewed_at = now(), reviewed_state = $4
-      where id = $1 and org_id = $2 and expires_at > clock_timestamp() and reviewed_state is null`,
-    [id, actor.orgId, actor.userId, state],
+      where id = $1 and org_id = $2 and project_id = $5 and expires_at > clock_timestamp()
+        and reviewed_state is null`,
+    [id, actor.orgId, actor.userId, state, projectId],
   );
   if (rowCount !== 1) throw new Error("Research note unavailable");
 }

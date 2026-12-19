@@ -85,3 +85,19 @@ describe("the research gate", () => {
 
 // Keeps the vi import meaningful for future provider fakes in this file.
 void vi;
+
+it("checks a tool-mode quote against the provider's own cited text when it sends one", () => {
+  const allowed = new Set(["https://example.gov/notice"]);
+  const providerQuote = new Map([["https://example.gov/notice", "The mill will pause rolling for six weeks. Rolling resumes in March."]]);
+  const grounded = validateResearch({ notes: [note()] }, allowed, [], providerQuote);
+  expect(grounded.notes).toHaveLength(1);
+  const invented = validateResearch({ notes: [note({ citations: [cite({ quote: "Rolling resumes immediately." })] })] },
+    allowed, [], providerQuote);
+  expect(invented.notes).toHaveLength(0);
+  expect(invented.dropped).toBe(1);
+});
+
+it("leaves the quote unchecked when the provider sends no cited text", () => {
+  const unchecked = validateResearch({ notes: [note()] }, new Set(["https://example.gov/notice"]), []);
+  expect(unchecked.notes).toHaveLength(1);
+});

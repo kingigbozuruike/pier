@@ -72,7 +72,7 @@ export async function reviewResearch(projectId: string, _state: ActionState, for
     const noteId = String(form.get("noteId") ?? "");
     const state = form.get("reviewedState");
     if (state !== "accepted" && state !== "dismissed") throw new Error("Choose accept or dismiss.");
-    await reviewResearchNote(getPool(), actor, noteId, state);
+    await reviewResearchNote(getPool(), actor, projectId, noteId, state);
     revalidatePath(`/projects/${projectId}/gc`);
     return { ok: true, message: state === "accepted"
       ? "Accepted as an unverified note. It still feeds no forecast." : "Dismissed." };

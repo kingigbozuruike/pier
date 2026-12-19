@@ -37,10 +37,10 @@ it("stores an unverified note with its citations and keeps review a separate ste
   expect(notes[0]).toMatchObject({ packageCode: "steel", state: "unverified", mode: "tool",
     reviewedState: null, reviewedByName: null, citations: [{ url: "https://example.gov/notice" }] });
 
-  await reviewResearchNote(getPool(), avery, notes[0]!.id, "accepted");
+  await reviewResearchNote(getPool(), avery, projectId, notes[0]!.id, "accepted");
   const reviewed = await listResearchNotes(getPool(), ORG_A, projectId);
   expect(reviewed[0]).toMatchObject({ reviewedState: "accepted", reviewedByName: avery.displayName });
-  await expect(reviewResearchNote(getPool(), avery, reviewed[0]!.id, "dismissed"))
+  await expect(reviewResearchNote(getPool(), avery, projectId, reviewed[0]!.id, "dismissed"))
     .rejects.toThrow(/Research note unavailable/);
 
   // The evidence and its sources are immutable; only the review columns may change.
@@ -60,5 +60,7 @@ it("never shows a note past its expiry", async () => {
     quote: "The mill will pause rolling for six weeks.", publishedOrUpdated: "2026-11-02" }]),
     "a".repeat(64), avery.userId]);
   expect(await listResearchNotes(getPool(), ORG_A, projectId)).toEqual([]);
+  // Reading the workspace sweeps the expired row rather than leaving it to look usable.
+  expect((await getPool().query("select 1 from gc_research_notes where org_id = $1", [ORG_A])).rowCount).toBe(0);
   await closePool();
 });
