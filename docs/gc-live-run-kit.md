@@ -25,7 +25,8 @@ Six interpretations maximum, all inside one $6.00 ledger.
 ## 2. Approvals King must give before any live step
 
 Each is a separate gate. An approval for one is not an approval for the next, and none of them authorises a
-merge, an award, a price, a PO or a second follow-up.
+merge, an award or a PO. A second follow-up is its own draft with its own exact approval and its own single
+send, never a second send under the first one's approval.
 
 | # | Approval | Unlocks | Blast radius |
 |---|---|---|---|
