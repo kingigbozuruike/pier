@@ -33,13 +33,22 @@ interface Row {
   register: { messageId: string; proposal: { facts: RegisterFact[] } } | null;
   register_sha256: string | null; register_reviewed_by: string | null;
   forecast_baseline: StoredBaseline | null; forecast_baseline_sha256: string | null; forecast_revisions: Revision[];
+  baseline_version: number;
 }
-interface StoredBaseline { packageCode: PackageCode; baseline: ProcurementBaseline; reason: string; createdBy: string; createdAt: string; sourceRegisterSha256: string }
+interface StoredBaseline { packageCode: PackageCode; baseline: ProcurementBaseline; reason: string; createdBy: string; createdAt: string; sourceRegisterSha256: string; version?: number }
 interface Revision {
   id: string; priorRevisionId: string | null; registerSha256: string; replyMessageId: string; evidence: ReplyPackageFacts;
   supplierAssertions?: RegisterFact[];
   qualifications: Record<string, string>; result: ReturnType<typeof deriveProcurementForecast>; reason: string;
   acceptedBy: string; acceptedAt: string;
+  /** The baseline version this revision was computed against; absent on revisions written before one advanced. */
+  baselineVersion?: number;
+}
+
+/** Only the current baseline version's revisions can be a tip, a prior week or an accepted digest. */
+function currentVersionRevisions(row: Row) {
+  const version = row.baseline_version ?? 1;
+  return { version, revisions: row.forecast_revisions.filter((item) => (item.baselineVersion ?? 1) === version) };
 }
 
 type ReadScope = Pick<LiveContext, "db" | "binding">;
@@ -47,7 +56,7 @@ type ReadScope = Pick<LiveContext, "db" | "binding">;
 async function load(ctx: ReadScope, id: string, lock: boolean, db: { query: LiveContext["db"]["query"] } = ctx.db) {
   const { rows } = await db.query<Row>(
     `select id, project_id, expires_at, status, register, register_sha256, register_reviewed_by, forecast_baseline,
-            forecast_baseline_sha256, forecast_revisions
+            forecast_baseline_sha256, forecast_revisions, baseline_version
        from gc_gmail_test_inquiries
       where id = $1 and (org_id,binding_id) = ($2,$3) and expires_at > clock_timestamp() + interval '10 minutes'${lock ? " for update" : ""}`,
     [z.uuid().parse(id), ctx.binding.orgId, ctx.binding.bindingId]);
@@ -140,14 +149,16 @@ export async function acceptLiveForecastRevision(ctx: LiveContext, id: string, i
     await client.query("begin");
     const row = await load(ctx, id, true, client);
     if (!row.forecast_baseline) throw new Error("No forecast baseline exists for this inquiry");
-    const tip = row.forecast_revisions.at(-1) ?? null;
+    const { version, revisions } = currentVersionRevisions(row);
+    const tip = revisions.at(-1) ?? null;
     if ((tip?.id ?? null) !== prior) throw new Error("Forecast revision is stale");
-    if (row.forecast_revisions.some((item) => item.registerSha256 === sha)) throw new Error("Evidence was already accepted");
+    if (revisions.some((item) => item.registerSha256 === sha)) throw new Error("Evidence was already accepted");
     const { facts, messageId } = reviewedFacts(row, sha);
     const { evidence, qualifications } = liveReplyFacts(row.forecast_baseline.packageCode, messageId, facts);
     const result = deriveProcurementForecast({ baseline: row.forecast_baseline.baseline, current: evidence, previous: tip?.evidence });
     const revision: Revision = { id: randomUUID(), priorRevisionId: prior, registerSha256: sha, replyMessageId: messageId, evidence,
-      qualifications, result, reason, acceptedBy: ctx.actor.userId, acceptedAt: new Date().toISOString() };
+      qualifications, result, reason, baselineVersion: version, acceptedBy: ctx.actor.userId,
+      acceptedAt: new Date().toISOString() };
     await client.query("update gc_gmail_test_inquiries set forecast_revisions = forecast_revisions || $2::jsonb where id = $1",
       [row.id, JSON.stringify([revision])]);
     await client.query("commit");
@@ -212,11 +223,12 @@ export async function acceptLiveFollowupForecast(ctx: LiveContext, followupId: s
     const review = await followupReview(ctx, followupId, client);
     const row = await load(ctx, review.inquiry_id, true, client);
     await lockedLease(client);
-    const tip = row.forecast_revisions.at(-1);
+    const { version, revisions } = currentVersionRevisions(row);
+    const tip = revisions.at(-1);
     if (!row.forecast_baseline || !tip || tip.id !== prior || review.forecast_revision_id !== prior) {
       throw new Error("Follow-up forecast revision is stale");
     }
-    if (review.reviewed_sha256 !== sha || row.forecast_revisions.some((item) => item.registerSha256 === sha)) {
+    if (review.reviewed_sha256 !== sha || revisions.some((item) => item.registerSha256 === sha)) {
       throw new Error("Follow-up evidence is not newly reviewed with that exact digest");
     }
     const facts = new Map(review.reviewed_register.proposal.facts.map((fact) => [fact.field, fact]));
@@ -224,6 +236,7 @@ export async function acceptLiveFollowupForecast(ctx: LiveContext, followupId: s
     const result = deriveProcurementForecast({ baseline: row.forecast_baseline.baseline, current: evidence, previous: tip.evidence });
     const revision: Revision = { id: randomUUID(), priorRevisionId: prior, registerSha256: sha,
       replyMessageId: review.reviewed_register.messageId, evidence, qualifications, result, reason,
+      baselineVersion: version,
       supplierAssertions: review.reviewed_register.proposal.facts.filter((fact) =>
         ["supplier_schedule_assertion", "supplier_capacity_assertion"].includes(fact.field) &&
         fact.state !== "unknown" && fact.evidence.length > 0),
@@ -242,7 +255,7 @@ export async function acceptLiveFollowupForecast(ctx: LiveContext, followupId: s
 
 function followupAssessment(row: Row, review: FollowupReview) {
   const baseline = row.forecast_baseline;
-  const current = row.forecast_revisions.at(-1);
+  const current = currentVersionRevisions(row).revisions.at(-1);
   const previous = row.forecast_revisions.find((item) => item.id === review.forecast_revision_id);
   if (!baseline || !current || !previous || current.priorRevisionId !== previous.id || current.registerSha256 !== review.reviewed_sha256) {
     throw new Error("Follow-up has no current forecast revision for the reviewed reply");
@@ -365,7 +378,7 @@ export async function exportLiveForecastCsv(ctx: LiveContext, id: string) {
   const row = await load(ctx, id, false);
   const base = row.forecast_baseline;
   if (!base) throw new Error("No forecast baseline exists for this inquiry");
-  const rev = row.forecast_revisions.at(-1);
+  const rev = currentVersionRevisions(row).revisions.at(-1);
   const lead = rev?.evidence.leadWeeks;
   const source = lead && lead.state !== "conflicting" ? lead.source : null;
   const result = rev?.result;
@@ -388,7 +401,7 @@ export async function exportLiveFollowupRegisterCsv(ctx: LiveContext, followupId
   const { rows } = await ctx.db.query<{ assessment_sha256: string; resolution: string; note: string; closed_by: string; closed_at: Date }>(
     "select assessment_sha256, resolution, note, closed_by, closed_at from gc_gmail_followup_closures where followup_id = $1", [review.id]);
   const closure = rows[0];
-  const current = row.forecast_revisions.at(-1)!;
+  const current = currentVersionRevisions(row).revisions.at(-1)!;
   const headers = ["project_id", "inquiry_id", "followup_id", "reply_message_id", "reviewed_sha256", "forecast_revision_id",
     "prior_revision_id", "reply_evidence", "qualifications", "forecast", "assessment", "assessment_sha256",
     "closure_assessment_sha256", "closure_resolution", "closure_note",
