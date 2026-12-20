@@ -6,14 +6,18 @@ import { getPool, isUuid, type Db } from "../db/pool";
 import { invalid, notFound } from "../errors";
 import type { ObjectStore } from "../storage/object-store";
 
-export type ArtifactKind = "takeoff_csv" | "quote_evidence" | "inbound_email" | "inbound_attachment";
-export type ArtifactContentType = "text/csv" | "application/pdf" | "image/png" | "image/jpeg" | "text/plain" | "application/octet-stream";
+export type ArtifactKind = "takeoff_csv" | "quote_evidence" | "inbound_email" | "inbound_attachment" | "project_document";
+export type ArtifactContentType = "text/csv" | "application/pdf" | "image/png" | "image/jpeg" | "text/plain"
+  | "text/markdown" | "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" | "application/octet-stream";
+
+const workbookType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
 export const ARTIFACT_LIMITS: Record<ArtifactKind, { maxBytes: number; types: ArtifactContentType[] }> = {
   takeoff_csv: { maxBytes: 2 * 1024 * 1024, types: ["text/csv"] },
   quote_evidence: { maxBytes: 10 * 1024 * 1024, types: ["application/pdf", "image/png", "image/jpeg"] },
   inbound_email: { maxBytes: 10 * 1024 * 1024, types: ["text/plain"] },
   inbound_attachment: { maxBytes: 10 * 1024 * 1024, types: ["application/octet-stream"] },
+  project_document: { maxBytes: 10 * 1024 * 1024, types: ["text/csv", "text/plain", "application/pdf", workbookType] },
 };
 
 export interface ArtifactMeta {
@@ -35,6 +39,9 @@ export function sniffContentType(bytes: Buffer): ArtifactContentType | null {
   if (bytes.subarray(0, 5).toString("latin1") === "%PDF-") return "application/pdf";
   if (bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return "image/png";
   if (bytes.length > 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg";
+  // An .xlsx file is a zip archive; the local header signatures are the only reliable mark.
+  if (bytes.length > 4 && bytes[0] === 0x50 && bytes[1] === 0x4b && (bytes[2] === 0x03 || bytes[2] === 0x05)
+    && (bytes[3] === 0x04 || bytes[3] === 0x06)) return workbookType;
   if (looksLikeText(bytes)) return "text/csv";
   return null;
 }
@@ -56,6 +63,18 @@ const EXTENSIONS = {
   "image/jpeg": [".jpg", ".jpeg"],
   "text/plain": [".txt"],
   "application/octet-stream": [],
+  "text/markdown": [".md", ".markdown"],
+  [workbookType]: [".xlsx"],
+};
+
+/**
+ * A project document is text, a workbook or a PDF, so the name check follows the kind: plain text,
+ * CSV and markdown all sniff as text, and the extension is what tells the operator which they sent.
+ */
+const PROJECT_DOCUMENT_EXTENSIONS: Partial<Record<ArtifactContentType, string[]>> = {
+  "text/csv": [".csv", ".txt", ".md", ".markdown", ".tsv"],
+  "application/pdf": [".pdf"],
+  [workbookType]: [".xlsx"],
 };
 
 function cleanFilename(name: string): string {
@@ -93,13 +112,16 @@ export async function storeArtifact(
   const contentType = input.kind === "inbound_email" ? "text/plain"
     : input.kind === "inbound_attachment" ? "application/octet-stream" : sniffContentType(input.bytes);
   if (!contentType || !limits.types.includes(contentType)) {
-    const allowed = input.kind === "takeoff_csv" ? "a UTF-8 CSV file" : "a PDF, PNG or JPEG file";
+    const allowed = input.kind === "takeoff_csv" ? "a UTF-8 CSV file"
+      : input.kind === "project_document" ? "a CSV, Excel (.xlsx), PDF, text or markdown file"
+        : "a PDF, PNG or JPEG file";
     throw invalid("Unsupported file type", { file: `Upload ${allowed}` });
   }
   const lower = filename.toLowerCase();
-  if (!inbound && !EXTENSIONS[contentType].some((ext) => lower.endsWith(ext))) {
+  const extensions = (input.kind === "project_document" ? PROJECT_DOCUMENT_EXTENSIONS[contentType] : EXTENSIONS[contentType]) ?? [];
+  if (!inbound && !extensions.some((ext) => lower.endsWith(ext))) {
     throw invalid("File type mismatch", {
-      file: `The file name does not match its contents (expected ${EXTENSIONS[contentType].join(" or ")})`,
+      file: `The file name does not match its contents (expected ${extensions.join(" or ")})`,
     });
   }
   const sha256 = createHash("sha256").update(input.bytes).digest("hex");

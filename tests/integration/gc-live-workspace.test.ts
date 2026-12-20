@@ -431,6 +431,22 @@ it("asks a second follow-up once the first is sent, and never holds two open dra
   await expect(insert(followup("draft", new Date().toISOString(), "Third question")))
     .rejects.toThrow(/gc_gmail_test_followups_open_per_inquiry/);
 
+  // An uncertain send keeps the slot shut: nothing may be drafted behind a message whose delivery is unknown.
+  await db.query("delete from gc_gmail_test_followups where inquiry_id = $1", [inquiryId]);
+  const uncertain = followup("provider_accepted", new Date().toISOString(), "Uncertain question");
+  await db.query(
+    `insert into gc_gmail_test_followups
+       (id,org_id,binding_id,inquiry_id,forecast_revision_id,envelope,envelope_sha256,status,created_by,created_at,
+        approved_by,approved_at)
+     values ($1,$2,$3,$4,$5,$6,$7,'uncertain',$8,$9,$8,$9)`,
+    [uncertain.id, ORG_A, binding.bindingId, inquiryId, tip.id, uncertain.envelope, uncertain.sha256, avery.userId,
+      uncertain.createdAt]);
+  await expect(insert(followup("draft", new Date().toISOString(), "Question after an uncertain send")))
+    .rejects.toThrow(/gc_gmail_test_followups_open_per_inquiry/);
+  await db.query("delete from gc_gmail_test_followups where inquiry_id = $1", [inquiryId]);
+  await insert(first);
+  await insert(second);
+
   const workspace = await loadGcWorkspace(avery, projectId, createLiveWorkspaceAdapter({ db: getPool(), binding }));
   const pkg = workspace.packages.find((item) => item.id === inquiryId)!;
   expect(pkg.followup).toMatchObject({ attemptId: second.id, state: "not_sent" });

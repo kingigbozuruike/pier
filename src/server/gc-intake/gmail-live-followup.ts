@@ -38,7 +38,15 @@ interface Row {
 interface InquiryState {
   id: string; project_id: string; status: string; envelope: { from: string; to: string; subject: string };
   provider_thread_id: string | null; rfc_message_id: string | null; register_sha256: string | null; register_reviewed_by: string | null;
-  forecast_revisions: { id: string; registerSha256: string }[]; expires_at: Date;
+  /** Which recorded baseline version the forecast stands on; a revision from an older one is stale. */
+  baseline_version: number;
+  forecast_revisions: { id: string; registerSha256: string; baselineVersion?: number }[]; expires_at: Date;
+}
+
+/** The revision a follow-up may be pinned to: the last one accepted against the current baseline. */
+function currentRevision(inquiry: InquiryState) {
+  const version = inquiry.baseline_version ?? 1;
+  return inquiry.forecast_revisions.filter((item) => (item.baselineVersion ?? 1) === version).at(-1) ?? null;
 }
 
 const header = (selected: { headers: { name: string; value: string }[] }, name: string) =>
@@ -47,7 +55,7 @@ const header = (selected: { headers: { name: string; value: string }[] }, name: 
 async function inquiryState(ctx: LiveContext, id: string, db: pg.Pool | pg.PoolClient, lock: boolean) {
   const { rows } = await db.query<InquiryState>(
     `select id, project_id, status, envelope, provider_thread_id, rfc_message_id, register_sha256, register_reviewed_by,
-            forecast_revisions, expires_at
+            baseline_version, forecast_revisions, expires_at
        from gc_gmail_test_inquiries
       where id = $1 and (org_id,binding_id) = ($2,$3) and expires_at > clock_timestamp() + interval '10 minutes'${lock ? " for update" : ""}`,
     [z.uuid().parse(id), ...scope(ctx)]);
@@ -92,7 +100,7 @@ export async function draftLiveFollowup(ctx: LiveContext, inquiryId: string, inp
   try {
     await client.query("begin");
     const inquiry = await inquiryState(ctx, inquiryId, client, true);
-    const tip = inquiry.forecast_revisions.at(-1);
+    const tip = currentRevision(inquiry);
     if (inquiry.status !== "provider_accepted" || !inquiry.rfc_message_id || !inquiry.provider_thread_id ||
         !inquiry.register_sha256 || !inquiry.register_reviewed_by || !tip) {
       throw new Error("Inquiry has no reviewed reply and accepted forecast to follow up on");
@@ -122,7 +130,8 @@ export async function draftLiveFollowup(ctx: LiveContext, inquiryId: string, inp
   } catch (error) {
     await client.query("rollback").catch(() => undefined);
     if ((error as { code?: string }).code === "23505") {
-      throw new Error("An open follow-up already exists for this inquiry; send it or wait for it to finish before drafting another");
+      throw new Error("A follow-up for this inquiry is still unresolved — an unsent draft, an in-flight send or an "
+        + "uncertain outcome — so another cannot be drafted until it is resolved");
     }
     throw error;
   } finally {
@@ -137,7 +146,8 @@ export async function approveLiveFollowup(ctx: LiveContext, followupId: string, 
        from gc_gmail_test_inquiries i
       where f.id = $1 and (f.org_id,f.binding_id) = ($2,$3) and f.envelope_sha256 = $4 and f.status = 'draft'
         and i.id = f.inquiry_id and i.expires_at > clock_timestamp() + interval '10 minutes'
-        and i.forecast_revisions->-1->>'id' = f.forecast_revision_id::text`,
+        and i.forecast_revisions->-1->>'id' = f.forecast_revision_id::text
+        and coalesce((i.forecast_revisions->-1->>'baselineVersion')::int, 1) = i.baseline_version`,
     [z.uuid().parse(followupId), ...scope(ctx), z.string().regex(digest).parse(sha256), ctx.actor.userId]);
   if (rowCount !== 1) throw new Error("Follow-up draft is not approvable with that exact digest or its forecast changed");
 }
@@ -184,7 +194,7 @@ export async function sendLiveFollowup(ctx: LiveContext, followupId: string, all
     await client.query("set local synchronous_commit = on");
     row = await load(ctx, followupId, client, true);
     const inquiry = await inquiryState(ctx, row.inquiry_id, client, true);
-    const tip = inquiry.forecast_revisions.at(-1);
+    const tip = currentRevision(inquiry);
     if (row.status !== "approved" || row.attempt_id || canonicalHash(row.envelope) !== row.envelope_sha256 ||
         row.envelope.to !== allowed || row.envelope.to !== inquiry.envelope.to || row.envelope.from !== ctx.binding.email.trim().toLowerCase() ||
         row.envelope.inReplyTo !== inquiry.rfc_message_id || row.envelope.source.threadId !== inquiry.provider_thread_id ||
@@ -207,6 +217,7 @@ export async function sendLiveFollowup(ctx: LiveContext, followupId: string, all
         where f.id = $1 and (f.org_id,f.binding_id) = ($2,$3) and f.status = 'sending' and f.attempt_id = $4
           and f.envelope_sha256 = $5 and f.envelope->>'to' = $6 and f.approved_at is not null
           and i.forecast_revisions->-1->>'id' = f.forecast_revision_id::text
+          and coalesce((i.forecast_revisions->-1->>'baselineVersion')::int, 1) = i.baseline_version
           and i.expires_at > clock_timestamp() + interval '5 minutes'
           and exists (select 1 from gc_gmail_retention_health h where h.healthy_at > clock_timestamp() - interval '90 seconds')`,
       [row.id, ...scope(ctx), attempt, row.envelope_sha256, allowed]);

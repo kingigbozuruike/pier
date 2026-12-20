@@ -12,10 +12,16 @@ export function CreatePanel({
 }) {
   const id = useId();
   const dialog = useRef<HTMLDialogElement>(null);
+  // A scrollable form is itself focusable in Chromium, so the panel puts the cursor on the first
+  // real field instead of letting the browser stop at the scroll container.
+  const open = () => {
+    dialog.current?.showModal();
+    dialog.current?.querySelector<HTMLElement>("[data-autofocus], input:not([type='hidden']), select, textarea")?.focus();
+  };
 
   return (
     <>
-      <button type="button" className="btn btn-primary" aria-haspopup="dialog" onClick={() => dialog.current?.showModal()}>
+      <button type="button" className="btn btn-primary" aria-haspopup="dialog" onClick={open}>
         <Plus aria-hidden="true" className="size-4" />
         {title}
       </button>

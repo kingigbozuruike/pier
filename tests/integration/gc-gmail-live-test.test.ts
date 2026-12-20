@@ -303,7 +303,7 @@ it("runs Gmail candidate text, model proposal, exact approval, Gmail send and an
   const follow = await draftLiveFollowup(ctx, draft.id, followInput);
   expect(follow.envelope).toMatchObject({ to: counterpart, from: email, subject: "Re: Pier test inquiry HPC-2417 steel: lead time and indicative price",
     inReplyTo: rfc, references: rfc, source: { forecastRevisionId: revision.id, registerSha256: registerDigest, ownerId: avery.userId } });
-  await expect(draftLiveFollowup(ctx, draft.id, followInput)).rejects.toThrow("already exists");
+  await expect(draftLiveFollowup(ctx, draft.id, followInput)).rejects.toThrow("is still unresolved");
   await expect(sendLiveFollowup(ctx, follow.id, allowlist)).rejects.toThrow("not an approved exact send");
   await expect(approveLiveFollowup(ctx, follow.id, "0".repeat(64))).rejects.toThrow("not approvable");
   await approveLiveFollowup(ctx, follow.id, follow.sha256);

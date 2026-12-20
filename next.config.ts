@@ -12,9 +12,16 @@ const nextConfig: NextConfig = {
   agentRules: false,
   serverExternalPackages: ["pg", "pdfjs-dist"],
   allowedDevOrigins: devOrigins,
+  // The floating Next badge covers real UI in design screenshots; it is a dev-only affordance.
+  devIndicators: false,
   experimental: {
     agentUpgrade: false,
-    serverActions: { bodySizeLimit: "12mb", allowedOrigins: devOrigins },
+    serverActions: {
+      // The 90 MB covers eight 10 MB project documents, which only the local workspace accepts;
+      // a deployed build keeps the framework's small ceiling.
+      bodySizeLimit: process.env.PIER_MODE === "local" ? "90mb" : "1mb",
+      allowedOrigins: devOrigins,
+    },
   },
   async headers() {
     return [

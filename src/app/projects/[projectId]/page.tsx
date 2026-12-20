@@ -40,6 +40,7 @@ async function PackageDirectory({ actor, project }: { actor: Actor; project: Awa
   const local = getConfig().mode === "local";
   const actions = local || packages.length ? (
     <div className="flex flex-wrap items-center gap-2">
+      {local ? <Link href={`/projects/${project.id}/intake`} className="btn btn-secondary">Project documents</Link> : null}
       {local ? <Link href={`/projects/${project.id}/gc`} className="btn btn-secondary">GC workspace</Link> : null}
       {packages.length ? createPackage : null}
     </div>
