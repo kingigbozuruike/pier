@@ -49,6 +49,25 @@ function factValue<T>(fact: ReplyFact<T>): T | null {
   return fact.state === "found" ? fact.value : null;
 }
 
+/**
+ * The leading clause of a stated lead-time trigger: lowercase, whitespace collapsed, everything before
+ * the first comma, with trailing sentence punctuation dropped. A supplier re-quoting the same trigger
+ * adds conditions after the comma ("…, not from award"), so the clause is what decides whether a
+ * revised lead speaks to the baseline's trigger at all.
+ */
+export function leadingBasisClause(value: string) {
+  return value.trim().toLowerCase().replace(/\s+/g, " ").split(",")[0]!.trim().replace(/[.;:]+$/, "").trim();
+}
+
+/**
+ * Whether a reply's stated trigger is the baseline's trigger. A genuinely different trigger — a
+ * different leading clause — is not comparable and leaves the forecast unknown; nothing is guessed
+ * from similarity, word overlap or a shared vendor name.
+ */
+export function sameLeadTimeBasis(stated: string, baseline: string) {
+  return leadingBasisClause(stated) === leadingBasisClause(baseline);
+}
+
 export function deriveProcurementForecast({ baseline, current, previous }: ProcurementForecastInput) {
   ({ baseline, current, previous } = structuredClone({ baseline, current, previous }));
   const { startWeek, requiredWeek, originalLeadWeeks, dependency } = baseline;
@@ -71,7 +90,10 @@ export function deriveProcurementForecast({ baseline, current, previous }: Procu
     if (dependency.kind === "unknown") unknowns.push("Dependency relationship is unknown");
     if (lead !== null && (!validWeek(lead) || lead === 0)) throw new Error("Invalid current lead time");
     if (lead === null) unknowns.push("Current lead time is unavailable");
-    if (basis === null || basis.trim() !== baseline.leadTimeBasis.trim()) unknowns.push("Lead-time basis is missing or does not match the baseline trigger");
+    if (basis === null) unknowns.push("Lead-time basis is unavailable");
+    else if (!sameLeadTimeBasis(basis, baseline.leadTimeBasis)) {
+      unknowns.push(`Lead-time basis differs from the baseline trigger: "${leadingBasisClause(basis)}" against "${leadingBasisClause(baseline.leadTimeBasis)}"`);
+    }
     if (certainty === null) unknowns.push("Lead-time certainty is unavailable");
     const week = unknowns.length ? null : projectedWeek(startWeek.value, lead!, overlap);
     return { evidence, unknowns, forecast: week === null ? null : {

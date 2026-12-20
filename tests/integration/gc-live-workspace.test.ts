@@ -91,6 +91,17 @@ it("maps the pilot store into the workspace, approves exact drafts, and marks ex
 
   const pkg = workspace.packages[0]!;
   expect(pkg).toMatchObject({ code: "steel", codeVerified: true, status: "exposed", needByWeek: 48 });
+
+  // The live register CSV is the same read model the screen renders, column for column.
+  const csv = exportWorkspaceRegisterCsv(workspace).trimEnd().split("\r\n");
+  const headings = csv[0]!.split(",");
+  const cells = Object.fromEntries(csv[1]!.split(",").map((cell, index) => [headings[index], cell]));
+  expect(headings).toContain("package_code");
+  expect(cells).toMatchObject({ package_id: inquiryId, package_code: "steel", code_verified: "true",
+    source_label: "Live Gmail pilot register", status: "Exposed", baseline_lead_weeks: "34",
+    assumed_baseline_week: "50", need_by_week: "48", current_forecast_week: "56", variance_to_need_weeks: "8",
+    variance: "8 weeks past need", transport: "live", followup_status: pkg.followup!.state,
+    forecast_revision_id: pkg.current!.id, rule_version: "package-week-v1", scope: "package_dependency_only" });
   expect(pkg.current!.result.forecast!.week).toBe(56);
   expect(pkg.revisions).toHaveLength(2);
   expect(pkg.inquiry).toMatchObject({ id: inquiryId, status: "draft", sha256: envelopeSha, approvedAt: null, sent: null });
@@ -365,4 +376,64 @@ it("compares one package's two approved directory contacts, never their shared p
   expect(repeated.packages.find((item) => item.id === millId)!.comparison).toMatchObject({ state: "incomparable" });
   const repeatedComparison = repeated.packages.find((item) => item.id === millId)!.comparison;
   expect(repeatedComparison?.state === "incomparable" ? repeatedComparison.reason : "").toMatch(/more than once/);
+});
+
+it("asks a second follow-up once the first is sent, and never holds two open drafts", async () => {
+  const db = getPool();
+  const binding = bindingOf(randomUUID());
+  const projectId = randomUUID();
+  await db.query("insert into projects (id,org_id,name,created_by) values ($1,$2,'Live Follow-up Pilot',$3)", [projectId, ORG_A, avery.userId]);
+  await db.query(
+    `insert into gc_gmail_readonly_accounts (org_id,binding_id,user_id,provider_subject,mailbox_address,sealed_refresh_token,history_id)
+     values ($1,$2,$3,'sub',$4,$5,'1')`, [ORG_A, binding.bindingId, avery.userId, binding.email, "x".repeat(64)]);
+  await db.query("insert into gc_gmail_retention_health(singleton,worker_id,healthy_at) values (true,$1,clock_timestamp())", [randomUUID()]);
+  const expiry = new Date(Date.now() + 6 * 60 * 60 * 1000);
+  const inquiryId = randomUUID();
+  const rfc = "<pier-test-second@pier.local>";
+  const envelope = { purpose: "pier_gmail_test_inquiry", from: binding.email, to: "trade@example.invalid",
+    subject: "Pier test inquiry SUM-104 steel: lead time and indicative price", bodyText: "Fictional test inquiry only.",
+    returnBy: "2020-01-10", rfcMessageId: rfc, projectId, package: { code: "steel", scope: "Structural steel framing", needByWeek: 48 },
+    counterparty: { id: "steel-a", trade: "Structural steel", company: "Kestrel Iron Works LLC", address: "trade@example.invalid" },
+    source: { messageId: "msg-second", proposalSha256: "a".repeat(64) } };
+  const tip = revision(randomUUID(), null, 34);
+  await db.query(
+    `insert into gc_gmail_test_inquiries
+       (id,org_id,binding_id,project_id,source_message_key,package_code,contact_id,proposal,envelope,envelope_sha256,status,
+        created_at,expires_at,forecast_baseline,forecast_baseline_sha256,forecast_revisions,provider_message_id,provider_thread_id,
+        rfc_message_id,approved_by,approved_at)
+     values ($1,$2,$3,$4,$5,'steel','steel-a',$6,$7,$8,'provider_accepted',clock_timestamp(),$9,$10,$11,$12,$13,$14,$15,$16,clock_timestamp())`,
+    [inquiryId, ORG_A, binding.bindingId, projectId, "b".repeat(64), { messageId: "msg-second", proposal: { facts: [] } },
+      envelope, canonicalHash(envelope), expiry,
+      { packageCode: "steel", baseline, reason: "Fictional baseline", createdBy: avery.userId,
+        createdAt: new Date().toISOString(), sourceRegisterSha256: "c".repeat(64) }, "d".repeat(64), JSON.stringify([tip]),
+      "message-second", "t-second", rfc, avery.userId]);
+  const followup = (status: "draft" | "provider_accepted", createdAt: string, objective: string) => {
+    const row = { purpose: "pier_gmail_test_followup", from: binding.email, to: "trade@example.invalid",
+      subject: "Re: Pier test inquiry SUM-104 steel: lead time and indicative price", bodyText: objective,
+      rfcMessageId: `<${objective.replace(/\s+/g, "-")}@pier.local>`, inReplyTo: rfc, references: rfc, projectId,
+      source: { inquiryId, threadId: "t-second", forecastRevisionId: tip.id, registerSha256: tip.registerSha256,
+        ownerId: avery.userId }, objective, selection: "Ask for a narrower answer", returnBy: "2020-01-10" };
+    return { id: randomUUID(), envelope: row, sha256: canonicalHash(row), status, createdAt };
+  };
+  const insert = (row: ReturnType<typeof followup>) => db.query(
+    `insert into gc_gmail_test_followups
+       (id,org_id,binding_id,inquiry_id,forecast_revision_id,envelope,envelope_sha256,status,created_by,created_at,
+        approved_by,approved_at,provider_message_id,provider_thread_id)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+    [row.id, ORG_A, binding.bindingId, inquiryId, tip.id, row.envelope, row.sha256, row.status, avery.userId, row.createdAt,
+      row.status === "draft" ? null : avery.userId, row.status === "draft" ? null : new Date(row.createdAt),
+      row.status === "draft" ? null : `followup-${row.id}`, row.status === "draft" ? null : "t-second"]);
+  const first = followup("provider_accepted", new Date(Date.now() - 60_000).toISOString(), "First question");
+  await insert(first);
+  const second = followup("draft", new Date().toISOString(), "Second question");
+  await expect(insert(second)).resolves.toBeTruthy();
+  // The open-draft slot is one per inquiry: a third draft before the second is sent is refused.
+  await expect(insert(followup("draft", new Date().toISOString(), "Third question")))
+    .rejects.toThrow(/gc_gmail_test_followups_open_per_inquiry/);
+
+  const workspace = await loadGcWorkspace(avery, projectId, createLiveWorkspaceAdapter({ db: getPool(), binding }));
+  const pkg = workspace.packages.find((item) => item.id === inquiryId)!;
+  expect(pkg.followup).toMatchObject({ attemptId: second.id, state: "not_sent" });
+  const drafted = workspace.audit.filter((entry) => entry.eventType === "gc_decision.drafted").map((entry) => entry.entityId);
+  expect(drafted).toEqual(expect.arrayContaining([first.id, second.id]));
 });

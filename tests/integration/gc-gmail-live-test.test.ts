@@ -101,7 +101,7 @@ it("runs Gmail candidate text, model proposal, exact approval, Gmail send and an
     "<pier@example.invalid> wrote:", "> Lead weeks: 2", "> Certainty: commitment"].join("\n");
   const replyFacts = [
     { field: "lead_weeks", state: "proposed", value: 30, citations: [{ line: 1 }] },
-    { field: "lead_basis", state: "proposed", value: "After we sign the subcontract", citations: [{ line: 2, endLine: 3 }] },
+    { field: "lead_basis", state: "proposed", value: "After we sign the subcontract, not from award", citations: [{ line: 2, endLine: 3 }] },
     { field: "certainty", state: "proposed", value: "estimate", qualification: "Subject to mill supply and high-season demand volatility.",
       citations: [{ line: 4, endLine: 5 }] },
     { field: "exclusions", state: "proposed", value: "None", citations: [{ line: 6 }] },
@@ -260,7 +260,7 @@ it("runs Gmail candidate text, model proposal, exact approval, Gmail send and an
   expect(input.body.slice(authored.length)).toEqual([{ line: 10, text: "" }]);
   expect(register.proposal.facts).toMatchObject([
     { field: "lead_weeks", state: "unresolved", evidence: [{ value: 30, quote: authored[0], source: { providerSourceId: "reply1", location: "Body line 1" } }] },
-    { field: "lead_basis", state: "unresolved", evidence: [{ value: "After we sign the subcontract", quote: authored.slice(1, 3).join("\n"), source: { location: "Body lines 2–3" } }] },
+    { field: "lead_basis", state: "unresolved", evidence: [{ value: "After we sign the subcontract, not from award", quote: authored.slice(1, 3).join("\n"), source: { location: "Body lines 2–3" } }] },
     { field: "certainty", state: "unresolved", qualification: "Subject to mill supply and high-season demand volatility.",
       evidence: [{ value: "estimate", quote: authored.slice(3, 5).join("\n"), source: { location: "Body lines 4–5" } }] },
     { field: "exclusions", state: "unresolved", evidence: [{ value: "None", quote: authored[5], source: { location: "Body line 6" } }] },
@@ -282,7 +282,7 @@ it("runs Gmail candidate text, model proposal, exact approval, Gmail send and an
   await expect(acceptLiveForecastRevision(ctx, draft.id, { registerSha256: registerDigest, priorRevisionId: null, reason: "No baseline" }))
     .rejects.toThrow("No forecast baseline");
   const made = await createLiveForecastBaseline(ctx, draft.id, registerDigest, plan);
-  expect(made.baseline.baseline.leadTimeBasis).toBe("After we sign the subcontract");
+  expect(made.baseline.baseline.leadTimeBasis).toBe("After we sign the subcontract, not from award");
   await expect(createLiveForecastBaseline(ctx, draft.id, registerDigest, plan)).rejects.toThrow("already exists");
   await expect(acceptLiveForecastRevision(ctx, draft.id, { registerSha256: registerDigest, priorRevisionId: randomUUID(), reason: "Stale" }))
     .rejects.toThrow("stale");
@@ -477,7 +477,10 @@ it("runs Gmail candidate text, model proposal, exact approval, Gmail send and an
       diagnostic: "substantive_evidence: no cited decision evidence" });
   expect(model).toHaveBeenCalledTimes(beforeModel + 1);
   expect((await db.query("select 1 from gc_gmail_followup_replies where followup_id = $1", [follow.id])).rowCount).toBe(0);
-  const updatedFacts = replyFacts.map((fact) => fact.field === "lead_weeks" ? { ...fact, value: 40 } : fact);
+  // The challenge reply re-quotes the trigger's leading clause only: the conditions after the comma
+  // are not repeated, which is exactly the case a verbatim comparison could not revise.
+  const updatedFacts = replyFacts.map((fact) => fact.field === "lead_weeks" ? { ...fact, value: 40 }
+    : fact.field === "lead_basis" ? { ...fact, value: "After we sign the subcontract" } : fact);
   let dropFollowLease = true;
   const racingFollow = { ...followCtx, db: { connect: () => db.connect(), query: async (...args: Parameters<typeof db.query>) => {
     if (dropFollowLease && String(args[0]).includes("insert into gc_gmail_followup_replies")) {

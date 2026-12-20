@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { deriveProcurementForecast, type ProcurementBaseline } from "../../src/server/gc-intake/procurement-forecast";
+import {
+  deriveProcurementForecast, leadingBasisClause, sameLeadTimeBasis, type ProcurementBaseline,
+} from "../../src/server/gc-intake/procurement-forecast";
 import type { ReplyPackageFacts } from "../../src/server/gc-intake/reply-facts";
 
 const source = { artifactId: "artifact", providerSourceId: "sheet", location: "Row 2" };
@@ -39,7 +41,33 @@ describe("package procurement forecast", () => {
     current.leadWeeks = { state: "conflicting", alternatives: [{ value: 40, source }, { value: 42, source }] };
     current.basis = { state: "found", value: "order", source };
     expect(deriveProcurementForecast({ baseline, current })).toMatchObject({ forecast: null, evidence: current,
-      unknowns: ["Current lead time is unavailable", "Lead-time basis is missing or does not match the baseline trigger"] });
+      unknowns: ["Current lead time is unavailable",
+        `Lead-time basis differs from the baseline trigger: "order" against "release"`] });
+  });
+
+  it("compares a lead-time trigger by its leading clause, never by the conditions after it", () => {
+    const summit = { ...baseline,
+      leadTimeBasis: "from release of approved shop drawings and mill order placement, not from award" };
+    const stated = (value: string): ReplyPackageFacts => ({ ...facts(40), basis: { state: "found", value, source } });
+
+    // (a) the same trigger stated verbatim: the revision moves the forecast.
+    expect(deriveProcurementForecast({ baseline: summit, current: stated(summit.leadTimeBasis) }))
+      .toMatchObject({ forecast: { week: 56, weeksBeyondNeed: 8 }, unknowns: [] });
+    // (b) the same leading clause with a different condition after the comma: it still speaks to the trigger.
+    expect(deriveProcurementForecast({ baseline: summit,
+      current: stated("From release of approved shop drawings and mill order placement") }))
+      .toMatchObject({ forecast: { week: 56, weeksBeyondNeed: 8 }, unknowns: [] });
+    // (c) a genuinely different trigger stays Unknown, and the two clauses are named.
+    const different = deriveProcurementForecast({ baseline: summit, current: stated("from contract execution") });
+    expect(different.forecast).toBeNull();
+    expect(different.unknowns).toEqual([
+      'Lead-time basis differs from the baseline trigger: "from contract execution" against '
+        + '"from release of approved shop drawings and mill order placement"']);
+
+    expect(leadingBasisClause("  From Release of Shop Drawings , not from award. ")).toBe("from release of shop drawings");
+    expect(leadingBasisClause("from release of shop drawings.")).toBe("from release of shop drawings");
+    expect(sameLeadTimeBasis("from release of shop drawings, not from award", "from release of shop drawings")).toBe(true);
+    expect(sameLeadTimeBasis("from award", "from release of shop drawings")).toBe(false);
   });
 
   it("detaches and freezes nested baseline and evidence snapshots", () => {
