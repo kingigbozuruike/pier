@@ -291,7 +291,7 @@ export function GcWorkspaceView({ workspace, attentionOnly, liveActions, liveHre
             {sourceNote ? <p className="text-xs text-muted">Package names come from {sourceNote}.</p> : null}
           </div>
           <Link href={attentionOnly ? base : `${base}?filter=attention`} className="btn btn-secondary" scroll={false}>
-            {attentionOnly ? "Show all packages" : "Needs attention"}
+            {attentionOnly ? "Show all packages" : "Needs attention only"}
           </Link>
         </div>
         {workspace.packages.length ? <>
