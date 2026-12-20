@@ -264,7 +264,7 @@ export function GcWorkspaceView({ workspace, attentionOnly, liveActions, liveHre
           </a> : null}
         </div> : undefined}
       />
-      <Callout tone="warning" title="Project register">
+      <Callout tone="info" title="Project register">
         These packages come from this project&rsquo;s own documents and records; no supplier, spend or purchase
         is connected.{" "}
         {workspace.transport === "live" ? <>
