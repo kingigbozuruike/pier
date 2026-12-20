@@ -264,7 +264,7 @@ export function GcWorkspaceView({ workspace, attentionOnly, liveActions, liveHre
           </a> : null}
         </div> : undefined}
       />
-      <Callout tone="warning" title="Project register">
+      <Callout tone="info" title="Project register">
         These packages come from this project&rsquo;s own documents and records; no supplier, spend or purchase
         is connected.{" "}
         {workspace.transport === "live" ? <>
@@ -275,7 +275,7 @@ export function GcWorkspaceView({ workspace, attentionOnly, liveActions, liveHre
           Mail is <strong>recorded in Pier only</strong> — no email is delivered.
         </>}{" "}
         Supplier statements are unverified assertions, not commitments or confirmed capacity.
-        {workspace.label ? ` Source: ${workspace.label}.` : null}
+        {workspace.packages.length && workspace.packages.every((pkg) => pkg.cited) ? " Source: this project's documents." : workspace.label ? ` Source: ${workspace.label}.` : null}
       </Callout>
       {workspace.transport === "live" && workspace.expiresAt ? <Callout tone="warning" title="Live pilot rows expire">
         These records live in the dedicated Gmail pilot store and are deleted after {formatDateTime(workspace.expiresAt)}.
@@ -291,7 +291,7 @@ export function GcWorkspaceView({ workspace, attentionOnly, liveActions, liveHre
             {sourceNote ? <p className="text-xs text-muted">Package names come from {sourceNote}.</p> : null}
           </div>
           <Link href={attentionOnly ? base : `${base}?filter=attention`} className="btn btn-secondary" scroll={false}>
-            {attentionOnly ? "Show all packages" : "Needs attention"}
+            {attentionOnly ? "Show all packages" : "Needs attention only"}
           </Link>
         </div>
         {workspace.packages.length ? <>

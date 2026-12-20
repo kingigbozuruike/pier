@@ -32,7 +32,8 @@ one `gc_package_register` row per cited package with `source = 'documents'`, the
 (`owner-program.pdf · line 3`) and, where a document states them, the required-on-site date, its project
 week, the dependency and the design readiness (migration 0043). Seeding is additive and idempotent: a row
 that already exists — seeded earlier or made by hand — is never rewritten, so a second read changes
-nothing. The project page shows those packages with their citations and a primary link to this page; the
+nothing. That also means a row seeded from a partial read keeps the evidence it was seeded with;
+re-reading a corrected document never silently upgrades a row a person may already have reviewed. The project page shows those packages with their citations and a primary link to this page; the
 GC workspace lists the same rows with their need-by, dependency and readiness, and only asks for a
 takeoff when a project has no documents to read.
 

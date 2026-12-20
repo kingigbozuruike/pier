@@ -355,6 +355,7 @@ interface RegisteredPackage {
   package_code: PackageCode | null;
   code_verified: boolean;
   source_label: string;
+  source: "manual" | "documents";
   baseline_id: string | null;
   need_by_date: string | null;
   need_by_week: number | null;
@@ -624,7 +625,7 @@ export const canonicalGcWorkspace: GcWorkspaceAdapter = {
     const now = new Date();
     const [registered, audit] = await Promise.all([
       db.query<RegisteredPackage>(
-        `select r.id, r.label, r.package_code, r.code_verified, r.source_label, b.id as baseline_id,
+        `select r.id, r.label, r.package_code, r.code_verified, r.source_label, b.id as baseline_id, r.source,
                 to_char(r.need_by_date, 'YYYY-MM-DD') as need_by_date, r.need_by_week, r.depends_on,
                 r.readiness, r.documents
            from gc_package_register r
@@ -646,7 +647,8 @@ export const canonicalGcWorkspace: GcWorkspaceAdapter = {
       sourceLabel: string; baselineId: string | null; cited: GcCitedPackage | null }[] = [
       ...registered.rows.map((row) => ({ id: row.id, name: row.label, code: row.package_code,
         codeVerified: row.code_verified, sourceLabel: row.source_label, baselineId: row.baseline_id,
-        cited: row.documents === null ? null : {
+        // Only a row this project's documents proposed carries that provenance.
+        cited: row.source !== "documents" ? null : {
           needByDate: row.need_by_date, needByWeek: row.need_by_week, dependsOn: row.depends_on,
           readiness: row.readiness,
           documents: Array.isArray(row.documents) ? (row.documents as GcCitedPackage["documents"]) : [],
