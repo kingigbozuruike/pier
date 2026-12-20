@@ -54,6 +54,14 @@ interface IntakeRow {
   expires_at: Date;
 }
 
+async function intakeMessageId(tx: Db, ctx: LiveContext, intakeId: string) {
+  const { rows } = await tx.query<{ source_message_id: string }>(
+    "select source_message_id from gc_gmail_live_intakes where id = $1 and (org_id,binding_id) = ($2,$3)",
+    [intakeId, ...scope(ctx)],
+  );
+  return rows[0]?.source_message_id ?? "";
+}
+
 const selectIntake = `select i.id, i.source_message_id, i.headers, i.body_sha256, i.proposal, i.proposal_sha256,
          i.packages, i.packages_sha256, i.attachment_count, i.attachment_declared_count, i.attachments_sha256,
          i.readings_sha256,
@@ -64,8 +72,6 @@ const selectIntake = `select i.id, i.source_message_id, i.headers, i.body_sha256
 export interface IntakeDocumentOptions {
   /** The document reader's own gate; off means the attachments stay text-only, as before. */
   documents?: { enabled?: boolean; provider?: AnthropicMessages };
-  /** Required to keep an attachment's exact bytes as the pre-project original. */
-  store?: ObjectStore;
 }
 
 export async function recordLiveIntake(ctx: LiveContext, target: { messageId: string; bodySha256: string },
@@ -136,24 +142,20 @@ export async function recordLiveIntake(ctx: LiveContext, target: { messageId: st
     const readingsBySha = new Map(recorded.readings.map((reading) => [reading.sha256, reading]));
     for (const [index, item] of recorded.attachments.entries()) {
       const source = recorded.sources[index];
-      // The original is kept pre-project, exactly as a trade reply's attachment is, so the decision
-      // can attach these very bytes to the project it creates or links.
-      const artifactId = documents?.store && source && item.state === "text_read" && ctx.actor.role === "admin"
-        ? (await storeArtifact(tx, documents.store, ctx.actor, { projectId: null, kind: "inbound_attachment",
-          filename: item.filename, bytes: source.bytes }, originalArtifactId("gc-live-intake-source-v1",
-          ctx.actor.orgId, ctx.binding.bindingId, gmailPilotMessageKey(selected), item.sha256))).id
-        : null;
       const reading = readingsBySha.get(item.sha256);
+      // The exact bytes stay in this expiring row: a rejected or expired intake leaves no file behind,
+      // and the accepting decision is what stores them as the project's own document.
       await tx.query(
         `insert into gc_gmail_live_intake_attachments
            (org_id, binding_id, intake_id, position, filename, mime_type, size_bytes, sha256, read_state,
-            text_sha256, extracted_text, text_truncated, artifact_id, reading, reading_state, reading_reason,
+            text_sha256, extracted_text, text_truncated, bytes, reading, reading_state, reading_reason,
             reading_sha256, expires_at)
          values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17, now() + interval '168 hours')`,
         [...scope(ctx), intakeId, index + 1, item.filename, item.mimeType, item.sizeBytes, item.sha256, item.state,
           item.state === "text_read" ? item.textSha256 : null,
           item.state === "text_read" ? item.text : null,
-          item.state === "text_read" ? item.truncated : false, artifactId,
+          item.state === "text_read" ? item.truncated : false,
+          item.state === "text_read" && source ? source.bytes : null,
           reading?.state === "read" ? reading.reading : null,
           reading?.state ?? null,
           reading?.state === "unreadable" ? reading.reason : null,
@@ -182,7 +184,9 @@ const decisionSchema = z.discriminatedUnion("kind", [
 ]);
 
 interface PromotedDocumentRow {
-  artifact_id: string;
+  filename: string;
+  bytes: Buffer | null;
+  sha256: string;
   reading: { model?: string } | null;
   reading_state: "read" | "unreadable" | null;
   reading_reason: string | null;
@@ -196,21 +200,28 @@ interface PromotedDocumentRow {
  * project's document register shows the same cited packages the intake card did. Body-table intake
  * recorded with the document reader off has no originals and promotes nothing.
  */
-async function attachAttachments(tx: Db, ctx: LiveContext, intakeId: string, projectId: string) {
+async function attachAttachments(tx: Db, ctx: LiveContext, intakeId: string, projectId: string,
+  store: ObjectStore | undefined) {
   const { rows } = await tx.query<PromotedDocumentRow>(
-    `select artifact_id, reading, reading_state, reading_reason, reading_sha256, text_sha256
+    `select filename, bytes, sha256, reading, reading_state, reading_reason, reading_sha256, text_sha256
        from gc_gmail_live_intake_attachments
-      where (org_id,binding_id,intake_id) = ($1,$2,$3) and artifact_id is not null
+      where (org_id,binding_id,intake_id) = ($1,$2,$3) and bytes is not null
       order by position`,
     [...scope(ctx), intakeId],
   );
   let attached = 0;
   for (const row of rows) {
+    if (!store || !row.bytes) continue;
+    // The bytes were held in the expiring row until exactly this decision stored them.
+    const artifact = await storeArtifact(tx, store, ctx.actor, { projectId: null, kind: "inbound_attachment",
+      filename: row.filename, bytes: row.bytes }, originalArtifactId("gc-live-intake-source-v1",
+      ctx.actor.orgId, ctx.binding.bindingId,
+      gmailPilotMessageKey(await intakeMessageId(tx, ctx, intakeId)), row.sha256));
     const { rows: documents } = await tx.query<{ id: string }>(
       `insert into gc_project_documents (org_id, project_id, artifact_id, source, created_by)
        values ($1,$2,$3,'email',$4)
        on conflict (org_id, artifact_id) do nothing returning id`,
-      [ctx.binding.orgId, projectId, row.artifact_id, ctx.actor.userId],
+      [ctx.binding.orgId, projectId, artifact.id, ctx.actor.userId],
     );
     const documentId = documents[0]?.id;
     if (!documentId) continue;
@@ -236,7 +247,8 @@ async function attachAttachments(tx: Db, ctx: LiveContext, intakeId: string, pro
   return attached;
 }
 
-export async function decideLiveIntake(ctx: LiveContext, id: string, input: z.input<typeof decisionSchema>) {
+export async function decideLiveIntake(ctx: LiveContext, id: string, input: z.input<typeof decisionSchema>,
+  store?: ObjectStore) {
   const parsed = decisionSchema.parse(input);
   if (!isUuid(id)) throw new Error("Live intake unavailable");
   await requireGmailRetentionHealthy(ctx.db);
@@ -261,7 +273,7 @@ export async function decideLiveIntake(ctx: LiveContext, id: string, input: z.in
       if (match.rowCount) throw new Error("A project already matches that name or job reference. Review before linking.");
       projectId = (await createProjectInTx(tx, ctx.actor, { name: parsed.name, jobReference: parsed.jobReference })).id;
     }
-    const attached = projectId ? await attachAttachments(tx, ctx, id, projectId) : 0;
+    const attached = projectId ? await attachAttachments(tx, ctx, id, projectId, store) : 0;
     const { rowCount } = await tx.query(
       `update gc_gmail_live_intakes
           set decision = $4, project_id = $5, decision_reason = $6, decision_sha256 = $7,

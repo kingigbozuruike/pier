@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 
 /**
  * Both the body interpretation and the document reader settle against Pier's one aggregate ledger.
@@ -24,6 +24,8 @@ import { avery, ORG_A, tempStore } from "./helpers";
 
 beforeAll(() => undefined);
 afterAll(() => undefined);
+// A leaked healthy lease row makes a later suite's expiry case pass instead of refusing.
+afterEach(async () => { await getPool().query("delete from gc_gmail_retention_health").catch(() => undefined); });
 
 const digest = (text: string | Buffer) => createHash("sha256").update(text).digest("hex");
 
@@ -119,7 +121,7 @@ it("classifies a message's attachments and attaches their cited readings to the 
   const x = await scenario();
   const model = provider();
   const recorded = await recordLiveIntake(x.ctx, { messageId: "msg-docs-1", bodySha256: digest(body) },
-    { enabled: true, provider: model }, { documents: { enabled: true, provider: model }, store: x.store });
+    { enabled: true, provider: model }, { documents: { enabled: true, provider: model } });
 
   // The body carries no package table at all: every package on this intake comes from a document.
   expect(recorded.packages.state).toBe("not_read");
@@ -134,13 +136,21 @@ it("classifies a message's attachments and attaches their cited readings to the 
   const name = `Summit Documents ${randomUUID().slice(0, 8)}`;
   await expect(decideLiveIntake(x.ctx, recorded.id, { kind: "create", proposalSha256: recorded.sha256,
     packagesSha256: recorded.packagesSha256, readingsSha256: "0".repeat(64), name,
-    jobReference: `SD-${randomUUID().slice(0, 6)}`, reason: "Wrong readings" }))
+    jobReference: `SD-${randomUUID().slice(0, 6)}`, reason: "Wrong readings" }, x.store))
     .rejects.toThrow(/document readings are stale/);
+
+  // Nothing durable is written before the decision: the bytes wait in the expiring pilot row. The
+  // shared test database already holds the demo's own Summit documents, so this counts the change.
+  const storedArtifacts = async () => (await getPool().query<{ n: number }>(
+    "select count(*)::int as n from artifacts where org_id = $1 and original_filename in ('owner-program.txt','milestone-schedule.csv')",
+    [ORG_A])).rows[0]!.n;
+  const before = await storedArtifacts();
 
   const decision = await decideLiveIntake(x.ctx, recorded.id, { kind: "create", proposalSha256: recorded.sha256,
     packagesSha256: recorded.packagesSha256, readingsSha256: recorded.readingsSha256!, name,
-    jobReference: `SD-${randomUUID().slice(0, 6)}`, reason: "Identity and documents match the message" });
+    jobReference: `SD-${randomUUID().slice(0, 6)}`, reason: "Identity and documents match the message" }, x.store);
   expect(decision.documents).toBe(2);
+  expect(await storedArtifacts()).toBe(before + 2);
 
   const project = await getProjectDocumentation(avery, decision.projectId!);
   expect(project.documents.map((document) => document.filename).sort())
@@ -162,5 +172,7 @@ it("classifies a message's attachments and attaches their cited readings to the 
     reason: "Again" })).rejects.toThrow(/already has a decision/);
 
   await getPool().query("delete from gc_gmail_live_intakes where binding_id = $1", [x.bindingId]);
+  // The lease row is shared by every suite: leaving it healthy makes a later file's expiry case pass.
+  await getPool().query("delete from gc_gmail_retention_health");
   await closePool();
 });

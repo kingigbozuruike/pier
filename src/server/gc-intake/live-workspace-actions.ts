@@ -53,8 +53,7 @@ export async function inspectIntakeMessageFromWorkspace(ctx: LiveContext, messag
  * evaluates the read gate; the intake record itself stays unlinked until the operator decides.
  */
 export async function recordIntakeFromWorkspace(ctx: LiveContext, projectId: string,
-  input: { messageId: string; bodySha256: string; attachments?: boolean; documents?: boolean }, apiKey: string,
-  store?: ObjectStore) {
+  input: { messageId: string; bodySha256: string; attachments?: boolean; documents?: boolean }, apiKey: string) {
   if (!apiKey) throw new Error("The model key is not configured, so an intake cannot be recorded.");
   requireDigest(input.bodySha256);
   void projectId;
@@ -69,7 +68,7 @@ export async function recordIntakeFromWorkspace(ctx: LiveContext, projectId: str
       const provider = anthropicMessages(apiKey);
       return await recordLiveIntake(ctx, { messageId: input.messageId.trim(), bodySha256: input.bodySha256 },
         { enabled: true, provider },
-        { documents: { enabled: input.documents === true, provider }, store });
+        { documents: { enabled: input.documents === true, provider } });
     } finally {
       await client.query("select pg_advisory_unlock(hashtext($1))", [`gc_intake:${input.messageId.trim()}`])
         .catch(() => undefined);
@@ -82,9 +81,9 @@ export async function recordIntakeFromWorkspace(ctx: LiveContext, projectId: str
 export async function decideIntakeFromWorkspace(ctx: LiveContext, id: string, input: {
   kind: "create" | "link" | "reject"; proposalSha256: string; packagesSha256: string; readingsSha256?: string | null;
   name?: string; jobReference?: string; projectId?: string; reason: string;
-}) {
+}, store?: ObjectStore) {
   requireDigest(input.proposalSha256);
   requireDigest(input.packagesSha256);
   if (input.readingsSha256) requireDigest(input.readingsSha256);
-  return decideLiveIntake(ctx, id, input as Parameters<typeof decideLiveIntake>[2]);
+  return decideLiveIntake(ctx, id, input as Parameters<typeof decideLiveIntake>[2], store);
 }

@@ -184,7 +184,7 @@ export async function recordLiveIntake(projectId: string, _state: ActionState, f
     const recorded = await recordIntakeFromWorkspace(await createLiveContext(actor, projectId), projectId, {
       messageId: text(form, "messageId"), bodySha256: text(form, "sha256"), attachments: policy.attachments,
       documents: policy.documents,
-    }, process.env.ANTHROPIC_API_KEY?.trim() ?? "", getObjectStore());
+    }, process.env.ANTHROPIC_API_KEY?.trim() ?? "");
     revalidatePath(`/projects/${projectId}/gc/live`);
     const read = recorded.packages.state === "found"
       ? `${recorded.packages.packages.length} provisional package${recorded.packages.packages.length === 1 ? "" : "s"} read from the message`
@@ -218,7 +218,7 @@ export async function decideLiveIntake(projectId: string, _state: ActionState, f
       readingsSha256: readingsSha256 || null, reason,
       ...(kind === "create" ? { name: text(form, "name"), jobReference: text(form, "jobReference") } : {}),
       ...(kind === "link" ? { projectId: text(form, "linkProjectId") } : {}),
-    });
+    }, getObjectStore());
     revalidatePath(`/projects/${projectId}/gc/live`);
     const attached = decided.documents
       ? ` ${decided.documents} attachment${decided.documents === 1 ? "" : "s"} attached to the project's documents.` : "";
