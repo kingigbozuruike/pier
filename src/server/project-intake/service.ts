@@ -251,7 +251,9 @@ export async function readProjectDocuments(actor: Actor, projectId: string, stor
   options?: { enabled?: boolean; provider?: AnthropicMessages }): Promise<{ read: number; unreadable: number; pending: number }> {
   await requireProjectDocumentOperator(actor);
   const view = await getProjectDocumentation(actor, projectId);
-  const pending = view.documents.filter((document) => document.reading.state === "unread");
+  // A replaced document never feeds the register, so reading it would be a paid call with no effect.
+  const pending = view.documents.filter((document) => document.replacedBy === null
+    && document.reading.state === "unread");
   let read = 0;
   let unreadable = 0;
   let inFlight = 0;
