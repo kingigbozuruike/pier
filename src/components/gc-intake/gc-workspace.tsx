@@ -275,7 +275,7 @@ export function GcWorkspaceView({ workspace, attentionOnly, liveActions, liveHre
           Mail is <strong>recorded in Pier only</strong> — no email is delivered.
         </>}{" "}
         Supplier statements are unverified assertions, not commitments or confirmed capacity.
-        {workspace.label ? ` Source: ${workspace.label}.` : null}
+        {workspace.packages.length && workspace.packages.every((pkg) => pkg.cited) ? " Source: this project's documents." : workspace.label ? ` Source: ${workspace.label}.` : null}
       </Callout>
       {workspace.transport === "live" && workspace.expiresAt ? <Callout tone="warning" title="Live pilot rows expire">
         These records live in the dedicated Gmail pilot store and are deleted after {formatDateTime(workspace.expiresAt)}.
