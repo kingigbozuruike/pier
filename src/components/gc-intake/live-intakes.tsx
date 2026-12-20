@@ -30,6 +30,10 @@ export function LiveIntakes({ intakes, rejected, attachmentsEnabled, documentsEn
         notice={intakeNotice(ledgerMicros, attachmentsEnabled, documentsEnabled)}
         attachmentsEnabled={attachmentsEnabled} documentsEnabled={documentsEnabled} />}
       {intakes.length ? intakes.map((intake) => <IntakeCard key={intake.id} intake={intake} projects={projects}
+        supersedable={intakes.filter((prior) => prior.id !== intake.id
+          && prior.source.threadId === intake.source.threadId
+          && (prior.decision?.kind === "create" || prior.decision?.kind === "link")
+          && !prior.supersededBy)}
         canAct={canAct} reason={reason} action={decide} />) : <p className="text-xs text-muted">
         No live intake recorded for this workspace yet.
       </p>}
@@ -108,8 +112,10 @@ function RecordIntakeForm({ action, inspect, notice, attachmentsEnabled, documen
   </div>;
 }
 
-function IntakeCard({ intake, projects, canAct, reason, action }: { intake: GcLiveIntakeView;
-  projects: { id: string; name: string; jobReference: string | null }[]; canAct: boolean; reason: string; action: Action }) {
+function IntakeCard({ intake, projects, supersedable, canAct, reason, action }: { intake: GcLiveIntakeView;
+  projects: { id: string; name: string; jobReference: string | null }[];
+  /** Earlier intakes on this intake's own thread that a decision may replace. */
+  supersedable: GcLiveIntakeView[]; canAct: boolean; reason: string; action: Action }) {
   const [state, submit, pending] = useActionState(action, INITIAL_ACTION_STATE);
   const [kind, setKind] = useState<"create" | "link" | "reject">("create");
   const undecided = !intake.decision;
@@ -207,6 +213,15 @@ function IntakeCard({ intake, projects, canAct, reason, action }: { intake: GcLi
     ]} />
     {intake.decision ? <p className="text-xs">Decided {intake.decision.kind} by {intake.decision.decidedByName} ·{" "}
       {formatDateTime(intake.decision.decidedAt)} · {intake.decision.reason}</p> : null}
+    {intake.supersedes ? <p className="text-xs">
+      <Badge tone="info">Supersedes</Badge>{" "}
+      the earlier intake “{intake.supersedes.subject}” on this Gmail thread
+      {intake.supersedes.decidedAt ? ` · recorded ${formatDateTime(intake.supersedes.decidedAt)}` : ""}
+    </p> : null}
+    {intake.supersededBy ? <p className="text-xs text-muted">
+      Superseded by the later intake “{intake.supersededBy.subject}” on this thread
+      {intake.supersededBy.decidedAt ? ` · ${formatDateTime(intake.supersededBy.decidedAt)}` : ""}
+    </p> : null}
     {undecided ? (canAct ? <form action={submit} className="space-y-2 border-t border-divider pt-3">
       <fieldset className="flex flex-wrap gap-4 text-xs">
         <legend className="text-sm font-semibold">Decide this intake</legend>
@@ -233,6 +248,14 @@ function IntakeCard({ intake, projects, canAct, reason, action }: { intake: GcLi
         </select>
       </label> : null}
       {kind === "reject" ? <p className="text-xs text-muted">{intakeCopy.rejectNote}</p> : null}
+      {supersedable.length && kind !== "create" ? <label className="block text-xs text-muted">Supersedes an earlier intake on this thread (optional)
+        <select name="supersedesIntakeId" className="input mt-1 block" defaultValue="">
+          <option value="">Nothing — this record stands on its own</option>
+          {supersedable.map((prior) => <option key={prior.id} value={prior.id}>
+            {prior.source.subject || "Message without a subject"} · {prior.decision ? `decided ${prior.decision.kind}` : "undecided"}
+          </option>)}
+        </select>
+      </label> : null}
       <label className="block text-xs text-muted">Reason
         <input name="reason" className="input mt-1 block" required placeholder={intakeCopy.reasonPlaceholder} />
       </label>

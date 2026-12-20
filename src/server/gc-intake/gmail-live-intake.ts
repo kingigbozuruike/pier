@@ -52,6 +52,14 @@ interface IntakeRow {
   decided_at: Date | null;
   decided_by_name: string | null;
   expires_at: Date;
+  prior_intake_id: string | null;
+  /** The earlier intake this record replaces, on the same Gmail thread. */
+  supersedes_subject: string | null;
+  supersedes_decided_at: Date | null;
+  /** The newer intake on the same thread that replaced this one. */
+  superseded_by_id: string | null;
+  superseded_by_subject: string | null;
+  superseded_by_decided_at: Date | null;
 }
 
 async function intakeMessageId(tx: Db, ctx: LiveContext, intakeId: string) {
@@ -66,8 +74,15 @@ const selectIntake = `select i.id, i.source_message_id, i.headers, i.body_sha256
          i.packages, i.packages_sha256, i.attachment_count, i.attachment_declared_count, i.attachments_sha256,
          i.readings_sha256,
          i.decision, i.project_id, i.decision_reason, i.decision_sha256, i.decided_at, i.expires_at,
-         u.display_name as decided_by_name
-    from gc_gmail_live_intakes i left join users u on u.id = i.decided_by`;
+         i.prior_intake_id, u.display_name as decided_by_name,
+         p.headers->>'subject' as supersedes_subject, p.decided_at as supersedes_decided_at,
+         s.id as superseded_by_id, s.headers->>'subject' as superseded_by_subject, s.decided_at as superseded_by_decided_at
+    from gc_gmail_live_intakes i left join users u on u.id = i.decided_by
+    left join gc_gmail_live_intakes p on p.org_id = i.org_id and p.binding_id = i.binding_id and p.id = i.prior_intake_id
+    left join lateral (
+      select n.id, n.headers, n.decided_at from gc_gmail_live_intakes n
+       where n.org_id = i.org_id and n.binding_id = i.binding_id and n.prior_intake_id = i.id
+       order by n.created_at, n.id limit 1) s on true`;
 
 export interface IntakeDocumentOptions {
   /** The document reader's own gate; off means the attachments stay text-only, as before. */
@@ -175,10 +190,11 @@ const readingsSha256 = z.string().regex(digest).nullish();
 const decisionSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("create"), proposalSha256: z.string().regex(digest),
     packagesSha256: z.string().regex(digest), readingsSha256, name: z.string().trim().min(1).max(200),
-    jobReference: z.string().trim().min(1).max(100), reason: z.string().trim().min(1).max(500) }),
+    jobReference: z.string().trim().min(1).max(100), reason: z.string().trim().min(1).max(500),
+    supersedesIntakeId: z.string().refine(isUuid).nullish() }),
   z.strictObject({ kind: z.literal("link"), proposalSha256: z.string().regex(digest),
     packagesSha256: z.string().regex(digest), readingsSha256, projectId: z.string().refine(isUuid),
-    reason: z.string().trim().min(1).max(500) }),
+    reason: z.string().trim().min(1).max(500), supersedesIntakeId: z.string().refine(isUuid).nullish() }),
   z.strictObject({ kind: z.literal("reject"), proposalSha256: z.string().regex(digest),
     packagesSha256: z.string().regex(digest), readingsSha256, reason: z.string().trim().min(1).max(500) }),
 ]);
@@ -247,6 +263,35 @@ async function attachAttachments(tx: Db, ctx: LiveContext, intakeId: string, pro
   return attached;
 }
 
+/**
+ * A superseded intake must be the same Gmail thread's earlier record of this project. The link is
+ * recorded with the decision, so a later message can never quietly rewrite what an intake replaced.
+ */
+async function requireSupersededIntake(db: Db, ctx: LiveContext, id: string, supersedesIntakeId: string,
+  projectId: string | null) {
+  const { rows: [prior] } = await db.query<{ id: string; project_id: string | null; thread: string | null;
+    decision: string | null; has_successor: boolean }>(
+    `select p.id, p.project_id, p.headers->>'threadId' as thread, p.decision,
+            exists (select 1 from gc_gmail_live_intakes n
+                     where n.org_id = p.org_id and n.binding_id = p.binding_id and n.prior_intake_id = p.id) as has_successor
+       from gc_gmail_live_intakes p
+      where p.id = $1 and (p.org_id,p.binding_id) = ($2,$3) and p.expires_at > clock_timestamp()`,
+    [supersedesIntakeId, ...scope(ctx)]);
+  if (!prior || prior.id === id) throw new Error("The intake this one supersedes is not recorded here");
+  const { rows: [current] } = await db.query<{ thread: string | null }>(
+    "select headers->>'threadId' as thread from gc_gmail_live_intakes where id = $1 and (org_id,binding_id) = ($2,$3)",
+    [id, ...scope(ctx)]);
+  if (!prior.thread || prior.thread !== current?.thread) {
+    throw new Error("An intake can only supersede an earlier intake on the same Gmail thread");
+  }
+  if (prior.decision !== "create" && prior.decision !== "link") {
+    throw new Error("Only an intake already linked to this project can be superseded");
+  }
+  // A revision supersedes the record it replaces, and a record is replaced at most once.
+  if (prior.has_successor) throw new Error("That intake is already superseded by a later one");
+  if (prior.project_id !== projectId) throw new Error("The superseded intake belongs to another project");
+}
+
 export async function decideLiveIntake(ctx: LiveContext, id: string, input: z.input<typeof decisionSchema>,
   store?: ObjectStore) {
   const parsed = decisionSchema.parse(input);
@@ -273,18 +318,26 @@ export async function decideLiveIntake(ctx: LiveContext, id: string, input: z.in
       if (match.rowCount) throw new Error("A project already matches that name or job reference. Review before linking.");
       projectId = (await createProjectInTx(tx, ctx.actor, { name: parsed.name, jobReference: parsed.jobReference })).id;
     }
+    // A new project has no earlier record of its own, so a create cannot supersede one: link the
+    // message to the project it revises instead.
+    if (parsed.kind === "create" && parsed.supersedesIntakeId) {
+      throw new Error("A new project cannot supersede an earlier intake; link this message to the project it revises.");
+    }
+    const supersedes = parsed.kind === "reject" ? null : parsed.supersedesIntakeId ?? null;
+    if (supersedes) await requireSupersededIntake(tx, ctx, id, supersedes, projectId);
     const attached = projectId ? await attachAttachments(tx, ctx, id, projectId, store) : 0;
     const { rowCount } = await tx.query(
       `update gc_gmail_live_intakes
           set decision = $4, project_id = $5, decision_reason = $6, decision_sha256 = $7,
               decision_packages_sha256 = $9, decision_attachments_sha256 = attachments_sha256,
-              decision_readings_sha256 = readings_sha256, decided_by = $8, decided_at = now()
+              decision_readings_sha256 = readings_sha256, decided_by = $8, decided_at = now(),
+              prior_intake_id = $10
         where id = $1 and (org_id,binding_id) = ($2,$3) and decision is null and expires_at > clock_timestamp()`,
       [id, ...scope(ctx), parsed.kind, projectId, parsed.reason, row.proposal_sha256, ctx.actor.userId,
-        row.packages_sha256],
+        row.packages_sha256, supersedes],
     );
     if (rowCount !== 1) throw new Error("Live intake decision was not recorded");
-    return { id, kind: parsed.kind, projectId, documents: attached };
+    return { id, kind: parsed.kind, projectId, supersedes, documents: attached };
   });
 }
 

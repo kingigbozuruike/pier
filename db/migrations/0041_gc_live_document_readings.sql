@@ -34,21 +34,29 @@ alter table gc_gmail_live_intakes
   add constraint gc_gmail_live_intakes_decision_readings_pinned
     check (decision is null or decision_readings_sha256 is not distinct from readings_sha256) not valid;
 
--- The decision columns are the only mutable ones; naming them by pattern keeps a later decision field
--- from silently re-freezing the row, and `old.decision is not null` still makes a decision final.
+-- The decision columns are the only mutable ones. This re-emits the guard as the union of this
+-- migration's reading pin and the supersession link main already allows, so neither is lost.
 create or replace function pier_gc_gmail_live_intake_guard() returns trigger language plpgsql as $$
 begin
-  if old.decision is not null then
-    raise exception 'Live intake evidence and its decision are immutable' using errcode = 'P0001';
+  if (to_jsonb(new) - array['decision', 'project_id', 'decision_reason', 'decision_sha256',
+                          'decision_packages_sha256', 'decision_attachments_sha256', 'decision_readings_sha256',
+                          'decided_by', 'decided_at', 'prior_intake_id'])
+     is distinct from (to_jsonb(old) - array['decision', 'project_id', 'decision_reason', 'decision_sha256',
+                                            'decision_packages_sha256', 'decision_attachments_sha256',
+                                            'decision_readings_sha256', 'decided_by', 'decided_at',
+                                            'prior_intake_id']) then
+    raise exception 'Live intake evidence is immutable' using errcode = 'P0001';
   end if;
-  if exists (
-    select 1 from jsonb_each(to_jsonb(new)) as n
-      join jsonb_each(to_jsonb(old)) as o using (key)
-     where n.value is distinct from o.value
-       and n.key <> 'project_id' and n.key not like 'decision%' and n.key not in ('decided_by', 'decided_at')
-  ) then
-    raise exception 'Live intake evidence and its decision are immutable' using errcode = 'P0001';
+  if old.decision is null then
+    return new;
   end if;
-  return new;
+  -- Once decided, the one change left is the retention sweep clearing the supersession link after the
+  -- earlier intake is purged (`on delete set null`). Without it the sweep fails every cycle and the
+  -- whole live workspace refuses to read. The decision, its digests and the reading pin never change.
+  if old.prior_intake_id is not null and new.prior_intake_id is null
+     and (to_jsonb(new) - 'prior_intake_id') = (to_jsonb(old) - 'prior_intake_id') then
+    return new;
+  end if;
+  raise exception 'Live intake evidence and its decision are immutable' using errcode = 'P0001';
 end;
 $$;

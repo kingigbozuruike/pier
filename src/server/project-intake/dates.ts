@@ -77,7 +77,9 @@ export const weekInQuote = (quote: string): number | null => weeksInQuote(quote)
  */
 export type DateHint = "need_by" | "start";
 const hints: Record<DateHint, RegExp> = {
-  need_by: /(required|need|install|deliver|delivery|on[ -]?site|site)/i,
+  // A bare "site" or "deliver" is not evidence of a required-on-site date: "site handover" and
+  // "deliver the design" are different milestones.
+  need_by: /(required|need|install|on[ -]?site|onsite)/i,
   start: /(notice to proceed|\bntp\b|start|commence|begin|award|execut)/i,
 };
 

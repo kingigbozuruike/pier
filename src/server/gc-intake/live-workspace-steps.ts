@@ -1,6 +1,8 @@
 import { acceptLiveForecastRevision, acceptLiveFollowupForecast, closeLiveFollowup } from "./gmail-live-forecast";
 import { draftLiveFollowup } from "./gmail-live-followup";
 import type { LiveContext } from "./gmail-live-test";
+import { requestInternalConfirmation, resolveInternalConfirmation } from "./live-internal-requests";
+import { rebaselineLiveForecast } from "./live-rebaseline";
 import { requireDigest } from "./live-workspace-actions";
 
 async function requireInquiryOfProject(ctx: LiveContext, inquiryId: string, projectId: string) {
@@ -42,6 +44,27 @@ export async function acceptRevisionFromWorkspace(ctx: LiveContext, projectId: s
   const revision = await acceptLiveFollowupForecast(ctx, input.refId,
     { reviewedSha256: input.sha256, priorRevisionId: input.priorRevisionId, reason: input.reason });
   return { revisionId: revision.id };
+}
+
+/** The owner moved the need-by date: append the next baseline version and keep the last as history. */
+export async function rebaselineFromWorkspace(ctx: LiveContext, projectId: string, inquiryId: string, input: {
+  priorBaselineVersion: number; requiredWeek: number; reason: string;
+}) {
+  await requireInquiryOfProject(ctx, inquiryId, projectId);
+  const result = await rebaselineLiveForecast(ctx, inquiryId, input);
+  return { version: result.version, requiredWeek: result.baseline.baseline.requiredWeek.value, sha256: result.sha256 };
+}
+
+export async function requestConfirmationFromWorkspace(ctx: LiveContext, projectId: string, input: {
+  inquiryId: string; question: string; missingFacts: string[]; assigneeId: string; dueOn: string;
+}) {
+  return requestInternalConfirmation(ctx, projectId, input);
+}
+
+export async function resolveConfirmationFromWorkspace(ctx: LiveContext, projectId: string, requestId: string, input: {
+  status: "answered" | "withdrawn"; note: string;
+}) {
+  return resolveInternalConfirmation(ctx, projectId, requestId, input);
 }
 
 export async function closeFollowupFromWorkspace(ctx: LiveContext, projectId: string, followupId: string, input: {

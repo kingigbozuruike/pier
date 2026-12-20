@@ -7,7 +7,8 @@ import { getConfig } from "@/server/config";
 import { createLiveContext, liveActionPolicy } from "@/server/gc-intake/live-local";
 import { approveDraftFromWorkspace, decideIntakeFromWorkspace, deliverDraftFromWorkspace, inspectIntakeMessageFromWorkspace,
   recordIntakeFromWorkspace } from "@/server/gc-intake/live-workspace-actions";
-import { acceptRevisionFromWorkspace, closeFollowupFromWorkspace, draftFollowupFromWorkspace } from "@/server/gc-intake/live-workspace-steps";
+import { acceptRevisionFromWorkspace, closeFollowupFromWorkspace, draftFollowupFromWorkspace,
+  rebaselineFromWorkspace, requestConfirmationFromWorkspace, resolveConfirmationFromWorkspace } from "@/server/gc-intake/live-workspace-steps";
 import { inspectReplyFromWorkspace, recordReplyFromWorkspace, reviewReplyFromWorkspace,
   type ReplyTarget } from "@/server/gc-intake/live-workspace-replies";
 import { canViewGcWorkspace } from "@/server/gc-intake/workspace-access";
@@ -107,6 +108,33 @@ export async function submitLiveStep(projectId: string, _state: ActionState, for
       });
       revalidatePath(`/projects/${projectId}/gc/live`);
       return { ok: true, message: "Closure recorded. Closure is not trade or design approval." };
+    }
+    if (kind === "rebaseline") {
+      const requiredWeek = Number(text(form, "requiredWeek"));
+      const priorBaselineVersion = Number(text(form, "priorBaselineVersion"));
+      const moved = await rebaselineFromWorkspace(ctx, projectId, refId, {
+        priorBaselineVersion, requiredWeek, reason: text(form, "reason"),
+      });
+      revalidatePath(`/projects/${projectId}/gc/live`);
+      return { ok: true, message: `Baseline version ${moved.version} recorded with need-by week ${moved.requiredWeek}. `
+        + "The earlier version stays as history, and any approval pinned to it must be renewed." };
+    }
+    if (kind === "confirm") {
+      const missing = text(form, "missingFacts");
+      const recorded = await requestConfirmationFromWorkspace(ctx, projectId, {
+        inquiryId: refId, question: text(form, "question"), assigneeId: text(form, "assigneeId"),
+        dueOn: text(form, "dueOn"), missingFacts: missing === "-" ? [] : missing.split(",").map((item) => item.trim()).filter(Boolean),
+      });
+      revalidatePath(`/projects/${projectId}/gc/live`);
+      return { ok: true, message: `Internal confirmation requested from ${recorded.assigneeName}, due ${recorded.dueOn}. `
+        + "No message was sent to the counterpart." };
+    }
+    if (kind === "resolve-confirm") {
+      const status = form.get("status");
+      if (status !== "answered" && status !== "withdrawn") throw new Error("Choose answered or withdrawn.");
+      await resolveConfirmationFromWorkspace(ctx, projectId, refId, { status, note: text(form, "note") });
+      revalidatePath(`/projects/${projectId}/gc/live`);
+      return { ok: true, message: `Confirmation ${status}. Nothing was sent.` };
     }
     if (kind === "review-reply") {
       const target = form.get("target");
@@ -213,17 +241,21 @@ export async function decideLiveIntake(projectId: string, _state: ActionState, f
     if (!reason) throw new Error("Give the reason you decided this way.");
     const actor = await authorized();
     const readingsSha256 = (form.get("readingsSha256") ?? "").toString().trim();
+    const supersedes = (form.get("supersedesIntakeId") ?? "").toString().trim();
     const decided = await decideIntakeFromWorkspace(await createLiveContext(actor, projectId), text(form, "refId"), {
       kind, proposalSha256: text(form, "sha256"), packagesSha256: text(form, "packagesSha256"),
       readingsSha256: readingsSha256 || null, reason,
       ...(kind === "create" ? { name: text(form, "name"), jobReference: text(form, "jobReference") } : {}),
       ...(kind === "link" ? { projectId: text(form, "linkProjectId") } : {}),
+      ...(kind !== "reject" && supersedes ? { supersedesIntakeId: supersedes } : {}),
     }, getObjectStore());
     revalidatePath(`/projects/${projectId}/gc/live`);
+    const replaced = decided.supersedes ? " It supersedes the earlier intake on this thread." : "";
     const attached = decided.documents
       ? ` ${decided.documents} attachment${decided.documents === 1 ? "" : "s"} attached to the project's documents.` : "";
     return { ok: true, message: decided.projectId
-      ? `Intake ${decided.kind === "create" ? "created and linked" : "linked"} to project ${decided.projectId.slice(0, 8)}.${attached} Nothing was sent.`
+      ? `Intake ${decided.kind === "create" ? "created and linked" : "linked"} to project ${decided.projectId.slice(0, 8)}.` +
+        `${replaced}${attached} Nothing was sent.`
       : "Intake rejected. Nothing was sent." };
   } catch (error) {
     return failure(error);

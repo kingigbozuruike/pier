@@ -158,7 +158,8 @@ function LivePilotCard({ pkg, actions, expiresAt, asOf }: { pkg: GcPackageView; 
         </> : <p className="mt-1 text-xs text-muted">{pkg.comparison.reason}</p>}
       </section> : null}
       {pkg.steps && actions.step ? <LiveSteps steps={pkg.steps} refId={pkg.inquiry?.id ?? pkg.id}
-        enabled={!expired && actions.policy.approve} reason={actions.policy.reason} action={actions.step} /> : null}
+        enabled={!expired && actions.policy.approve} reason={actions.policy.reason} action={actions.step}
+        members={actions.members ?? []} /> : null}
       {pkg.steps && actions.step && actions.inspect ? <LiveReplyStepRows steps={pkg.steps}
         canReview={!expired && actions.policy.approve} canRecord={!expired && actions.policy.interpret && actions.readEnabled}
         reviewReason={actions.policy.reason}
@@ -197,6 +198,8 @@ export interface GcLiveActionSet {
   inspect?: (state: ActionState, form: FormData) => Promise<ActionState>;
   /** Projects the operator may link an intake to, shown by name and job reference. */
   linkableProjects?: { id: string; name: string; jobReference: string | null }[];
+  /** Project members who can be asked for an internal confirmation. */
+  members?: { id: string; name: string }[];
   /** Body-only live intake: inspect a retained message, record it, then decide create/link/reject. */
   intake?: {
     inspect: (state: ActionState, form: FormData) => Promise<ActionState>;
@@ -285,7 +288,7 @@ export function GcWorkspaceView({ workspace, attentionOnly, liveActions, liveHre
       {research ? <ResearchNotes notes={research.notes} enabled={research.enabled} reason={research.reason}
         canAct={research.canAct} projectId={research.projectId} run={research.run} review={research.review}
         costMicros={research.costMicros} /> : null}
-      <ProjectAudit audit={workspace.audit} />
+      <ProjectAudit audit={workspace.audit} projectId={workspace.project.id} />
     </div>
   );
 }
@@ -499,6 +502,7 @@ function DecisionDetail({ pkg, transport }: { pkg: GcPackageView; transport: GcW
         </div>
       </details>
     </Card>
+    <ReleaseReadinessCard package={pkg} />
     <SupplierAssertions revision={current} />
     <Card>
       <CardHeader title="Options evaluated from recorded evidence"
@@ -535,6 +539,61 @@ function DecisionDetail({ pkg, transport }: { pkg: GcPackageView; transport: GcW
       </details>
     </Card>
   </section>;
+}
+
+const readinessTone = { ready: "success", at_risk: "warning", incomplete: "neutral", blocked: "danger" } as const;
+const readinessLabel = { ready: "Ready on recorded facts", at_risk: "At risk", incomplete: "Incomplete",
+  blocked: "Blocked" } as const;
+const gateTone = { met: "success", in_hand: "info", at_risk: "warning", late: "danger", unknown: "neutral",
+  blocked: "danger" } as const;
+const gateLabel = { met: "Met", in_hand: "Statement in hand, unverified", at_risk: "At risk", late: "Past need",
+  unknown: "Unknown", blocked: "Blocked" } as const;
+const gateIcon = { met: CircleCheck, in_hand: FileText, at_risk: AlertTriangle, late: AlertTriangle,
+  unknown: ShieldAlert, blocked: Ban } as const;
+
+/**
+ * The release-readiness record: five gates read from stored facts only. It never approves a
+ * release, and a gate with no record says which fact is missing instead of guessing.
+ */
+function ReleaseReadinessCard({ package: pkg }: { package: GcPackageView }) {
+  const readiness = pkg.readiness;
+  if (!readiness) return null;
+  return <Card>
+    <CardHeader title="Release readiness"
+      description="Five gates read from the stored baseline, the accepted revision and the recorded approval. Nothing here releases, awards or sends." />
+    <div className="space-y-3 p-4 text-sm">
+      <div className="flex flex-wrap items-center gap-2">
+        <Badge tone={readinessTone[readiness.state]}>{readinessLabel[readiness.state]}</Badge>
+        {readiness.latestReleaseWeek !== null
+          ? <span className="text-xs text-muted">Latest release week {readiness.latestReleaseWeek}</span> : null}
+        {pkg.baseline?.version && pkg.baseline.version > 1
+          ? <span className="text-xs text-muted">Baseline version {pkg.baseline.version} of {pkg.baseline.version}
+            {pkg.baseline.history?.length ? ` (${pkg.baseline.history.length} kept as history)` : ""}</span> : null}
+      </div>
+      <dl className="grid gap-3 min-[640px]:grid-cols-2">
+        {readiness.gates.map((gate) => <div key={gate.gate} className="min-w-0">
+          <dt className="flex flex-wrap items-center gap-2 text-xs text-muted">{gate.label}
+            <Badge tone={gateTone[gate.status]}>
+              {(() => { const Icon = gateIcon[gate.status]; return <Icon aria-hidden="true" className="mr-1 size-3" />; })()}
+              {gateLabel[gate.status]}
+            </Badge></dt>
+          <dd className="wrap-anywhere">{gate.basis}
+            {gate.missing ? <span className="block text-xs text-muted">Missing: {gate.missing}</span> : null}</dd>
+        </div>)}
+      </dl>
+      {pkg.baseline?.history?.length ? <div>
+        <h3 className="text-sm font-semibold">Earlier baselines kept as history</h3>
+        <ul className="mt-1 list-disc pl-5 text-xs text-muted">
+          {pkg.baseline.history.map((entry) => <li key={entry.version}>
+            Version {entry.version} · need-by {week(entry.requiredWeek)} · replaced {formatDateTime(entry.supersededAt)}
+            {entry.supersededReason ? ` · ${entry.supersededReason}` : ""}
+          </li>)}
+        </ul>
+      </div> : null}
+      <p className="text-xs text-muted">Rule {readiness.ruleVersion}. A change to the need-by date appends a new baseline
+        version and leaves any approval pinned to the old one stale, so a renewed exact approval is required.</p>
+    </div>
+  </Card>;
 }
 
 function CalculationInput({ label, value, kind, source, suffix }: {
@@ -602,7 +661,7 @@ function FollowThrough({ pkg, transport }: { pkg: GcPackageView; transport: GcWo
   const stages: { label: string; done: boolean; detail: string | null }[] = [
     { label: "Proposed", done: !!decision, detail: decision ? `drafted ${formatDateTime(decision.createdAt)} by ${decision.createdByName}` : null },
     { label: "Approved", done: !!decision?.approvedAt,
-      detail: decision?.approvedAt ? `${decision.approvedByName ?? "Recorded approver"} · ${formatDateTime(decision.approvedAt)}${decision.status === "stale" ? " · approved, then superseded by a later reply" : ""}` : null },
+      detail: decision?.approvedAt ? `${decision.approvedByName ?? "Recorded approver"} · ${formatDateTime(decision.approvedAt)}${decision.status === "stale" ? " · approved, then superseded — a renewed exact approval is required" : ""}` : null },
     { label: "Queued", done: !!followup && followup.status !== "draft" && followup.status !== "approved",
       detail: followup?.status === "draft" ? null : followup?.status === "approved" ? "approved — no send attempt recorded yet"
         : followup ? `${formatDateTime(followup.queuedAt)} by ${followup.queuedByName}` : null },
@@ -707,13 +766,18 @@ function FollowThrough({ pkg, transport }: { pkg: GcPackageView; transport: GcWo
   </Card></section>;
 }
 
-function ProjectAudit({ audit }: { audit: GcAuditEntry[] }) {
+function ProjectAudit({ audit, projectId }: { audit: GcAuditEntry[]; projectId: string }) {
   return <Card>
     <details>
       <summary className="cursor-pointer list-none border-b border-divider px-4 py-4 text-base font-semibold">
         Audit history <span className="text-sm font-normal text-muted">· {audit.length} recorded actions for this project</span>
       </summary>
-      <div className="p-4"><AuditList audit={audit} empty="No audit events recorded for this project." /></div>
+      <div className="space-y-3 p-4">
+        <a className="btn btn-secondary" download href={`/projects/${projectId}/gc/audit`}>
+          <Download aria-hidden="true" className="size-4" /> Export audit CSV
+        </a>
+        <AuditList audit={audit} empty="No audit events recorded for this project." />
+      </div>
     </details>
   </Card>;
 }
