@@ -15,9 +15,9 @@ One scripted operator run of the GC procurement loop against the dedicated Gmail
 | A second trade for the same package → like-for-like comparison | Two approved directory contacts, two exact sends, two reviewed replies |
 | Baseline → forecast revision (34 → 40 weeks ⇒ week 56 behind a week-48 need) | Deterministic forecast over stored facts; no model |
 | Options/assessment → follow-up approval/send → reply → closure | Live Gmail transport, pure option assessment |
-| Register CSV → audit history | Read-only read model, exported by the guarded CLI on the live path |
+| Register CSV → audit history | The live screen's own export (`/gc/live/register`), or the guarded CLI |
 
-Not built, and therefore not in this run: public-source research, and any comparison across packages (the comparison is one package across approved directory contacts). See [what remains unbuilt](#what-remains-unbuilt).
+Not built, and therefore not in this run: any comparison across packages (the comparison is one package across approved directory contacts). Public-source research is reachable from `/gc/live` behind its own gate; run it only if King opens that gate. See [what remains unbuilt](#what-remains-unbuilt).
 
 ## Preconditions (once per machine)
 
@@ -131,6 +131,7 @@ npm run gc-gmail:local -- forecast-accept  <inquiryId> <registerSha256> none "As
 `baseline.json` carries `packageCode`, `timeBasis` (`project_week` plus its origin), `startWeek`, `requiredWeek`, `originalLeadWeeks`, a `dependency` (`sequential`, `overlap` with weeks, or `unknown`) and a `reason`.
 
 - **Expected:** with `startWeek` 16, `originalLeadWeeks` 34 and `requiredWeek` 48, the register reads **week 50, two weeks past the need-by week** for a package-dependency scope only. Accepting the reviewed reply's 40-week fact as the next revision moves it to **week 56, eight weeks past the week-48 need, +6 weeks against the previous revision**, and the earlier revision stays as "Previously recorded forecast".
+- **The basis rule:** a revised lead applies when the reply's lead-time trigger matches the baseline's by its **leading clause** — lowercase, whitespace collapsed, everything before the first comma. The Summit reply says "from release of approved shop drawings and mill order placement" where the baseline adds ", not from award"; that is the same trigger and the revision applies. A genuinely different trigger ("from contract execution") leaves the forecast **Unknown** with both clauses named, which is the honest answer, not a prompt to edit the baseline.
 - **Abort if:** the revision is offered from a stale register digest, the reply's lead is `conflicting`, or the current forecast cannot be calculated — the screen must then read **Unknown** with the missing fact named, and no date is shown. That unknown is the correct honest outcome, not a retry prompt.
 - **Live data, deterministic calculation.** Spends nothing.
 
@@ -155,7 +156,7 @@ npm run gc-gmail:local -- followup-draft <inquiryId> <forecastRevisionId> "<obje
 ```
 
 - **Gates:** live-test for the draft, then approve (nothing sent) and **Approve and send live** for the one threaded send with `PIER_GMAIL_SEND_ENABLE=1`.
-- **Expected:** the draft pins the prior revision and the current accepted revision; approval writes the exact digest; the send goes once into the existing thread and the receipt is stored. The clock reads "Follow-up: nothing sent" until that send is accepted.
+- **Expected:** the draft pins the prior revision and the current accepted revision; approval writes the exact digest; the send goes once into the existing thread and the receipt is stored. The clock reads "Follow-up: nothing sent" until that send is accepted. **One inquiry holds one open follow-up at a time**: once this one is sent, a second, narrower question can be drafted on the same inquiry (the alternate-mill challenge), and the screen shows the newest; two unsent drafts can never exist together.
 - **Abort if:** the thread or recipient differs, the revision moved after approval, or the outcome is `uncertain`.
 - **Live.** One real send to the test address.
 
@@ -188,15 +189,15 @@ npm run gc-gmail:local -- followup-close <followupId> <forecastRevisionId> <asse
 
 ### 13. Register CSV and audit history
 
-- **Where:** CLI for the live rows, the screen for the canonical register.
+- **Where:** the live screen's **Export CSV** button, or the CLI for one inquiry at a time.
 
 ```sh
 npm run gc-gmail:local -- forecast-export <inquiryId> > register.csv
 npm run gc-gmail:local -- followup-export <followupId> > followup-register.csv
 ```
 
-- **Expected:** the CSV carries the same values the screen showed, including `reply_received_at` only when a reply actually answered the request the clock reads, and `days_before_return_by` as a signed number. On the live pilot screen, **Audit history** lists the recorded actions with actor and time.
-- **Honest limit:** the workspace's **Export CSV** button and `/projects/<projectId>/gc/register` export the *canonical* register, which holds no pilot rows by construction. On the live path the CSV comes from the CLI commands above.
+- **Expected:** **Export CSV** on `/gc/live` downloads `/projects/<projectId>/gc/live/register`, built from the same read model the screen renders, so every row and column matches what was on screen — `package_code`, `baseline_lead_weeks`, `need_by_week`, `current_forecast_week`, `variance_to_need`, `reply_clock`, `transport` and the rest. The CLI exports carry the same values for one inquiry and include `reply_received_at` only when a reply actually answered the request the clock reads, and `days_before_return_by` as a signed number. On the live pilot screen, **Audit history** lists the recorded actions with actor and time, across every follow-up attempt.
+- **Honest limit:** the CSV is a file, not a pilot row: it does not expire with the store, so protecting and deleting it is the operator's job. The canonical `/gc/register` still exports only canonical rows.
 - **Abort if:** the CSV rows disagree with the screen — that is a defect, not a demo.
 
 ### 14. Restart check, then closeout
@@ -215,7 +216,7 @@ npm run gc-gmail:local -- followup-export <followupId> > followup-register.csv
 | --- | --- | --- |
 | Attachments | Text only, on the attested message: five files, 2 MiB each, no original bytes stored, and the model does not interpret them — only the deterministic package scan does. Attachments are not read when proposing an inquiry, which needs the package table in the message body. | Say that the file's text was read and that no attachment reached the model. |
 | Third counterparty, or a comparison across packages | Not built. The comparison is one package across the approved directory contacts that answered it. | Say that the pilot runs two trades on steel and that no package is ranked against another. |
-| Public-source research | Not built. There is no web client in `src/server/` and the model call sends no tools. | Explicitly state that no public evidence was retrieved. |
+| Public-source research | Built and gated: one metered run over the operator's own questions on `/gc` and `/gc/live`; each finding is a dated note with its source, kept only if you accept it, and it feeds no forecast. | Run it only if the gate is open; otherwise state that no public evidence was retrieved. |
 | Verified package codes | A package code is a source token from the body table; nothing verifies it against a drawing or sheet. | Packages stay "Provisional". |
 | Canonical intake record | A live intake row is a rehearsal in the expiring store; only a `create` decision outlives it. | Show the expiry and the audit line. |
 | Browser CI | Playwright e2e runs the full browser suite, including the continuous GC path spec (`tests/e2e/gc-mvp-path.spec.ts`). The live demo steps are outside CI because they need the Gmail and model gates. | Record the manual screens at 1280 and 390. |

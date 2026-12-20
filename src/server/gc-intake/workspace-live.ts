@@ -162,8 +162,9 @@ function followupFor(row: FollowupRow, reply: ReplyRow | null, closure: ClosureR
   };
 }
 
-function auditFor(inquiry: InquiryRow, followup: FollowupRow | null, reply: ReplyRow | null,
-  closure: ClosureRow | null, names: Map<string, string>, revisions: LiveRevision[] = []): GcAuditEntry[] {
+function auditFor(inquiry: InquiryRow, followups: FollowupRow[], followup: FollowupRow | null,
+  reply: ReplyRow | null, closure: ClosureRow | null, names: Map<string, string>,
+  revisions: LiveRevision[] = []): GcAuditEntry[] {
   const entries: GcAuditEntry[] = [];
   const add = (eventType: string, entityType: string, entityId: string, occurredAt: Date | null, actorId: string | null,
     metadata: Record<string, unknown> = {}) => {
@@ -176,14 +177,16 @@ function auditFor(inquiry: InquiryRow, followup: FollowupRow | null, reply: Repl
     { approvalSha256: inquiry.envelope_sha256 });
   add(inquiry.status === "uncertain" ? "gc_inquiry.uncertain" : "gc_inquiry.provider_accepted", "gc_inquiry", inquiry.id,
     inquiry.provider_message_id ? inquiry.approved_at : null, inquiry.approved_by, { envelopeSha256: inquiry.envelope_sha256 });
+  for (const attempt of followups) {
+    add("gc_decision.drafted", "gc_decision_draft", attempt.id, attempt.created_at, attempt.created_by,
+      { payloadSha256: attempt.envelope_sha256 });
+    add("gc_decision.approved", "gc_decision_draft", attempt.id, attempt.approved_at, attempt.approved_by,
+      { payloadSha256: attempt.envelope_sha256 });
+    add(attempt.status === "uncertain" || attempt.status === "thread_mismatch" ? "gc_followup.uncertain" : "gc_followup.provider_accepted",
+      "gc_followup_attempt", attempt.id, attempt.provider_message_id || attempt.status === "uncertain" ? attempt.approved_at : null,
+      attempt.approved_by, { payloadSha256: attempt.envelope_sha256 });
+  }
   if (followup) {
-    add("gc_decision.drafted", "gc_decision_draft", followup.id, followup.created_at, followup.created_by,
-      { payloadSha256: followup.envelope_sha256 });
-    add("gc_decision.approved", "gc_decision_draft", followup.id, followup.approved_at, followup.approved_by,
-      { payloadSha256: followup.envelope_sha256 });
-    add(followup.status === "uncertain" || followup.status === "thread_mismatch" ? "gc_followup.uncertain" : "gc_followup.provider_accepted",
-      "gc_followup_attempt", followup.id, followup.provider_message_id || followup.status === "uncertain" ? followup.approved_at : null,
-      followup.approved_by, { payloadSha256: followup.envelope_sha256 });
     if (reply) add("gc_trade_reply.matched", "gc_trade_reply", reply.followup_id, reply.created_at, null,
       { snapshotSha256: reply.reply_sha256 });
     add("gc_forecast.revision_accepted", "gc_forecast_revision", followup.id, reply?.reviewed_at ?? null, reply?.reviewed_by ?? null,
@@ -450,7 +453,14 @@ export function createLiveWorkspaceAdapter(ctx: LiveWorkspaceSource): GcWorkspac
       const names = new Map<string, string>(nameIds.length ? (await ctx.db.query<{ id: string; display_name: string }>(
         "select id, display_name from users where id = any($1::uuid[])", [nameIds])).rows
         .map((row) => [row.id, row.display_name]) : []);
-      const followupByInquiry = new Map(followups.rows.map((row) => [row.inquiry_id, row]));
+      // A run may ask a second, narrower question on the same inquiry. The rows arrive newest first,
+      // so the first one seen for an inquiry is the current follow-up and the rest are its history.
+      const followupByInquiry = new Map<string, FollowupRow>();
+      for (const row of followups.rows) if (!followupByInquiry.has(row.inquiry_id)) followupByInquiry.set(row.inquiry_id, row);
+      const allFollowupsByInquiry = new Map<string, FollowupRow[]>();
+      for (const row of followups.rows) {
+        allFollowupsByInquiry.set(row.inquiry_id, [...(allFollowupsByInquiry.get(row.inquiry_id) ?? []), row]);
+      }
       const replyByFollowup = new Map(replies.map((row) => [row.followup_id, row]));
       // Internal confirmations are questions to project members, never email; an open one is part of
       // the package's state, so the register and the package card show it on the same read.
@@ -509,7 +519,8 @@ export function createLiveWorkspaceAdapter(ctx: LiveWorkspaceSource): GcWorkspac
         const decision = followup && !expired
           ? decisionFor(followup, tipRevisionId, names.get(followup.approved_by ?? followup.created_by) ?? null) : null;
         const followupView = followup && !expired ? followupFor(followup, reply, closure, tipRevisionId, names) : null;
-        const audit = auditFor(inquiry, followup, reply, closure, names, expired ? [] : inquiry.forecast_revisions);
+        const audit = auditFor(inquiry, allFollowupsByInquiry.get(inquiry.id) ?? [], followup, reply, closure, names,
+          expired ? [] : inquiry.forecast_revisions);
         const inquiryView: GcLiveInquiryView = {
           id: inquiry.id, status: inquiry.status, envelope: expired ? null : inquiry.envelope, sha256: inquiry.envelope_sha256,
           approvedAt: inquiry.approved_at, approvedByName: inquiry.approved_by ? names.get(inquiry.approved_by) ?? null : null,

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { sameLeadTimeBasis } from "./procurement-forecast";
 
 const text = z.string().trim().min(1).max(500);
 const scenarioText = z.string().trim().min(1).max(1000);
@@ -64,7 +65,7 @@ export function assessProcurementOptions(input: OptionAssessmentInput) {
       if (item.state === "unknown") gaps.push({ field, reason: item.reason, ...(item.source ? { source: item.source } : {}) });
     }
     if (scenario.dependency.kind === "unknown") gaps.push({ field: "dependency", reason: scenario.dependency.reason });
-    const matchingBasis = option.lead.state === "known" && option.lead.value.basis === scenario.leadTimeBasis;
+    const matchingBasis = option.lead.state === "known" && sameLeadTimeBasis(option.lead.value.basis, scenario.leadTimeBasis);
     if (option.lead.state === "known" && !matchingBasis) gaps.push({ field: "lead", reason: "Lead-time basis does not match the scenario",
       source: option.lead.basisSource ?? option.lead.source });
     const calculatedWeek = scenario.dependency.kind !== "unknown" && option.lead.state === "known" && matchingBasis
