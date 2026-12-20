@@ -543,8 +543,12 @@ function DecisionDetail({ pkg, transport }: { pkg: GcPackageView; transport: GcW
 const readinessTone = { ready: "success", at_risk: "warning", incomplete: "neutral", blocked: "danger" } as const;
 const readinessLabel = { ready: "Ready on recorded facts", at_risk: "At risk", incomplete: "Incomplete",
   blocked: "Blocked" } as const;
-const gateTone = { met: "success", at_risk: "warning", unknown: "neutral", blocked: "danger" } as const;
-const gateLabel = { met: "Met", at_risk: "At risk", unknown: "Unknown", blocked: "Blocked" } as const;
+const gateTone = { met: "success", in_hand: "info", at_risk: "warning", late: "danger", unknown: "neutral",
+  blocked: "danger" } as const;
+const gateLabel = { met: "Met", in_hand: "Statement in hand, unverified", at_risk: "At risk", late: "Past need",
+  unknown: "Unknown", blocked: "Blocked" } as const;
+const gateIcon = { met: CircleCheck, in_hand: FileText, at_risk: AlertTriangle, late: AlertTriangle,
+  unknown: ShieldAlert, blocked: Ban } as const;
 
 /**
  * The release-readiness record: five gates read from stored facts only. It never approves a
@@ -568,7 +572,10 @@ function ReleaseReadinessCard({ package: pkg }: { package: GcPackageView }) {
       <dl className="grid gap-3 min-[640px]:grid-cols-2">
         {readiness.gates.map((gate) => <div key={gate.gate} className="min-w-0">
           <dt className="flex flex-wrap items-center gap-2 text-xs text-muted">{gate.label}
-            <Badge tone={gateTone[gate.status]}>{gateLabel[gate.status]}</Badge></dt>
+            <Badge tone={gateTone[gate.status]}>
+              {(() => { const Icon = gateIcon[gate.status]; return <Icon aria-hidden="true" className="mr-1 size-3" />; })()}
+              {gateLabel[gate.status]}
+            </Badge></dt>
           <dd className="wrap-anywhere">{gate.basis}
             {gate.missing ? <span className="block text-xs text-muted">Missing: {gate.missing}</span> : null}</dd>
         </div>)}
@@ -653,7 +660,7 @@ function FollowThrough({ pkg, transport }: { pkg: GcPackageView; transport: GcWo
   const stages: { label: string; done: boolean; detail: string | null }[] = [
     { label: "Proposed", done: !!decision, detail: decision ? `drafted ${formatDateTime(decision.createdAt)} by ${decision.createdByName}` : null },
     { label: "Approved", done: !!decision?.approvedAt,
-      detail: decision?.approvedAt ? `${decision.approvedByName ?? "Recorded approver"} · ${formatDateTime(decision.approvedAt)}${decision.status === "stale" ? " · approved, then superseded by a later reply" : ""}` : null },
+      detail: decision?.approvedAt ? `${decision.approvedByName ?? "Recorded approver"} · ${formatDateTime(decision.approvedAt)}${decision.status === "stale" ? " · approved, then superseded — a renewed exact approval is required" : ""}` : null },
     { label: "Queued", done: !!followup && followup.status !== "draft" && followup.status !== "approved",
       detail: followup?.status === "draft" ? null : followup?.status === "approved" ? "approved — no send attempt recorded yet"
         : followup ? `${formatDateTime(followup.queuedAt)} by ${followup.queuedByName}` : null },

@@ -82,7 +82,7 @@ function stepsFor(steps: GcLiveStepsView, refId: string, members: { id: string; 
   if (steps.draftFollowup) {
     const prefill = steps.draftFollowup.prefill;
     list.push({
-      kind: "draft", refId, title: prefill ? "Draft the chase (no reply yet)" : "Draft the follow-up",
+      kind: "draft", refId, title: prefill ? "Draft the chase (past the return-by date)" : "Draft the follow-up",
       submit: "Record the exact draft",
       summary: prefill
         ? "Proposes a chase from the unanswered request. Nothing is sent, scheduled or repeated: edit the text and approve this exact draft yourself."
@@ -93,6 +93,9 @@ function stepsFor(steps: GcLiveStepsView, refId: string, members: { id: string; 
         { name: "bodyText", label: "Exact message body", multiline: true, value: prefill?.bodyText }],
       attest: "I reviewed this objective, question and exact body.",
       pinned: `Pinned forecast revision ${steps.draftFollowup.forecastRevisionId.slice(0, 8)}`,
+      rows: [{ label: "Goes to", value: `${steps.draftFollowup.to} · the approved trade directory contact for this package` },
+        { label: "Subject", value: steps.draftFollowup.subject },
+        { label: "Status", value: "Draft only — not sent. Sending is a separate step that can only follow this exact approval." }],
       ...(prefill ? { caveat: prefill.basis } : {}),
     });
   }
@@ -122,6 +125,8 @@ function stepsFor(steps: GcLiveStepsView, refId: string, members: { id: string; 
         value: steps.requestConfirmation.suggestedQuestion }, { name: "dueOn", label: "Due date (YYYY-MM-DD)" }],
       select: { name: "assigneeId", label: "Ask", options: members.map((member) => ({ value: member.id, label: member.name })) },
       attest: "I chose the person and the question; the record is internal only.",
+      rows: [{ label: "Scope", value: "Internal record only — no email is sent, and nothing is awarded or released." },
+        { label: "Status", value: "Not sent. The counterpart never sees this request." }],
       pinned: steps.requestConfirmation.missing.length
         ? `Missing from the record: ${steps.requestConfirmation.missing.join(", ")}`
         : "No missing fact recorded for this package",

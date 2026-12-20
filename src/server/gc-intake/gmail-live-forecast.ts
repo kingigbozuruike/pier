@@ -255,7 +255,7 @@ export async function acceptLiveFollowupForecast(ctx: LiveContext, followupId: s
 
 function followupAssessment(row: Row, review: FollowupReview) {
   const baseline = row.forecast_baseline;
-  const current = row.forecast_revisions.at(-1);
+  const current = currentVersionRevisions(row).revisions.at(-1);
   const previous = row.forecast_revisions.find((item) => item.id === review.forecast_revision_id);
   if (!baseline || !current || !previous || current.priorRevisionId !== previous.id || current.registerSha256 !== review.reviewed_sha256) {
     throw new Error("Follow-up has no current forecast revision for the reviewed reply");
@@ -378,7 +378,7 @@ export async function exportLiveForecastCsv(ctx: LiveContext, id: string) {
   const row = await load(ctx, id, false);
   const base = row.forecast_baseline;
   if (!base) throw new Error("No forecast baseline exists for this inquiry");
-  const rev = row.forecast_revisions.at(-1);
+  const rev = currentVersionRevisions(row).revisions.at(-1);
   const lead = rev?.evidence.leadWeeks;
   const source = lead && lead.state !== "conflicting" ? lead.source : null;
   const result = rev?.result;
@@ -401,7 +401,7 @@ export async function exportLiveFollowupRegisterCsv(ctx: LiveContext, followupId
   const { rows } = await ctx.db.query<{ assessment_sha256: string; resolution: string; note: string; closed_by: string; closed_at: Date }>(
     "select assessment_sha256, resolution, note, closed_by, closed_at from gc_gmail_followup_closures where followup_id = $1", [review.id]);
   const closure = rows[0];
-  const current = row.forecast_revisions.at(-1)!;
+  const current = currentVersionRevisions(row).revisions.at(-1)!;
   const headers = ["project_id", "inquiry_id", "followup_id", "reply_message_id", "reviewed_sha256", "forecast_revision_id",
     "prior_revision_id", "reply_evidence", "qualifications", "forecast", "assessment", "assessment_sha256",
     "closure_assessment_sha256", "closure_resolution", "closure_note",

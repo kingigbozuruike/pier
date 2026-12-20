@@ -231,13 +231,20 @@ function acceptView(input: {
 
 const ascii = (value: string) => value.replace(/[^\x20-\x7e]/g, " ").replace(/\s+/g, " ").trim();
 
-/** The plain-words name of the fact a forecast is missing, for the chase draft to ask about. */
+/**
+ * The fact a forecast is missing, in the two shapes the chase draft needs: a noun that completes
+ * "has no …" and the question form that becomes the draft's next question.
+ */
 function gapPhrase(unknown: string) {
-  if (/lead time is unavailable/i.test(unknown)) return "lead time";
-  if (/basis/i.test(unknown)) return "the trigger the lead time runs from";
-  if (/certainty/i.test(unknown)) return "whether the figure is an estimate or a commitment";
-  if (/dependency/i.test(unknown)) return "the dependency relationship";
-  return "the fact this request was meant to confirm";
+  if (/lead time is unavailable/i.test(unknown)) return { noun: "lead time", ask: "The current lead time in weeks" };
+  if (/basis/i.test(unknown)) {
+    return { noun: "lead-time trigger", ask: "The point in the work the lead time runs from" };
+  }
+  if (/certainty/i.test(unknown)) {
+    return { noun: "lead-time certainty", ask: "Whether those figures are an estimate or a commitment" };
+  }
+  if (/dependency/i.test(unknown)) return { noun: "package dependency", ask: "Whether this package depends on another package" };
+  return { noun: "missing fact", ask: "The fact this request was meant to confirm" };
 }
 
 /**
@@ -255,18 +262,18 @@ function chasePrefill(inquiry: InquiryRow, clock: ReplyClock, name: string, unkn
   const basis = ascii(inquiry.forecast_baseline?.baseline.leadTimeBasis ?? "");
   const sentOn = inquiry.approved_at ? inquiry.approved_at.toISOString().slice(0, 10) : "earlier";
   return {
-    objective: `Confirm the ${subject} ${fact}`,
-    selection: `The ${fact} this request asked for`,
+    objective: `Confirm the ${subject} ${fact.noun}`,
+    selection: fact.ask,
     bodyText: [
       `Following up on the ${subject} request sent ${sentOn}: its return-by date of ${clock.returnBy} has passed,`
-        + ` and the record still has no ${fact}.`, "",
+        + ` and the record still has no ${fact.noun}.`, "",
       `Could you confirm, for ${subject}:`,
       `1. The current lead time in weeks.`,
       basis ? `2. The point in the work the lead time runs from (${basis}).` : "2. The point in the work the lead time runs from.",
       "3. Whether those figures are an estimate or a commitment.", "",
       `A short reply is enough. If you cannot answer now, say when you can and we will re-plan.`,
     ].join("\n"),
-    basis: `The return-by date ${clock.returnBy} passed and ${fact} is still missing from the record. `
+    basis: `The return-by date ${clock.returnBy} passed and ${fact.noun} is still missing from the record. `
       + "This text is editable and is not sent until you approve this exact draft.",
   };
 }
@@ -287,7 +294,8 @@ async function stepsFor({ inquiry, followup, reply, binding, db, clock, name, in
   const reviewedRegister = !!inquiry.register_reviewed_by && !!inquiry.register_sha256;
   const previousWeek = tip?.result.forecast?.week ?? null;
   const draftFollowup = hasBaseline && reviewedRegister && tip && !followup
-    ? { forecastRevisionId: tip.id, prefill: chasePrefill(inquiry, clock, name, tip.result.unknowns) } : null;
+    ? { forecastRevisionId: tip.id, prefill: chasePrefill(inquiry, clock, name, tip.result.unknowns),
+      to: inquiry.envelope.to, subject: inquiry.envelope.subject } : null;
   const acceptInquiryRevision = hasBaseline && reviewedRegister && inquiry.register_sha256 && !accepted.has(inquiry.register_sha256)
     ? acceptView({ digest: inquiry.register_sha256, priorRevisionId: tip?.id ?? null,
       replyId: (inquiry.envelope.subject ?? "Recorded reply").slice(0, 120), receivedAt: inquiry.created_at,

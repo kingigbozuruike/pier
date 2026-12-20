@@ -211,6 +211,11 @@ export async function decideLiveIntake(ctx: LiveContext, id: string, input: z.in
       if (match.rowCount) throw new Error("A project already matches that name or job reference. Review before linking.");
       projectId = (await createProjectInTx(tx, ctx.actor, { name: parsed.name, jobReference: parsed.jobReference })).id;
     }
+    // A new project has no earlier record of its own, so a create cannot supersede one: link the
+    // message to the project it revises instead.
+    if (parsed.kind === "create" && parsed.supersedesIntakeId) {
+      throw new Error("A new project cannot supersede an earlier intake; link this message to the project it revises.");
+    }
     const supersedes = parsed.kind === "reject" ? null : parsed.supersedesIntakeId ?? null;
     if (supersedes) await requireSupersededIntake(tx, ctx, id, supersedes, projectId);
     const { rowCount } = await tx.query(

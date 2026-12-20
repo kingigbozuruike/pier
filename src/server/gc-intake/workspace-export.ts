@@ -7,7 +7,7 @@ const columns = ["package_id", "package_name", "package_code", "code_verified", 
   "variance", "basis_certainty", "source_count", "return_by", "reply_clock", "days_before_return_by",
   "reply_received_at", "next_action", "owner", "decision_status", "approval_digest",
   "transport", "followup_status", "closure", "forecast_revision_id", "reply_id", "rule_version", "scope",
-  "release_readiness", "readiness_design", "readiness_bid", "readiness_approval", "readiness_release_milestone",
+  "release_readiness", "readiness_release_basis", "readiness_bid", "readiness_approval", "readiness_release_milestone",
   "readiness_forecast_vs_need", "latest_release_week", "baseline_version"] as const;
 
 const statusText = {
@@ -44,7 +44,7 @@ function row(pkg: GcPackageView, transport: string) {
     pkg.decision?.payloadSha256 ?? "", pkg.decision ? transport : "", pkg.followup?.state ?? "",
     pkg.followup?.closure?.resolution ?? "", pkg.current?.id ?? "", pkg.current?.replyId ?? "",
     pkg.current?.result.ruleVersion ?? "", pkg.current?.result.scope ?? "",
-    releaseReadinessLine(pkg.readiness), gateStatus(pkg, "design_readiness"), gateStatus(pkg, "bid_status"),
+    releaseReadinessLine(pkg.readiness), gateStatus(pkg, "release_basis"), gateStatus(pkg, "bid_status"),
     gateStatus(pkg, "approval"), gateStatus(pkg, "release_milestone"), gateStatus(pkg, "forecast_vs_need"),
     pkg.readiness?.latestReleaseWeek ?? "", pkg.baseline?.version ?? (pkg.baseline ? 1 : ""),
   ].map(csvCell).join(",");

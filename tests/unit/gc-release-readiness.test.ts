@@ -29,7 +29,7 @@ describe("the release-readiness record", () => {
   it("reads every gate from the recorded facts when they all hold", () => {
     const result = releaseReadiness(input());
     expect(result.state).toBe("ready");
-    expect(result.gates.map((gate) => gate.status)).toEqual(["met", "met", "met", "met", "met"]);
+    expect(result.gates.map((gate) => gate.status)).toEqual(["met", "in_hand", "met", "met", "met"]);
     expect(result.latestReleaseWeek).toBe(14);
     expect(result.plannedWeek).toBe(44);
     expect(result.requiredWeek).toBe(48);
@@ -39,7 +39,7 @@ describe("the release-readiness record", () => {
   it("names each missing fact instead of guessing when nothing is recorded", () => {
     const result = releaseReadiness(input({ baseline: null, revision: null, decision: null }));
     expect(result.state).toBe("incomplete");
-    expect(status(result, "design_readiness")).toBe("unknown");
+    expect(status(result, "release_basis")).toBe("unknown");
     expect(status(result, "release_milestone")).toBe("unknown");
     expect(status(result, "bid_status")).toBe("unknown");
     expect(status(result, "approval")).toBe("unknown");
@@ -57,9 +57,9 @@ describe("the release-readiness record", () => {
     const result = releaseReadiness(input({ revision: { forecast: { week: 56, weeksBeyondNeed: 8 }, unknowns: [],
       certainty: "estimate" } }));
     expect(result.state).toBe("at_risk");
-    expect(status(result, "forecast_vs_need")).toBe("at_risk");
+    expect(status(result, "forecast_vs_need")).toBe("late");
     expect(result.gates.find((gate) => gate.gate === "forecast_vs_need")!.basis).toContain("8 weeks past need week 48");
-    expect(releaseReadinessLine(result)).toContain("At risk");
+    expect(releaseReadinessLine(result)).toContain("Past need");
   });
 
   it("keeps a statement that is not comparable at risk and says what is missing", () => {
@@ -105,6 +105,20 @@ describe("the release-readiness record", () => {
     expect(result.gates.find((gate) => gate.gate === "bid_status")!.basis).toContain("closed unresolved");
   });
 
+  it("never reads a supplier statement in hand as a met gate", () => {
+    const result = releaseReadiness(input());
+    const bid = result.gates.find((gate) => gate.gate === "bid_status")!;
+    expect(bid.status).toBe("in_hand");
+    expect(bid.basis).toContain("still not a commitment");
+    expect(releaseReadinessLine(result)).toContain("nothing here approves a release");
+  });
+
+  it("quotes the recorded lead-time trigger instead of splicing it into a sentence", () => {
+    const basis = releaseReadiness(input()).gates.find((gate) => gate.gate === "release_basis")!.basis;
+    expect(basis).toBe("Lead time runs “from release of approved shop drawings”; "
+      + "the sequential relationship is recorded with its rationale.");
+  });
+
   it("names a release week that no longer reaches the need", () => {
     const late: ProcurementBaseline = { ...baseline, startWeek: assumed(30), requiredWeek: assumed(48),
       originalLeadWeeks: assumed(40) };
@@ -117,7 +131,7 @@ describe("the release-readiness record", () => {
   it("leaves an unknown relationship undecided rather than assuming it is sequential", () => {
     const unknown: ProcurementBaseline = { ...baseline, dependency: { kind: "unknown", rationale: "Nobody recorded it" } };
     const result = releaseReadiness(input({ baseline: unknown }));
-    expect(status(result, "design_readiness")).toBe("unknown");
+    expect(status(result, "release_basis")).toBe("unknown");
     expect(status(result, "release_milestone")).toBe("unknown");
     expect(result.plannedWeek).toBeNull();
     expect(result.state).toBe("incomplete");

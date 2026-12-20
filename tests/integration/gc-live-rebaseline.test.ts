@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { afterEach, expect, it } from "vitest";
 import { getPool } from "../../src/server/db/pool";
 import type { LiveContext } from "../../src/server/gc-intake/gmail-live-test";
+import { approveLiveFollowup, sendLiveFollowup } from "../../src/server/gc-intake/gmail-live-followup";
 import { requestInternalConfirmation } from "../../src/server/gc-intake/live-internal-requests";
 import { rebaselineFromWorkspace, requestConfirmationFromWorkspace, resolveConfirmationFromWorkspace } from "../../src/server/gc-intake/live-workspace-steps";
 import { acceptRevisionFromWorkspace } from "../../src/server/gc-intake/live-workspace-steps";
@@ -109,7 +110,7 @@ it("re-baselines a changed need-by date, keeps version 1 as history and requires
 
   const before = (await load()).packages[0]!;
   expect(before.readiness?.state).toBe("at_risk");
-  expect(before.readiness?.gates.find((gate) => gate.gate === "design_readiness")?.status).toBe("met");
+  expect(before.readiness?.gates.find((gate) => gate.gate === "release_basis")?.status).toBe("met");
   expect(before.readiness?.gates.find((gate) => gate.gate === "bid_status")?.status).toBe("at_risk");
   expect(before.readiness?.gates.find((gate) => gate.gate === "forecast_vs_need")?.status).toBe("unknown");
   expect(before.readiness?.gates.find((gate) => gate.gate === "approval")?.status).toBe("unknown");
@@ -170,11 +171,11 @@ it("re-baselines a changed need-by date, keeps version 1 as history and requires
 
   const csv = exportWorkspaceRegisterCsv(await load());
   const header = csv.split("\r\n")[0]!.split(",");
-  expect(header.slice(-8)).toEqual(["release_readiness", "readiness_design", "readiness_bid", "readiness_approval",
+  expect(header.slice(-8)).toEqual(["release_readiness", "readiness_release_basis", "readiness_bid", "readiness_approval",
     "readiness_release_milestone", "readiness_forecast_vs_need", "latest_release_week", "baseline_version"]);
   const row = csv.split("\r\n")[1]!.split(",");
   expect(row[header.indexOf("baseline_version")]).toBe("2");
-  expect(row[header.indexOf("readiness_design")]).toBe("met");
+  expect(row[header.indexOf("readiness_release_basis")]).toBe("met");
   expect(row[header.indexOf("readiness_approval")]).toBe("blocked");
   expect(row[header.indexOf("latest_release_week")]).toBe("26");
 
@@ -182,6 +183,16 @@ it("re-baselines a changed need-by date, keeps version 1 as history and requires
   expect(audit[0]).toBe("project_id,occurred_at,event_type,event_label,entity_type,entity_id,actor,digest,metadata");
   expect(audit.slice(1).join("\n")).toContain("Forecast revision accepted");
   expect(audit.slice(1).join("\n")).toContain(projectId);
+
+  // A follow-up pinned to the old baseline version is stale for the send and approve guards too, so the
+  // database refuses it exactly where the screen already says it must be renewed.
+  await expect(sendLiveFollowup(ctx, followupId, ["trade@example.invalid"]))
+    .rejects.toThrow(/not an approved exact send/);
+  await db.query("update gc_gmail_test_followups set status = 'draft', approved_by = null, approved_at = null where id = $1",
+    [followupId]);
+  await expect(approveLiveFollowup(ctx, followupId, canonicalHash(followupEnvelope)))
+    .rejects.toThrow(/not approvable/);
+
 
   // Internal confirmation: a project member, a due date, and no email.
   await expect(requestConfirmationFromWorkspace(ctx, projectId, { inquiryId, question: "Confirm the scope",

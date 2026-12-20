@@ -122,7 +122,9 @@ export interface GcLiveStepsView {
    * request is past its return-by date the step prefills a context-specific chase for exact human
    * approval; nothing is sent, scheduled or repeated on a timer.
    */
-  draftFollowup: { forecastRevisionId: string; prefill: GcDraftPrefill | null } | null;
+  draftFollowup: { forecastRevisionId: string; prefill: GcDraftPrefill | null;
+    /** The counterpart and subject the approved envelope will carry, so the dialog can name them. */
+    to: string; subject: string } | null;
   /** Change the need-by date, appending a new baseline version and keeping the last as history. */
   rebaseline: { priorBaselineVersion: number; currentRequiredWeek: number } | null;
   /** Raise one internal confirmation request for a project member about an ambiguous fact. */

@@ -214,7 +214,7 @@ function IntakeCard({ intake, projects, supersedable, canAct, reason, action }: 
         </select>
       </label> : null}
       {kind === "reject" ? <p className="text-xs text-muted">{intakeCopy.rejectNote}</p> : null}
-      {supersedable.length ? <label className="block text-xs text-muted">Supersedes an earlier intake on this thread (optional)
+      {supersedable.length && kind !== "create" ? <label className="block text-xs text-muted">Supersedes an earlier intake on this thread (optional)
         <select name="supersedesIntakeId" className="input mt-1 block" defaultValue="">
           <option value="">Nothing — this record stands on its own</option>
           {supersedable.map((prior) => <option key={prior.id} value={prior.id}>

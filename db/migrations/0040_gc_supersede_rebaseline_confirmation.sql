@@ -10,9 +10,11 @@
 
 alter table gc_gmail_live_intakes
   add column prior_intake_id uuid,
+  -- The composite key is scoped by tenant, so the FK names the one column to clear: without the
+  -- column list PostgreSQL would null org_id and binding_id too and the row could never be purged.
   add constraint gc_gmail_live_intakes_prior_intake
     foreign key (org_id, binding_id, prior_intake_id)
-    references gc_gmail_live_intakes (org_id, binding_id, id) on delete set null,
+    references gc_gmail_live_intakes (org_id, binding_id, id) on delete set null (prior_intake_id),
   add constraint gc_gmail_live_intakes_not_self_superseded
     check (prior_intake_id is null or prior_intake_id <> id),
   -- A supersession is part of the recorded decision, so a rejected intake supersedes nothing.
@@ -29,11 +31,20 @@ begin
                           'prior_intake_id'])
      is distinct from (to_jsonb(old) - array['decision', 'project_id', 'decision_reason', 'decision_sha256',
                                             'decision_packages_sha256', 'decision_attachments_sha256', 'decided_by',
-                                            'decided_at', 'prior_intake_id'])
-     or old.decision is not null then
-    raise exception 'Live intake evidence and its decision are immutable' using errcode = 'P0001';
+                                            'decided_at', 'prior_intake_id']) then
+    raise exception 'Live intake evidence is immutable' using errcode = 'P0001';
   end if;
-  return new;
+  if old.decision is null then
+    return new;
+  end if;
+  -- Once decided, the one change left is the retention sweep clearing the supersession link after the
+  -- earlier intake is purged (`on delete set null`). Without it the sweep fails every cycle and the
+  -- whole live workspace refuses to read. The decision and its digests still never change.
+  if old.prior_intake_id is not null and new.prior_intake_id is null
+     and (to_jsonb(new) - 'prior_intake_id') = (to_jsonb(old) - 'prior_intake_id') then
+    return new;
+  end if;
+  raise exception 'Live intake evidence and its decision are immutable' using errcode = 'P0001';
 end;
 $$;
 

@@ -9,9 +9,13 @@
 import type { ProcurementBaseline } from "./procurement-forecast";
 import type { ReplyClock } from "./reply-clock";
 
-export type ReleaseGateId = "design_readiness" | "bid_status" | "approval" | "release_milestone" | "forecast_vs_need";
+export type ReleaseGateId = "release_basis" | "bid_status" | "approval" | "release_milestone" | "forecast_vs_need";
 
-export type ReleaseGateStatus = "met" | "at_risk" | "blocked" | "unknown";
+/**
+ * `in_hand` and `late` are separate words on purpose: a supplier statement in hand is recorded but not
+ * secured, and a forecast past the need-by date is a miss rather than a risk that might still clear.
+ */
+export type ReleaseGateStatus = "met" | "in_hand" | "at_risk" | "late" | "blocked" | "unknown";
 
 /** Blocked first, then a named risk, then an undecided gate, then ready. */
 export type ReleaseReadinessState = "blocked" | "at_risk" | "incomplete" | "ready";
@@ -60,7 +64,7 @@ export interface ReleaseReadinessInput {
 }
 
 const label: Record<ReleaseGateId, string> = {
-  design_readiness: "Design readiness",
+  release_basis: "Release basis",
   bid_status: "Bid status",
   approval: "Approval",
   release_milestone: "Release milestone",
@@ -70,17 +74,24 @@ const label: Record<ReleaseGateId, string> = {
 const gate = (id: ReleaseGateId, status: ReleaseGateStatus, basis: string, missing: string | null = null): ReleaseGate =>
   ({ gate: id, label: label[id], status, basis, missing });
 
-function designReadiness(baseline: ProcurementBaseline | null): ReleaseGate {
-  if (!baseline) return gate("design_readiness", "unknown", "No procurement baseline is recorded.",
+/**
+ * Called "release basis" on purpose: Pier records the trigger a lead time runs from, not the design
+ * release itself, so this gate says the basis is recorded — never that shop drawings were released.
+ */
+function releaseBasis(baseline: ProcurementBaseline | null): ReleaseGate {
+  if (!baseline) return gate("release_basis", "unknown", "No procurement baseline is recorded.",
     "A baseline with the release trigger the lead time runs from");
+  // The recorded trigger is quoted as written, so a source's own capitalisation never splices into a sentence.
+  const trigger = /^from\b/i.test(baseline.leadTimeBasis.trim())
+    ? `“${baseline.leadTimeBasis.trim()}”` : `from “${baseline.leadTimeBasis.trim()}”`;
   if (baseline.dependency.kind === "unknown") {
-    return gate("design_readiness", "unknown", `Lead time runs ${baseline.leadTimeBasis.trim()}, but the package relationship is unknown.`,
+    return gate("release_basis", "unknown", `Lead time runs ${trigger}, but the package relationship is unknown.`,
       "The dependency relationship between this package and the work it waits on");
   }
   const relation = baseline.dependency.kind === "overlap"
     ? `overlapping ${baseline.dependency.weeks} week${baseline.dependency.weeks === 1 ? "" : "s"}` : "sequential";
-  return gate("design_readiness", "met",
-    `Lead time runs ${baseline.leadTimeBasis.trim()}; the ${relation} relationship is recorded with its rationale.`);
+  return gate("release_basis", "met",
+    `Lead time runs ${trigger}; the ${relation} relationship is recorded with its rationale.`);
 }
 
 /** An unanswered clarification is a live risk to the bid, so it names the days it is late. */
@@ -115,7 +126,7 @@ function bidStatus(input: ReleaseReadinessInput): ReleaseGate {
       `One cited statement is in hand and ${claim}; it leaves ${assessment.gaps.join(", ")} open, so it is not a commitment.` +
       `${clarification?.text ?? ""}`);
   }
-  return gate("bid_status", clarification?.status ?? "met",
+  return gate("bid_status", clarification?.status ?? "in_hand",
     `One cited supplier statement is in hand and ${claim}. It is still not a commitment.${clarification?.text ?? ""}`);
 }
 
@@ -171,19 +182,21 @@ function forecastVersusNeed(input: ReleaseReadinessInput): ReleaseGate {
   if (weeksBeyondNeed === 0) {
     return gate("forecast_vs_need", "met", `Forecast week ${week} meets need week ${requiredWeek ?? "recorded"}.`);
   }
-  return gate("forecast_vs_need", "at_risk",
+  return gate("forecast_vs_need", "late",
     `Forecast week ${week} is ${weeksBeyondNeed} week${weeksBeyondNeed === 1 ? "" : "s"} past need week ${requiredWeek ?? "recorded"}.`);
 }
 
-const rank: Record<ReleaseGateStatus, number> = { blocked: 0, at_risk: 1, unknown: 2, met: 3 };
+const rank: Record<ReleaseGateStatus, number> =
+  { blocked: 0, late: 1, at_risk: 1, unknown: 2, in_hand: 3, met: 4 };
 
 export function releaseReadiness(input: ReleaseReadinessInput): ReleaseReadiness {
   const milestone = releaseMilestone(input.baseline);
-  const gates = [designReadiness(input.baseline), bidStatus(input), approval(input.decision), milestone.gate,
+  const gates = [releaseBasis(input.baseline), bidStatus(input), approval(input.decision), milestone.gate,
     forecastVersusNeed(input)];
   const worst = gates.reduce<ReleaseGate>((lowest, item) => rank[item.status] < rank[lowest.status] ? item : lowest, gates[0]!);
   const state: ReleaseReadinessState = worst.status === "blocked" ? "blocked"
-    : worst.status === "at_risk" ? "at_risk" : worst.status === "unknown" ? "incomplete" : "ready";
+    : worst.status === "at_risk" || worst.status === "late" ? "at_risk"
+      : worst.status === "unknown" ? "incomplete" : "ready";
   return {
     state, gates,
     latestReleaseWeek: milestone.latestReleaseWeek,
@@ -196,10 +209,10 @@ export function releaseReadiness(input: ReleaseReadinessInput): ReleaseReadiness
 /** The line the register prints for the record, so no screen has to invent its own wording. */
 export function releaseReadinessLine(readiness: ReleaseReadiness | null): string {
   if (!readiness) return "No release-readiness record: no baseline is recorded for this package.";
-  const worst = readiness.gates.filter((item) => item.status !== "met");
+  const worst = readiness.gates.filter((item) => item.status !== "met" && item.status !== "in_hand");
   if (!worst.length) return "Ready to release on the recorded facts; nothing here approves a release.";
   const reason = worst[0]!;
-  const prefix = readiness.state === "blocked" ? "Blocked"
-    : readiness.state === "at_risk" ? "At risk" : "Incomplete";
+  const prefix = reason.status === "blocked" ? "Blocked"
+    : reason.status === "late" ? "Past need" : readiness.state === "at_risk" ? "At risk" : "Incomplete";
   return `${prefix}: ${reason.label.toLowerCase()} — ${reason.basis}`;
 }
