@@ -169,7 +169,8 @@ it("opens a project from the short form and reads its documents into a cited reg
 
   const { messages, provider } = stubProvider();
   const result = await readProjectDocuments(avery, project.id, store, { enabled: true, provider });
-  expect(result).toEqual({ read: 5, unreadable: 0, pending: 0 });
+  // Reading also seeds the project's own register, one row per cited package.
+  expect(result).toMatchObject({ read: 5, unreadable: 0, pending: 0, proposed: 5, seeded: 5 });
   expect(messages).toHaveBeenCalledTimes(5);
   expect(reservations).toHaveLength(5);
   expect(Math.max(...reservations)).toBeLessThan(500_000);
@@ -195,6 +196,24 @@ it("opens a project from the short form and reads its documents into a cited reg
   expect(steel.readiness.state === "supported" ? steel.readiness.value : null).toBe("schematic");
   expect(steel.ambiguities).toContain("Documents disagree about the scope.");
 
+  // The register rows carry the reading's provenance, so the GC workspace shows the same packages.
+  const seeded = await getPool().query<{ label: string; package_code: string; source: string; source_label: string;
+    need_by_date: string | null; need_by_week: number | null; readiness: string | null; depends_on: string | null;
+    documents: { document: string; line: number }[] }>(
+    `select label, package_code, source, source_label, to_char(need_by_date, 'YYYY-MM-DD') as need_by_date,
+            need_by_week, readiness, depends_on, documents
+       from gc_package_register where org_id = $1 and project_id = $2 order by package_code`,
+    [avery.orgId, project.id]);
+  expect(seeded.rows.map((row) => row.package_code)).toEqual(["cooling", "metal_deck", "roofing", "steel", "switchgear"]);
+  expect(seeded.rows.every((row) => row.source === "documents")).toBe(true);
+  const seededSteel = seeded.rows.find((row) => row.package_code === "steel")!;
+  expect(seededSteel).toMatchObject({ need_by_date: "2027-11-29", need_by_week: 48, readiness: "schematic" });
+  expect(seededSteel.source_label).toMatch(/summit-[a-z-]+\.(md|csv|pdf|xlsx) · line \d+/);
+  expect(seededSteel.documents.length).toBeGreaterThan(0);
+  // A second read changes nothing: the register a person may have reviewed is never rewritten.
+  const reread = await readProjectDocuments(avery, project.id, store, { enabled: true, provider });
+  expect(reread.seeded).toBe(0);
+
   const cooling = after.register.packages.find((pkg) => pkg.code === "cooling")!;
   expect(cooling.dependsOn.state === "supported" ? cooling.dependsOn.value : null).toBe("metal_deck");
   expect(cooling.ambiguities).toEqual([]);
@@ -210,7 +229,7 @@ it("opens a project from the short form and reads its documents into a cited reg
 
   // Reading again is a no-op: an accepted reading is never replaced.
   expect(await readProjectDocuments(avery, project.id, store, { enabled: true, provider }))
-    .toEqual({ read: 0, unreadable: 0, pending: 0 });
+    .toMatchObject({ read: 0, unreadable: 0, pending: 0 });
 });
 
 it("reads a project document once even when two people click read at the same time", async () => {
@@ -250,7 +269,7 @@ it("lets the real pilot owner admin read documents, not just seeded synthetic id
   });
   const { provider } = stubProvider();
   expect(await readProjectDocuments(owner, project.id, store, { enabled: true, provider }))
-    .toEqual({ read: 1, unreadable: 0, pending: 0 });
+    .toMatchObject({ read: 1, unreadable: 0, pending: 0 });
   const view = await getProjectDocumentation(owner, project.id);
   expect(view.documents[0]!.reading.state).toBe("read");
 });
@@ -283,7 +302,7 @@ it("records a reading it cannot verify as unreadable instead of keeping half a p
     },
   });
   expect(await readProjectDocuments(avery, project.id, store, { enabled: true, provider }))
-    .toEqual({ read: 0, unreadable: 1, pending: 0 });
+    .toMatchObject({ read: 0, unreadable: 1, pending: 0 });
   const view = await getProjectDocumentation(avery, project.id);
   expect(view.documents[0]!.reading).toMatchObject({ state: "unreadable" });
   expect(view.documents[0]!.reading.state === "unreadable" ? view.documents[0]!.reading.reason : "")

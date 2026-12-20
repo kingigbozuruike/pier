@@ -115,7 +115,7 @@ export async function seedSummitWorkspace(options: { actor?: Actor; projectId?: 
       [actor.orgId, actor.userId]);
     await tx.query(
       `insert into sourcing_mailboxes (id, org_id, provider, address, display_name, enabled, created_by)
-       values ($1, $2, 'synthetic', $3, 'Summit demo inbox', true, $4) on conflict (id) do nothing`,
+       values ($1, $2, 'synthetic', $3, 'Summit project inbox', true, $4) on conflict (id) do nothing`,
       [mailbox, actor.orgId, mailboxAddress, actor.userId]);
     await tx.query(
       `insert into projects (id, org_id, name, job_reference, created_by)
@@ -128,7 +128,7 @@ export async function seedSummitWorkspace(options: { actor?: Actor; projectId?: 
               ($1, $2, 'Cooling', null, false, $3, $4),
               ($1, $2, 'Switchgear', null, false, $3, $4)
        on conflict do nothing`,
-      [actor.orgId, projectId, "Summit package sheet (synthetic fixture)", actor.userId]);
+      [actor.orgId, projectId, "Summit package sheet", actor.userId]);
   });
 
   const existing = await getPool().query<{ id: string }>(

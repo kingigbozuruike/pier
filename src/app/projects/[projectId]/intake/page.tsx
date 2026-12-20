@@ -132,7 +132,12 @@ export default async function ProjectIntakePage({ params, searchParams }: {
         }
         title="Project documents and packages"
         description={facts.length ? `Entered when created: ${facts.join(" · ")}` : "No location, owner or phase was entered."}
-        actions={<Link href={`/projects/${project.id}/gc`} className="btn btn-secondary">GC workspace</Link>}
+        actions={hasReadings ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <Link href={`/projects/${project.id}/gc`} className="btn btn-primary">Use these packages in the GC workspace</Link>
+            <Link href={`/projects/${project.id}`} className="btn btn-secondary">Project overview</Link>
+          </div>
+        ) : <Link href={`/projects/${project.id}/gc`} className="btn btn-secondary">GC workspace</Link>}
       />
       {reading === "failed" ? (
         <Callout tone="warning" title={projectIntakeCopy.failedTitle} role="alert">

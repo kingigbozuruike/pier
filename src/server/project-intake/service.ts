@@ -248,7 +248,8 @@ async function withDocumentLock<T>(documentId: string, fn: () => Promise<T | nul
  * recorded as unreadable with its reason. The project and its originals stay whatever happens.
  */
 export async function readProjectDocuments(actor: Actor, projectId: string, store: ObjectStore,
-  options?: { enabled?: boolean; provider?: AnthropicMessages }): Promise<{ read: number; unreadable: number; pending: number }> {
+  options?: { enabled?: boolean; provider?: AnthropicMessages }): Promise<{ read: number; unreadable: number;
+    pending: number; proposed: number; seeded: number }> {
   await requireProjectDocumentOperator(actor);
   const view = await getProjectDocumentation(actor, projectId);
   // A replaced document never feeds the register, so reading it would be a paid call with no effect.
@@ -284,7 +285,13 @@ export async function readProjectDocuments(actor: Actor, projectId: string, stor
     else if (outcome === "unreadable") unreadable += 1;
     else if (outcome === null) inFlight += 1;
   }
-  return { read, unreadable, pending: Math.max(0, pending.length - read - unreadable - inFlight) };
+  // The register follows the readings: the packages these documents cite become the project's own
+  // rows, so the GC workspace shows them instead of asking for a takeoff. Nothing is seeded when the
+  // project has no reading to stand behind a package.
+  const { seedPackagesFromReadings } = await import("./register-seed");
+  const seeded = await seedPackagesFromReadings(actor, projectId);
+  return { read, unreadable, pending: Math.max(0, pending.length - read - unreadable - inFlight),
+    proposed: seeded.proposed, seeded: seeded.seeded };
 }
 
 export { readingEnabled };
