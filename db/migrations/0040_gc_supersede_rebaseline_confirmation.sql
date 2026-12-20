@@ -24,14 +24,18 @@ alter table gc_gmail_live_intakes
 create unique index gc_gmail_live_intakes_one_successor
   on gc_gmail_live_intakes (org_id, binding_id, prior_intake_id) where prior_intake_id is not null;
 
+-- `decision_readings_sha256` is in the mutable set ahead of the slice that adds the column: subtracting a
+-- key that does not exist is a no-op, so whichever of the two migrations lands second still records a
+-- decision. A later migration that replaces this function must keep every column both slices write.
 create or replace function pier_gc_gmail_live_intake_guard() returns trigger language plpgsql as $$
 begin
   if (to_jsonb(new) - array['decision', 'project_id', 'decision_reason', 'decision_sha256',
-                          'decision_packages_sha256', 'decision_attachments_sha256', 'decided_by', 'decided_at',
-                          'prior_intake_id'])
+                          'decision_packages_sha256', 'decision_attachments_sha256', 'decision_readings_sha256',
+                          'decided_by', 'decided_at', 'prior_intake_id'])
      is distinct from (to_jsonb(old) - array['decision', 'project_id', 'decision_reason', 'decision_sha256',
-                                            'decision_packages_sha256', 'decision_attachments_sha256', 'decided_by',
-                                            'decided_at', 'prior_intake_id']) then
+                                            'decision_packages_sha256', 'decision_attachments_sha256',
+                                            'decision_readings_sha256', 'decided_by', 'decided_at',
+                                            'prior_intake_id']) then
     raise exception 'Live intake evidence is immutable' using errcode = 'P0001';
   end if;
   if old.decision is null then

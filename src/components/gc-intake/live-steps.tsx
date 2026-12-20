@@ -14,7 +14,8 @@ interface StepView {
   title: string;
   summary: string;
   hidden: Record<string, string>;
-  fields: { name: string; label: string; multiline?: boolean; required?: boolean; value?: string }[];
+  fields: { name: string; label: string; multiline?: boolean; required?: boolean; value?: string;
+    type?: "text" | "date" }[];
   choices?: { name: string; legend: string; options: { value: string; label: string }[] };
   select?: { name: string; label: string; options: { value: string; label: string }[] };
   attest: string;
@@ -122,8 +123,10 @@ function stepsFor(steps: GcLiveStepsView, refId: string, members: { id: string; 
       hidden: { missingFacts: steps.requestConfirmation.missing.length
         ? steps.requestConfirmation.missing.join(",") : "-" },
       fields: [{ name: "question", label: "What must they confirm", multiline: true,
-        value: steps.requestConfirmation.suggestedQuestion }, { name: "dueOn", label: "Due date (YYYY-MM-DD)" }],
-      select: { name: "assigneeId", label: "Ask", options: members.map((member) => ({ value: member.id, label: member.name })) },
+        value: steps.requestConfirmation.suggestedQuestion },
+        { name: "dueOn", label: "Due date — required, a project date to answer by", type: "date" }],
+      select: { name: "assigneeId", label: "Project member to confirm",
+        options: members.map((member) => ({ value: member.id, label: member.name })) },
       attest: "I chose the person and the question; the record is internal only.",
       rows: [{ label: "Scope", value: "Internal record only — no email is sent, and nothing is awarded or released." },
         { label: "Status", value: "Not sent. The counterpart never sees this request." }],
@@ -222,7 +225,7 @@ function StepDialog({ step, action, close }: { step: StepView; action: (state: A
         <span className="text-xs text-muted">{field.label}</span>
         {field.multiline ? <textarea name={field.name} rows={6} required defaultValue={field.value}
           className="mt-1 w-full rounded border border-divider bg-panel p-2" />
-          : <input name={field.name} required defaultValue={field.value}
+          : <input name={field.name} type={field.type ?? "text"} required defaultValue={field.value}
             className="mt-1 w-full rounded border border-divider bg-panel p-2" />}
       </label>)}
       {step.select ? <label className="block text-sm">

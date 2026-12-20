@@ -118,8 +118,10 @@ it("re-baselines a changed need-by date, keeps version 1 as history and requires
   expect(before.steps?.rebaseline).toEqual({ priorBaselineVersion: 1, currentRequiredWeek: 48 });
   // The inquiry asked for a reply by 2026-01-02 and none is recorded: the step proposes a chase.
   expect(before.steps?.draftFollowup?.prefill?.basis).toContain("2026-01-02 passed");
-  expect(before.steps?.draftFollowup?.prefill?.basis).toContain("estimate or a commitment");
+  expect(before.steps?.draftFollowup?.prefill?.basis).toContain("lead-time certainty is still missing");
+  expect(before.steps?.draftFollowup?.prefill?.selection).toBe("Whether those figures are an estimate or a commitment");
   expect(before.steps?.draftFollowup?.prefill?.bodyText).toContain("return-by date of 2026-01-02 has passed");
+  expect(before.steps?.draftFollowup?.prefill?.bodyText).toContain("the record still has no lead-time certainty");
   expect(before.steps?.draftFollowup?.prefill?.bodyText).toContain("After approved submittals");
 
   // A recorded clarification pinned to version 1 is what a re-baseline invalidates.

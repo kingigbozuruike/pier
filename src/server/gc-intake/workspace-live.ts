@@ -269,7 +269,8 @@ function chasePrefill(inquiry: InquiryRow, clock: ReplyClock, name: string, unkn
         + ` and the record still has no ${fact.noun}.`, "",
       `Could you confirm, for ${subject}:`,
       `1. The current lead time in weeks.`,
-      basis ? `2. The point in the work the lead time runs from (${basis}).` : "2. The point in the work the lead time runs from.",
+      basis ? `2. The point in the work the lead time runs from (“${basis}”).`
+        : "2. The point in the work the lead time runs from.",
       "3. Whether those figures are an estimate or a commitment.", "",
       `A short reply is enough. If you cannot answer now, say when you can and we will re-plan.`,
     ].join("\n"),
