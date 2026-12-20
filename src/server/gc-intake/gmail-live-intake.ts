@@ -201,6 +201,7 @@ const decisionSchema = z.discriminatedUnion("kind", [
 
 interface PromotedDocumentRow {
   filename: string;
+  position: number;
   bytes: Buffer | null;
   sha256: string;
   reading: { model?: string } | null;
@@ -217,31 +218,35 @@ interface PromotedDocumentRow {
  * recorded with the document reader off has no originals and promotes nothing.
  */
 async function attachAttachments(tx: Db, ctx: LiveContext, intakeId: string, projectId: string,
-  store: ObjectStore | undefined) {
+  store: ObjectStore | undefined, supersedes: string | null = null) {
   const { rows } = await tx.query<PromotedDocumentRow>(
-    `select filename, bytes, sha256, reading, reading_state, reading_reason, reading_sha256, text_sha256
+    `select filename, position, bytes, sha256, reading, reading_state, reading_reason, reading_sha256, text_sha256
        from gc_gmail_live_intake_attachments
       where (org_id,binding_id,intake_id) = ($1,$2,$3) and bytes is not null
       order by position`,
     [...scope(ctx), intakeId],
   );
   let attached = 0;
+  const attachedDocuments: { id: string; filename: string }[] = [];
   for (const row of rows) {
     if (!store || !row.bytes) continue;
     // The bytes were held in the expiring row until exactly this decision stored them.
+    // The position keeps two attachments with identical bytes apart, so the second never collides
+    // with the first one's deterministic id.
     const artifact = await storeArtifact(tx, store, ctx.actor, { projectId: null, kind: "inbound_attachment",
       filename: row.filename, bytes: row.bytes }, originalArtifactId("gc-live-intake-source-v1",
       ctx.actor.orgId, ctx.binding.bindingId,
-      gmailPilotMessageKey(await intakeMessageId(tx, ctx, intakeId)), row.sha256));
+      `${gmailPilotMessageKey(await intakeMessageId(tx, ctx, intakeId))}:${row.position}`, row.sha256));
     const { rows: documents } = await tx.query<{ id: string }>(
-      `insert into gc_project_documents (org_id, project_id, artifact_id, source, created_by)
-       values ($1,$2,$3,'email',$4)
+      `insert into gc_project_documents (org_id, project_id, artifact_id, source, created_by, source_intake_id)
+       values ($1,$2,$3,'email',$4,$5)
        on conflict (org_id, artifact_id) do nothing returning id`,
-      [ctx.binding.orgId, projectId, artifact.id, ctx.actor.userId],
+      [ctx.binding.orgId, projectId, artifact.id, ctx.actor.userId, intakeId],
     );
     const documentId = documents[0]?.id;
     if (!documentId) continue;
     attached += 1;
+    attachedDocuments.push({ id: documentId, filename: row.filename });
     if (row.reading_state === "read" && row.reading && row.reading_sha256) {
       await tx.query(
         `insert into gc_document_readings
@@ -257,6 +262,23 @@ async function attachAttachments(tx: Db, ctx: LiveContext, intakeId: string, pro
          values ($1,$2,$3,'unreadable',$4,$5)
          on conflict (org_id, document_id) do nothing`,
         [ctx.binding.orgId, projectId, documentId, row.reading_reason ?? "No reading was recorded", ctx.actor.userId],
+      );
+    }
+  }
+  // The message that replaces an earlier one wins in the register: the documents it carries replace
+  // the prior intake's documents of the same name, and the prior documents stay as history.
+  if (supersedes) {
+    for (const document of attachedDocuments) {
+      await tx.query(
+        `insert into gc_project_document_replacements
+           (org_id, project_id, document_id, replaced_by_document_id, intake_id)
+         select $1, $2, prior.id, $3, $4
+           from gc_project_documents prior
+           join artifacts a on a.org_id = prior.org_id and a.id = prior.artifact_id
+          where prior.org_id = $1 and prior.project_id = $2 and prior.source_intake_id = $5
+            and lower(a.original_filename) = lower($6)
+         on conflict (org_id, document_id) do nothing`,
+        [ctx.binding.orgId, projectId, document.id, intakeId, supersedes, document.filename],
       );
     }
   }
@@ -307,6 +329,14 @@ export async function decideLiveIntake(ctx: LiveContext, id: string, input: z.in
   if (row.packages_sha256 !== parsed.packagesSha256) throw new Error("Live intake package table is stale");
   if ((parsed.readingsSha256 ?? null) !== row.readings_sha256) throw new Error("Live intake document readings are stale");
   return withTx(async (tx) => {
+    // The read above is outside this transaction, so the row could expire while the decision runs.
+    // Re-checking it here refuses before any original is written to the object store.
+    const { rowCount: live } = await tx.query(
+      `select 1 from gc_gmail_live_intakes
+        where id = $1 and (org_id,binding_id) = ($2,$3) and decision is null
+          and expires_at > clock_timestamp()`,
+      [id, ...scope(ctx)]);
+    if (live !== 1) throw new Error("Live intake expired before the decision could be recorded");
     let projectId: string | null = null;
     if (parsed.kind === "link") {
       projectId = (await requireProject(tx, ctx.actor, parsed.projectId)).id;
@@ -325,7 +355,7 @@ export async function decideLiveIntake(ctx: LiveContext, id: string, input: z.in
     }
     const supersedes = parsed.kind === "reject" ? null : parsed.supersedesIntakeId ?? null;
     if (supersedes) await requireSupersededIntake(tx, ctx, id, supersedes, projectId);
-    const attached = projectId ? await attachAttachments(tx, ctx, id, projectId, store) : 0;
+    const attached = projectId ? await attachAttachments(tx, ctx, id, projectId, store, supersedes) : 0;
     const { rowCount } = await tx.query(
       `update gc_gmail_live_intakes
           set decision = $4, project_id = $5, decision_reason = $6, decision_sha256 = $7,

@@ -166,6 +166,9 @@ export default async function ProjectIntakePage({ params, searchParams }: {
                   <p className="mt-0.5 text-xs text-muted">
                     {document.source === "email" ? "Project email" : "Uploaded"} · {size(document.byteSize)} · {formatDateTime(document.receivedAt)}
                   </p>
+                  {document.replacedBy ? (
+                    <p className="mt-1 text-xs text-muted">Replaced by {document.replacedBy}; kept as history.</p>
+                  ) : null}
                   {document.reading.state === "unreadable" ? (
                     <p className="mt-1 text-xs text-danger">No reading: {document.reading.reason}</p>
                   ) : null}
@@ -178,6 +181,7 @@ export default async function ProjectIntakePage({ params, searchParams }: {
                     </>
                   ) : document.reading.state === "unreadable" ? <Badge tone="warning">Unreadable</Badge>
                     : <Badge>Not read</Badge>}
+                  {document.replacedBy ? <Badge tone="neutral">Replaced</Badge> : null}
                 </div>
               </li>
             ))}

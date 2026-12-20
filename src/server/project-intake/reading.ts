@@ -114,7 +114,9 @@ export const storedReadingSchema = z.strictObject({
       week: z.int().min(1).max(156).nullable(), ambiguous: z.boolean().nullish().transform((value) => value ?? false) }).nullable(),
     dependsOn: cited.extend({ code: z.string().max(64) }).nullable(), readiness: citedReadiness.nullable(),
   })).max(maxPackages),
-  informationNeeded: z.array(z.string()).max(10),
+  // The model may return ten notes and the validator adds one more when the start date stays
+  // ambiguous, so the stored shape has to accept both.
+  informationNeeded: z.array(z.string()).max(11),
 });
 
 const usageEnvelope = z.object({
@@ -295,7 +297,8 @@ export function validateReading(raw: unknown, lines: string[]): DocumentReading 
     },
     packages,
     informationNeeded: [...(reading.information_needed ?? []),
-      ...(startAmbiguous ? ["The quoted source carries several dates and does not say which is the project start."] : [])],
+      ...(startAmbiguous ? ["The quoted source carries several dates and does not say which is the project start."] : [])]
+      .slice(0, 11),
   };
 }
 

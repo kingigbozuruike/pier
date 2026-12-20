@@ -79,7 +79,7 @@ function provider() {
 }
 
 /** A connector stand-in: the tests never reach Gmail, and the digests are the real ones. */
-function connector(mailbox: string) {
+function connector(mailbox: string, attachments: typeof files) {
   return {
     inspectTestMessage: async (_operator: unknown, messageId: string) => ({
       messageId, threadId: "thread-docs",
@@ -90,31 +90,34 @@ function connector(mailbox: string) {
         { name: "Message-ID", value: "<summit-docs@design.example.invalid>" }],
     }),
     readTestText: async () => body,
-    listTestAttachments: async () => files.map((file) => ({ filename: file.filename, mimeType: file.mimeType,
+    listTestAttachments: async () => attachments.map((file) => ({ filename: file.filename, mimeType: file.mimeType,
       size: file.bytes.length })),
     readTestAttachment: async (_operator: unknown, _metadata: unknown, part: { filename: string }) =>
-      files.find((file) => file.filename === part.filename)!.bytes,
+      attachments.find((file) => file.filename === part.filename)!.bytes,
   };
 }
 
-async function scenario() {
+async function scenario(attachments: typeof files = files, reuse?: { bindingId: string; mailbox: string }) {
   const db = getPool();
-  const bindingId = randomUUID();
-  const mailbox = `pilot-${bindingId}@example.invalid`;
-  await db.query(
-    `insert into gc_gmail_readonly_accounts (org_id,binding_id,user_id,provider_subject,mailbox_address,sealed_refresh_token,history_id)
-     values ($1,$2,$3,'sub',$4,$5,'1')`,
-    [ORG_A, bindingId, avery.userId, mailbox, "x".repeat(64)]);
-  await db.query("insert into gc_gmail_retention_health(singleton,worker_id,healthy_at) values (true,$1,clock_timestamp())",
+  const bindingId = reuse?.bindingId ?? randomUUID();
+  const mailbox = reuse?.mailbox ?? `pilot-${bindingId}@example.invalid`;
+  if (!reuse) {
+    await db.query(
+      `insert into gc_gmail_readonly_accounts (org_id,binding_id,user_id,provider_subject,mailbox_address,sealed_refresh_token,history_id)
+       values ($1,$2,$3,'sub',$4,$5,'1')`,
+      [ORG_A, bindingId, avery.userId, mailbox, "x".repeat(64)]);
+  }
+  await db.query(`insert into gc_gmail_retention_health(singleton,worker_id,healthy_at) values (true,$1,clock_timestamp())
+    on conflict (singleton) do update set worker_id = excluded.worker_id, healthy_at = excluded.healthy_at`,
     [randomUUID()]);
-  const fake = connector(mailbox);
+  const fake = connector(mailbox, attachments);
   const ctx = {
     db, pilot: { liveTest: (run: (value: unknown) => Promise<unknown>) => run(fake) },
     operator: { userId: avery.userId, sessionId: "documents" },
     binding: { bindingId, orgId: ORG_A, email: mailbox },
     actor: avery, policy: { projects: [] }, ready: async () => undefined, attachments: true,
   } as unknown as LiveContext;
-  return { ctx, bindingId, store: await tempStore() };
+  return { ctx, bindingId, mailbox, store: await tempStore() };
 }
 
 it("classifies a message's attachments and attaches their cited readings to the project it creates", async () => {
@@ -174,5 +177,95 @@ it("classifies a message's attachments and attaches their cited readings to the 
   await getPool().query("delete from gc_gmail_live_intakes where binding_id = $1", [x.bindingId]);
   // The lease row is shared by every suite: leaving it healthy makes a later file's expiry case pass.
   await getPool().query("delete from gc_gmail_retention_health");
+  await closePool();
+});
+
+it("keeps two attachments with identical bytes apart on one decision", async () => {
+  const same = Buffer.from(["Package,Description,Required on site", "cooling,Chilled water plant,2027-08-02"].join("\n"), "utf8");
+  const x = await scenario([
+    { filename: "schedule-north.csv", mimeType: "text/csv", bytes: same },
+    { filename: "schedule-south.csv", mimeType: "text/csv", bytes: same },
+  ]);
+  const reading = {
+    document_type: "schedule", project: emptyProject,
+    packages: [{ label: "Chilled water plant", code: "cooling",
+      need_by: { line: 2, quote: "cooling,Chilled water plant,2027-08-02", date: "2027-08-02" } }],
+    information_needed: [],
+  };
+  const model = {
+    kind: "anthropic-messages" as const,
+    messages: vi.fn()
+      .mockResolvedValueOnce(envelope(reading))
+      .mockResolvedValueOnce(envelope(reading))
+      .mockResolvedValue(sonnet({ facts: [
+        { field: "project_name", citations: [{ line: 1, quote: "Project name: Summit Office Development" }] },
+      ] })),
+  };
+  const recorded = await recordLiveIntake(x.ctx, { messageId: "msg-docs-2", bodySha256: digest(body) },
+    { enabled: true, provider: model }, { documents: { enabled: true, provider: model } });
+  const decision = await decideLiveIntake(x.ctx, recorded.id, { kind: "create", proposalSha256: recorded.sha256,
+    packagesSha256: recorded.packagesSha256, readingsSha256: recorded.readingsSha256!,
+    name: `Summit Duplicate ${randomUUID().slice(0, 8)}`, jobReference: `SD-${randomUUID().slice(0, 6)}`,
+    reason: "Identity matches the message" }, x.store);
+
+  // The two files share their bytes, so they must not share one deterministic artifact id.
+  expect(decision.documents).toBe(2);
+  const project = await getProjectDocumentation(avery, decision.projectId!);
+  expect(project.documents.map((document) => document.filename).sort())
+    .toEqual(["schedule-north.csv", "schedule-south.csv"]);
+  expect(project.register.packages.find((item) => item.code === "cooling")).toBeDefined();
+
+  await getPool().query("delete from gc_gmail_live_intakes where binding_id = $1", [x.bindingId]);
+  await closePool();
+});
+
+it("reads a revised document once after the message that replaced it, and keeps the original as history", async () => {
+  const revised = Buffer.from(["Package,Description,Required on site", "switchgear,Main-tie-main switchgear,2027-10-04"].join("\n"), "utf8");
+  const scheduleReading = (date: string, quote: string) => ({
+    document_type: "schedule", project: emptyProject,
+    packages: [{ label: "Main switchgear", code: "switchgear",
+      need_by: { line: 2, quote, date } }],
+    information_needed: [],
+  });
+  const identity = () => sonnet({ facts: [
+    { field: "project_name", citations: [{ line: 1, quote: "Project name: Summit Office Development" }] },
+  ] });
+  const readingOf = (date: string) => envelope(scheduleReading(date, `switchgear,Main-tie-main switchgear,${date}`));
+
+  const first = await scenario([
+    { filename: "milestone-schedule.csv", mimeType: "text/csv", bytes: Buffer.from(schedule, "utf8") },
+  ]);
+  const originalModel = { kind: "anthropic-messages" as const,
+    messages: vi.fn().mockResolvedValueOnce(readingOf("2027-09-20")).mockResolvedValue(identity()) };
+  const original = await recordLiveIntake(first.ctx, { messageId: "msg-rev-1", bodySha256: digest(body) },
+    { enabled: true, provider: originalModel }, { documents: { enabled: true, provider: originalModel } });
+  const created = await decideLiveIntake(first.ctx, original.id, { kind: "create", proposalSha256: original.sha256,
+    packagesSha256: original.packagesSha256, readingsSha256: original.readingsSha256!,
+    name: `Summit Revision ${randomUUID().slice(0, 8)}`, jobReference: `SR-${randomUUID().slice(0, 6)}`,
+    reason: "First schedule" }, first.store);
+
+  // The revision is a second message on the same thread and mailbox, decided against the project the
+  // first one created, so the binding has to stay the same.
+  const next = await scenario([
+    { filename: "milestone-schedule.csv", mimeType: "text/csv", bytes: revised },
+  ], { bindingId: first.bindingId, mailbox: first.mailbox });
+  const revisionModel = { kind: "anthropic-messages" as const,
+    messages: vi.fn().mockResolvedValueOnce(readingOf("2027-10-04")).mockResolvedValue(identity()) };
+  const revision = await recordLiveIntake(next.ctx, { messageId: "msg-rev-2", bodySha256: digest(body) },
+    { enabled: true, provider: revisionModel }, { documents: { enabled: true, provider: revisionModel } });
+  expect(revision.readingsSha256).toMatch(/^[0-9a-f]{64}$/);
+
+  await decideLiveIntake(first.ctx, revision.id, { kind: "link", proposalSha256: revision.sha256,
+    packagesSha256: revision.packagesSha256, readingsSha256: revision.readingsSha256!,
+    projectId: created.projectId!, supersedesIntakeId: original.id, reason: "Revised schedule" }, first.store);
+
+  const project = await getProjectDocumentation(avery, created.projectId!);
+  const switchgear = project.register.packages.find((item) => item.code === "switchgear")!;
+  expect(switchgear.needBy.state === "supported" ? switchgear.needBy.value.date : null).toBe("2027-10-04");
+  const replaced = project.documents.filter((document) => document.replacedBy !== null);
+  expect(replaced.map((document) => document.filename)).toEqual(["milestone-schedule.csv"]);
+  expect(project.documents).toHaveLength(2);
+
+  await getPool().query("delete from gc_gmail_live_intakes where binding_id = $1", [first.bindingId]);
   await closePool();
 });

@@ -60,3 +60,30 @@ begin
   raise exception 'Live intake evidence and its decision are immutable' using errcode = 'P0001';
 end;
 $$;
+
+-- A live intake's accepted attachments are project documents like any other, and the message that
+-- replaces an earlier one must stay the record that matters. The lineage lives here, not in the
+-- expiring pilot row: a project document keeps the intake that promoted it, and a replacement names
+-- the document it replaced, so the register reads the later statement once even after the pilot row
+-- is gone. Replaced documents stay listed as history and are never deleted.
+alter table gc_project_documents
+  add column source_intake_id uuid;
+
+create table gc_project_document_replacements (
+  id uuid primary key default gen_random_uuid(),
+  org_id uuid not null,
+  project_id uuid not null,
+  document_id uuid not null,
+  replaced_by_document_id uuid not null,
+  intake_id uuid not null,
+  created_at timestamptz not null default now(),
+  unique (org_id, document_id),
+  unique (org_id, id),
+  foreign key (org_id, project_id) references projects (org_id, id),
+  foreign key (org_id, document_id) references gc_project_documents (org_id, id),
+  foreign key (org_id, replaced_by_document_id) references gc_project_documents (org_id, id)
+);
+create index gc_project_document_replacements_project_idx
+  on gc_project_document_replacements (org_id, project_id);
+create trigger gc_project_document_replacements_immutable before update or delete
+  on gc_project_document_replacements for each row execute function pier_forbid_change();
