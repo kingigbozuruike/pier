@@ -39,8 +39,11 @@ export async function readDocumentsAction(projectId: string, state: ActionState)
     const parts = [
       result.read ? `${result.read} document${result.read === 1 ? "" : "s"} read` : null,
       result.unreadable ? `${result.unreadable} could not be read` : null,
+      result.seeded ? `${result.seeded} package${result.seeded === 1 ? "" : "s"} added to the register` : null,
     ].filter(Boolean);
-    return { ok: true, message: parts.length ? `${parts.join(", ")}.` : "Every document was already read." };
+    return { ok: true, message: parts.length ? `${parts.join(", ")}.`
+      : result.proposed ? `Every document was already read; the ${result.proposed} cited package${result.proposed === 1 ? " is" : "s are"} already in the register.`
+        : "Every document was already read." };
   } catch (error) {
     const state = toActionState(error);
     return { ...state, message: state.message ?? "The reading did not complete." };

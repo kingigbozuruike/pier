@@ -13,7 +13,8 @@ export default function NotFound() {
         </Link>
       }
     >
-      This page does not exist, or you do not have access to it.
+      This page does not exist, or you do not have access to it. If a colleague shared a link, it may
+      belong to another organization&rsquo;s project.
     </StatusPage>
   );
 }

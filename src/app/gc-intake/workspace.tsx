@@ -71,7 +71,10 @@ export async function IntakePage({ selected, recorded = false, focusInbox = fals
             <InboxGroup title="Needs you" items={needs} current={activeId} explicitlySelected={!!selected} />
             <InboxGroup title="Resolved" items={resolved} current={activeId} explicitlySelected={!!selected} />
           </div>
-        ) : <Card><EmptyState title="No inbound project emails waiting">Project messages appear here when the local intake demo is seeded.</EmptyState></Card>}
+        ) : <Card><EmptyState title="No inbound project emails waiting">
+          Forward a project message to the intake mailbox, or connect the mailbox, and it appears here with its
+          attachments and proposal for the create, link or reject decision.
+        </EmptyState></Card>}
       </section>
       {detail && status ? (
         <div className={`min-w-0 ${selected ? "" : "hidden min-[1200px]:block"}`}>

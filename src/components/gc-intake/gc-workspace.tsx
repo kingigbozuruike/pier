@@ -21,6 +21,26 @@ import type { StoredResearchNote } from "@/server/gc-intake/web-research";
 import type { SourcePointer } from "@/server/gc-intake/proposal";
 
 const week = (value: number) => `week ${value}`;
+const readinessLabels: Record<string, string> = {
+  not_started: "not started", schematic: "schematic", design_development: "design development",
+  ready_for_pricing: "ready for pricing",
+};
+/** The document line and the required-on-site date a register row carries, when it came from a reading. */
+function CitedLine({ pkg }: { pkg: GcPackageView }) {
+  if (!pkg.cited) return null;
+  const parts = [
+    pkg.cited.dependsOn ? `depends on ${pkg.cited.dependsOn}` : null,
+    pkg.cited.readiness ? readinessLabels[pkg.cited.readiness] ?? pkg.cited.readiness : null,
+  ].filter(Boolean);
+  return <span className="block text-xs text-muted">
+    {pkg.sourceLabel}{parts.length ? ` · ${parts.join(" · ")}` : ""}
+  </span>;
+}
+function needByText(pkg: GcPackageView) {
+  if (pkg.needByWeek != null) return week(pkg.needByWeek);
+  if (pkg.cited?.needByDate) return `${pkg.cited.needByDate} · no project week`;
+  return "Not recorded";
+}
 const weeks = (value: number) => `${value} ${value === 1 ? "week" : "weeks"}`;
 const shortDigest = (value: string) => `${value.slice(0, 8)}…${value.slice(-8)}`;
 
@@ -244,12 +264,16 @@ export function GcWorkspaceView({ workspace, attentionOnly, liveActions, liveHre
           </a> : null}
         </div> : undefined}
       />
-      <Callout tone="warning" title="Demo workspace">
-        Every project record below is demo data; no supplier, spend or purchase is connected. Transport is{" "}
-        <strong>{workspace.transport === "live" ? "Live" : "Local"}</strong> —{" "}
-        {workspace.transport === "live"
-          ? "a real email goes only to an approved trade directory contact's address on the pilot allowlist, and nothing is sent until the separate send step after an exact approval."
-          : "no email is delivered."}{" "}
+      <Callout tone="warning" title="Project register">
+        These packages come from this project&rsquo;s own documents and records; no supplier, spend or purchase
+        is connected.{" "}
+        {workspace.transport === "live" ? <>
+          Mail goes through <strong>Gmail</strong> — a real email goes only to an approved trade directory
+          contact&rsquo;s address on the pilot allowlist, and nothing is sent until the separate send step after an
+          exact approval.
+        </> : <>
+          Mail is <strong>recorded in Pier only</strong> — no email is delivered.
+        </>}{" "}
         Supplier statements are unverified assertions, not commitments or confirmed capacity.
         {workspace.label ? ` Source: ${workspace.label}.` : null}
       </Callout>
@@ -263,7 +287,7 @@ export function GcWorkspaceView({ workspace, attentionOnly, liveActions, liveHre
           <div>
             <h2 id="register-heading" className="text-lg font-semibold">Register</h2>
             <p className="text-sm text-muted">{packageCountLine(workspace.packages)}</p>
-            {anchor ? <p className="text-xs text-muted">Project weeks · Project week 1 = {anchor} (demo project).</p> : null}
+            {anchor ? <p className="text-xs text-muted">Project weeks · Project week 1 = {anchor}.</p> : null}
             {sourceNote ? <p className="text-xs text-muted">Package names come from {sourceNote}.</p> : null}
           </div>
           <Link href={attentionOnly ? base : `${base}?filter=attention`} className="btn btn-secondary" scroll={false}>
@@ -274,8 +298,16 @@ export function GcWorkspaceView({ workspace, attentionOnly, liveActions, liveHre
           <PackageTable packages={workspace.packages} />
           <PackageCards packages={workspace.packages} />
         </> : <Card><EmptyState title="No packages in the register">
-          {attentionOnly ? "No package needs attention right now." : "Run the workspace demo to seed a demo project, its package register and its procurement records."}
-        </EmptyState></Card>}
+          {attentionOnly ? "No package needs attention right now."
+            : workspace.proposedFromDocuments
+              ? `${workspace.proposedFromDocuments.count} package${workspace.proposedFromDocuments.count === 1 ? " is" : "s are"} proposed from this project's documents and cited line by line. Open the documents to review them, then read the documents once more to put them in this register.`
+              : "Read this project's documents to propose packages, or add a material package from the project page."}
+        </EmptyState>
+        {!attentionOnly && workspace.proposedFromDocuments ? <div className="border-t border-divider px-4 py-3">
+          <Link href={workspace.proposedFromDocuments.intakeHref} className="btn btn-primary">
+            Review the cited packages
+          </Link>
+        </div> : null}</Card>}
       </section>
       {decisionPackages.map((pkg) => <DecisionDetail key={pkg.id} pkg={pkg} transport={workspace.transport} />)}
       {liveActions?.intake ? <LiveIntakes intakes={workspace.liveIntakes ?? []}
@@ -319,10 +351,11 @@ function PackageTable({ packages }: { packages: GcPackageView[] }) {
           <th scope="row" className="py-3 pr-3 text-left font-medium">
             <span className="block">{pkg.name}</span>
             <span className="block text-xs font-normal text-muted">{codeText(pkg)}</span>
+            <CitedLine pkg={pkg} />
           </th>
           <td className="py-3 pr-3"><StatusBadge status={pkg.status} /></td>
           <td className="py-3 pr-3"><BaselineCell pkg={pkg} /></td>
-          <td className="py-3 pr-3">{pkg.needByWeek != null ? week(pkg.needByWeek) : "Not recorded"}</td>
+          <td className="py-3 pr-3">{needByText(pkg)}</td>
           <td className="py-3 pr-3"><ForecastCell pkg={pkg} /></td>
           <td className="py-3 pr-3"><VarianceCell pkg={pkg} /></td>
           <td className="py-3 pr-3"><BasisCell pkg={pkg} /></td>
@@ -345,12 +378,13 @@ function PackageCards({ packages }: { packages: GcPackageView[] }) {
           <div className="min-w-0">
             <h3 className="font-semibold wrap-anywhere">{pkg.name}</h3>
             <p className="text-xs text-muted">{codeText(pkg)}</p>
+            <CitedLine pkg={pkg} />
           </div>
           <StatusBadge status={pkg.status} />
         </div>
         <dl className="grid grid-cols-1 gap-3 p-4 text-sm">
           <CardCell label="Assumed baseline"><BaselineCell pkg={pkg} /></CardCell>
-          <CardCell label="Need-by">{pkg.needByWeek != null ? week(pkg.needByWeek) : "Not recorded"}</CardCell>
+          <CardCell label="Need-by">{needByText(pkg)}</CardCell>
           <CardCell label="Current forecast"><ForecastCell pkg={pkg} /></CardCell>
           <CardCell label="Variance to need-by"><VarianceCell pkg={pkg} /></CardCell>
           <CardCell label="Basis"><BasisCell pkg={pkg} /></CardCell>
@@ -668,7 +702,7 @@ function FollowThrough({ pkg, transport }: { pkg: GcPackageView; transport: GcWo
     { label: "Queued", done: !!followup && followup.status !== "draft" && followup.status !== "approved",
       detail: followup?.status === "draft" ? null : followup?.status === "approved" ? "approved — no send attempt recorded yet"
         : followup ? `${formatDateTime(followup.queuedAt)} by ${followup.queuedByName}` : null },
-    { label: transport === "live" ? "Send recorded by Gmail" : "Accepted by simulator", done: followup?.status === "provider_accepted",
+    { label: transport === "live" ? "Send recorded by Gmail" : "Recorded in Pier, no email sent", done: followup?.status === "provider_accepted",
       detail: followup?.providerMessageId ? (transport === "live" ? `live receipt ${followup.providerMessageId}` : `no email delivered · receipt ${followup.providerMessageId}`) : null },
     { label: "Reply", done: !!followup?.replyHref, detail: followup?.replyHref ? "matched reply recorded" : null },
     { label: "Closed", done: !!followup?.closure,
@@ -710,7 +744,7 @@ function FollowThrough({ pkg, transport }: { pkg: GcPackageView; transport: GcWo
             : followup.status === "approved" ? "Approved — no attempt recorded"
             : `Queued ${formatDateTime(followup.queuedAt)} by ${followup.queuedByName}`}</CardCell>
           <CardCell label="Receipt">
-            {followup.status === "provider_accepted" ? (transport === "live" ? "Send recorded by Gmail" : "Accepted by simulator, no email delivered")
+            {followup.status === "provider_accepted" ? (transport === "live" ? "Send recorded by Gmail" : "Recorded in Pier, no email delivered")
               : followup.status === "uncertain" ? "Delivery unknown — not a failure"
               : followup.status === "invalidated" ? "Invalidated before dispatch"
               : followup.status === "draft" || followup.status === "approved" || followup.status === "sending" ? "Not sent yet"

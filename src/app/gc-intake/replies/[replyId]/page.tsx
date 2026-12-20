@@ -9,7 +9,7 @@ import { nativeNotFound } from "@/server/not-found";
 export const metadata = { title: "Reply evidence" };
 
 const reasons: Record<QuarantineReason, string> = {
-  thread_mismatch: "The thread does not identify an accepted simulator receipt in this mailbox.",
+  thread_mismatch: "The thread does not identify an accepted send record in this mailbox.",
   sender_mismatch: "The sender differs from the exact approved trade recipient.",
   recipient_mismatch: "The reply was not addressed to the mailbox pinned on the inquiry.",
   reference_mismatch: "The reply does not cite the exact outbound receipt or inquiry.",

@@ -25,6 +25,17 @@ attachment gate, each one with readable text is classified by this reader on the
 accepted intake attaches those originals and readings to its project, so the register below is what the
 GC reviews either way. See [the live Gmail pilot bridge](gc-workspace.md#live-gmail-pilot-bridge).
 
+## What the GC sees next
+
+The packages a reading proposes become the project's own register. Reading a project's documents seeds
+one `gc_package_register` row per cited package with `source = 'documents'`, the source line
+(`owner-program.pdf · line 3`) and, where a document states them, the required-on-site date, its project
+week, the dependency and the design readiness (migration 0043). Seeding is additive and idempotent: a row
+that already exists — seeded earlier or made by hand — is never rewritten, so a second read changes
+nothing. The project page shows those packages with their citations and a primary link to this page; the
+GC workspace lists the same rows with their need-by, dependency and readiness, and only asks for a
+takeoff when a project has no documents to read.
+
 ## Who may use it
 
 The local workspace's admin: a seeded local identity or the real pilot owner. Each read is still

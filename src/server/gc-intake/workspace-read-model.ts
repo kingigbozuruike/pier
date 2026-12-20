@@ -211,6 +211,8 @@ export interface GcPackageView {
   nextAction: string;
   /** The release-readiness record for this package, or null when no baseline is recorded. */
   readiness: ReleaseReadiness | null;
+  /** What the project's own documents propose for this package, when the register came from them. */
+  cited: GcCitedPackage | null;
   baseline: { id: string; baseline: ProcurementBaseline; reason: string; createdAt: Date; createdByName: string;
     /** The recorded baseline version; 1 unless the need-by date was re-baselined. */
     version?: number;
@@ -226,6 +228,15 @@ export interface GcPackageView {
   inquiry: GcLiveInquiryView | null;
   /** Present only for a pilot-backed package whose evidence is still readable. */
   steps: GcLiveStepsView | null;
+}
+
+/** The document line behind a package row, as the reading cited it. */
+export interface GcCitedPackage {
+  needByDate: string | null;
+  needByWeek: number | null;
+  dependsOn: string | null;
+  readiness: string | null;
+  documents: { document: string; line: number; quote: string }[];
 }
 
 export interface GcBaselineHistoryEntry {
@@ -318,6 +329,8 @@ export interface GcWorkspace {
   liveIntakes?: GcLiveIntakeView[];
   /** Live pilot only: rejected intakes kept as a one-line audit record until the row expires. */
   rejectedIntakes?: GcLiveIntakeView[];
+  /** When the project's documents propose packages the register does not hold yet, how many. */
+  proposedFromDocuments?: { count: number; intakeHref: string } | null;
   /** Null when the source records never expire (canonical tables). */
   expiresAt: Date | null;
   asOf: Date;
@@ -343,6 +356,11 @@ interface RegisteredPackage {
   code_verified: boolean;
   source_label: string;
   baseline_id: string | null;
+  need_by_date: string | null;
+  need_by_week: number | null;
+  depends_on: string | null;
+  readiness: string | null;
+  documents: unknown;
 }
 
 interface BaselineRow {
@@ -549,6 +567,7 @@ type BaselinePackage = NonNullable<Awaited<ReturnType<typeof readBaselinePackage
 
 function buildPackage(input: {
   id: string; name: string; code: PackageCode | null; codeVerified: boolean; sourceLabel: string;
+  cited?: GcCitedPackage | null;
   jobReference?: string | null;
   data: BaselinePackage | null; expiresAt: Date | null; now: Date; audit: GcAuditEntry[];
 }): GcPackageView {
@@ -583,7 +602,9 @@ function buildPackage(input: {
   }
   return {
     id: input.id, name: input.name, code: input.code, codeVerified: input.codeVerified, sourceLabel: input.sourceLabel,
-    jobReference: input.jobReference ?? null, status, needByWeek: data?.baseline.baseline.requiredWeek.value ?? null,
+    jobReference: input.jobReference ?? null, status,
+    needByWeek: data?.baseline.baseline.requiredWeek.value ?? input.cited?.needByWeek ?? null,
+    cited: input.cited ?? null,
     clock, nextAction: action, readiness,
     baseline: data?.baseline ?? null, revisions: data?.revisions ?? [], current: data?.current ?? null,
     prior: data?.prior ?? null, decision: data?.decision ?? null, followup: data?.followup ?? null,
@@ -603,7 +624,9 @@ export const canonicalGcWorkspace: GcWorkspaceAdapter = {
     const now = new Date();
     const [registered, audit] = await Promise.all([
       db.query<RegisteredPackage>(
-        `select r.id, r.label, r.package_code, r.code_verified, r.source_label, b.id as baseline_id
+        `select r.id, r.label, r.package_code, r.code_verified, r.source_label, b.id as baseline_id,
+                to_char(r.need_by_date, 'YYYY-MM-DD') as need_by_date, r.need_by_week, r.depends_on,
+                r.readiness, r.documents
            from gc_package_register r
            left join gc_forecast_baselines b on b.org_id = r.org_id and b.project_id = r.project_id
              and b.package_code = r.package_code
@@ -620,15 +643,20 @@ export const canonicalGcWorkspace: GcWorkspaceAdapter = {
       [actor.orgId, projectId],
     );
     const entries: { id: string; name: string; code: PackageCode | null; codeVerified: boolean;
-      sourceLabel: string; baselineId: string | null }[] = [
+      sourceLabel: string; baselineId: string | null; cited: GcCitedPackage | null }[] = [
       ...registered.rows.map((row) => ({ id: row.id, name: row.label, code: row.package_code,
-        codeVerified: row.code_verified, sourceLabel: row.source_label, baselineId: row.baseline_id })),
+        codeVerified: row.code_verified, sourceLabel: row.source_label, baselineId: row.baseline_id,
+        cited: row.documents === null ? null : {
+          needByDate: row.need_by_date, needByWeek: row.need_by_week, dependsOn: row.depends_on,
+          readiness: row.readiness,
+          documents: Array.isArray(row.documents) ? (row.documents as GcCitedPackage["documents"]) : [],
+        } })),
       ...fallback.rows.map((row) => ({ id: row.id, name: packageLabel(row.package_code), code: row.package_code,
-        codeVerified: true, sourceLabel: "Canonical forecast baseline", baselineId: row.id })),
+        codeVerified: true, sourceLabel: "Canonical forecast baseline", baselineId: row.id, cited: null })),
     ];
     const packages = sortPackages(await Promise.all(entries.map(async (entry) => buildPackage({
       id: entry.id, name: entry.name, code: entry.code, codeVerified: entry.codeVerified,
-      sourceLabel: entry.sourceLabel,
+      sourceLabel: entry.sourceLabel, cited: entry.cited,
       data: entry.baselineId ? await readBaselinePackage(db, actor, projectId, entry.baselineId) : null,
       expiresAt: null, now, audit,
     }))));

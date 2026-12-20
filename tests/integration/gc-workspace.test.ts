@@ -51,7 +51,7 @@ it("binds the package register, canonical forecast, decision, follow-through and
     expect(pkg.needByWeek).toBeNull();
     expect(pkg.clock).toEqual({ returnBy: null, state: "not_requested", daysBeforeReturnBy: null,
       replyReceivedAt: null, request: null, text: "No return-by date recorded" });
-    expect(pkg.sourceLabel).toContain("synthetic fixture");
+    expect(pkg.sourceLabel).toContain("Summit package sheet");
   }
 
   expect(steel.decision).toMatchObject({

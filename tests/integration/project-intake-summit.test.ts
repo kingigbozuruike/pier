@@ -111,7 +111,7 @@ it("reads the Summit Office demonstration set into a cited register that matches
   };
 
   const result = await readProjectDocuments(avery, project.id, store, { enabled: true, provider });
-  expect(result).toEqual({ read: 3, unreadable: 0, pending: 0 });
+  expect(result).toMatchObject({ read: 3, unreadable: 0, pending: 0 });
   expect(reservations).toHaveLength(3);
 
   const view = await getProjectDocumentation(avery, project.id);
