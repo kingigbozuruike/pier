@@ -1,5 +1,5 @@
 import { assessProcurementOptions } from "./option-assessment";
-import type { ProcurementBaseline } from "./procurement-forecast";
+import { sameLeadTimeBasis, type ProcurementBaseline } from "./procurement-forecast";
 import type { SourcePointer } from "./proposal";
 import type { ReplyPackageFacts } from "./reply-facts";
 
@@ -25,7 +25,7 @@ export function assessRecordedAlternatives(baseline: ProcurementBaseline, revisi
     const { leadWeeks: lead, basis, certainty } = revision.evidence;
     if (lead.state !== "found" || basis.state !== "found" || certainty.state !== "found") return [];
     if (lead.value < 1 || lead.value > 156) return [];
-    const matchingBasis = basis.value.trim() === baseline.leadTimeBasis.trim();
+    const matchingBasis = sameLeadTimeBasis(basis.value, baseline.leadTimeBasis);
     const week = baseline.dependency.kind !== "unknown" && matchingBasis
       ? baseline.startWeek.value + lead.value - overlap : null;
     if (week !== null && (week < 0 || week > 10000)) return [];

@@ -74,17 +74,21 @@ async function load(ctx: LiveContext, followupId: string, db: pg.Pool | pg.PoolC
 }
 
 export async function liveKnownThreads(db: pg.Pool, orgId: string, bindingId: string) {
-  const { rows } = await db.query<{ project_id: string; provider_thread_id: string; recipient: string; rfc_message_id: string;
-    followup_rfc_message_id: string | null }>(
-    `select q.project_id, q.provider_thread_id, q.envelope->>'to' as recipient, q.rfc_message_id,
-            f.rfc_message_id as followup_rfc_message_id
+  // One entry per thread, carrying every RFC id that thread legitimately quotes: the inquiry and each
+  // accepted follow-up. A second follow-up must not make a thread's own references look ambiguous.
+  const { rows } = await db.query<{ project_id: string; provider_thread_id: string; recipient: string;
+    reference_ids: string[] }>(
+    `select q.project_id, q.provider_thread_id, q.envelope->>'to' as recipient,
+            array_remove(array[q.rfc_message_id] || coalesce(array_agg(f.rfc_message_id) filter
+              (where f.rfc_message_id is not null), '{}'), null) as reference_ids
        from gc_gmail_test_inquiries q
        left join gc_gmail_test_followups f on f.inquiry_id = q.id and f.status = 'provider_accepted'
          and f.provider_thread_id = q.provider_thread_id
       where (q.org_id,q.binding_id) = ($1,$2) and q.status = 'provider_accepted' and q.rfc_message_id is not null
-        and q.expires_at > clock_timestamp()`, [orgId, bindingId]);
+        and q.expires_at > clock_timestamp()
+      group by q.id, q.project_id, q.provider_thread_id, q.envelope->>'to', q.rfc_message_id`, [orgId, bindingId]);
   return rows.map((row) => ({ projectId: row.project_id, threadId: row.provider_thread_id, sender: row.recipient,
-    referenceIds: [row.rfc_message_id, ...(row.followup_rfc_message_id ? [row.followup_rfc_message_id] : [])] }));
+    referenceIds: row.reference_ids }));
 }
 
 export async function draftLiveFollowup(ctx: LiveContext, inquiryId: string, input: {
@@ -125,7 +129,10 @@ export async function draftLiveFollowup(ctx: LiveContext, inquiryId: string, inp
     return { id: rows[0]!.id, envelope, sha256 };
   } catch (error) {
     await client.query("rollback").catch(() => undefined);
-    if ((error as { code?: string }).code === "23505") throw new Error("A follow-up already exists for this inquiry");
+    if ((error as { code?: string }).code === "23505") {
+      throw new Error("A follow-up for this inquiry is still unresolved — an unsent draft, an in-flight send or an "
+        + "uncertain outcome — so another cannot be drafted until it is resolved");
+    }
     throw error;
   } finally {
     client.release();

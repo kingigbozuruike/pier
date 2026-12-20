@@ -40,5 +40,5 @@ export default async function GcWorkspacePage({ params, searchParams }: {
   return <GcWorkspaceView workspace={filtered} attentionOnly={attentionOnly} liveHref={liveHref}
     research={{ notes, enabled: gate.enabled, reason: gate.reason, canAct: gate.enabled, projectId,
       costMicros: await ledgerMicros(),
-      run: runResearch.bind(null, projectId), review: reviewResearch.bind(null, projectId) }} />;
+      run: runResearch.bind(null, projectId, "canonical"), review: reviewResearch.bind(null, projectId, "canonical") }} />;
 }

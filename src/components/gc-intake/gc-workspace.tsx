@@ -218,8 +218,10 @@ export interface ResearchPanelView {
   review: (state: ActionState, form: FormData) => Promise<ActionState>;
 }
 
-export function GcWorkspaceView({ workspace, attentionOnly, liveActions, liveHref, research }: {
+export function GcWorkspaceView({ workspace, attentionOnly, liveActions, liveHref, registerHref, research }: {
   workspace: GcWorkspace; attentionOnly: boolean; liveActions?: GcLiveActionSet; liveHref?: string;
+  /** Where this adapters own register CSV lives; the canonical route is the default. */
+  registerHref?: string;
   research?: ResearchPanelView;
 }) {
   const base = `/projects/${workspace.project.id}/gc`;
@@ -236,7 +238,8 @@ export function GcWorkspaceView({ workspace, attentionOnly, liveActions, liveHre
         description={<>{workspace.project.name}{workspace.project.jobReference ? <> · Job <span className="font-mono break-all">{workspace.project.jobReference}</span></> : null}</>}
         actions={(workspace.packages.length || liveHref) ? <div className="flex flex-wrap items-center gap-2">
           {liveHref ? <Link href={liveHref} className="btn btn-secondary">Live pilot</Link> : null}
-          {workspace.packages.length && workspace.transport !== "live" ? <a className="btn btn-secondary" download href={`${base}/register`}>
+          {workspace.packages.length && (workspace.transport !== "live" || registerHref) ? <a className="btn btn-secondary" download
+            href={registerHref ?? `${base}/register`}>
             <Download aria-hidden="true" className="size-4" /> Export CSV
           </a> : null}
         </div> : undefined}
@@ -252,8 +255,8 @@ export function GcWorkspaceView({ workspace, attentionOnly, liveActions, liveHre
       </Callout>
       {workspace.transport === "live" && workspace.expiresAt ? <Callout tone="warning" title="Live pilot rows expire">
         These records live in the dedicated Gmail pilot store and are deleted after {formatDateTime(workspace.expiresAt)}.
-        After that the register shows <strong>Expired</strong> and no forecast; nothing is copied into the product tables,
-        so live pilot rows are not in the CSV export.
+        After that the register shows <strong>Expired</strong> and no forecast. Nothing is copied into the product tables,
+        so the CSV you export is the evidence: it carries these rows and its retention is yours to manage.
       </Callout> : null}
       <section id="register" aria-labelledby="register-heading" className="space-y-3 scroll-mt-24">
         <div className="flex flex-wrap items-center justify-between gap-3">

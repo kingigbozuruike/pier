@@ -25,7 +25,8 @@ Six interpretations maximum, all inside one $6.00 ledger.
 ## 2. Approvals King must give before any live step
 
 Each is a separate gate. An approval for one is not an approval for the next, and none of them authorises a
-merge, an award, a price, a PO or a second follow-up.
+merge, an award or a PO. A second follow-up is its own draft with its own exact approval and its own single
+send, never a second send under the first one's approval.
 
 | # | Approval | Unlocks | Blast radius |
 |---|---|---|---|
@@ -310,8 +311,12 @@ npm run gc-gmail:local -- followup-draft <steelAInquiryId> <latestRevisionId> \
 - **Spend:** none for the draft; one real email for the send.
 - **Abort if:** the thread or recipient differs, the forecast revision moved after approval, or the outcome is
   `uncertain`.
-- **Limit at this revision:** exactly one follow-up exists per inquiry (`unique (inquiry_id)`), so this is the
-  only clarification the run can send on steel.
+- **Second follow-up:** an inquiry holds one **unresolved** follow-up at a time (migration 0042 replaces
+  `unique (inquiry_id)` with a partial unique index over `draft`, `approved`, `sending` and `uncertain`). Once
+  this send is accepted and Dale's reply is recorded against it, Stage 9 can be run again with a narrower
+  question — the alternate-mill challenge in §6 — and the card then shows the newest attempt while the audit
+  keeps both. Two unsent drafts can never coexist, and an `uncertain` send keeps the slot shut rather than
+  allowing a second draft behind a message whose delivery is unknown.
 
 ### Stage 10 — the revised lead comes back
 
@@ -404,7 +409,7 @@ fresh again from the running retention worker. Under 168 hours, nothing else may
 | 3 | `+steel-a` (Dale) | base mailbox | [`replies/steel-a-initial.txt`](demo/summit/replies/steel-a-initial.txt), as a **Reply** to the steel-a inquiry | after stage 5 |
 | 4 | `+steel-b` (Priya) | base mailbox | [`replies/steel-b-initial.txt`](demo/summit/replies/steel-b-initial.txt), as a **Reply** to the steel-b inquiry | after stage 5 |
 | 5 | `+steel-a` (Dale) | base mailbox | [`replies/steel-a-revised-lead.txt`](demo/summit/replies/steel-a-revised-lead.txt), as a **Reply to the follow-up** | after stage 10 |
-| 6 | `+steel-a` (Dale) | base mailbox | [`replies/steel-a-alternate-mill.txt`](demo/summit/replies/steel-a-alternate-mill.txt), only if asked | cannot be asked at this revision — one follow-up per inquiry |
+| 6 | `+steel-a` (Dale) | base mailbox | [`replies/steel-a-alternate-mill.txt`](demo/summit/replies/steel-a-alternate-mill.txt), only if asked | a second follow-up on the steel-a inquiry, drafted only after the Stage 9 send is accepted and its reply recorded (migration 0042) |
 
 Optional challenges, only if the run is too smooth: silence (leave one inquiry past its return-by date),
 a duplicate reply, a changed owner date (Cordelia), a conflicting lead (Priya). A changed required date cannot
