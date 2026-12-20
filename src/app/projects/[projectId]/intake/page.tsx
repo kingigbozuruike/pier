@@ -134,7 +134,7 @@ export default async function ProjectIntakePage({ params, searchParams }: {
         description={facts.length ? `Entered when created: ${facts.join(" · ")}` : "No location, owner or phase was entered."}
         actions={hasReadings ? (
           <div className="flex flex-wrap items-center gap-2">
-            <Link href={`/projects/${project.id}/gc`} className="btn btn-primary">Use these packages in the GC workspace</Link>
+            <Link href={`/projects/${project.id}/gc`} className="btn btn-primary">Open the GC workspace</Link>
             <Link href={`/projects/${project.id}`} className="btn btn-secondary">Project overview</Link>
           </div>
         ) : <Link href={`/projects/${project.id}/gc`} className="btn btn-secondary">GC workspace</Link>}
@@ -144,6 +144,14 @@ export default async function ProjectIntakePage({ params, searchParams }: {
           {projectIntakeCopy.failedBody}
         </Callout>
       ) : null}
+      {register.projectFields.name.state === "supported"
+        && project.name.trim().toLowerCase() !== register.projectFields.name.value.text.trim().toLowerCase()
+        ? <Callout tone="info" title="The documents name this project differently">
+          The documents say <strong>{register.projectFields.name.value.text}</strong>
+          {" "}({register.projectFields.name.evidence[0]?.document} · line {register.projectFields.name.evidence[0]?.line}).
+          This project is named <strong>{project.name}</strong>. Check that the documents belong to this job before
+          using their packages.
+        </Callout> : null}
       <Callout title={projectIntakeCopy.bannerTitle}>
         {hasReadings ? projectIntakeCopy.readBanner : projectIntakeCopy.unreadBanner}
       </Callout>

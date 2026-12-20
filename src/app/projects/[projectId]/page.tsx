@@ -94,7 +94,7 @@ async function PackageDirectory({ actor, project }: { actor: Actor; project: Awa
           })}
         </ul>
         <div className="flex flex-wrap gap-2 border-t border-divider px-4 py-3">
-          <Link href={`/projects/${project.id}/intake`} className="btn btn-primary">Open the cited packages</Link>
+          <Link href={`/projects/${project.id}/intake`} className="btn btn-primary">Review the cited packages</Link>
           {packages.length ? createPackage : null}
         </div>
       </Card> : null}
