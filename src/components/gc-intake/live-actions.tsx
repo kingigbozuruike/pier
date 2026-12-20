@@ -22,6 +22,8 @@ export interface LiveActionPolicyView {
   send: boolean;
   interpret: boolean;
   attachments: boolean;
+  /** With attachments on, the document reader classifies each one. */
+  documents: boolean;
   reason: string;
   modelReason: string;
 }

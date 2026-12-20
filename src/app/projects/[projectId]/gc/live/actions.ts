@@ -12,6 +12,7 @@ import { acceptRevisionFromWorkspace, closeFollowupFromWorkspace, draftFollowupF
 import { inspectReplyFromWorkspace, recordReplyFromWorkspace, reviewReplyFromWorkspace,
   type ReplyTarget } from "@/server/gc-intake/live-workspace-replies";
 import { canViewGcWorkspace } from "@/server/gc-intake/workspace-access";
+import { getObjectStore } from "@/server/storage/object-store";
 
 const conflict = /changed|stale|uncertain|different thread|unavailable|not approvable|already/i;
 
@@ -210,6 +211,7 @@ export async function recordLiveIntake(projectId: string, _state: ActionState, f
     const actor = await authorized();
     const recorded = await recordIntakeFromWorkspace(await createLiveContext(actor, projectId), projectId, {
       messageId: text(form, "messageId"), bodySha256: text(form, "sha256"), attachments: policy.attachments,
+      documents: policy.documents,
     }, process.env.ANTHROPIC_API_KEY?.trim() ?? "");
     revalidatePath(`/projects/${projectId}/gc/live`);
     const read = recorded.packages.state === "found"
@@ -218,7 +220,11 @@ export async function recordLiveIntake(projectId: string, _state: ActionState, f
     const files = recorded.attachmentCount
       ? ` ${recorded.attachmentCount} attachment${recorded.attachmentCount === 1 ? "" : "s"} read for text only`
       : "";
-    return { ok: true, message: `Intake recorded ${recorded.sha256.slice(0, 8)} — ${read}.${files} Nothing was sent.` };
+    const readDocuments = recorded.readings.length
+      ? ` ${recorded.readings.filter((item) => item.state === "read").length} of ${recorded.readings.length} `
+        + `attachment${recorded.readings.length === 1 ? "" : "s"} classified with cited packages`
+      : "";
+    return { ok: true, message: `Intake recorded ${recorded.sha256.slice(0, 8)} — ${read}.${files}${readDocuments} Nothing was sent.` };
   } catch (error) {
     return failure(error);
   }
@@ -234,18 +240,22 @@ export async function decideLiveIntake(projectId: string, _state: ActionState, f
     const reason = (form.get("reason") ?? "").toString().trim();
     if (!reason) throw new Error("Give the reason you decided this way.");
     const actor = await authorized();
+    const readingsSha256 = (form.get("readingsSha256") ?? "").toString().trim();
     const supersedes = (form.get("supersedesIntakeId") ?? "").toString().trim();
     const decided = await decideIntakeFromWorkspace(await createLiveContext(actor, projectId), text(form, "refId"), {
-      kind, proposalSha256: text(form, "sha256"), packagesSha256: text(form, "packagesSha256"), reason,
+      kind, proposalSha256: text(form, "sha256"), packagesSha256: text(form, "packagesSha256"),
+      readingsSha256: readingsSha256 || null, reason,
       ...(kind === "create" ? { name: text(form, "name"), jobReference: text(form, "jobReference") } : {}),
       ...(kind === "link" ? { projectId: text(form, "linkProjectId") } : {}),
       ...(kind !== "reject" && supersedes ? { supersedesIntakeId: supersedes } : {}),
-    });
+    }, getObjectStore());
     revalidatePath(`/projects/${projectId}/gc/live`);
     const replaced = decided.supersedes ? " It supersedes the earlier intake on this thread." : "";
+    const attached = decided.documents
+      ? ` ${decided.documents} attachment${decided.documents === 1 ? "" : "s"} attached to the project's documents.` : "";
     return { ok: true, message: decided.projectId
       ? `Intake ${decided.kind === "create" ? "created and linked" : "linked"} to project ${decided.projectId.slice(0, 8)}.` +
-        `${replaced} Nothing was sent.`
+        `${replaced}${attached} Nothing was sent.`
       : "Intake rejected. Nothing was sent." };
   } catch (error) {
     return failure(error);

@@ -33,6 +33,8 @@ interface DocumentRow {
 export interface ProjectDocument extends DocumentRow {
   reading: { state: "unread" } | { state: "unreadable"; reason: string; createdAt: Date }
     | { state: "read"; reading: DocumentReading; sha256: string; createdAt: Date };
+  /** The document a later message replaced this one with; a replaced reading never feeds the register. */
+  replacedBy: string | null;
 }
 
 export interface ProjectDocumentationView {
@@ -123,21 +125,26 @@ export async function openGcProject(store: ObjectStore, actor: Actor,
 async function readDocumentRows(db: Db, actor: Actor, projectId: string): Promise<ProjectDocument[]> {
   const { rows } = await db.query<DocumentRow & {
     readingState: "read" | "unreadable" | null; reason: string | null; proposal: unknown; sha256: string | null;
-    readingAt: Date | null;
+    readingAt: Date | null; replacedBy: string | null;
   }>(
     `select d.id, d.artifact_id as "artifactId", a.original_filename as filename, a.content_type as "contentType",
             a.byte_size::int as "byteSize", d.source, d.received_at as "receivedAt",
-            r.state as "readingState", r.reason, r.proposal, r.proposal_sha256 as sha256, r.created_at as "readingAt"
+            r.state as "readingState", r.reason, r.proposal, r.proposal_sha256 as sha256, r.created_at as "readingAt",
+            replacement.original_filename as "replacedBy"
        from gc_project_documents d
        join artifacts a on a.org_id = d.org_id and a.id = d.artifact_id
        left join gc_document_readings r on r.org_id = d.org_id and r.document_id = d.id
+       left join gc_project_document_replacements rep
+              on rep.org_id = d.org_id and rep.document_id = d.id
+       left join gc_project_documents rd on rd.org_id = rep.org_id and rd.id = rep.replaced_by_document_id
+       left join artifacts replacement on replacement.org_id = rd.org_id and replacement.id = rd.artifact_id
       where d.org_id = $1 and d.project_id = $2
       order by d.received_at, a.original_filename, d.id`,
     [actor.orgId, projectId],
   );
   return rows.map((row) => ({
     id: row.id, artifactId: row.artifactId, filename: row.filename, contentType: row.contentType,
-    byteSize: row.byteSize, source: row.source, receivedAt: row.receivedAt,
+    byteSize: row.byteSize, source: row.source, receivedAt: row.receivedAt, replacedBy: row.replacedBy ?? null,
     reading: row.readingState === "read" && row.proposal !== null && row.sha256
       ? { state: "read", reading: storedReadingSchema.parse(row.proposal), sha256: row.sha256, createdAt: row.readingAt! }
       : row.readingState === "unreadable"
@@ -157,15 +164,18 @@ export async function getProjectDocumentation(actor: Actor, projectId: string, d
     [actor.orgId, projectId],
   );
   const documents = await readDocumentRows(db, actor, projectId);
-  const read = documents.filter((document) => document.reading.state === "read").map((document) => ({
+  // A replaced document keeps its place in the list as history, but its reading never feeds the
+  // register: the message that replaced it is the one that counts.
+  const active = documents.filter((document) => document.replacedBy === null);
+  const read = active.filter((document) => document.reading.state === "read").map((document) => ({
     id: document.id, filename: document.filename,
     reading: (document.reading as { state: "read"; reading: DocumentReading }).reading,
   }));
-  const unreadable = documents.filter((document) => document.reading.state === "unreadable").map((document) => ({
+  const unreadable = active.filter((document) => document.reading.state === "unreadable").map((document) => ({
     id: document.id, filename: document.filename,
     reason: (document.reading as { state: "unreadable"; reason: string }).reason,
   }));
-  const unread = documents.filter((document) => document.reading.state === "unread").map((document) => ({
+  const unread = active.filter((document) => document.reading.state === "unread").map((document) => ({
     id: document.id, filename: document.filename,
   }));
   return {
@@ -241,7 +251,9 @@ export async function readProjectDocuments(actor: Actor, projectId: string, stor
   options?: { enabled?: boolean; provider?: AnthropicMessages }): Promise<{ read: number; unreadable: number; pending: number }> {
   await requireProjectDocumentOperator(actor);
   const view = await getProjectDocumentation(actor, projectId);
-  const pending = view.documents.filter((document) => document.reading.state === "unread");
+  // A replaced document never feeds the register, so reading it would be a paid call with no effect.
+  const pending = view.documents.filter((document) => document.replacedBy === null
+    && document.reading.state === "unread");
   let read = 0;
   let unreadable = 0;
   let inFlight = 0;

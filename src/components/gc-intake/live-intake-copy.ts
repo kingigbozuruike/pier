@@ -18,13 +18,20 @@ export const intakeCopy = {
   reasonPlaceholder: "Why this decision is right for this message.",
   createPrefillNote: "Project name and job reference come from the interpretation and are editable; check them before creating.",
   attachmentsHeading: "Attachments from the same message",
-  attachmentsNote: "Read for text only, from this exact message, at the same 168-hour retention. The original file is not stored and no attachment is interpreted by the model.",
+  attachmentsNote: "Read from this exact message at the same 168-hour retention. The original file is kept only if this intake is decided into a project; nothing is sent.",
   attachmentsUnread: "No text could be read from this file; its name, type, size and digest are kept.",
   /** The provisional caveat, naming the artifact the table was read from. */
   packagesCaveat: (source: string | null) =>
     `Provisional: read from the table in ${source ?? "the message body"}, not verified against a drawing or sheet.`,
   attachmentsInspectNote: "Names, types and sizes only until you record: the text is read then, and each file's digest is pinned with the record.",
   attachmentsOff: "Attachments are not read for this workspace: the attachment gate is off, so only the message body is read.",
+  readingsHeading: "Documents read from this message",
+  readingsNote: "Each attachment with readable text gets one metered reading. Every package it proposes quotes the line it came from, and a reading whose quote is not in the file is refused whole.",
+  readingUnreadable: (reason: string | null) =>
+    `Not read: ${(reason ?? "the reading was refused").replace(/\.$/, "")}.`,
+  readingNoPackages: "No package in this document is backed by a quote.",
+  readingNeeded: (items: string[]) => `Information needed: ${items.join(" ")}`,
+  readingReasonOff: "The document reader is off for this workspace, so attachments stay text-only and this card proposes no packages from them.",
   attachmentsCapped: (read: number, declared: number) =>
     `Pier read ${read} of the ${declared} attachments on this message; the rest were not read and are not recorded.`,
   attachmentsTruncated: (limit: number) => `Text cut at ${limit.toLocaleString("en-US")} characters; the rest of this file was not read.`,
@@ -40,8 +47,12 @@ export const intakeCopy = {
 } as const;
 
 /** The metered-call sentence, with the ledger balance when it is known and what this run reads. */
-export function intakeNotice(ledgerMicros: number | null, attachmentsEnabled = false) {
+export function intakeNotice(ledgerMicros: number | null, attachmentsEnabled = false, documentsEnabled = false) {
   const left = ledgerMicros === null ? "" : ` — $6 cap, $${(ledgerMicros / 1_000_000).toFixed(2)} left`;
+  if (attachmentsEnabled && documentsEnabled) {
+    return `Recording interprets this message once against the pilot ledger${left}. It reads the body, then reads each `
+      + "attachment as text and classifies it with the document reader, one metered call per file, and sends nothing.";
+  }
   return attachmentsEnabled
     ? `Recording interprets this message once against the pilot ledger${left}. It reads the body and this message's attachments as text only, and sends nothing.`
     : `Recording interprets this message once against the pilot ledger${left}. It reads the body only, fetches no attachment and sends nothing.`;

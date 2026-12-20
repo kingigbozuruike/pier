@@ -20,6 +20,11 @@ types a package. The project email path lands in the same project record.
 Nothing on this path approves a specification, commits a quantity, maps a trade contact or authorises an
 inquiry. A package is a proposal until somebody uses it.
 
+The same reader runs on the live pilot path: when a message's attachments are read behind the live
+attachment gate, each one with readable text is classified by this reader on the shared ledger, and the
+accepted intake attaches those originals and readings to its project, so the register below is what the
+GC reviews either way. See [the live Gmail pilot bridge](gc-workspace.md#live-gmail-pilot-bridge).
+
 ## Who may use it
 
 The local workspace's admin: a seeded local identity or the real pilot owner. Each read is still

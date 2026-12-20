@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { dateByHint, dateInQuote, weekInQuote } from "../../src/server/project-intake/dates";
 import { documentMimeType, readDocumentText } from "../../src/server/project-intake/documents";
-import { documentTypeLabels, packageCode, ReadingRefused, validateReading } from "../../src/server/project-intake/reading";
+import { documentTypeLabels, packageCode, ReadingRefused, storedReadingSchema, validateReading } from "../../src/server/project-intake/reading";
 import { mergeReadings, type ReadDocument } from "../../src/server/project-intake/register";
 import { daysBetween, projectWeek } from "../../src/server/project-intake/schedule";
 import { lineOf, packageRows, packageWorkbook, programMarkdown, scheduleCsv, schematicNarrative,
@@ -162,6 +162,20 @@ it("does not read a bare site or deliver word as a required-on-site date", () =>
   expect(dateByHint(text, "need_by")).toBeNull();
   expect(dateByHint("Structural steel required on site 2027-11-29; design review 2027-04-19", "need_by"))
     .toBe("2027-11-29");
+});
+
+it("stores a reading the model filled with ten notes and an ambiguous start date", () => {
+  const text = "Handover 2027-03-01 and handover 2027-09-20.";
+  const notes = Array.from({ length: 10 }, (_, index) => `Missing fact ${index + 1} for this package.`);
+  const reading = validateReading(envelope({
+    document_type: "program",
+    project: { name: null, job_reference: null, location: null, owner: null, architect: null,
+      start_date: { line: 1, quote: text } },
+    packages: [], information_needed: notes,
+  }), [text]);
+  // The validator appends one note of its own, so the stored shape accepts eleven of them.
+  expect(reading.informationNeeded).toHaveLength(11);
+  expect(() => storedReadingSchema.parse(reading)).not.toThrow();
 });
 
 it("accepts a reading whose every quote is in the document", () => {

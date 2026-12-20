@@ -13,9 +13,9 @@ type Action = (state: ActionState, form: FormData) => Promise<ActionState>;
  * from its body, and the operator's exact create/link/reject decision. No attachment is fetched,
  * nothing is sent, and the record stays in the expiring pilot store.
  */
-export function LiveIntakes({ intakes, rejected, attachmentsEnabled, projects, canAct, canRecord, reason,
-  recordReason, ledgerMicros, inspect, record, decide }: {
-  intakes: GcLiveIntakeView[]; rejected: GcLiveIntakeView[]; attachmentsEnabled: boolean;
+export function LiveIntakes({ intakes, rejected, attachmentsEnabled, documentsEnabled, projects, canAct, canRecord,
+  reason, recordReason, ledgerMicros, inspect, record, decide }: {
+  intakes: GcLiveIntakeView[]; rejected: GcLiveIntakeView[]; attachmentsEnabled: boolean; documentsEnabled: boolean;
   projects: { id: string; name: string; jobReference: string | null }[];
   canAct: boolean; canRecord: boolean; reason: string; recordReason: string;
   ledgerMicros: number | null; inspect: Action; record: Action; decide: Action;
@@ -26,8 +26,9 @@ export function LiveIntakes({ intakes, rejected, attachmentsEnabled, projects, c
     <div className="space-y-4 p-4 text-sm">
       {!canRecord ? <p className="text-xs text-muted">
         {recordReason || "Recording an intake needs the mail read gate and the model gate."}
-      </p> : <RecordIntakeForm action={record} inspect={inspect} notice={intakeNotice(ledgerMicros, attachmentsEnabled)}
-        attachmentsEnabled={attachmentsEnabled} />}
+      </p> : <RecordIntakeForm action={record} inspect={inspect}
+        notice={intakeNotice(ledgerMicros, attachmentsEnabled, documentsEnabled)}
+        attachmentsEnabled={attachmentsEnabled} documentsEnabled={documentsEnabled} />}
       {intakes.length ? intakes.map((intake) => <IntakeCard key={intake.id} intake={intake} projects={projects}
         supersedable={intakes.filter((prior) => prior.id !== intake.id
           && prior.source.threadId === intake.source.threadId
@@ -51,8 +52,8 @@ export function LiveIntakes({ intakes, rejected, attachmentsEnabled, projects, c
   </Card>;
 }
 
-function RecordIntakeForm({ action, inspect, notice, attachmentsEnabled }: { action: Action; inspect: Action;
-  notice: string; attachmentsEnabled: boolean }) {
+function RecordIntakeForm({ action, inspect, notice, attachmentsEnabled, documentsEnabled }: { action: Action;
+  inspect: Action; notice: string; attachmentsEnabled: boolean; documentsEnabled: boolean }) {
   const [state, submit, pending] = useActionState(action, INITIAL_ACTION_STATE);
   const [inspectState, submitInspect, inspecting] = useActionState(inspect, INITIAL_ACTION_STATE);
   const details = inspectState.data as { messageId?: string; threadId?: string; sha256?: string; from?: string;
@@ -72,6 +73,7 @@ function RecordIntakeForm({ action, inspect, notice, attachmentsEnabled }: { act
       </button>
     </div>
     {attachmentsEnabled ? null : <p className="text-xs text-muted">{intakeCopy.attachmentsOff}</p>}
+    {attachmentsEnabled && !documentsEnabled ? <p className="text-xs text-muted">{intakeCopy.readingReasonOff}</p> : null}
     {state.message ? <p className={state.ok ? "text-xs text-success" : "text-xs text-warning"} role="status">{state.message}</p> : null}
     {opened ? <form action={submitInspect} className="flex flex-wrap items-end gap-2">
       <label className="text-xs text-muted">Gmail message ID
@@ -171,11 +173,43 @@ function IntakeCard({ intake, projects, supersedable, canAct, reason, action }: 
         </li>)}
       </ul>
     </div> : null}
+    {intake.readings.length ? <div className="space-y-1">
+      <h4 className="text-sm font-semibold">{intakeCopy.readingsHeading}</h4>
+      <p className="text-xs text-muted">{intakeCopy.readingsNote}</p>
+      <ul className="space-y-2 text-xs">
+        {intake.readings.map((reading) => <li key={`${reading.sha256}:${reading.filename}`}>
+          <p className="wrap-anywhere">
+            <span className="font-medium">{reading.filename}</span>{" · "}
+            {reading.documentLabel ?? "Unclassified file"}
+          </p>
+          {reading.state === "unreadable" ? <p className="text-warning">{intakeCopy.readingUnreadable(reading.reason)}</p> : null}
+          {reading.packages.length ? <ul className="mt-1 space-y-1">
+            {reading.packages.map((item) => <li key={item.code}>
+              <span className="font-medium">{item.code}</span> · {item.label}
+              <span className="text-muted">
+                {item.scope ? ` · ${item.scope}` : ""}{item.quantity ? ` · ${item.quantity}` : ""}
+                {item.needBy ? ` · need-by ${item.needBy}` : ""}{item.dependsOn ? ` · depends on ${item.dependsOn}` : ""}
+              </span>
+              <ul className="mt-0.5 space-y-0.5 text-muted">
+                {item.citations.map((citation) => <li key={`${item.code}:${citation.field}:${citation.line}`}>
+                  {citation.field}: “{citation.quote}” · line {citation.line}
+                  {citation.text ? ` · ${citation.text}` : ""}
+                </li>)}
+              </ul>
+            </li>)}
+          </ul> : <p className="text-muted">{intakeCopy.readingNoPackages}</p>}
+          {reading.informationNeeded.length ? <p className="text-muted">
+            {intakeCopy.readingNeeded(reading.informationNeeded)}
+          </p> : null}
+        </li>)}
+      </ul>
+    </div> : null}
     <p className="text-xs text-muted">Expires {formatDateTime(intake.expiresAt)}</p>
     <Digests entries={[
       { label: "Proposal digest", value: intake.proposalSha256 },
       { label: "Package-table digest", value: intake.packagesSha256 },
       { label: "Body digest", value: intake.bodySha256 },
+      ...(intake.readingsSha256 ? [{ label: "Readings digest", value: intake.readingsSha256 }] : []),
     ]} />
     {intake.decision ? <p className="text-xs">Decided {intake.decision.kind} by {intake.decision.decidedByName} ·{" "}
       {formatDateTime(intake.decision.decidedAt)} · {intake.decision.reason}</p> : null}
@@ -228,6 +262,7 @@ function IntakeCard({ intake, projects, supersedable, canAct, reason, action }: 
       <input type="hidden" name="refId" value={intake.id} />
       <input type="hidden" name="sha256" value={intake.proposalSha256} />
       <input type="hidden" name="packagesSha256" value={intake.packagesSha256} />
+      {intake.readingsSha256 ? <input type="hidden" name="readingsSha256" value={intake.readingsSha256} /> : null}
       <label className="flex items-start gap-2 text-xs">
         <input type="checkbox" name="confirmed" className="mt-0.5" />
         <span>{intakeCopy.decisionConfirmSentence}</span>

@@ -7,6 +7,7 @@ import { googleGmailLiveTestTransport } from "../mail/gmail-google-transport";
 import type { LiveContext } from "./gmail-live-test";
 import { GmailReadOnlyPilot } from "./gmail-readonly-pilot";
 import { anthropicPricing } from "./model-interpretation";
+import { readingEnabled } from "../project-intake/reading";
 import { readPilotPolicy } from "./pilot-policy";
 import type { TradeDirectoryContact } from "./trade-directory";
 import { randomUUID } from "node:crypto";
@@ -26,6 +27,9 @@ export interface LiveActionPolicy {
   interpret: boolean;
   /** Reading the attachment parts of a retained message is a separate, explicit consent step. */
   attachments: boolean;
+  /** With attachments on, the document reader classifies each one and proposes cited packages. */
+  documents: boolean;
+  documentsReason: string;
   reason: string;
   modelReason: string;
 }
@@ -56,21 +60,25 @@ export function liveWorkspaceConfigured(): boolean {
 export function liveActionPolicy(env: Record<string, string | undefined> = process.env): LiveActionPolicy {
   const read = env.PIER_GMAIL_READ_ENABLE === "1";
   const attachments = read && env.PIER_GMAIL_ATTACHMENT_ENABLE === "1";
+  const reader = readingEnabled(env);
   const interpret = env.PIER_GMAIL_MODEL_ENABLE === "1" && env.PIER_ANTHROPIC_PRICING_CONFIRMED === anthropicPricing
     && !!env.ANTHROPIC_API_KEY;
   const modelReason = interpret ? ""
     : "Recording a reply needs the model gate, the confirmed Anthropic pricing line and an API key.";
   if (env.PIER_GMAIL_LOCAL_ENABLE !== "1" || env.PIER_GMAIL_LIVE_TEST !== "1") {
-    return { approve: false, send: false, read, interpret: false, attachments, modelReason,
+    return { approve: false, send: false, read, interpret: false, attachments, documents: attachments && reader.enabled,
+      documentsReason: reader.reason, modelReason,
       reason: "The local Gmail live-test gate is not enabled for this workspace." };
   }
   if (env.PIER_GMAIL_READ_ENABLE !== "1" || env.PIER_GMAIL_SEND_ENABLE !== "1" || !env.PIER_GMAIL_POLICY_FILE?.trim()) {
-    return { approve: true, send: false, read, interpret, attachments,
+    return { approve: true, send: false, read, interpret, attachments, documents: attachments && reader.enabled,
+      documentsReason: reader.reason,
       reason: "Approval is available, but a live send needs the read gate, the send gate and the protected trade "
         + "directory whose approved contacts are the only test recipients.",
       modelReason };
   }
-  return { approve: true, send: true, read, interpret, attachments, reason: "", modelReason };
+  return { approve: true, send: true, read, interpret, attachments, documents: attachments && reader.enabled,
+    documentsReason: reader.reason, reason: "", modelReason };
 }
 
 /**
