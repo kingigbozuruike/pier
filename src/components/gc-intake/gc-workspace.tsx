@@ -306,7 +306,9 @@ export function GcWorkspaceView({ workspace, attentionOnly, liveActions, liveHre
           <PackageCards packages={workspace.packages} />
         </> : <Card><EmptyState title="No packages in the register">
           {attentionOnly ? "No package needs attention right now."
-            : workspace.proposedFromDocuments
+            : workspace.transport === "live" && prepareHref
+              ? "Packages appear here once you prepare their trade inquiries. Use Prepare trade inquiries above."
+              : workspace.proposedFromDocuments
               ? `${workspace.proposedFromDocuments.count} package${workspace.proposedFromDocuments.count === 1 ? " is" : "s are"} proposed from this project's documents and cited line by line. Open the documents to review them, then read the documents once more to put them in this register.`
               : "Read this project's documents to propose packages, or add a material package from the project page."}
         </EmptyState>
