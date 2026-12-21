@@ -144,7 +144,7 @@ async function recordPage(db: Db, ctx: InboxScope, page: GmailHeaderPage,
        on conflict do nothing`,
       [...scope(ctx), gmailPilotMessageKey(message.messageId), message.messageId, message.threadId,
         decision.tier === "known" ? "inquiry_reply" : "project_message", decision.tier, decision.reason,
-        senderLabel(headers.from), headers.subject.slice(0, 512), message.receivedAt ?? null,
+        fromLine(headers.from), headers.subject.slice(0, 512), message.receivedAt ?? null,
         JSON.stringify(listed.files.map((file) => ({ filename: file.filename.slice(0, 200),
           mimeType: file.mimeType.slice(0, 100), sizeBytes: file.size }))),
         listed.files.length, listed.listed, known?.id ?? null],
@@ -153,7 +153,7 @@ async function recordPage(db: Db, ctx: InboxScope, page: GmailHeaderPage,
 }
 
 /** The senders a card shows; a From header that cannot be parsed says so instead of being blank. */
-export function senderLabel(from: string) {
+function fromLine(from: string) {
   const address = from.trim().toLowerCase();
   return /^[^\s<>,;@]+@[^\s<>,;@]+$/.test(address) ? address.slice(0, 320) : "(a sender Pier could not read)".slice(0, 320);
 }
