@@ -6,7 +6,9 @@ import { PageHeader } from "@/components/ui";
 import { getSessionProvider } from "@/server/auth/session";
 import { getConfig } from "@/server/config";
 import { getPool } from "@/server/db/pool";
+import { AppError } from "@/server/errors";
 import { remainingInterpretationMicros } from "@/server/gc-intake/interpretation-budget";
+import { inquiryDraftReservationMicros } from "@/server/gc-intake/inquiry-draft";
 import { loadInquiryPlan } from "@/server/gc-intake/inquiry-plan";
 import { createLiveContext, livePagePolicy, liveWorkspaceConfigured, localLiveConfig } from "@/server/gc-intake/live-local";
 import { canViewGcWorkspace } from "@/server/gc-intake/workspace-access";
@@ -29,8 +31,13 @@ export default async function PrepareInquiriesPage({ params }: { params: Promise
     : null;
   const ctx = await createLiveContext(actor, projectId).catch(() => null);
   if (!ctx) notFound();
+  // Only "this project is not yours" becomes a 404; a transient read failure surfaces as itself
+  // instead of sending the operator to a not-found page mid-run.
   const plan = await loadInquiryPlan(ctx, projectId, { modelReady: policy.interpret, modelReason: policy.modelReason })
-    .catch(() => notFound());
+    .catch((error: unknown) => {
+      if (error instanceof AppError && error.code === "not_found") notFound();
+      throw error;
+    });
   return <div className="space-y-5">
     <PageHeader
       eyebrow={<Link href={`/projects/${projectId}/gc/live`}
@@ -40,7 +47,8 @@ export default async function PrepareInquiriesPage({ params }: { params: Promise
       title="Prepare trade inquiries"
       description={<>{plan.project.name}{plan.project.jobReference
         ? <> · Job <span className="font-mono break-all">{plan.project.jobReference}</span></> : null}</>} />
-    <PrepareInquiries plan={plan} ledgerMicros={ledgerMicros} canPrepare={policy.interpret}
+    <PrepareInquiries plan={plan} ledgerMicros={ledgerMicros} reservationMicros={inquiryDraftReservationMicros}
+      canPrepare={policy.interpret}
       prepareReason={policy.modelReason} action={prepareInquiries.bind(null, projectId)}
       workspaceHref={`/projects/${projectId}/gc/live`} registerHref={`/projects/${projectId}/gc/live/register`} />
   </div>;

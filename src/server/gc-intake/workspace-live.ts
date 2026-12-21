@@ -647,7 +647,7 @@ export function createLiveWorkspaceAdapter(ctx: LiveWorkspaceSource): GcWorkspac
         ? (await listRejectedLiveIntakes(intakeCtx)).map((row) => toLiveIntakeView(row, attachments.get(row.id) ?? []))
         : [];
       const label = leaseHealthy ? "Live Gmail test pilot (expires ≤168h)"
-        : "Live Gmail test pilot (content withheld: retention lease unavailable)";
+        : "Live Gmail test pilot (message text not kept: mail retention is not running)";
       return {
         label, transport: "live",
         project,

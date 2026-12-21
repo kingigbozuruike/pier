@@ -257,6 +257,10 @@ export async function prepareLiveInquiries(ctx: LiveContext, projectId: string, 
     const sourceKey = await projectSourceKey(ctx, projectId);
     const subject = oneLine(`${plan.project.name}${plan.project.jobReference ? ` (${plan.project.jobReference})` : ""}`
       + ` - ${pkg.label}: preliminary lead time and budget`).slice(0, 180);
+    // A header is ASCII; a name that is not cannot be folded into one without changing it.
+    if (!/^[\x20-\x7e]+$/.test(subject)) {
+      throw new Error("The project name or package label has characters a mail subject cannot carry, so no inquiry was prepared");
+    }
     const envelope = {
       purpose: "pier_gmail_test_inquiry" as const,
       from: ctx.binding.email.trim().toLowerCase(),

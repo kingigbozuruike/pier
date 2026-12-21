@@ -83,6 +83,34 @@ describe("the exact message", () => {
     expect(raw).toContain("Line one.");
   });
 
+  it("reads back as the parts it claims to be", () => {
+    const pdf = Buffer.from("%PDF-1.7 summit schematic, second revision");
+    const csv = Buffer.from("row_type,id\nmilestone,M-03\n");
+    const raw = Buffer.from(buildMessage({ ...base, attachments: [
+      { filename: "architect-schematic-design.pdf", contentType: "application/pdf", sha256: "a".repeat(64), bytes: pdf },
+      { filename: "milestone-schedule.csv", contentType: "text/csv", sha256: "b".repeat(64), bytes: csv },
+    ] }), "base64url").toString();
+    // Split the way a mail client does: headers, then each boundary-delimited part with its own headers.
+    const body = raw.slice(raw.indexOf("\r\n\r\n") + 4);
+    const boundary = /boundary="([^"]+)"/.exec(raw)![1]!;
+    const parts = body.split(`--${boundary}`).slice(1, -1).map((part) => {
+      const [head, ...rest] = part.replace(/^\r\n/, "").split("\r\n\r\n");
+      const headers = Object.fromEntries(head!.split("\r\n").map((line) => {
+        const separator = line.indexOf(":");
+        return [line.slice(0, separator).toLowerCase(), line.slice(separator + 1).trim()];
+      }));
+      return { headers, payload: rest.join("\r\n\r\n").replace(/\r\n$/, "") };
+    });
+    expect(parts.map((part) => part.headers["content-type"])).toEqual([
+      "text/plain; charset=UTF-8", 'application/pdf; name="architect-schematic-design.pdf"',
+      'text/csv; name="milestone-schedule.csv"']);
+    expect(parts[0]!.payload).toContain("Line one.");
+    expect(Buffer.from(parts[1]!.payload, "base64")).toEqual(pdf);
+    expect(Buffer.from(parts[2]!.payload, "base64")).toEqual(csv);
+    expect(parts[1]!.headers["content-disposition"]).toBe('attachment; filename="architect-schematic-design.pdf"');
+    expect(parts.every((part) => part.headers["content-transfer-encoding"] === "base64" || part === parts[0])).toBe(true);
+  });
+
   it("keeps a filename that would break a header inside quotes", () => {
     expect(safeFilename('plan "rev B"/site:2.pdf')).toBe("plan _rev B__site_2.pdf");
     expect(safeFilename("")).toBe("document");

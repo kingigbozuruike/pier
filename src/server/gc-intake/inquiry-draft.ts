@@ -18,6 +18,13 @@ const minOpeningChars = 160;
 const maxOpeningChars = 1_100;
 const printable = /^[\x20-\x7e\n]+$/;
 
+/**
+ * The most one draft can reserve on the ledger, so the screen can say what preparing N inquiries costs
+ * before anyone presses it: the largest prompt Pier will send, at the input rate, plus the whole output
+ * allowance and the same headroom the reservation carries.
+ */
+const maxPromptBytes = 6_000;
+export const inquiryDraftReservationMicros = Math.ceil((maxPromptBytes + 1_000) * 3) + maxOutputTokens * 15 + 1_000;
 export const draftPricing = "claude-sonnet-4-6 input=3 output=15 USD/MTok inference_geo=global service_tier=standard_only";
 
 export interface InquiryGrounding {
