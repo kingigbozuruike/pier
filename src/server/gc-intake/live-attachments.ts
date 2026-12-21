@@ -38,8 +38,12 @@ export async function readLiveAttachmentSources(
     let bytes: Buffer;
     try {
       bytes = await connector.readTestAttachment(ctx.operator, metadata, part, ctx.ready, eligible);
-    } catch {
-      // The operator can act on a named file; the provider's own reason stays out of the screen.
+    } catch (error) {
+      // A lease refusal is not about this file: if retention is unhealthy the whole read must stop
+      // rather than be reported as one unreadable attachment and quietly skipped.
+      const reason = error instanceof Error ? error.message : "";
+      if (/retention|paused|lease/i.test(reason)) throw error;
+      // Otherwise the operator can act on a named file; the provider's own reason stays out of the screen.
       throw new Error(`Attachment unreadable: ${part.filename}`);
     }
     const sha256 = createHash("sha256").update(bytes).digest("hex");

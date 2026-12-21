@@ -19,8 +19,8 @@ export function inboxFailure(error: unknown): ActionState {
   }
   if (/^Attachment unreadable: /.test(message)) {
     return { ...INITIAL_ACTION_STATE,
-      message: `Pier couldn't read the attachment ${message.slice("Attachment unreadable: ".length)}, so nothing was recorded. `
-        + "Open the message in Gmail and check the file, or record the message without attachments.", conflict: false };
+      message: `Pier couldn't read the attachment “${message.slice("Attachment unreadable: ".length)}”, so nothing `
+        + "was recorded. Open it in Gmail, check the file, then try again.", conflict: false };
   }
   if (/credential could not be opened|mailbox is not connected|provider unavailable|configuration is incomplete|not configured/i.test(message)) {
     return { ...INITIAL_ACTION_STATE, message: inboxCopy.failureConnection, conflict: false };

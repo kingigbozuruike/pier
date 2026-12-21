@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import { attachmentPartsOf } from "../../src/server/mail/gmail-readonly";
 import { googleGmailLiveTestTransport } from "../../src/server/mail/gmail-google-transport";
+import { readLiveAttachmentSources } from "../../src/server/gc-intake/live-attachments";
 import { singleMessageId } from "../../src/server/gc-intake/live-workspace-inbox";
 import { inboxFailure } from "../../src/server/gc-intake/operator-failure";
 import { inboxCopy } from "../../src/components/gc-intake/live-intake-copy";
@@ -58,13 +59,31 @@ it("accepts a realistic RFC Message-ID on a reply and refuses anything that is n
   expect(() => singleMessageId(["CAMYh5TNuB2rbNyu1MAEhFJ2gUNp@mail.gmail.com"])).toThrow(/counterpart_unattested/);
 });
 
+it("stops the whole read when the retention lease refuses, and wraps only a file's own failure", async () => {
+  const metadata = { messageId: "19b3f0a1b2c3d4e5", threadId: "19b3f0a1b2c3d4e5", labelIds: [], headers: [] };
+  const part = { filename: "Program v2.pdf", mimeType: "application/pdf", size: 12, attachmentId };
+  const connector = (failure: Error) => ({
+    listTestAttachments: async () => [part],
+    readTestAttachment: async () => { throw failure; },
+  }) as never;
+  const ctx = { db: {}, operator: {}, ready: async () => undefined } as never;
+  // A lease refusal is not about one file: it must propagate as itself, so the workspace stops reading.
+  await expect(readLiveAttachmentSources(connector(new Error("Gmail metadata reads paused: retention is not healthy")),
+    ctx, metadata)).rejects.toThrow(/retention is not healthy/);
+  // A provider failure on one file names that file, so the operator can act on it.
+  await expect(readLiveAttachmentSources(connector(new Error("Gmail provider unavailable")), ctx, metadata))
+    .rejects.toThrow(/^Attachment unreadable: Program v2\.pdf$/);
+});
+
 it("says a schema refusal in the operator's words instead of printing the issue list", () => {
   const raw = `[{"origin":"string","code":"invalid_format","format":"regex","path":[],
     "message":"Invalid string: must match pattern /^[A-Za-z0-9_-]{1,128}$/"}]`;
   const state = inboxFailure(new Error(raw));
   expect(state.message).toBe(inboxCopy.failureUnreadable);
   expect(state.message).not.toMatch(/regex|invalid_format|pattern/i);
-  const part = inboxFailure(new Error("Attachment unreadable: owner-program.pdf"));
-  expect(part.message).toContain("owner-program.pdf");
-  expect(part.message).toContain("nothing was recorded");
+  const part = inboxFailure(new Error("Attachment unreadable: Program v2.pdf"));
+  // The filename is quoted, and the sentence offers no control that does not exist.
+  expect(part.message).toBe("Pier couldn't read the attachment “Program v2.pdf”, so nothing was recorded. "
+    + "Open it in Gmail, check the file, then try again.");
+  expect(part.message).not.toMatch(/without attachments/);
 });
