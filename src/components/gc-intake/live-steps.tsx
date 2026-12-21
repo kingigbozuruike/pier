@@ -106,11 +106,13 @@ function stepsFor(steps: GcLiveStepsView, refId: string, members: { id: string; 
         { name: "dependencyRationale", label: "Why that release-to-lead relationship", source: "default",
           value: "Package dependency only: one lead after one release" },
         { name: "dependencyWeeks", label: "Overlap weeks", type: "number", suffix: "weeks",
-          showWhen: { name: "dependency", value: "overlap" }, hint: "Weeks the lead starts into the release" },
-        { name: "startRationale", label: "Why that release week", value: "Assumed release at the foundations milestone" },
-        { name: "requiredRationale", label: "Where the need-by week comes from",
+          showWhen: { name: "dependency", value: "overlap" }, hint: "Required for an overlap: weeks the lead starts into the release" },
+        { name: "startRationale", label: "Why that release week", source: "default",
+          value: "Assumed release at the foundations milestone" },
+        { name: "requiredRationale", label: "Where the need-by week comes from", source: "default",
           value: "The required-on-site week the project documents cite" },
-        { name: "leadRationale", label: "Where the lead time comes from", value: "The supplier's own estimate in the recorded reply" },
+        { name: "leadRationale", label: "Where the lead time comes from", source: "default",
+          value: "The supplier's own estimate in the recorded reply" },
         { name: "reason", label: "Why this baseline", multiline: true,
           value: `Assumed release against the need-by week with the ${steps.createBaseline.packageLabel} lead time from the reply.` },
       ],
@@ -281,9 +283,10 @@ function NumberedField({ field, form }: { field: StepField; form: "number" }) {
     </span>
     <span className="mt-1 flex w-full items-center gap-2 rounded border border-divider bg-panel px-2">
       {field.prefix ? <span aria-hidden="true" className="text-sm text-muted">{field.prefix}</span> : null}
-      <input name={field.name} type="number" inputMode="numeric" min={0} required={field.required !== false}
+      <input name={field.name} type="number" inputMode="numeric" min={0} step={1} required={field.required !== false}
         value={value} onChange={(event) => { setValue(event.target.value); setDirty(event.target.value !== (field.value ?? "")); }}
-        className="w-full bg-transparent p-2 outline-none" onBlur={() => setEdited(true)} data-edited={edited} />
+        className="w-full appearance-none bg-transparent p-2 outline-none [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+        onBlur={() => setEdited(true)} data-edited={edited} />
       {field.suffix ? <span aria-hidden="true" className="text-sm text-muted">{field.suffix}</span> : null}
     </span>
     {field.hint ? <span className="mt-1 block text-xs text-muted">{field.hint}</span> : null}
