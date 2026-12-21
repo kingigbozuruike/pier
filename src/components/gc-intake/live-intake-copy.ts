@@ -75,8 +75,9 @@ export const inboxCopy = {
     + "press Check mail again.",
   failureUnreadable: "Pier couldn't read this message the way it needs to, so nothing was recorded. Open it in "
     + "Gmail to check what it carries, then try again.",
-  failureUnverified: "Pier couldn't check what it read against the message text, so nothing was recorded. Try "
-    + "again; if it keeps happening, check that the message states the project name and job reference.",
+  failureUnverified: "Pier couldn't confirm its reading against the message text, so nothing was recorded. That "
+    + "attempt used part of the pilot ledger. Try again; if it keeps happening, check that the message states "
+    + "the project name and job reference.",
   /** A sender Pier cannot vouch for is badged before the operator reads the reason. */
   badgeUnauthenticated: "Sender not authenticated",
   badgeUnapproved: "Sender not approved",

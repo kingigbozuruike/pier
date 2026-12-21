@@ -67,6 +67,9 @@ it("tells the operator what to do and logs only the stage and rule when nothing 
   const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
   const failure = await read([{ field: "send_mail", citations: [{ line: 1, quote: "x" }] }]).catch((error) => error);
   const state = inboxFailure(failure);
+  expect(state.message).toBe("Pier couldn't confirm its reading against the message text, so nothing was recorded. "
+    + "That attempt used part of the pilot ledger. Try again; if it keeps happening, check that the message "
+    + "states the project name and job reference.");
   expect(state.message).toBe(inboxCopy.failureUnverified);
   expect(state.message).not.toMatch(/offline|fictional|simulated|synthetic|zod/i);
   expect(logged).toHaveBeenCalledWith("Live intake not verified:", expect.stringMatching(/^output_validation: /));
