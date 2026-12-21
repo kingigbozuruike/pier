@@ -537,8 +537,18 @@ dependency starts from its own design readiness.
   ];
 }
 
+/** The subject the architecture firm sends, and the line the admission rule routes on. */
+const projectSubject = "Summit Office Development SUM-104: schematic design package for procurement";
+
+/**
+ * The whole message, as one file: the subject on the first line, the body after it. The body carries no
+ * package table — the packages are read from the attached documents — and stays inside the 4096-byte bound
+ * the intake applies.
+ */
 function projectEmail() {
-  return `Dana Whitfield, Halstead & Pike Architects
+  return `Subject: ${projectSubject}
+
+Dana Whitfield, Halstead & Pike Architects
 16 December 2026
 
 Morgan,
@@ -605,8 +615,14 @@ function write(name: string, bytes: Buffer | string) {
 
 async function main() {
   const email = projectEmail();
-  if (Buffer.byteLength(email) > 4_096) throw new Error("The project email body must fit in 4096 bytes");
-  if (readBodyPackageTable(email).state !== "not_read") {
+  const [subjectLine, ...bodyLines] = email.split("\n\n");
+  const body = bodyLines.join("\n\n");
+  if (subjectLine !== `Subject: ${projectSubject}`) throw new Error("The project email must open with its subject");
+  if (!projectSubject.includes("SUM-104") || !projectSubject.includes("Summit Office Development")) {
+    throw new Error("The subject must carry the job id and the project name");
+  }
+  if (Buffer.byteLength(body) > 4_096) throw new Error("The project email body must fit in 4096 bytes");
+  if (readBodyPackageTable(body).state !== "not_read") {
     throw new Error("The project email must read as prose: the packages come from the attached documents");
   }
   for (const item of packages) {

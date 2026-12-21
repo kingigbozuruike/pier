@@ -14,7 +14,7 @@ The only real addresses are the founder-controlled test inboxes at `kingparamoun
 
 | File | What it is | Written by |
 | --- | --- | --- |
-| [project-email.txt](project-email.txt) | The owner/architect email body that starts the job: prose, the documents by name, the milestone dates and the two questions, with no package table in it | `scripts/summit-demo-documents.ts` |
+| [project-email.txt](project-email.txt) | The owner/architect message that starts the job: the subject on the first line, then the prose body naming the documents, the milestone dates and the two questions, with no package table in it | `scripts/summit-demo-documents.ts` |
 | [owner-program.md](owner-program.md), [owner-program.pdf](owner-program.pdf) | Owner's project program SRD-2614-PGM-003 Rev 3: areas, floors, phasing, target milestones, and the package list with each required-on-site week and dependency | The script (Markdown and PDF from one source) |
 | [architect-schematic-design.pdf](architect-schematic-design.pdf) | Schematic design narrative HPA-2614-SD-100 Rev 0: structural, mechanical, electrical, roofing and glazing sections, design maturity and missing-information gaps | The script |
 | [milestone-schedule.csv](milestone-schedule.csv), [milestone-schedule.pdf](milestone-schedule.pdf) | Preliminary schedule SRD-2614-SCH-001 Rev A: milestones and each package's required-on-site week and date | The script (CSV and PDF from one set of rows) |

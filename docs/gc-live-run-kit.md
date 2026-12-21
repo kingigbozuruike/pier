@@ -127,12 +127,14 @@ Two notes on this matrix:
      "directoryFile": "/absolute/path/to/pier/docs/demo/summit/trade-directory.csv"
    }
    ```
-   Two rules decide whether the run can start at all:
-   - `subjectPhrases` is what admits a **new** project message. The CLI sends no expected-sender list, so a
-     message routed only by its job id lands `ambiguous insufficient_signals` and never reaches the intake
-     card. The phrase must appear in the subject (the playbook subject is
-     `Summit Office Development: schematic design package for procurement`) and must not itself contain the
-     job id.
+   Two rules decide whether the run can start at all, and a new project message needs **both**:
+   - the subject must contain a `jobIds` entry (`SUM-104`), which is how the message is routed to the project;
+     a subject without it lands `exclude unrelated` and never reaches the intake card;
+   - the subject must also carry either an expected sender or an **independent** phrase from `subjectPhrases`
+     — independent meaning the phrase itself contains no job id, which is why the policy's phrase is
+     `schematic design package` rather than the whole title. The adapter builds no expected-sender list, so
+     without the phrase a job-id subject lands `ambiguous insufficient_signals`.
+   The playbook subject therefore carries both: `Summit Office Development SUM-104: schematic design package for procurement`.
    - `jobIds` must contain the job reference the interpretation reads (`SUM-104`), or `propose` refuses with
      "Proposal does not confirm the project job reference".
    After stage 2 creates the Summit project, add a second entry for its id (same `jobIds`, same phrase) and
@@ -167,9 +169,10 @@ spent, and when to stop.
 ### Stage 1 — the architect's project email arrives
 
 - **Who sends:** Dana Whitfield, from `kingparamount101+architect@gmail.com`, to `kingparamount101@gmail.com`.
-  Subject `Summit Office Development: schematic design package for procurement`, body exactly
-  [`project-email.txt`](demo/summit/project-email.txt), five attachments exactly as in
-  [`docs/demo/summit`](demo/summit/README.md). No cover note.
+  The message is [`project-email.txt`](demo/summit/project-email.txt) as it stands — line one is the subject,
+  everything after the first blank line is the body — with the five attachments exactly as in
+  [`docs/demo/summit`](demo/summit/README.md). No cover note. The `SUM-104` in the subject is what routes the
+  message to this job; a subject without it is excluded as unrelated.
 - **Shape of the message:** plain prose from an architect. It names the project and the job reference, says
   what the owner is asking for, names the three documents and what each one holds, gives the milestone dates
   in sentences and asks the two questions, with a reply-by date. It carries **no** package table and no
@@ -416,7 +419,7 @@ fresh again from the running retention worker. Under 168 hours, nothing else may
 
 | # | From | To | Subject / body | When |
 |---|---|---|---|---|
-| 1 | `+architect` (Dana Whitfield) | base mailbox | `Summit Office Development: schematic design package for procurement` + [`project-email.txt`](demo/summit/project-email.txt) + five files | before stage 1 |
+| 1 | `+architect` (Dana Whitfield) | base mailbox | `Summit Office Development SUM-104: schematic design package for procurement` + [`project-email.txt`](demo/summit/project-email.txt) + five files | before stage 1 |
 | 2 | `+owner` (Cordelia Vance) | base mailbox | optional program confirmation, [`participant-playbook.md` §Step 2](demo/summit/participant-playbook.md) | optional, after stage 1 |
 | 3 | `+steel-a` (Dale) | base mailbox | [`replies/steel-a-initial.txt`](demo/summit/replies/steel-a-initial.txt), as a **Reply** to the steel-a inquiry | after stage 5 |
 | 4 | `+steel-b` (Priya) | base mailbox | [`replies/steel-b-initial.txt`](demo/summit/replies/steel-b-initial.txt), as a **Reply** to the steel-b inquiry | after stage 5 |
