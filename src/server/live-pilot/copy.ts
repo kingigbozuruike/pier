@@ -90,12 +90,10 @@ export const pilotCopy = {
       not_like_for_like: "The firms quoted on different bases or left out different work, so their prices "
         + "are not compared. Each is shown as it was stated.",
     },
-    offer: (company: string, weeks: number | null, week: number | null) =>
-      weeks === null ? `${company} gave no lead time.`
-        : week === null ? `${company} quoted ${weeks} weeks.`
-          : `${company} quoted ${weeks} weeks, which puts it in project week ${week}.`,
+    offer: (company: string, weeks: number | null) =>
+      weeks === null ? `${company} gave no lead time.` : `${company} quoted ${weeks} weeks.`,
     price: (amount: string, currency: string, basis: string) => `${currency} ${amount} ${basis}`,
-    basis: (basis: string | null) => basis ? `Counted from ${basis}` : "",
+    basis: (basis: string | null) => basis ? `Counted from ${basis.replace(/^from\s+/i, "")}` : "",
     certainty: (value: string | null) =>
       value === "commitment" ? "Stated as a commitment" : value === "estimate" ? "Stated as an estimate" : "Not stated",
     exclusions: (value: string | null) => value ? `Leaves out: ${value}` : "",
@@ -129,7 +127,7 @@ export const pilotCopy = {
     sending: "Sending…",
     approvedSchedule: "Approved",
     itemOpen: "Waiting",
-    itemAnswered: "Answered",
+    itemAnswered: (date: Date | null) => date ? `Answered ${formatCalendarDate(date.toISOString().slice(0, 10))}` : "Answered",
     exportRegister: "Export register (CSV)",
     history: "History",
     sentOn: (date: Date) => `Sent ${formatCalendarDate(date.toISOString().slice(0, 10))}`,

@@ -33,7 +33,8 @@ export default async function PilotHistoryPage({ params }: { params: Promise<{ p
     ...(inquiry.sentOn ? [{ id: `${inquiry.id}-sent`, when: inquiry.sentOn,
       line: pilotCopy.history.sent(inquiry.company, inquiry.label) }] : []),
     ...(inquiry.status === "answered"
-      ? [{ id: `${inquiry.id}-answered`, when: null, line: pilotCopy.history.answered(inquiry.company) }] : []),
+      ? [{ id: `${inquiry.id}-answered`, when: inquiry.answeredOn,
+        line: pilotCopy.history.answered(inquiry.company) }] : []),
   ]).concat(work.items.map((item) => ({ id: item.id, when: item.answeredOn,
     line: item.state === "answered" ? pilotCopy.history.questionAnswered(item.text) : pilotCopy.history.questionOpen(item.text) })));
   return (

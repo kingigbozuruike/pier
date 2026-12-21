@@ -67,3 +67,16 @@ it("writes a date the way a job sheet does", () => {
   expect(formatCalendarDate("2027-11-29")).toBe("29 November 2027");
   expect(formatCalendarDate("2028-01-10")).toBe("10 January 2028");
 });
+
+it("states an answer's lead time once and counts it from the trade's own words", () => {
+  // The week belongs to the schedule, which states it against the need date; an answer that repeated
+  // it went stale the moment the trade revised the lead time.
+  expect(pilotCopy.work.offer("Kestrel Iron Works LLC", 34)).toBe("Kestrel Iron Works LLC quoted 34 weeks.");
+  expect(pilotCopy.work.offer("Kestrel Iron Works LLC", null)).toBe("Kestrel Iron Works LLC gave no lead time.");
+  expect(pilotCopy.work.basis("from release of approved shop drawings"))
+    .toBe("Counted from release of approved shop drawings");
+  expect(pilotCopy.work.basis("contract execution")).toBe("Counted from contract execution");
+  expect(pilotCopy.work.basis(null)).toBe("");
+  expect(pilotCopy.work.itemAnswered(new Date("2026-12-21T12:00:00Z"))).toBe("Answered 21 December 2026");
+  expect(pilotCopy.work.itemAnswered(null)).toBe("Answered");
+});

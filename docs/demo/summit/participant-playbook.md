@@ -100,14 +100,19 @@ Director of Development, Summit Ridge Development LLC
 
 ### Step 3. Trade inquiries go out
 
-Pier proposes the inquiries and you, as Morgan, review and approve each one before it is sent. Read the
-recipient, the subject, the body and the attachments before approving. If anything in a draft is wrong,
-reject it and say why in Pier rather than editing the trade's mailbox afterwards.
+Pier prepares one inquiry per package and one approved firm, and you, as Morgan, approve each one before it is
+sent: on the single screen, each prepared inquiry sits under **Needs you** with the firm, the package, what it
+asks for, the reply date and the documents it carries, and **Approve and send** is the only button that sends
+it. Read the card before pressing it. If something about it is wrong, **Reject** it and say why in Pier rather
+than editing the trade's mailbox afterwards.
+
+Pier reads the replies by itself and shows them under **Answers**; you do not paste a reply in or attach a
+mail. Answer in the thread the inquiry arrived in, and reply only to inquiries Pier actually sent: this
+playbook does not promise which packages or which firms will be asked, and a package Pier leaves alone is a
+finding, not a gap in the run.
 
 The replies below are ordered because that is the order in which the information becomes useful. Answer
-each message from the alias it was sent to, and answer only the inquiries Pier actually sends you: this
-playbook does not promise which packages or which firms will be asked, and a package Pier leaves alone is
-a finding, not a gap in the run.
+each message from the alias it was sent to.
 
 ### Step 4. Steel, as many firms as were asked (Dale Brannigan, Priya Raman)
 
@@ -215,6 +220,8 @@ to what someone hoped it would do.
 | Replies sent, with timestamps | |
 | Where the first steel lead time landed, and its basis | |
 | Where the revised steel lead time landed, and the change it produced | |
+| What the change card said was still unknown, and what it recommended asking | |
+| Which questions were still open at the end, and which were answered | |
 | Which packages Pier reported as exposed, on time or unknown | |
 | Questions Pier asked that this playbook did not anticipate | |
 | Anything you had to improvise | |

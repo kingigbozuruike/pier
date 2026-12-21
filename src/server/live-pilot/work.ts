@@ -225,7 +225,8 @@ export async function ensureBaseline(ctx: LiveContext, inquiry: InquiryRow, pack
 }
 
 interface FollowupRow {
-  id: string; inquiry_id: string; status: string; forecast_revision_id: string; envelope: { subject: string; bodyText: string; to: string };
+  id: string; inquiry_id: string; status: string; forecast_revision_id: string;
+  envelope: { subject: string; bodyText: string; to: string; objective: string; selection: string };
   rfc_message_id: string | null; created_at: Date; approved_at: Date | null;
 }
 
@@ -391,12 +392,17 @@ export async function readReplies(ctx: LiveContext, projectId: string, model: Pi
  */
 export async function prepareQuestions(ctx: LiveContext, projectId: string) {
   const inquiries = await inquiryRows(ctx, projectId);
+  await withdrawStaleQuestions(ctx, projectId);
   const followups = await followupRows(ctx, projectId);
+  const answers = await answerRows(ctx, projectId);
   let prepared = 0;
   for (const inquiry of inquiries) {
     if (inquiry.status !== "provider_accepted" || !inquiry.register_reviewed_by) continue;
     const mine = followups.filter((item) => item.inquiry_id === inquiry.id);
     if (mine.length >= 2 || mine.some((item) => ["draft", "approved", "sending", "uncertain"].includes(item.status))) continue;
+    // One question at a time: while the last one is out and unanswered, another is not drafted, because
+    // the answer is what the next question has to be written against.
+    if (mine.length && !answers.some((answer) => answer.followup_id === mine.at(-1)!.id)) continue;
     const tip = tipRevision(inquiry);
     const forecast = tip?.result.forecast ?? null;
     if (!tip || !forecast || forecast.weeksBeyondNeed === 0) continue;
@@ -418,6 +424,24 @@ export async function prepareQuestions(ctx: LiveContext, projectId: string) {
     if (draft) prepared += 1;
   }
   return prepared;
+}
+
+/**
+ * A drafted question is pinned to the forecast it was written against. When the trade's next answer moves
+ * the figure, the older draft asks about a week the record no longer states, so it is withdrawn rather
+ * than shown: it was never sent, and the answer it would have asked for has already been given.
+ */
+export async function withdrawStaleQuestions(ctx: LiveContext, projectId: string) {
+  const inquiries = await inquiryRows(ctx, projectId);
+  const followups = await followupRows(ctx, projectId);
+  for (const followup of followups.filter((item) => item.status === "draft")) {
+    const inquiry = inquiries.find((row) => row.id === followup.inquiry_id);
+    const tip = inquiry ? tipRevision(inquiry) : null;
+    if (inquiry && tip && tip.id === followup.forecast_revision_id) continue;
+    await ctx.db.query(
+      `delete from gc_gmail_test_followups f where f.id = $1 and f.status = 'draft' and f.attempt_id is null
+        and (f.org_id,f.binding_id) = ($2,$3)`, [followup.id, ...scope(ctx)]).catch(() => undefined);
+  }
 }
 
 /**
@@ -459,8 +483,8 @@ export function buildQuestion(inquiry: InquiryRow, tip: InquiryRow["forecast_rev
       + `project week ${pkg.needByWeek ?? "not recorded"}, so we are ${forecast.weeksBeyondNeed} `
       + `${forecast.weeksBeyondNeed === 1 ? "week" : "weeks"} past when we need it.`,
     "",
-    `The record has ${lead ?? "no"} week${lead === 1 ? "" : "s"}${basis ? ` counted from ${basis}` : ""}, `
-      + `recorded as ${certainty ?? "unstated"}.`,
+    `The record has ${lead ?? "no"} week${lead === 1 ? "" : "s"}`
+      + `${basis ? `, counted ${basis.replace(/^from\s+/i, "from ")}` : ""}, recorded as ${certainty ?? "unstated"}.`,
     "",
     ...questions,
   ].join("\r\n");

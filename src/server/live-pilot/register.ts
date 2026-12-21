@@ -25,6 +25,7 @@ export interface PilotInquiryCard {
   bodyText: string;
   attachments: string[];
   sentOn: Date | null;
+  answeredOn: Date | null;
 }
 
 export interface PilotOffer {
@@ -32,7 +33,6 @@ export interface PilotOffer {
   company: string;
   receivedOn: Date | null;
   leadWeeks: number | null;
-  nextWeek: number | null;
   basis: string | null;
   certainty: string | null;
   price: { amount: string; currency: string; basis: string } | null;
@@ -74,6 +74,14 @@ export interface PilotChange {
   question: string;
 }
 
+/** A question Pier has drafted and not sent: the one thing a person approves before it goes. */
+export interface PilotQuestion {
+  id: string;
+  who: string;
+  label: string;
+  bodyText: string;
+}
+
 export interface PilotItem {
   id: string;
   text: string;
@@ -84,6 +92,7 @@ export interface PilotItem {
 
 export interface PilotWork {
   inquiries: PilotInquiryCard[];
+  questions: PilotQuestion[];
   answers: PilotPackageAnswers[];
   schedule: PilotScheduleLine[];
   change: PilotChange | null;
@@ -142,6 +151,7 @@ function inquiryCard(inquiry: InquiryRow, labels: Map<string, string>): PilotInq
     bodyText: inquiry.envelope.bodyText,
     attachments: (inquiry.envelope.attachments ?? []).map((item) => item.filename),
     sentOn: inquiry.approved_at,
+    answeredOn: null,
   };
 }
 
@@ -159,13 +169,11 @@ function offerOf(inquiry: InquiryRow): PilotOffer {
   const amount = provisional(facts, "unit_price");
   const currency = provisional(facts, "price_currency");
   const priceBasis = provisional(facts, "price_basis");
-  const tip = tipOf(inquiry);
   return {
     inquiryId: inquiry.id,
     company: inquiry.envelope.counterparty?.company ?? inquiry.envelope.to,
     receivedOn: inquiry.approved_at,
     leadWeeks: weeks(lead),
-    nextWeek: tip?.result.forecast?.week ?? null,
     basis,
     certainty,
     price: amount !== null && currency !== null && priceBasis !== null
@@ -282,7 +290,13 @@ export async function loadPilotWork(ctx: LiveContext, projectId: string): Promis
   ]);
   const labels = new Map([...packages.values()].map((pkg) => [pkg.code, pkg.label]));
   const label = (code: string | null) => labels.get(code ?? "") ?? code ?? "this package";
-  const cards = inquiries.map((inquiry) => inquiryCard(inquiry, labels));
+  const answeredAt = new Map<string, Date>();
+  for (const answer of answers) {
+    const followup = followups.find((row) => row.id === answer.followup_id);
+    if (followup) answeredAt.set(followup.inquiry_id, answer.created_at);
+  }
+  const cards = inquiries.map((inquiry) => ({ ...inquiryCard(inquiry, labels),
+    answeredOn: answeredAt.get(inquiry.id) ?? null }));
   const answered = inquiries.filter((inquiry) => inquiry.register_reviewed_by);
   const answersByPackage: PilotPackageAnswers[] = [...new Set(answered.map((inquiry) => inquiry.package_code ?? ""))]
     .map((code) => answersFor(code, label(code), answered.filter((inquiry) => (inquiry.package_code ?? "") === code)));
@@ -293,8 +307,12 @@ export async function loadPilotWork(ctx: LiveContext, projectId: string): Promis
     const existing = byPackage.get(line.packageCode);
     if (!existing || (existing.week === null && line.week !== null)) byPackage.set(line.packageCode, line);
   }
-  const prepared = new Map(followups.filter((followup) => followup.status === "draft")
-    .map((followup) => [followup.inquiry_id, { id: followup.id, bodyText: followup.envelope.bodyText }]));
+  // A draft is only on the screen while it is written against the week the record states now.
+  const current = new Map(inquiries.map((inquiry) => [inquiry.id, tipOf(inquiry)?.id ?? null]));
+  const liveDrafts = followups.filter((followup) => followup.status === "draft" &&
+    followup.forecast_revision_id === current.get(followup.inquiry_id));
+  const prepared = new Map(liveDrafts.map((followup) => [followup.inquiry_id,
+    { id: followup.id, bodyText: followup.envelope.bodyText }]));
   // What each trade said most recently, so a card names the condition the trade itself attached.
   const { rows: said } = await ctx.db.query<{ inquiry_id: string; facts: PilotFact[] }>(
     `select f.inquiry_id, v.reviewed_register->'proposal'->'facts' as facts
@@ -318,7 +336,9 @@ export async function loadPilotWork(ctx: LiveContext, projectId: string): Promis
     const answer = answers.find((row) => row.followup_id === followup.id) ?? null;
     return {
       id: followup.id,
-      text: oneLine(followup.envelope.subject),
+      text: [label(inquiry?.package_code ?? null), oneLine(followup.envelope.selection ?? "").replace(/^./,
+        (first) => first === first.toUpperCase() && first !== first.toLowerCase() ? first.toLowerCase() : first)]
+        .filter(Boolean).join(" · "),
       who: inquiry?.envelope.counterparty?.company ?? "",
       state: answer ? "answered" : "open",
       answeredOn: answer?.created_at ?? null,
@@ -326,6 +346,11 @@ export async function loadPilotWork(ctx: LiveContext, projectId: string): Promis
   });
   return {
     inquiries: cards,
+    questions: liveDrafts.map((followup) => {
+      const inquiry = inquiries.find((row) => row.id === followup.inquiry_id);
+      return { id: followup.id, who: inquiry?.envelope.counterparty?.company ?? "",
+        label: label(inquiry?.package_code ?? null), bodyText: followup.envelope.bodyText };
+    }),
     answers: answersByPackage,
     schedule: [...byPackage.values()].sort((left, right) => (left.needByWeek ?? 999) - (right.needByWeek ?? 999)),
     change,

@@ -129,7 +129,8 @@ function Project({ project, research, work }: { project: PilotProject; research:
         ) : null}
       </div>
 
-      {work ? <NeedsYou change={work.change} drafts={drafts} /> : null}
+      {work ? <NeedsYou change={work.change} questions={work.questions.filter((question) =>
+        question.id !== work.change?.followupId)} drafts={drafts} /> : null}
       {work && work.schedule.length ? <Schedule lines={work.schedule} /> : null}
       {work && work.answers.length ? <Answers packages={work.answers} /> : null}
       {work && work.inquiries.length ? <InquiryLog inquiries={work.inquiries} drafts={drafts.length} /> : null}
@@ -212,7 +213,11 @@ function Project({ project, research, work }: { project: PilotProject; research:
  * question that settles it, or else the inquiries Pier prepared and nothing else. When neither is
  * waiting, the screen says so in one line rather than leaving a gap.
  */
-function NeedsYou({ change, drafts }: { change: PilotChange | null; drafts: PilotInquiryCard[] }) {
+function NeedsYou({ change, questions, drafts }: { change: PilotChange | null; questions: PilotQuestion[];
+  drafts: PilotInquiryCard[] }) {
+  if (!change && !questions.length && !drafts.length) {
+    return <p className="text-sm text-muted">{pilotCopy.work.nothingNeedsYou}</p>;
+  }
   if (change) {
     return (
       <section aria-labelledby="needs-you">
@@ -238,19 +243,36 @@ function NeedsYou({ change, drafts }: { change: PilotChange | null; drafts: Pilo
       </section>
     );
   }
-  if (drafts.length) {
-    return (
-      <section aria-labelledby="needs-you">
-        <h3 id="needs-you" className="mb-3 text-sm font-semibold tracking-wide text-muted uppercase">
-          {pilotCopy.work.needsYou}
-        </h3>
-        <div className="space-y-3">
-          {drafts.map((inquiry) => <PreparedInquiry key={inquiry.id} inquiry={inquiry} />)}
+  return (
+    <section aria-labelledby="needs-you">
+      <h3 id="needs-you" className="mb-3 text-sm font-semibold tracking-wide text-muted uppercase">
+        {pilotCopy.work.needsYou}
+      </h3>
+      <div className="space-y-3">
+        {questions.map((question) => <PreparedQuestion key={question.id} question={question} />)}
+        {drafts.map((inquiry) => <PreparedInquiry key={inquiry.id} inquiry={inquiry} />)}
+      </div>
+    </section>
+  );
+}
+
+/** One prepared question: what Pier would ask, and the one action that sends it. */
+function PreparedQuestion({ question }: { question: PilotQuestion }) {
+  return (
+    <Card className="overflow-hidden">
+      <div className="space-y-3 px-5 py-4 sm:px-6">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h4 className="font-semibold text-fg">{question.who}</h4>
+          <span className="text-sm text-muted">{question.label}</span>
         </div>
-      </section>
-    );
-  }
-  return <p className="text-sm text-muted">{pilotCopy.work.nothingNeedsYou}</p>;
+        <div className="rounded-md border border-divider bg-surface p-3">
+          <p className="mb-1 text-sm font-medium text-fg">{pilotCopy.work.question}</p>
+          <p className="whitespace-pre-line text-sm text-muted">{question.bodyText}</p>
+        </div>
+        <ApproveQuestion followupId={question.id} />
+      </div>
+    </Card>
+  );
 }
 
 /** One prepared inquiry: who it is for, what it asks, when it asks for an answer, and the three actions. */
@@ -326,7 +348,7 @@ function Answers({ packages }: { packages: PilotPackageAnswers[] }) {
               <ul className="space-y-2">
                 {pkg.offers.map((offer) => (
                   <li key={offer.inquiryId} className="text-sm">
-                    <p className="text-fg">{pilotCopy.work.offer(offer.company, offer.leadWeeks, offer.nextWeek)}</p>
+                    <p className="text-fg">{pilotCopy.work.offer(offer.company, offer.leadWeeks)}</p>
                     {offer.price ? (
                       <p className="text-muted">{pilotCopy.work.price(offer.price.amount, offer.price.currency, offer.price.basis)}</p>
                     ) : null}
@@ -384,7 +406,9 @@ function OpenItems({ items }: { items: PilotItem[] }) {
         {items.map((item) => (
           <li key={item.id} className="flex flex-wrap justify-between gap-2">
             <span className="text-fg">{item.text}</span>
-            <span className="text-muted">{item.state === "answered" ? pilotCopy.work.itemAnswered : pilotCopy.work.itemOpen}</span>
+            <span className="text-muted">
+              {item.state === "answered" ? pilotCopy.work.itemAnswered(item.answeredOn) : pilotCopy.work.itemOpen}
+            </span>
           </li>
         ))}
       </ul>

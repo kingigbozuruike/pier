@@ -184,10 +184,14 @@ it("carries one job from the prepared inquiries to the exported register", async
   const asked = await loadPilotWork(ctx, projectId);
   const question = asked.items.find((item) => item.state === "open")!;
   expect(question.who).toBe("Kestrel Iron Works LLC");
-  expect(question.text).toContain("Re:");
+  // The item says what was asked, not the email's subject line, which a person already knows.
+  expect(question.text).toBe("Structural steel framing and steel deck · what would make the lead time "
+    + "a commitment");
   expect(asked.change).toBeNull();
 
   await sendQuestion(ctx, projectId, question.id);
+  // One question at a time: while that one is out and unanswered, Pier does not draft the next.
+  expect(await prepareQuestions(ctx, projectId)).toBe(0);
   await settle();
   await readReplies(ctx, projectId, model(), await lookAtMailbox(ctx));
 
