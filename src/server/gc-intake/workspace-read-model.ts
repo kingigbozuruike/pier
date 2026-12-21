@@ -100,7 +100,11 @@ export interface GcLiveInquiryView {
   envelope: { from: string; to: string; subject: string; bodyText: string; projectId: string; returnBy?: string | null;
     /** The package and directory contact the approved digest pins; absent on an older unpinned row. */
     package?: { code: string; scope: string; needByWeek: number | null };
-    counterparty?: { id: string; trade: string; company: string; address: string } } | null;
+    counterparty?: { id: string; trade: string; company: string; address: string };
+    /** The exact documents this inquiry carries, as the approval pinned them. */
+    attachments?: { filename: string; contentType: string; byteSize: number; sha256: string }[];
+    /** How far the design had developed when the inquiry was drafted. */
+    readiness?: string | null } | null;
   sha256: string;
   approvedAt: Date | null;
   approvedByName: string | null;

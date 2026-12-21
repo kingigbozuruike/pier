@@ -60,7 +60,10 @@ interface InquiryRow {
   id: string;
   status: "draft" | "approved" | "sending" | "provider_accepted" | "uncertain";
   envelope: { from: string; to: string; subject: string; bodyText: string; projectId: string; returnBy?: string | null;
-    package?: { code: string; scope: string; needByWeek: number | null }; counterparty?: LiveCounterparty };
+    package?: { code: string; scope: string; needByWeek: number | null }; counterparty?: LiveCounterparty;
+    attachments?: { documentId: string; artifactId: string; filename: string; contentType: string; sha256: string;
+      byteSize: number }[];
+    readiness?: string | null };
   /** The pinned package and directory contact; null only on a row drafted before a contact was required. */
   package_code: string | null;
   contact_id: string | null;
@@ -644,7 +647,7 @@ export function createLiveWorkspaceAdapter(ctx: LiveWorkspaceSource): GcWorkspac
         ? (await listRejectedLiveIntakes(intakeCtx)).map((row) => toLiveIntakeView(row, attachments.get(row.id) ?? []))
         : [];
       const label = leaseHealthy ? "Live Gmail test pilot (expires ≤168h)"
-        : "Live Gmail test pilot (content withheld: retention lease unavailable)";
+        : "Live Gmail test pilot (message text not kept: mail retention is not running)";
       return {
         label, transport: "live",
         project,
