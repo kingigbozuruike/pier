@@ -70,6 +70,18 @@ Monday 4 January 2027. A week number is Monday to Sunday; week 1 is the week of 
 The owner expects procurement to be planned against the milestones above, not after the design
 development set is issued. Three points govern that expectation.
 
+The packages the owner expects to procure for the base building are listed below. The week is the
+required-on-site week counted from the notice to proceed, the date beside it is the Monday of that week, and
+depends on names the package whose progress gates this one.
+
+| Package | Scope | Required on site | Depends on |
+| --- | --- | --- | --- |
+| steel | Structural steel framing and steel deck | week 48 (2027-11-29) | - |
+| roofing | Roof assembly and roof accessories | week 52 (2027-12-27) | steel |
+| cooling | Packaged cooling equipment and air handling | week 54 (2028-01-10) | - |
+| switchgear | Main electrical switchgear and distribution | week 56 (2028-01-24) | cooling |
+| glazing | Unitized curtain wall and storefront glazing | week 58 (2028-02-07) | steel |
+
 - Package required-on-site dates in the attached schedule are owner requirements. A trade that cannot
   meet one is expected to say so with a reason and with what would change it.
 - The owner will consider an alternative material, mill or supplier route that recovers a required-on-site

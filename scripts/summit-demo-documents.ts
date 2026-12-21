@@ -10,6 +10,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { readAttachmentText } from "../src/server/gc-intake/attachment-text";
+import { readBodyPackageTable } from "../src/server/gc-intake/body-packages";
 import { markdownLines, textDocument, type DocumentLine } from "./lib/pdf-text-document";
 
 const projectName = "Summit Office Development";
@@ -173,6 +174,12 @@ Monday 4 January 2027. A week number is Monday to Sunday; week 1 is the week of 
 
 The owner expects procurement to be planned against the milestones above, not after the design
 development set is issued. Three points govern that expectation.
+
+The packages the owner expects to procure for the base building are listed below. The week is the
+required-on-site week counted from the notice to proceed, the date beside it is the Monday of that week, and
+depends on names the package whose progress gates this one.
+
+${packageProgramTable()}
 
 - Package required-on-site dates in the attached schedule are owner requirements. A trade that cannot
   meet one is expected to say so with a reason and with what would change it.
@@ -455,6 +462,13 @@ function csvCell(value: string) {
   return /[",\n]/.test(value) ? `"${value.replaceAll('"', '""')}"` : value;
 }
 
+/** The owner program's package table, generated from the same rows the schedule dates come from. */
+function packageProgramTable() {
+  return ["| Package | Scope | Required on site | Depends on |", "| --- | --- | --- | --- |",
+    ...packages.map((item) => `| ${item.code} | ${item.scope} | week ${item.needByWeek} (${weekDate(item.needByWeek)}) | `
+      + `${item.dependsOn || "-"} |`)].join("\n");
+}
+
 function scheduleCsv() {
   const header = ["row_type", "id", "name", "phase", "project_week", "date", "procurement_start_week",
     "procurement_start_date", "required_on_site_week", "required_on_site_date", "install_complete_week",
@@ -529,41 +543,41 @@ function projectEmail() {
 
 Morgan,
 
-Summit Ridge Development has released the schematic design package for the Summit Office Development
-so Breakwater can begin preconstruction procurement. The owner wants procurement exposure against the
-preliminary schedule before the design development set is issued.
+Summit Ridge Development has released the schematic design package for the Summit Office Development,
+and Cordelia asked us to get it to you now rather than after the design development set. The owner wants
+to know what the procurement exposure looks like against the preliminary schedule before we develop the
+design any further.
 
 Project name: Summit Office Development
 Job reference: SUM-104
 Location: 1180 Kestrel Parkway, Summit Ridge, Colorado
-Owner: Summit Ridge Development LLC
-Architect: Halstead & Pike Architects
-Project phase: Schematic design, approximately 60 percent complete
-Scope: Base building shell and core for Levels 1-9 plus two levels of below-grade parking
-Program: 239,600 gsf above grade, 93,600 sf below grade, 282 parking stalls
-Schedule basis: Project week 1 begins Monday 4 January 2027, the week of the owner's notice to proceed
-Target milestones: Phase 1 shell and core complete 1 September 2028, Phase 2 complete 1 November 2028, final completion 15 December 2028
+Project phase: Schematic design, about 60 percent complete
 
-Attachments:
-1. SRD-2614-PGM-003 Rev 3, Owner Project Program and Milestone Requirements (PDF and markdown)
-2. HPA-2614-SD-100 Rev 0, Schematic Design Narrative and Outline Specification (PDF)
-3. SRD-2614-SCH-001 Rev A, Preliminary Milestone Schedule with package required-on-site dates (CSV and PDF)
+It is a nine-storey office building over two levels of below-grade parking: 239,600 square feet above
+grade and 93,600 below, with a cast-in-place parking structure and a structural steel tower above Level 1.
+Phase 1 is Levels 1 to 5 and the podium, and Phase 2 is Levels 6 to 9 and the penthouse.
 
-The packages the owner expects to procure, with required-on-site weeks counted from project week 1:
+I am sending three documents. "SRD-2614-PGM-003 Rev 3, Owner Project Program and Milestone Requirements"
+sets out the uses, the floor areas, the phasing and the owner's target milestones, and it lists the
+packages the owner expects to procure with the week each one is needed on site. "HPA-2614-SD-100 Rev 0,
+Schematic Design Narrative and Outline Specification" is my narrative: the structural, mechanical,
+electrical, roofing and glazing design intent, how mature each discipline actually is, and the
+information we still owe you. "SRD-2614-SCH-001 Rev A, Preliminary Milestone Schedule" carries the dates
+both ways, as project weeks counted from the notice to proceed in the week of Monday 4 January 2027 and
+as the Monday of that week.
 
-package_code,project_name,job_reference,scope,need_by_week,depends_on
-steel,Summit Office Development,SUM-104,Structural steel framing and steel deck,48,
-roofing,Summit Office Development,SUM-104,Roof assembly and roof accessories,52,steel
-cooling,Summit Office Development,SUM-104,Packaged cooling equipment and air handling,54,
-switchgear,Summit Office Development,SUM-104,Main electrical switchgear and distribution,56,cooling
-glazing,Summit Office Development,SUM-104,Unitized curtain wall and storefront glazing,58,steel
+The dates that matter most are these. The owner needs structural steel on site in week 48, which is
+Monday 29 November 2027. The low roofs have to be dry in early 2028 so Levels 1 to 5 can be closed up
+before the summer. Phase 1 shell and core has to be complete on 1 September 2028, Phase 2 on 1 November
+2028, and the whole job closed out by 15 December 2028.
 
-The design narrative lists the information that is still outstanding for each package. The owner is not
-asking for binding bids at this stage. A preliminary lead time, an indicative price where you can give one
-without a full takeoff, and your exclusions are what we need.
+Two questions, please. First, for any package you carry where that required-on-site week looks
+impossible, tell us what would have to change, whether that is a different mill, a different sequence or a
+cost premium. Second, tell us which single outstanding design item is actually holding your release, so we
+know what to chase first. An indicative price is welcome where you can give one without a full takeoff, but
+nobody is being asked to bid: the design is not developed enough for that and the owner knows it.
 
-Two questions please. For any package where the schedule week looks impossible, tell us what would have to
-change. And tell us which single outstanding design item is holding your release.
+The owner's program is firm on those milestone dates, so please do not soften them in your reply.
 
 Please reply by 23 December 2026 to Breakwater preconstruction.
 
@@ -592,6 +606,13 @@ function write(name: string, bytes: Buffer | string) {
 async function main() {
   const email = projectEmail();
   if (Buffer.byteLength(email) > 4_096) throw new Error("The project email body must fit in 4096 bytes");
+  if (readBodyPackageTable(email).state !== "not_read") {
+    throw new Error("The project email must read as prose: the packages come from the attached documents");
+  }
+  for (const item of packages) {
+    const row = `| ${item.code} | ${item.scope} | week ${item.needByWeek} (${weekDate(item.needByWeek)}) | `;
+    if (!ownerProgram.includes(row)) throw new Error(`The owner program must state ${item.code} week ${item.needByWeek}`);
+  }
   const written = [
     write("owner-program.md", ownerProgram),
     write("owner-program.pdf", textDocument({
