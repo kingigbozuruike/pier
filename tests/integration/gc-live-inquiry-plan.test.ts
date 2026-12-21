@@ -118,6 +118,8 @@ it("plans a project's cited packages, prepares grounded inquiries, and sends onl
   expect(steel.scope).toBe("Structural steel framing for levels 1-9, first delivery at week 48");
   expect(steel.scopeSource).toContain("architect-schematic-design.pdf · line 10");
   expect(steel.needBy).toBe("week 48");
+  // The same need-by as a week, so the later baseline step opens prefilled instead of asking for it.
+  expect(steel.needByWeek).toBe(48);
   expect(steel.readiness).toBe("schematic");
   expect(steel.attachments.map((item) => item.filename)).toEqual(["architect-schematic-design.pdf"]);
   // Preferred first, the alternate offered for a like-for-like comparison, and a pending firm never offered.
@@ -171,8 +173,10 @@ it("refuses to send a document that changed after approval", async () => {
     reason: "That package and contact are not in this project's plan." }] });
 
   await prepareLiveInquiries(ctx, seed.projectId, [{ packageCode: "steel", contactId: "steel-a" }], model);
-  const { rows: [row] } = await getPool().query<{ id: string; envelope_sha256: string }>(
-    "select id, envelope_sha256 from gc_gmail_test_inquiries where project_id = $1", [seed.projectId]);
+  const { rows: [row] } = await getPool().query<{ id: string; envelope_sha256: string; envelope: { package: unknown } }>(
+    "select id, envelope_sha256, envelope from gc_gmail_test_inquiries where project_id = $1", [seed.projectId]);
+  // The approved envelope carries the need-by week the plan cites, which is what the baseline prefills from.
+  expect(row!.envelope.package).toMatchObject({ code: "steel", needByWeek: 48 });
   await approveLiveInquiry(ctx, row!.id, row!.envelope_sha256);
   // The stored bytes no longer match the digest the operator approved.
   const { rows: [artifact] } = await getPool().query<{ storage_key: string }>(

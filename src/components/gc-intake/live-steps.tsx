@@ -8,14 +8,32 @@ import type { GcAcceptStepView, GcLiveStepsView } from "@/server/gc-intake/works
 
 type Step = "draft" | "accept" | "close" | "baseline" | "rebaseline" | "confirm" | "resolve-confirm";
 
+interface StepField {
+  name: string;
+  label: string;
+  multiline?: boolean;
+  required?: boolean;
+  value?: string;
+  type?: "text" | "date" | "number";
+  hint?: string;
+  /** Where the value came from, shown beside the label: a record the operator is copying or a default. */
+  source?: "record" | "default";
+  /** A unit shown inside the field, so it survives a label that wraps on a phone. */
+  prefix?: string;
+  suffix?: string;
+  /** Only shown (and required) while another field of this step has this value. */
+  showWhen?: { name: string; value: string };
+}
+
 interface StepView {
   kind: Step;
   refId: string;
   title: string;
   summary: string;
   hidden: Record<string, string>;
-  fields: { name: string; label: string; multiline?: boolean; required?: boolean; value?: string;
-    type?: "text" | "date" | "number"; hint?: string }[];
+  fields: StepField[];
+  /** Named groups of fields, rendered as fieldsets in the order they are listed here. */
+  groups?: { legend: string; names: string[] }[];
   choices?: { name: string; legend: string; options: { value: string; label: string }[] };
   select?: { name: string; label: string; options: { value: string; label: string }[] };
   attest: string;
@@ -75,27 +93,37 @@ function stepsFor(steps: GcLiveStepsView, refId: string, members: { id: string; 
         + "and the lead time is the one the reply cites. Nothing is accepted into a forecast until this exists.",
       hidden: { sha256: steps.createBaseline.registerSha256 },
       fields: [
-        { name: "origin", label: "What is week 1 (for example the notice to proceed)",
+        { name: "requiredWeek", label: "Need-by week", type: "number", source: "record", prefix: "Week",
+          hint: "From the pinned package on this inquiry", value: prefill.requiredWeek === null ? "" : String(prefill.requiredWeek) },
+        { name: "originalLeadWeeks", label: "Lead weeks the reply cites", type: "number", source: "record", suffix: "weeks",
+          hint: "From the reviewed reply's cited lead time",
+          value: prefill.originalLeadWeeks === null ? "" : String(prefill.originalLeadWeeks) },
+        { name: "startWeek", label: "Release week", type: "number", source: "default", prefix: "Week",
+          hint: "Project week number the package is released", value: "16" },
+        { name: "origin", label: "What week 1 is", source: "default",
           value: "Project week 1, the owner's notice to proceed" },
-        { name: "startWeek", label: "Release assumed at project week", type: "number", value: "16" },
+        { name: "dependencyRationale", label: "How release and lead relate", source: "default",
+          value: "Package dependency only: one lead after one release" },
+        { name: "dependencyWeeks", label: "Overlap", type: "number", suffix: "weeks", showWhen: { name: "dependency", value: "overlap" },
+          hint: "Weeks the lead starts into the release" },
         { name: "startRationale", label: "Why that release week", value: "Assumed release at the foundations milestone" },
-        { name: "requiredWeek", label: "Required on site, project week", type: "number",
-          value: prefill.requiredWeek === null ? "" : String(prefill.requiredWeek) },
         { name: "requiredRationale", label: "Where the need-by week comes from",
           value: "The required-on-site week the project documents cite" },
-        { name: "originalLeadWeeks", label: "Lead weeks the reply cites", type: "number",
-          value: prefill.originalLeadWeeks === null ? "" : String(prefill.originalLeadWeeks) },
-        { name: "leadRationale", label: "Where that lead time comes from", value: "The supplier's own estimate in the recorded reply" },
-        { name: "dependencyRationale", label: "How release and lead relate", value: "Package dependency only: one lead after one release" },
-        { name: "dependencyWeeks", label: "Overlap weeks (only for an overlapping release)", type: "number", required: false, value: "0" },
+        { name: "leadRationale", label: "Where the lead time comes from", value: "The supplier's own estimate in the recorded reply" },
         { name: "reason", label: "Why this baseline", multiline: true,
           value: `Assumed release against the need-by week with the ${steps.createBaseline.packageLabel} lead time from the reply.` },
+      ],
+      groups: [
+        { legend: "From the record", names: ["requiredWeek", "originalLeadWeeks"] },
+        { legend: "Assumptions you are signing for",
+          names: ["startWeek", "origin", "dependencyRationale", "dependencyWeeks", "startRationale", "requiredRationale",
+            "leadRationale", "reason"] },
       ],
       choices: { name: "dependency", legend: "Release against lead time", options: [
         { value: "sequential", label: "Sequential — the lead starts when the release is complete" },
         { value: "overlap", label: "Overlap — the lead starts N weeks into the release" },
         { value: "unknown", label: "Unknown — the documents do not say" }] },
-      attest: "These weeks are my stated assumptions and the lead time is the one the reply cites.",
+      attest: "I reviewed the need-by week, the cited lead time and the assumptions above.",
       pinned: `Reviewed reply digest ${steps.createBaseline.registerSha256.slice(0, 8)}`,
       rows: [{ label: "Package", value: steps.createBaseline.packageLabel },
         { label: "Purpose", value: "A planning assumption record — not a supplier commitment, an award or a release." }],
@@ -238,13 +266,69 @@ function StepRow({ step, enabled, reason, action }: {
   </div>;
 }
 
+function NumberedField({ field, form }: { field: StepField; form: "number" }) {
+  void form;
+  const [value, setValue] = useState(field.value ?? "");
+  const [edited, setEdited] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  return <label className="block text-sm">
+    <span className="flex flex-wrap items-baseline gap-2 text-xs text-muted">
+      {field.label}
+      {field.source ? <Badge tone={field.source === "record" ? "info" : "neutral"}>
+        {field.source === "record" ? "From the record" : "Default"}</Badge> : null}
+      {dirty ? <span className="text-warning">Edited</span> : null}
+    </span>
+    <span className="mt-1 flex items-center gap-2">
+      {field.prefix ? <span aria-hidden="true" className="text-sm text-muted">{field.prefix}</span> : null}
+      <input name={field.name} type="number" inputMode="numeric" min={0} required={field.required !== false}
+        value={value} onChange={(event) => { setValue(event.target.value); setDirty(event.target.value !== (field.value ?? "")); }}
+        className="w-full rounded border border-divider bg-panel p-2" onBlur={() => setEdited(true)} data-edited={edited} />
+      {field.suffix ? <span aria-hidden="true" className="text-sm text-muted">{field.suffix}</span> : null}
+    </span>
+    {field.hint ? <span className="mt-1 block text-xs text-muted">{field.hint}</span> : null}
+  </label>;
+}
+
 function StepDialog({ step, action, close }: { step: StepView; action: (state: ActionState, form: FormData) => Promise<ActionState>; close: () => void }) {
   const [state, submit, pending] = useActionState(action, INITIAL_ACTION_STATE);
+  const [attested, setAttested] = useState(false);
+  const [choice, setChoice] = useState<Record<string, string>>(() =>
+    Object.fromEntries(step.choices ? [[step.choices.name, step.choices.options[0]?.value ?? ""]] : []));
   const error = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (state.message) error.current?.focus();
     if (state.ok) close();
   }, [state, close]);
+  const visible = (field: StepField) => !field.showWhen || choice[field.showWhen.name] === field.showWhen.value;
+  const renderField = (field: StepField) => {
+    if (!visible(field)) return null;
+    if (field.type === "number") return <NumberedField key={field.name} field={field} form="number" />;
+    return <label key={field.name} className="block text-sm">
+      <span className="flex flex-wrap items-baseline gap-2 text-xs text-muted">
+        {field.label}
+        {field.source ? <Badge tone={field.source === "record" ? "info" : "neutral"}>
+          {field.source === "record" ? "From the record" : "Default"}</Badge> : null}
+      </span>
+      {field.multiline ? <textarea name={field.name} rows={6} required={field.required !== false}
+        defaultValue={field.value} className="mt-1 w-full rounded border border-divider bg-panel p-2" />
+        : <input name={field.name} type={field.type ?? "text"} required={field.required !== false}
+          defaultValue={field.value} className="mt-1 w-full rounded border border-divider bg-panel p-2" />}
+      {field.hint ? <span className="mt-1 block text-xs text-muted">{field.hint}</span> : null}
+    </label>;
+  };
+  const groups = step.groups?.length
+    ? step.groups.map((group) => ({ legend: group.legend,
+      fields: group.names.flatMap((name) => step.fields.filter((field) => field.name === name)) }))
+    : [{ legend: null as string | null, fields: step.fields }];
+  const choices = step.choices ? <fieldset className="space-y-2">
+    <legend className="text-xs text-muted">{step.choices.legend}</legend>
+    {step.choices.options.map((option, index) => <label key={option.value} className="flex min-h-11 items-center gap-3 text-sm">
+      <input type="radio" name={step.choices!.name} value={option.value} required defaultChecked={index === 0}
+        className="size-5 shrink-0 accent-primary"
+        onChange={() => setChoice((current) => ({ ...current, [step.choices!.name]: option.value }))} />
+      {option.label}
+    </label>)}
+  </fieldset> : null;
   return <ReviewDialog title={step.title} locked={pending} onClose={close}>
     <form action={submit} className="space-y-4 p-5">
       <input type="hidden" name="kind" value={step.kind} />
@@ -255,15 +339,15 @@ function StepDialog({ step, action, close }: { step: StepView; action: (state: A
         <dt className="text-xs text-muted">{row.label}</dt>
         <dd className="wrap-anywhere">{row.value}</dd>
       </div>)}</dl> : null}
-      {step.fields.map((field) => <label key={field.name} className="block text-sm">
-        <span className="text-xs text-muted">{field.label}</span>
-        {field.multiline ? <textarea name={field.name} rows={6} required defaultValue={field.value}
-          className="mt-1 w-full rounded border border-divider bg-panel p-2" />
-          : <input name={field.name} type={field.type ?? "text"} required={field.required !== false}
-            defaultValue={field.value} min={field.type === "number" ? 0 : undefined}
-            className="mt-1 w-full rounded border border-divider bg-panel p-2" />}
-        {field.hint ? <span className="mt-1 block text-xs text-muted">{field.hint}</span> : null}
-      </label>)}
+      {groups.map((group, index) => <div key={group.legend ?? `group-${index}`} className="space-y-3">
+        {index > 0 && choices ? choices : null}
+        {group.legend ? <fieldset className="space-y-3">
+          <legend className="text-sm font-semibold">{group.legend}</legend>
+          {group.fields.filter(visible).map(renderField)}
+        </fieldset> : group.fields.filter(visible).map(renderField)}
+        {index === 0 && !step.groups?.length && choices ? choices : null}
+      </div>)}
+      {!step.groups?.length && !choices ? null : null}
       {step.select ? <label className="block text-sm">
         <span className="text-xs text-muted">{step.select.label}</span>
         <select name={step.select.name} required defaultValue={step.select.options[0]?.value}
@@ -271,22 +355,16 @@ function StepDialog({ step, action, close }: { step: StepView; action: (state: A
           {step.select.options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
         </select>
       </label> : null}
-      {step.choices ? <fieldset className="space-y-2">
-        <legend className="text-xs text-muted">{step.choices.legend}</legend>
-        {step.choices.options.map((option, index) => <label key={option.value} className="flex min-h-11 items-center gap-3 text-sm">
-          <input type="radio" name={step.choices!.name} value={option.value} required defaultChecked={index === 0}
-            className="size-5 shrink-0 accent-primary" />
-          {option.label}
-        </label>)}
-      </fieldset> : null}
       <Callout tone="info">{step.caveat ?? "This writes the expiring pilot store only. Nothing is sent and no supplier, spend or purchase is connected."}</Callout>
       <label className="flex min-h-11 items-center gap-3 text-sm">
-        <input type="checkbox" name="confirmed" value="on" className="size-5 shrink-0 accent-primary" required />
+        <input type="checkbox" name="confirmed" value="on" className="size-5 shrink-0 accent-primary" required
+          checked={attested} onChange={(event) => setAttested(event.target.checked)} />
         {step.attest}
       </label>
+      {!attested ? <p className="text-xs text-muted">Tick the line above to enable this button.</p> : null}
       {state.message && !state.ok ? <div ref={error} tabIndex={-1}><Callout role="alert" tone={state.conflict ? "warning" : "danger"}>{state.message}</Callout></div> : null}
       <div className="flex flex-col gap-2 sm:flex-row">
-        <button type="submit" className="btn btn-primary" disabled={pending}>{pending ? "Recording…" : step.submit}</button>
+        <button type="submit" className="btn btn-primary" disabled={pending || !attested}>{pending ? "Recording…" : step.submit}</button>
         <button type="button" className="btn btn-secondary" disabled={pending} onClick={close}>Cancel</button>
       </div>
     </form>

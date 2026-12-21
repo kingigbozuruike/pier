@@ -237,6 +237,14 @@ it("records the first forecast baseline from the reviewed reply, in the workspac
     .rejects.toThrow(/does not belong to this project/);
   await expect(withLease(() => createBaselineFromWorkspace(ctx, projectId, inquiryId, { ...input, sha256: "0".repeat(64) })))
     .rejects.toThrow(/Register is not reviewed with that exact digest/);
+  // A blank or zero week never becomes a baseline: weeks are whole positive numbers, and an overlap of
+  // nothing is sequential wearing an overlap label, so it is refused rather than recorded as zero.
+  await expect(withLease(() => createBaselineFromWorkspace(ctx, projectId, inquiryId, { ...input, requiredWeek: 0 })))
+    .rejects.toThrow();
+  await expect(withLease(() => createBaselineFromWorkspace(ctx, projectId, inquiryId, { ...input, startWeek: 0 })))
+    .rejects.toThrow();
+  await expect(withLease(() => createBaselineFromWorkspace(ctx, projectId, inquiryId,
+    { ...input, dependency: { kind: "overlap", weeks: -1, rationale: "Overlap only" } }))).rejects.toThrow();
 
   const recorded = await withLease(() => createBaselineFromWorkspace(ctx, projectId, inquiryId, input));
   expect(recorded.sha256).toMatch(/^[0-9a-f]{64}$/);
