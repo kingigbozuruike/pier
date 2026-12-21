@@ -1,13 +1,15 @@
 # Summit Office Development: presenter's script
 
-A click-by-click run of the Summit job for an audience, from the architect's email to the exported register.
-Every step is a click in Pier. The only things typed are the words a person would type in a message.
+A click-by-click run of the Summit job for an audience, from the architect's email to the exported register. The
+only things typed are the words a person would type in a message, and the two steps still without a control are
+marked so nobody has to pretend.
 
-Two labels need care. Anything marked **⟨57⟩** is owned by the intake and reply work, and anything marked
-**⟨59⟩** by the proposal and send work; the button names in those steps are written as they are expected to
-read and must be checked against the built screen before the run. Where a ⟨57⟩ or ⟨59⟩ step still opens in a
-terminal on the day, say so and keep the same order: the audience must never see a message id pasted or a
-command typed. Everything else is the labels the product has today.
+Every button named below was checked against the build at `3634e237`, which carries the project inbox
+(pier#99) and the inquiry preparation flow (pier#100). Two steps are still not clicks, and **⟨open⟩** marks
+both: the initial forecast baseline, and the follow-up decision draft that the workspace then approves. Until
+they have controls, the presenter records them before the audience joins and says plainly, when they come up,
+that those two steps are not clicks yet. Everything between them — every send, reply, revision, acceptance and
+closure — is a click, and no message id is pasted anywhere.
 
 Say nothing on screen that describes the project as a simulation. The company and the job are fictional; the
 product, the mailbox, the sends and the readings are not. If someone asks, the answer is: "the project is a
@@ -36,7 +38,7 @@ the owner's program, the schematic narrative and a preliminary schedule. This is
 contractor actually gets — no takeoff, no spreadsheet of packages, just a design package and two questions."
 
 **Click:** **Check mail** in the **Project inbox** — the page also checks by itself when it opens — then
-**Review this message** on the new card ⟨57⟩. No message id is typed any way, and no terminal appears on
+**Review this message** on the new card. No message id is typed any way, and no terminal appears on
 screen.
 
 **Appears:** the message with its sender, subject, thread, the five attachments with their type and size, and
@@ -48,8 +50,9 @@ the body as received.
 every value from. If a document does not state something, it stays empty rather than being filled in."
 
 **Click:** **Read this message** to see the sender, subject, the five attachments with their type and size and
-the exact body; tick "I read this exact body and these attachments…", then **Record intake** ⟨57⟩. The five
-documents are classified in that one metered step, so nothing else is clicked to read them.
+the exact body, tick "I read this exact body and these attachments, and I am recording this message once.",
+then **Record intake**. The five documents are classified in that one metered step, so nothing else is clicked
+to read them.
 
 **Appears:** a reading per document with a quote and a line for every value it proposes: the project name, the
 job reference, the location, the phase, and the candidate packages — steel, roofing, cooling, switchgear and
@@ -63,8 +66,8 @@ cooling, and roofing and glazing wait on steel."
 
 ## Act 3 — the project exists (1 minute)
 
-**Click:** **Create a project** ⟨57⟩, name and job reference confirmed from the reading, then **Record
-decision** / **Create project**.
+**Click:** the **Create a project** option, confirm the name and job reference the reading prefilled, give the
+reason, tick the decision sentence, then **Record decision**.
 
 **Appears:** the project page, with the documents kept as received and a link to the cited packages.
 
@@ -82,29 +85,48 @@ with the week it is needed and the packages it blocks."
 
 **Appears:** the gaps with their reference numbers, and the package cards naming the gap that holds each one.
 
-## Act 5 — two inquiries, on steel (4 minutes)
+## Act 5 — prepare the inquiries, send the two on steel (6 minutes)
 
-**Say:** "The owner wants to know what the schedule exposure is. So we ask the two steel firms on our approved
-directory — one supply-and-fabricate, one fabricate-and-erect — for a lead time, a basis, exclusions and an
-indicative price. Not a bid: the design is not ready for a bid."
+**Say:** "The owner wants to know what the schedule exposure is. Pier has the scope, the required-on-site week
+and the design maturity from the documents, so it can prepare the questions itself. What it will not do is
+choose who to ask without me, or send anything."
 
-**Click:** on the steel package, draft the inquiry ⟨59⟩, then **Review exact inquiry** → read recipient,
-subject, body, attachments and the return-by date → **Approve exact inquiry** → **Send live now**.
+**Click:** **Prepare trade inquiries** in the workspace header. The screen of that name lists every package
+with, top to bottom: **Scope the documents cite** and the line it came from, **Required on site**, **Design
+maturity** and **Depends on**; **Still open from the documents**; **Documents the inquiry carries** (or "None
+— this inquiry is text only"); and **Approved contacts to invite, preferred first**.
 
-**Appears:** `Sent and recorded` with the receipt, and the reply clock moving to `awaiting reply · return by
-<date>`.
+**Point at the steel card:** two rows. **Kestrel Iron Works LLC** carries a `Recommended` badge and its box is
+already ticked. **Ridgeline Steel Fabricators** sits under it with an empty box.
 
-**Say:** "The recipients are the directory's own addresses, and I approved the exact words before anything
-left. Pier will not send this twice."
+**Click:** tick Ridgeline. The button at the foot of the screen changes from **Prepare 5 inquiries** to
+**Prepare 6 inquiries**. Tick "I reviewed the packages, the recipients and the documents each inquiry
+carries.", then **Prepare 6 inquiries**.
 
-Repeat for the second steel firm.
+**Appears:** `6 inquiries drafted and waiting for exact approval. Nothing was sent.` and **Review the drafts**,
+which goes back to the workspace.
+
+**Say, before moving on:** "Two invitations on steel is deliberate. The badge says recommended, not only, and
+the second firm is there so the comparison is independent rather than a negotiation. Nothing has left the
+building — those are drafts."
+
+**Then, one draft at a time:** **Review exact inquiry** → read the recipient, subject, body, attachments,
+pinned basis and return-by date → tick → **Approve exact inquiry** → **Send live now**.
+
+**Appears per draft:** `Sent and recorded` with the receipt, and that package's reply clock moving to
+`awaiting reply · return by <date>`.
+
+**Say:** "The recipients are the directory's own addresses, and I approved the exact words, one firm at a time.
+Pier will not send any of this twice."
+
+Finish both steel drafts before moving on: the comparison needs both.
 
 ## Act 6 — the replies come back (5 minutes)
 
 **Send:** Dale's and Priya's first replies from [the replies folder](replies/).
 
 **Click:** press **Check mail** in the **Project inbox**; the reply appears under the inquiry's own package
-card in **Replies to this inquiry** ⟨57⟩, so no id is looked up. **Review reply** → **Read this reply** shows
+card in **Replies to this inquiry**, so no id is looked up. **Review reply** → **Read this reply** shows
 the sender header, the Message-ID read from the reply itself and Gmail's authentication result beside the
 body; tick and press **Record and interpret this reply**, then **Review this reply** → **Mark this reply
 reviewed**.
@@ -127,8 +149,12 @@ different scopes into one comparison, and it will not convert a currency or aver
 
 ## Act 8 — the forecast (3 minutes)
 
-**Click:** accept the reviewed reply as the forecast baseline and revision ⟨59⟩ — the cause and the release
-week come from the reply and the schedule, not from typing.
+**Click:** record the assumed baseline for the package ⟨open⟩, then **Accept this revision** on the reviewed
+reply. The release week comes from the schedule and the lead from the reply; nobody types a date.
+
+**If the baseline is still a command on the day:** record it before the audience joins, say during the run that
+this one step is not a click yet, and do not present it as if it were. Everything after it — every revision,
+every acceptance — is a click.
 
 **Appears:** **week 50, two weeks past the need**, with the baseline and the current forecast kept separate.
 
@@ -139,7 +165,9 @@ opens two weeks late."
 
 **Send:** Dale's revision, 40 weeks, with the mill position and the alternate route.
 
-**Click:** record and review the revision, then accept it as the next revision.
+**Click:** **Check mail**, then the same three steps as act 6 — **Review reply** → **Read this reply** → tick →
+**Record and interpret this reply** → **Review this reply** → **Mark this reply reviewed** — and then **Accept
+this revision** to make it the current forecast.
 
 **Appears:** **week 50 → week 56, eight weeks past the need, six weeks later than before**, with week 50 kept
 as the previous forecast.
@@ -152,7 +180,9 @@ quietly swap the two: it shows the conditions and asks for a decision."
 
 **Send:** Tomas's design-readiness reply.
 
-**Click:** record and review it, as above.
+**Click:** **Check mail** → **Review reply** → **Read this reply** → tick → **Record and interpret this reply**
+→ **Review this reply** → **Mark this reply reviewed**. Nothing is accepted as a forecast: this reply answers a
+design question, not a lead time.
 
 **Appears:** the cooling package's claimed load, unit sizes and weights, the frozen and unfrozen items, and
 the gap (`EN-06`, the glazing values) still open.
@@ -162,8 +192,14 @@ the selection and who owes it."
 
 ## Act 11 — the decision and the follow-through (4 minutes)
 
-**Click:** the decision the register proposes ⟨59⟩ → read it → approve the exact follow-up → **Send live now**
-→ the reply lands → record it → close the item.
+**Click:** open the package's decision card and read what it proposes and why. The decision draft itself is
+recorded by a guarded command today ⟨open⟩; once it exists, the card offers **Draft the follow-up** →
+**Record the exact draft** → read the recipient, body and return-by date → tick → approve → **Send live now** →
+**Check mail** when the reply lands → **Review reply** → **Record and interpret this reply** → **Review this
+reply** → **Mark this reply reviewed** → **Record the closure**.
+
+**Appears:** the decision pinned to the forecast revision it was written against, the follow-up receipt in the
+existing thread, the matched reply, and a closure that says resolved or unresolved in its own words.
 
 **Say:** "Pier asks one specific question with a date on it, in the thread it already owns. The objective stays
 open until the answer actually changes something; sending an email is not finishing the work."
@@ -172,7 +208,8 @@ If the closure is unresolved, say so: "It is still open, and the clock is still 
 
 ## Act 12 — export and restart (2 minutes)
 
-**Click:** **Export CSV** on the register, then **Audit history**.
+**Click:** **Export CSV** in the workspace header, then **Export this follow-up evidence CSV** on the package
+card, then **Audit history**.
 
 **Say:** "What the screen shows is what the CSV carries, including which packages are exposed and which are
 unknown. Every approval, send, reading and closure is in the history with who and when."
@@ -187,6 +224,7 @@ unknown. Every approval, send, reading and closure is in the history with who an
 | A send returns `uncertain` | "We do not know whether that left. Pier will not resend it; I check the Sent copy." | Do not click send again |
 | The ledger refuses a reading | "The workspace budget is the limit. That is a spend decision, not a bug." | Do not raise it mid-run |
 | The forecast reads `Unknown` | "It is missing one fact, and it names it. That is more useful than a number I could not defend." | Do not edit a row to force a date |
+| A package shows a directory warning and no checkboxes | "The directory has no approved contact for that one. That is our record to fix, not a bug to talk around." | Do not select a pending firm by hand |
 | A package appears without a source | "That would be a defect: every package has to quote a line." | Do not carry on as if it were right |
 
 ## What the audience should take away
