@@ -81,7 +81,7 @@ test("approving once creates the project with everything Pier read, and looks up
   await expect(page.getByText("Main electrical switchgear and distribution")).toBeVisible();
   await expect(page.getByText("Summit Ridge Development LLC")).toBeVisible();
   // What is still needed is what somebody owes by a week, and nothing that comments on the documents.
-  await expect(page.getByText(/— .*· Week \d+/).first()).toBeVisible();
+  await expect(page.getByText(/— .*· Project week \d+/i).first()).toBeVisible();
   await expect(page.getByText("The schedule gives no quantity and no supplier for any package.")).toHaveCount(0);
   await expect(page.getByText(/design narrative carries the open design items/)).toHaveCount(0);
   // A package that is only as mature as the job itself does not repeat the job's stage.

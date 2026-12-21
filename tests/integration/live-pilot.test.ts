@@ -6,7 +6,7 @@ import { afterAll, expect, it, vi } from "vitest";
 import type { LiveContext } from "../../src/server/gc-intake/gmail-live-test";
 import { closePool, getPool } from "../../src/server/db/pool";
 import { latestIntake, loadPilotProject, noticeFor } from "../../src/server/live-pilot/brief";
-import { advancePilot } from "../../src/server/live-pilot/advance";
+import { advancePilot, readLostCopy, readingInFlight } from "../../src/server/live-pilot/advance";
 import { createBindingLiveContext } from "../../src/server/gc-intake/live-local";
 import { listPilotMailbox } from "../../src/server/live-pilot/mailbox";
 import { pilotOperatorAllowed, requirePilotOperator } from "../../src/server/live-pilot/screen";
@@ -48,6 +48,9 @@ afterAll(async () => {
   await closePool();
 });
 
+/** The project rows this file approved, so its own cleanup never touches another file's. */
+const created: string[] = [];
+
 async function cleanup() {
   const db = getPool();
   await db.query(`delete from gc_gmail_live_inbox_items where binding_id = $1`, [bindingId]).catch(() => undefined);
@@ -63,14 +66,16 @@ async function cleanup() {
     await db.query(`delete from gc_research_notes where project_id = $1`, [row.project_id]).catch(() => undefined);
   }
   await db.query(`delete from gc_gmail_readonly_accounts where binding_id = $1`, [bindingId]).catch(() => undefined);
-  // Another file may hold the Summit project this email names, and approving a second project with the
-  // same name or job reference is refused. The other row is not this file's to delete, so it is set
-  // aside under another name for the length of the run.
-  await db.query(
-    `update projects set name = name || ' (another run)', job_reference = null
-      where org_id = $1 and (name = 'Summit Office Development' or job_reference = 'SUM-104')`,
-    [ORG_A],
-  ).catch(() => undefined);
+  // The projects this file approved are set aside, so the next scenario can approve the same email
+  // again: a second project with the same name or job reference is refused by design. Only rows this
+  // file created are touched.
+  if (created.length) {
+    await db.query(
+      `update projects set name = name || ' (this run)', job_reference = null
+        where org_id = $1 and id = any($2::uuid[])`, [ORG_A, created],
+    ).catch(() => undefined);
+    created.length = 0;
+  }
   await db.query(`delete from gc_gmail_retention_health where singleton`).catch(() => undefined);
   // The interpretation ceiling is one deployment-wide ledger, so a scenario that spends against it
   // would otherwise leave the rest of the suite unable to read anything.
@@ -141,6 +146,7 @@ it("shows one notice, then creates the project with what the message and its doc
     documentCount: 4, from: "dana.whitfield@halstead-pike.example" });
   expect(notice.facts).toContain("1180 Kestrel Parkway, Summit Ridge, Colorado");
   const projectId = await approveNotice(ctx, notice);
+  created.push(projectId);
   expect(await pilotProjectId(ctx)).toBe(projectId);
   const project = await loadPilotProject(avery, ctx, projectId);
   expect(project).toMatchObject({ name: "Summit Office Development", jobReference: "SUM-104",
@@ -269,7 +275,7 @@ it("records the attempt before it pays for the reading", async () => {
   expect((await advancePilot(ctx, watching)).state).toBe("failed");
   expect(seen).toHaveLength(1);
   expect(seen[0]).toMatchObject({ attempts: 1, outcome: "failed" });
-  expect(seen[0]!.last_error).toMatch(/did not finish/);
+  expect(seen[0]!.last_error).toBe(readingInFlight);
   await rm(store, { recursive: true, force: true });
 });
 
@@ -288,6 +294,30 @@ it("reads one project message at a time, and the next once the first is decided"
   const second = await latestIntake(ctx);
   expect(second?.id).not.toBe(first.id);
   expect(second?.message_key).not.toBe(first.message_key);
+  await rm(store, { recursive: true, force: true });
+});
+
+it("reports a read that died mid-call as a failure with its one retry", async () => {
+  const { ctx, store } = await scenario();
+  const key = createHash("sha256").update("msg_summit_project_0001", "utf8").digest("hex");
+  const inFlight = async (minutesAgo: number) => {
+    await getPool().query(
+      `insert into gc_live_pilot_attempts (org_id,binding_id,message_key,attempts,outcome,last_error,updated_at,expires_at)
+       values ($1,$2,$3,1,'failed',$4, now() - ($5 || ' minutes')::interval, now() + interval '168 hours')
+       on conflict (org_id,binding_id,message_key) do update
+         set attempts = 1, outcome = 'failed', last_error = excluded.last_error, updated_at = excluded.updated_at`,
+      [ORG_A, bindingId, key, readingInFlight, String(minutesAgo)]);
+  };
+  // Still inside the call: a read is running, so nothing is reported and nothing is paid for.
+  await inFlight(0);
+  expect((await advancePilot(ctx, model())).state).toBe("quiet");
+  // A laptop slept through the call: the read is dead, and the screen says so instead of standing on
+  // "reading" for a week. The person's retry is the second and last attempt, and it reads.
+  await inFlight(120);
+  const dead = await advancePilot(ctx, model());
+  expect(dead.state).toBe("failed");
+  if (dead.state === "failed") expect(dead.message).toBe(readLostCopy);
+  expect((await advancePilot(ctx, model(), { retry: key })).state).toBe("read");
   await rm(store, { recursive: true, force: true });
 });
 
@@ -317,6 +347,7 @@ it("keeps reading the mailbox after a project is approved", async () => {
   const first = await latestIntake(ctx);
   if (!first) throw new Error("no intake");
   const projectId = await approveNotice(ctx, noticeFor(first));
+  created.push(projectId);
   expect(projectId).toBeTruthy();
   // The approved intake stays on the ledger for a week. It is not a decision waiting on a person, so it
   // does not make the mailbox deaf: the next project message is still read.

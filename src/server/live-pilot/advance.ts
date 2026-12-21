@@ -30,11 +30,15 @@ export type PilotAdvanceOutcome =
 const scope = (ctx: LiveContext) => [ctx.binding.orgId, ctx.binding.bindingId] as const;
 
 /**
- * The line an attempt carries from the moment it starts until its answer is settled. It is what says a
- * read is in flight, so the screen can say "reading" rather than alarm someone about a failure that has
- * not happened yet.
+ * The line an attempt carries from the moment it starts until its answer is settled. While the attempt
+ * is younger than the provider's own call it means a read is in flight; after that the read died with
+ * its process — a restart, a sleeping laptop — and the sentence a person already understands is the
+ * failure, with its one retry.
  */
-export const readingInFlight = "Pier did not finish reading this message.";
+export const readingInFlight = "Pier has not finished reading this message.";
+export const readingInFlightMs = 90_000;
+/** What a read that died with its process says, when its attempt has outlived the call it started. */
+export const readLostCopy = "Pier could not finish reading that message.";
 
 /** The automation's clock: whichever of the two is more recent, the mailbox's own check included. */
 async function pendingProjectMessage(ctx: LiveContext): Promise<PilotMailboxItem | null> {
@@ -45,12 +49,19 @@ async function pendingProjectMessage(ctx: LiveContext): Promise<PilotMailboxItem
 }
 
 export async function attemptRow(ctx: LiveContext, messageKey: string) {
-  const { rows } = await ctx.db.query<{ attempts: number; outcome: string | null; last_error: string | null }>(
-    `select attempts, outcome, last_error from gc_live_pilot_attempts
+  const { rows } = await ctx.db.query<{ attempts: number; outcome: string | null; last_error: string | null;
+    updated_at: Date }>(
+    `select attempts, outcome, last_error, updated_at from gc_live_pilot_attempts
       where (org_id,binding_id,message_key) = ($1,$2,$3) and expires_at > clock_timestamp()`,
     [...scope(ctx), messageKey],
   );
   return rows[0] ?? null;
+}
+
+/** True while the attempt in hand is the read currently running, rather than one that died. */
+export function readInFlight(attempt: { last_error: string | null; updated_at: Date } | null) {
+  return attempt !== null && attempt.last_error === readingInFlight
+    && Date.now() - attempt.updated_at.getTime() < readingInFlightMs;
 }
 
 async function recordAttempt(ctx: LiveContext, messageKey: string, outcome: "unverified" | "failed",
@@ -108,8 +119,12 @@ export async function advancePilot(ctx: LiveContext, model: PilotModel, options:
   const retrying = options.retry === item.ref;
   // The sentence a refusal left is stored, so a reload shows the same line without a second attempt.
   if (attempt && !retrying) {
-    return attempt.outcome === "unverified" ? { state: "held", ref: item.ref }
-      : { state: "failed", ref: item.ref, message: attempt.last_error ?? "Pier could not read that message." };
+    // Another pass, or another tab, is mid-call: nothing to report and nothing to pay.
+    if (readInFlight(attempt)) return { state: "quiet" };
+    if (attempt.outcome === "unverified") return { state: "held", ref: item.ref };
+    return { state: "failed", ref: item.ref,
+      message: attempt.last_error === readingInFlight ? readLostCopy
+        : attempt.last_error ?? "Pier could not read that message." };
   }
   if (retrying && (attempt?.attempts ?? 0) >= 2) {
     return { state: "failed", ref: item.ref, message: attempt?.last_error ?? "Pier could not read that message." };
