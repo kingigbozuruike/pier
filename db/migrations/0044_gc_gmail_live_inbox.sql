@@ -23,6 +23,8 @@ create table gc_gmail_live_inbox_items (
   -- Name, type and declared size of each attachment part; never a byte of it.
   attachments jsonb not null default '[]'::jsonb check (jsonb_typeof(attachments) = 'array'),
   attachment_declared int not null default 0 check (attachment_declared between 0 and 20),
+  -- False when the check could not list the parts: the card then says so rather than implying none.
+  parts_listed boolean not null default false,
   -- The inquiry a known reply answers, resolved by thread when the page was admitted.
   inquiry_id uuid,
   detected_at timestamptz not null default now(),

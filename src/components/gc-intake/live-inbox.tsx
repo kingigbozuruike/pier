@@ -39,21 +39,25 @@ const status = (item: LiveInboxItemView) => item.intake?.decision === "create" ?
  * a message id: a row is reviewed from its handle, and the review reads the retained body and the parts
  * the message declares before the operator confirms the one metered intake.
  */
-export function ProjectInbox({ inbox, canCheck, checkReason, canRecord, recordReason, ledgerMicros, asOf,
+export function ProjectInbox({ inbox, canCheck, checkReason, ruleNote, canRecord, recordReason, ledgerMicros, asOf,
   action, inspect, record }: {
-  inbox: LiveInboxView; canCheck: boolean; checkReason: string; canRecord: boolean; recordReason: string;
+  inbox: LiveInboxView; canCheck: boolean; checkReason: string;
+  /** Why the inbox has no project rule to recognise project mail by, when it has none. */
+  ruleNote?: string | null;
+  canRecord: boolean; recordReason: string;
   ledgerMicros: number | null; asOf: Date; action: Action; inspect: Action; record: Action;
 }) {
   const [state, submit, pending] = useActionState(action, INITIAL_ACTION_STATE);
   const form = useRef<HTMLFormElement>(null);
-  // The first check when the page opens, then one a minute while it stays open. The server refuses a
-  // second check inside its own window, so a reload cannot turn into a burst of provider requests.
+  // The first check when the page opens, then one a minute for as long as the page stays open. The
+  // cooldown is a snapshot of the last check, so it only decides whether to check now — it never stops
+  // the timer, or a page left open would stop finding mail. The server refuses a second check inside
+  // its own window, so a reload cannot become a burst of provider requests.
   useEffect(() => {
-    if (!canCheck || inbox.nextCheckInSeconds > 0) return;
-    // The interval and the page-open check are marked as automatic, so a quiet mailbox stays quiet.
+    if (!canCheck) return;
     const source = form.current?.elements.namedItem("source");
     if (source instanceof HTMLInputElement) source.value = "auto";
-    form.current?.requestSubmit();
+    if (inbox.nextCheckInSeconds === 0) form.current?.requestSubmit();
     const timer = setInterval(() => form.current?.requestSubmit(), 60_000);
     return () => clearInterval(timer);
   }, [canCheck, inbox.nextCheckInSeconds]);
@@ -73,6 +77,9 @@ export function ProjectInbox({ inbox, canCheck, checkReason, canRecord, recordRe
         {inbox.nextCheckInSeconds > 0 ? ` The next check can run in ${inbox.nextCheckInSeconds} seconds.` : ""}
       </p>
       {state.message ? <p className={state.ok ? "text-xs text-success" : "text-xs text-warning"} role="status">{state.message}</p> : null}
+      {ruleNote ? <Callout tone="warning" title="No project rule for this mailbox">{ruleNote} Until the protected
+        policy names this project&apos;s job ids and subject phrases, the check cannot tell project mail from the
+        rest and will not list it.</Callout> : null}
       {inbox.withheldReason ? <Callout role="status" tone="warning">{inbox.withheldReason}</Callout> : null}
       {!projectMessages.length ? <EmptyState title={inboxCopy.emptyTitle}>{inboxCopy.emptyBody}</EmptyState> : <ul className="space-y-3">
         {projectMessages.map((item) => <InboxCard key={item.ref} item={item} asOf={asOf} canRecord={canRecord}
@@ -101,11 +108,11 @@ function InboxCard({ item, asOf, canRecord, recordReason, ledgerMicros, inspect,
       <Badge tone={badge.tone}>{badge.label}</Badge>
     </div>
     <p className="text-xs text-muted">
-      {item.attachmentDeclared
-        ? <>{item.attachmentDeclared} attachment{item.attachmentDeclared === 1 ? "" : "s"} declared</>
-        : "No attachment declared"}
-      {item.attachmentDeclared ? ": " : "."}
-      {item.attachments.map((file) => `${file.filename} · ${file.mimeType} · ${Math.ceil(file.sizeBytes / 1024)} KB`).join(" · ")}
+      {!item.partsListed ? "The attachments this message declares were not listed on this check."
+        : item.attachmentDeclared
+          ? <>{item.attachmentDeclared} attachment{item.attachmentDeclared === 1 ? "" : "s"} declared:{" "}
+            {item.attachments.map((file) => `${file.filename} · ${file.mimeType} · ${Math.ceil(file.sizeBytes / 1024)} KB`).join(" · ")}</>
+          : "No attachment declared."}
     </p>
     <p className="text-xs text-muted">{reasonCopy[item.reason] ?? "Pier admitted this message from the mailbox."}</p>
     <p className="text-xs text-muted">{inboxCopy.rowExpiry} {countdown(item.expiresAt, asOf)} · {formatDateTime(item.expiresAt)}.</p>

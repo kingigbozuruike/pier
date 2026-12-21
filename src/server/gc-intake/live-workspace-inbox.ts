@@ -2,7 +2,7 @@ import { requireGmailRetentionHealthy } from "../mail/gmail-pilot-retention";
 import { inspectLiveMessage, type LiveContext } from "./gmail-live-test";
 import { gmailAuthenticationLine } from "./gmail-authentication";
 import { inspectIntakeMessageFromWorkspace, recordIntakeFromWorkspace, requireDigest } from "./live-workspace-actions";
-import { inboxAuthentication, resolveInboxItem } from "./live-inbox";
+import { inboxAuthentication, inboxScope, replyTargetFor, resolveInboxItem } from "./live-inbox";
 import { recordReplyFromWorkspace } from "./live-workspace-replies";
 
 /**
@@ -34,7 +34,7 @@ function singleMessageId(values: string[]) {
 }
 
 export async function inspectInboxMessageFromWorkspace(ctx: LiveContext, ref: string): Promise<InboxMessageReview> {
-  const row = await resolveInboxItem(ctx, ref);
+  const row = await resolveInboxItem(inboxScope(ctx), ref);
   if (row.kind !== "project_message") throw new Error("That row is a reply, not a project message.");
   const inspected = await inspectIntakeMessageFromWorkspace(ctx, row.provider_message_id);
   return { from: inspected.from, subject: inspected.subject, text: inspected.text, sha256: inspected.bodySha256,
@@ -44,7 +44,7 @@ export async function inspectInboxMessageFromWorkspace(ctx: LiveContext, ref: st
 export async function recordInboxIntakeFromWorkspace(ctx: LiveContext, projectId: string,
   input: { ref: string; bodySha256: string }, apiKey: string,
   gates: { attachments: boolean; documents: boolean }) {
-  const row = await resolveInboxItem(ctx, input.ref);
+  const row = await resolveInboxItem(inboxScope(ctx), input.ref);
   if (row.kind !== "project_message") throw new Error("That row is a reply, not a project message.");
   return recordIntakeFromWorkspace(ctx, projectId, { messageId: row.provider_message_id,
     bodySha256: input.bodySha256, attachments: gates.attachments, documents: gates.documents }, apiKey);
@@ -61,32 +61,37 @@ export interface InboxReplyReview {
   authenticationPassed: boolean;
   receivedAt: Date | null;
   inquiryId: string;
+  /** Whether this reply answers the inquiry or a follow-up Pier sent into the same thread. */
+  target: "inquiry" | "followup";
 }
 
 export async function inspectInboxReplyFromWorkspace(ctx: LiveContext, ref: string): Promise<InboxReplyReview> {
-  const row = await resolveInboxItem(ctx, ref);
+  const row = await resolveInboxItem(inboxScope(ctx), ref);
   if (row.kind !== "inquiry_reply" || !row.inquiry_id) throw new Error("That row is not a reply to an inquiry.");
   const inspected = await inspectLiveMessage(ctx, row.provider_message_id);
   const evidence = await inboxAuthentication(ctx, row.provider_message_id);
   const rfcMessageId = singleMessageId(inspected.rfcMessageId);
+  const target = await replyTargetFor(ctx, row.inquiry_id, evidence.inReplyTo);
   return { from: inspected.from.join(" "), subject: inspected.subject.join(" "), text: inspected.text,
     sha256: inspected.bodySha256, rfcMessageId, authentication: gmailAuthenticationLine(evidence.authentication),
     authenticationPassed: evidence.authentication.verdict === "pass",
-    receivedAt: evidence.receivedAt ?? null, inquiryId: row.inquiry_id };
+    receivedAt: evidence.receivedAt ?? null, inquiryId: row.inquiry_id, target: target.target };
 }
 
 export async function recordInboxReplyFromWorkspace(ctx: LiveContext, projectId: string,
   input: { ref: string; bodySha256: string }, apiKey: string) {
-  const row = await resolveInboxItem(ctx, input.ref);
+  const row = await resolveInboxItem(inboxScope(ctx), input.ref);
   if (row.kind !== "inquiry_reply" || !row.inquiry_id) throw new Error("That row is not a reply to an inquiry.");
   requireDigest(input.bodySha256);
   await requireGmailRetentionHealthy(ctx.db);
   // The provider's Message-ID is read from the message here and revalidated with the thread, sender,
   // recipient and reference match inside the record. Nothing about the attribution comes from the form.
   const inspected = await inspectLiveMessage(ctx, row.provider_message_id);
-  const recorded = await recordReplyFromWorkspace(ctx, projectId, "inquiry", row.inquiry_id, {
+  const evidence = await inboxAuthentication(ctx, row.provider_message_id);
+  const target = await replyTargetFor(ctx, row.inquiry_id, evidence.inReplyTo);
+  const recorded = await recordReplyFromWorkspace(ctx, projectId, target.target, target.refId, {
     messageId: row.provider_message_id, counterpartSentMessageId: singleMessageId(inspected.rfcMessageId),
     bodySha256: input.bodySha256,
   }, apiKey);
-  return { ...recorded, inquiryId: row.inquiry_id };
+  return { ...recorded, inquiryId: row.inquiry_id, target: target.target };
 }

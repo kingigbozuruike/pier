@@ -224,7 +224,11 @@ export async function checkLiveMailbox(projectId: string, _state: ActionState, f
     if (!policy.approve) return failure(new Error(policy.reason));
     if (!policy.read) return failure(new Error("Checking the mailbox needs the mail read gate."));
     const actor = await authorized();
-    const result = await checkLiveInbox(await createLiveContext(actor, projectId), projectId);
+    const ctx = await createLiveContext(actor, projectId);
+    // Listing the parts a message declares is the attachment gate's business; without it the card says
+    // the parts were not read rather than implying the message carried none.
+    if (policy.attachments) ctx.attachments = true;
+    const result = await checkLiveInbox(ctx, projectId);
     revalidatePath(`/projects/${projectId}/gc/live`);
     // A check the page ran by itself says nothing when the mailbox is quiet; the button always answers.
     const quiet = form.get("source") === "auto";

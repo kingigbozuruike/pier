@@ -216,6 +216,8 @@ function Digests({ entries }: { entries: { label: string; value: string }[] }) {
 }
 
 export interface GcLiveActionSet {
+  /** Why the inbox has no project rule to recognise project mail by, when it has none. */
+  inboxRuleNote?: string | null;
   approve: (state: ActionState, form: FormData) => Promise<ActionState>;
   send: (state: ActionState, form: FormData) => Promise<ActionState>;
   step?: (state: ActionState, form: FormData) => Promise<ActionState>;
@@ -327,7 +329,7 @@ export function GcWorkspaceView({ workspace, attentionOnly, liveActions, liveHre
       {decisionPackages.map((pkg) => <DecisionDetail key={pkg.id} pkg={pkg} transport={workspace.transport} />)}
       {liveActions?.inbox && workspace.liveInbox ? <ProjectInbox inbox={workspace.liveInbox} asOf={workspace.asOf}
         canCheck={liveActions.readEnabled} checkReason={liveActions.policy.reason}
-        canRecord={liveActions.policy.interpret && liveActions.readEnabled}
+        canRecord={liveActions.policy.interpret && liveActions.readEnabled} ruleNote={liveActions.inboxRuleNote}
         recordReason={liveActions.model.reason} ledgerMicros={liveActions.model.ledgerMicros}
         action={liveActions.inbox.check} inspect={liveActions.inbox.inspect} record={liveActions.inbox.record} /> : null}
       {liveActions?.intake ? <LiveIntakes intakes={workspace.liveIntakes ?? []}

@@ -646,7 +646,9 @@ export function createLiveWorkspaceAdapter(ctx: LiveWorkspaceSource): GcWorkspac
         : [];
       // The inbox rows stay under the same lease as everything else here, so an unhealthy lease
       // withholds them rather than showing a queue the page could not then act on.
-      const liveInbox = await listLiveInbox(intakeCtx, projectId);
+      // The inbox is this mailbox owner's own correspondence: the read is scoped to the signed-in
+      // operator, exactly as the pilot store scopes a mailbox to the user who connected it.
+      const liveInbox = await listLiveInbox({ db: ctx.db, binding: ctx.binding, ownerUserId: actor.userId }, projectId);
       const label = leaseHealthy ? "Live Gmail test pilot (expires ≤168h)"
         : "Live Gmail test pilot (content withheld: retention lease unavailable)";
       return {

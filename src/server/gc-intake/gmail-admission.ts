@@ -37,7 +37,7 @@ type Correspondence = {
   referenceIds: readonly string[];
 };
 
-type ProjectSignal = {
+export type ProjectSignal = {
   projectId: string;
   jobIds: readonly string[];
   expectedSenders: readonly string[];

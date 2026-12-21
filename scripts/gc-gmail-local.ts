@@ -17,6 +17,7 @@ import {
 import { anthropicPricing } from "../src/server/gc-intake/model-interpretation";
 import { anthropicMessages } from "../src/server/model/anthropic";
 import { GmailReadOnlyPilot } from "../src/server/gc-intake/gmail-readonly-pilot";
+import { recordInboxPage } from "../src/server/gc-intake/live-inbox";
 import {
   googleGmailAccountTransport, googleGmailLiveTestTransport, googleGmailMetadataTransport,
 } from "../src/server/mail/gmail-google-transport";
@@ -142,7 +143,11 @@ async function main() {
     } else if (action === "disconnect") {
       console.log(`Gmail local disconnect: ${await pilot.disconnect(operator)}.`);
     } else if (action === "poll") {
-      const result = await pilot.pollRetained(operator);
+      // The same poll the workspace page runs, including the operator-facing inbox rows, so a CLI check
+      // never advances the cursor past a message the inbox would then never show.
+      const result = await pilot.pollRetained(operator, {
+        record: (db, page, parts) => recordInboxPage(db, { binding, ownerUserId: userId }, page, parts, policy),
+      });
       console.log(`Gmail supervised metadata poll: ${result}.`);
       if (result !== "advanced") process.exitCode = 1;
     } else if (action === "inspect") {

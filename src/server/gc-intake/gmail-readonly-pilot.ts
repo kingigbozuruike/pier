@@ -9,6 +9,20 @@ import { PostgresGmailVault } from "../mail/gmail-vault";
 import { requireGmailRetentionHealthy } from "../mail/gmail-pilot-retention";
 import { GmailPilotStore, type GmailPilotItem } from "../mail/gmail-pilot-store";
 
+export interface ListedParts {
+  /** False when the parts could not be listed, so the page never implies a message had none. */
+  listed: boolean;
+  files: { filename: string; mimeType: string; size: number }[];
+}
+
+export interface RetainedPollOptions {
+  /**
+   * Records the page's operator-facing inbox rows in the same transaction as the cursor advance. The
+   * page's declared attachment parts are listed first.
+   */
+  record?: (db: Db, page: GmailHeaderPage, parts: Map<string, ListedParts>) => Promise<void>;
+}
+
 export class GmailReadOnlyPilot {
   private readonly connector: GmailReadOnlyConnector;
 
@@ -93,7 +107,13 @@ export class GmailReadOnlyPilot {
     }));
   }
 
-  async pollRetained(operator: GmailOperator) {
+  /**
+   * One metadata-only poll. It classifies the page for the expiring pilot store, optionally lists the
+   * attachment parts each admitted message declares (names, types and sizes — never a byte), and hands
+   * the page to `record` inside the same transaction as the cursor advance, so a page is either fully
+   * recorded or not consumed. The mailbox lock is taken once here; nothing inside may take it again.
+   */
+  async pollRetained(operator: GmailOperator, options: RetainedPollOptions = {}) {
     return this.exclusive(async () => {
       await requireGmailRetentionHealthy(this.db);
       const store = new GmailPilotStore(this.db, this.config.binding, operator.userId, this.config.encryptionKey);
@@ -103,39 +123,35 @@ export class GmailReadOnlyPilot {
           return { messageId: item.messageId, disposition: decision.tier === "exclude" ? "excluded"
             : decision.tier === "candidate" ? "candidate" : "ambiguous" };
         });
+        const parts = options.record ? await this.declaredParts(operator, page) : new Map();
         if (items.length === 0 && JSON.stringify(previous) === JSON.stringify(next)) {
           await requireGmailRetentionHealthy(this.db);
           return "advanced";
         }
-        return store.commitPage(previous, next, items, requireGmailRetentionHealthy);
+        return store.commitPage(previous, next, items, requireGmailRetentionHealthy, options.record
+          ? async (client) => { await options.record!(client, page, parts); } : undefined);
       });
     });
   }
 
   /**
-   * One metadata-only poll that also records the operator-facing inbox rows for the page it consumed.
-   * `items` classifies the page for the expiring pilot store and may read declared attachment parts
-   * (never their bytes); `record` writes the inbox rows in the same transaction as the cursor advance.
+   * The attachment parts each admitted message declares. A message whose parts cannot be listed is
+   * recorded with `listed: false` so the page says the parts were not read instead of implying none.
    */
-  async pollInbox(operator: GmailOperator, options: {
-    items: (page: GmailHeaderPage) => Promise<{ stored: GmailPilotItem[] }>;
-    record: (db: Db, page: GmailHeaderPage) => Promise<void>;
-  }) {
-    return this.exclusive(async () => {
-      await requireGmailRetentionHealthy(this.db);
-      const store = new GmailPilotStore(this.db, this.config.binding, operator.userId, this.config.encryptionKey);
-      return this.connector.pollAndCommit(operator, async (page, previous, next) => {
-        const { stored } = await options.items(page);
-        if (stored.length === 0 && JSON.stringify(previous) === JSON.stringify(next)) {
-          await requireGmailRetentionHealthy(this.db);
-          return "advanced";
-        }
-        return store.commitPage(previous, next, stored, requireGmailRetentionHealthy, async (client) => {
-          // The retention lease is rechecked inside the transaction before any row is written.
-          await options.record(client, page);
-        });
-      });
-    });
+  private async declaredParts(operator: GmailOperator, page: GmailHeaderPage) {
+    const parts = new Map<string, ListedParts>();
+    for (const message of page) {
+      if (classifyGmailMetadata(message, admissionHeaders(message), this.policy).tier === "exclude") continue;
+      try {
+        parts.set(message.messageId, { listed: true, files: (await this.connector.listTestAttachments(
+          operator, message, () => requireGmailRetentionHealthy(this.db),
+          () => requireGmailRetentionHealthy(this.db))).map((part) => ({
+          filename: part.filename, mimeType: part.mimeType, size: part.size })) });
+      } catch {
+        parts.set(message.messageId, { listed: false, files: [] });
+      }
+    }
+    return parts;
   }
 
   liveTest<T>(run: (connector: GmailReadOnlyConnector) => Promise<T>) {

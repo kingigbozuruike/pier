@@ -94,7 +94,7 @@ function DetectedReplyPanel({ item, canRecord, recordReason, ledgerMicros, inspe
   const [inspected, inspectAction, inspecting] = useActionState(inspect, INITIAL_ACTION_STATE);
   const [state, submit, pending] = useActionState(record, INITIAL_ACTION_STATE);
   const evidence = inspected.ok ? inspected.data as { from?: string; subject?: string; sha256?: string; text?: string;
-    rfcMessageId?: string; authentication?: string; authenticated?: string } | undefined : undefined;
+    rfcMessageId?: string; authentication?: string; authenticated?: string; target?: string } | undefined : undefined;
   const passed = evidence?.authenticated === "passed";
   return <>
     <button ref={trigger} type="button" className="btn btn-primary mt-2" aria-haspopup="dialog" disabled={!canRecord}
@@ -118,6 +118,8 @@ function DetectedReplyPanel({ item, canRecord, recordReason, ledgerMicros, inspe
             <div><dt className="text-xs text-muted">Subject</dt><dd className="wrap-anywhere">{evidence.subject}</dd></div>
             <div><dt className="text-xs text-muted">Message-ID</dt>
               <dd><code className="break-all text-xs">{evidence.rfcMessageId}</code></dd></div>
+            <div><dt className="text-xs text-muted">Answers</dt>
+              <dd>{evidence.target === "followup" ? "the follow-up Pier sent into this thread" : "the inquiry"}</dd></div>
             <div><dt className="text-xs text-muted">Gmail authentication</dt>
               <dd><Badge tone={passed ? "success" : "warning"}>
                 {passed ? "Passed" : "Not verified"}</Badge>{" "}

@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import type { Db } from "../db/pool";
 import { requireGmailRetentionHealthy } from "../mail/gmail-pilot-retention";
-import { gmailPilotMessageKey, type GmailPilotItem } from "../mail/gmail-pilot-store";
+import { gmailPilotMessageKey } from "../mail/gmail-pilot-store";
+import type { ListedParts } from "./gmail-readonly-pilot";
 import type { GmailHeaderPage } from "../mail/gmail-readonly";
 import { admissionHeaders, classifyGmailMetadata, type AdmissionPolicy } from "./gmail-admission";
 import { gmailAuthentication } from "./gmail-authentication";
@@ -41,6 +42,8 @@ export interface LiveInboxItemView {
   receivedAt: Date | null;
   attachments: LiveInboxAttachmentView[];
   attachmentDeclared: number;
+  /** False when the check could not list the declared parts; the card says so instead of implying none. */
+  partsListed: boolean;
   /** The inquiry a detected reply answers, with the counterpart it was sent to. */
   reply: { inquiryId: string; packageCode: string; scope: string | null; to: string } | null;
   /** The intake already recorded for this message, when one exists. */
@@ -69,6 +72,7 @@ interface InboxRow {
   received_at: Date | null;
   attachments: LiveInboxAttachmentView[];
   attachment_declared: number;
+  parts_listed: boolean;
   inquiry_id: string | null;
   detected_at: Date;
   expires_at: Date;
@@ -80,7 +84,26 @@ interface InboxRow {
   counterpart: string | null;
 }
 
-const scope = (ctx: LiveContext) => [ctx.binding.orgId, ctx.binding.bindingId] as const;
+const scope = (ctx: { binding: { orgId: string; bindingId: string } }) =>
+  [ctx.binding.orgId, ctx.binding.bindingId] as const;
+
+/**
+ * The mailbox's owner. The pilot store already limits a mailbox to the operator who connected it, and
+ * the inbox rows are that mailbox's mail metadata, so every read here is scoped the same way: another
+ * admin in the tenant sees an empty inbox, not somebody else's correspondence.
+ */
+export interface InboxScope {
+  db: Db;
+  binding: { orgId: string; bindingId: string };
+  ownerUserId: string;
+}
+
+export const inboxScope = (ctx: LiveContext): InboxScope =>
+  ({ db: ctx.db, binding: ctx.binding, ownerUserId: ctx.operator.userId });
+
+/** The rows this owner may read: their own mailbox's, resolved through the vault's account row. */
+const ownerJoin = (offset: number) =>
+  `join gc_gmail_readonly_accounts a on (a.org_id,a.binding_id) = (i.org_id,i.binding_id) and a.user_id = $${offset}`;
 
 /**
  * The admission policy the inbox poll uses: the workspace's own project signal, plus the inquiry
@@ -92,12 +115,18 @@ async function inboxPolicy(ctx: LiveContext): Promise<AdmissionPolicy> {
   return { ...ctx.policy, knownThreads };
 }
 
-const attachmentOf = (part: { filename: string; mimeType: string; size: number }): LiveInboxAttachmentView =>
-  ({ filename: part.filename, mimeType: part.mimeType, sizeBytes: part.size });
+/**
+ * One row per message the page admitted, written inside the poll's transaction. A message whose From
+ * header cannot be parsed is still listed — it is exactly the kind of mail the operator should see —
+ * with the reason admission gave rather than an empty required column that would fail the page.
+ */
+export async function recordInboxPage(db: Db, ctx: { binding: { orgId: string; bindingId: string };
+  ownerUserId: string }, page: GmailHeaderPage, parts: Map<string, ListedParts>, policy: AdmissionPolicy) {
+  return recordPage(db, { db, binding: ctx.binding, ownerUserId: ctx.ownerUserId }, page, parts, policy);
+}
 
-/** One row per message the page admitted, in the same transaction as the cursor advance. */
-async function recordPage(db: Db, ctx: LiveContext, page: GmailHeaderPage,
-  parts: Map<string, LiveInboxAttachmentView[]>, policy: AdmissionPolicy) {
+async function recordPage(db: Db, ctx: InboxScope, page: GmailHeaderPage,
+  parts: Map<string, ListedParts>, policy: AdmissionPolicy) {
   for (const message of page) {
     const headers = admissionHeaders(message);
     const decision = classifyGmailMetadata(message, headers, policy);
@@ -105,22 +134,31 @@ async function recordPage(db: Db, ctx: LiveContext, page: GmailHeaderPage,
     const known = decision.tier === "known" ? await inquiryFor(ctx, message.threadId) : null;
     // A known reply is only a reply where the thread it answers is still on this project.
     if (decision.tier === "known" && !known) continue;
-    const files = parts.get(message.messageId) ?? [];
+    const listed = parts.get(message.messageId) ?? { listed: false, files: [] as ListedParts["files"] };
     await db.query(
       `insert into gc_gmail_live_inbox_items
          (org_id, binding_id, message_key, provider_message_id, thread_id, kind, disposition, reason, sender,
-          subject, received_at, attachments, attachment_declared, inquiry_id, expires_at)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13,$14, now() + interval '${candidateMinutes} minutes')
+          subject, received_at, attachments, attachment_declared, parts_listed, inquiry_id, expires_at)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13,$14,$15,
+         now() + interval '${candidateMinutes} minutes')
        on conflict do nothing`,
       [...scope(ctx), gmailPilotMessageKey(message.messageId), message.messageId, message.threadId,
         decision.tier === "known" ? "inquiry_reply" : "project_message", decision.tier, decision.reason,
-        headers.from, headers.subject.slice(0, 512), message.receivedAt ?? null, JSON.stringify(files),
-        Math.max(files.length, 0), known?.id ?? null],
+        senderLabel(headers.from), headers.subject.slice(0, 512), message.receivedAt ?? null,
+        JSON.stringify(listed.files.map((file) => ({ filename: file.filename.slice(0, 200),
+          mimeType: file.mimeType.slice(0, 100), sizeBytes: file.size }))),
+        listed.files.length, listed.listed, known?.id ?? null],
     );
   }
 }
 
-async function inquiryFor(ctx: LiveContext, threadId: string) {
+/** The senders a card shows; a From header that cannot be parsed says so instead of being blank. */
+export function senderLabel(from: string) {
+  const address = from.trim().toLowerCase();
+  return /^[^\s<>,;@]+@[^\s<>,;@]+$/.test(address) ? address.slice(0, 320) : "(a sender Pier could not read)".slice(0, 320);
+}
+
+async function inquiryFor(ctx: InboxScope, threadId: string) {
   const { rows } = await ctx.db.query<{ id: string }>(
     `select id from gc_gmail_test_inquiries
       where (org_id,binding_id,provider_thread_id) = ($1,$2,$3) and status = 'provider_accepted'
@@ -137,62 +175,41 @@ export interface CheckInboxResult {
 }
 
 /**
- * Check the project's mailbox once. Metadata only: the poll reads the history cursor and each new
- * message's headers, and lists the attachment parts a message declares (names, types and sizes) when
- * the attachment gate is on. No body and no attachment byte is read here, and the whole poll runs
- * under the pilot retention lease and the mailbox's single advisory lock.
+ * Check the project's mailbox once. Metadata only: the poll reads the history cursor, each new
+ * message's headers, and the attachment parts a message declares (names, types and sizes). No body and
+ * no attachment byte is read, and the whole poll runs under the pilot retention lease and the
+ * mailbox's single advisory lock. `attachments` decides only whether those declared parts are listed.
  */
 export async function checkLiveInbox(ctx: LiveContext, projectId: string): Promise<CheckInboxResult> {
   const recent = await lastCheck(ctx, projectId);
   if (recent && (Date.now() - recent.getTime()) / 1000 < minimumCheckSeconds) return { state: "checked_recently", added: 0 };
   const policy = await inboxPolicy(ctx);
-  const parts = new Map<string, LiveInboxAttachmentView[]>();
-  const before = await countItems(ctx);
-  const state = await ctx.pilot.pollInbox(ctx.operator, {
-    async items(page) {
-      const stored: GmailPilotItem[] = [];
-      for (const message of page) {
-        const decision = classifyGmailMetadata(message, admissionHeaders(message), policy);
-        // The expiring pilot store keeps the pointer the review reads later; an excluded message is
-        // kept only as a dedup marker with no pointer at all, exactly as the CLI poll does.
-        stored.push({ messageId: message.messageId, disposition: decision.tier === "exclude" ? "excluded"
-          : decision.tier === "candidate" ? "candidate" : "ambiguous" });
-        // Every message the operator may review lists the parts it declares, so the card can say what
-        // came with it before anything is read.
-        if (decision.tier === "exclude" || !ctx.attachments) continue;
-        try {
-          parts.set(message.messageId, (await ctx.pilot.liveTest((connector) =>
-            connector.listTestAttachments(ctx.operator, message, ctx.ready, () => requireGmailRetentionHealthy(ctx.db))))
-            .map(attachmentOf));
-        } catch {
-          // A message whose parts cannot be listed is still admitted; the card says the parts were not read.
-          parts.set(message.messageId, []);
-        }
-      }
-      return { stored };
-    },
-    record: (db, page) => recordPage(db, ctx, page, parts, policy),
+  const before = await countItems(inboxScope(ctx));
+  const state = await ctx.pilot.pollRetained(ctx.operator, {
+    record: (db, page, parts) => recordPage(db, inboxScope(ctx), page,
+      ctx.attachments ? parts : new Map([...parts.keys()].map((key) => [key, { listed: false, files: [] }])), policy),
   });
   await markChecked(ctx, projectId);
-  const added = Math.max((await countItems(ctx)) - before, 0);
+  const added = Math.max((await countItems(inboxScope(ctx))) - before, 0);
   return { state, added };
 }
 
-async function countItems(ctx: LiveContext) {
+async function countItems(ctx: InboxScope) {
   const { rows } = await ctx.db.query<{ n: number }>(
-    `select count(*)::int as n from gc_gmail_live_inbox_items
-      where (org_id,binding_id) = ($1,$2) and expires_at > clock_timestamp()`, [...scope(ctx)]);
+    `select count(*)::int as n from gc_gmail_live_inbox_items i ${ownerJoin(3)}
+      where (i.org_id,i.binding_id) = ($1,$2) and i.expires_at > clock_timestamp()`,
+    [...scope(ctx), ctx.ownerUserId]);
   return rows[0]?.n ?? 0;
 }
 
-async function lastCheck(ctx: LiveContext, projectId: string) {
+async function lastCheck(ctx: { db: Db; binding: { orgId: string; bindingId: string } }, projectId: string) {
   const { rows } = await ctx.db.query<{ checked_at: Date }>(
     `select checked_at from gc_gmail_live_inbox_checks where (org_id,binding_id,project_id) = ($1,$2,$3)`,
     [...scope(ctx), projectId]);
   return rows[0]?.checked_at ?? null;
 }
 
-async function markChecked(ctx: LiveContext, projectId: string) {
+async function markChecked(ctx: { db: Db; binding: { orgId: string; bindingId: string } }, projectId: string) {
   await ctx.db.query(
     `insert into gc_gmail_live_inbox_checks (org_id, binding_id, project_id, checked_at)
      values ($1,$2,$3, now())
@@ -204,7 +221,7 @@ async function markChecked(ctx: LiveContext, projectId: string) {
  * The inbox as the page lists it: every admitted message still inside its window, newest first, with
  * the intake already recorded for it and the inquiry a detected reply answers.
  */
-export async function listLiveInbox(ctx: LiveContext, projectId: string): Promise<LiveInboxView> {
+export async function listLiveInbox(ctx: InboxScope, projectId: string): Promise<LiveInboxView> {
   const checkedAt = await lastCheck(ctx, projectId);
   const nextCheckInSeconds = checkedAt
     ? Math.max(0, Math.ceil(minimumCheckSeconds - (Date.now() - checkedAt.getTime()) / 1000)) : 0;
@@ -215,23 +232,24 @@ export async function listLiveInbox(ctx: LiveContext, projectId: string): Promis
   }
   const { rows } = await ctx.db.query<InboxRow>(
     `select i.message_key, i.kind, i.disposition, i.reason, i.sender, i.subject, i.received_at,
-            i.attachments, i.attachment_declared, i.inquiry_id, i.detected_at, i.expires_at,
+            i.attachments, i.attachment_declared, i.parts_listed, i.inquiry_id, i.detected_at, i.expires_at,
             x.id as intake_id, x.decision, x.project_id as intake_project_id,
             q.package_code, q.envelope->>'to' as counterpart, q.envelope->'package'->>'scope' as package_scope
        from gc_gmail_live_inbox_items i
+       join gc_gmail_readonly_accounts a on (a.org_id,a.binding_id) = (i.org_id,i.binding_id) and a.user_id = $3
        left join gc_gmail_live_intakes x
          on (x.org_id,x.binding_id,x.source_message_key) = (i.org_id,i.binding_id,i.message_key)
        left join gc_gmail_test_inquiries q on q.id = i.inquiry_id
       where (i.org_id,i.binding_id) = ($1,$2) and i.expires_at > clock_timestamp()
       order by i.received_at desc nulls last, i.detected_at desc
       limit 50`,
-    [...scope(ctx)],
+    [...scope(ctx), ctx.ownerUserId],
   );
   return { items: rows.map((row) => ({
     ref: row.message_key, kind: row.kind, disposition: row.disposition, reason: row.reason,
     sender: row.sender, subject: row.subject, receivedAt: row.received_at,
     attachments: Array.isArray(row.attachments) ? row.attachments : [],
-    attachmentDeclared: row.attachment_declared,
+    attachmentDeclared: row.attachment_declared, partsListed: row.parts_listed,
     reply: row.inquiry_id ? { inquiryId: row.inquiry_id, packageCode: row.package_code ?? "package",
       scope: row.package_scope, to: row.counterpart ?? "" } : null,
     intake: row.intake_id ? { id: row.intake_id, decision: row.decision, projectId: row.intake_project_id } : null,
@@ -243,14 +261,14 @@ export async function listLiveInbox(ctx: LiveContext, projectId: string): Promis
  * Resolve a row's handle to the provider id the review reads. The handle is the only identifier the
  * page carries, so a request cannot name a message the mailbox never admitted into this inbox.
  */
-export async function resolveInboxItem(ctx: LiveContext, ref: string) {
+export async function resolveInboxItem(ctx: InboxScope, ref: string) {
   if (!/^[0-9a-f]{64}$/.test(ref)) throw new Error("That inbox row is not one this mailbox admitted.");
   const { rows } = await ctx.db.query<{ provider_message_id: string; kind: LiveInboxKind; inquiry_id: string | null;
     thread_id: string; disposition: string; reason: string; sender: string; subject: string }>(
-    `select provider_message_id, kind, inquiry_id, thread_id, disposition, reason, sender, subject
-       from gc_gmail_live_inbox_items
-      where (org_id,binding_id,message_key) = ($1,$2,$3) and expires_at > clock_timestamp()`,
-    [...scope(ctx), ref],
+    `select i.provider_message_id, i.kind, i.inquiry_id, i.thread_id, i.disposition, i.reason, i.sender, i.subject
+       from gc_gmail_live_inbox_items i ${ownerJoin(4)}
+      where (i.org_id,i.binding_id,i.message_key) = ($1,$2,$3) and i.expires_at > clock_timestamp()`,
+    [...scope(ctx), ref, ctx.ownerUserId],
   );
   const row = rows[0];
   if (!row) throw new Error("That inbox row has expired. Check the mailbox again to see what is still there.");
@@ -261,10 +279,31 @@ export async function resolveInboxItem(ctx: LiveContext, ref: string) {
 export async function inboxAuthentication(ctx: LiveContext, messageId: string) {
   return ctx.pilot.liveTest(async (connector) => {
     const selected = await connector.inspectTestMessage(ctx.operator, messageId, ctx.ready);
-    const value = selected.headers.find((header) => header.name.toLowerCase() === "authentication-results")?.value ?? "";
-    return { authentication: gmailAuthentication(value), receivedAt: selected.receivedAt ?? null,
-      threadId: selected.threadId };
+    const header = (name: string) =>
+      selected.headers.find((item) => item.name.toLowerCase() === name)?.value.trim() ?? "";
+    return { authentication: gmailAuthentication(header("authentication-results")),
+      receivedAt: selected.receivedAt ?? null, threadId: selected.threadId,
+      // What this message answers, so a reply to a follow-up is recorded against that follow-up and not
+      // against the inquiry that already has its own reply.
+      inReplyTo: header("in-reply-to") };
   });
+}
+
+/**
+ * The row a reply answers: the inquiry itself, or a follow-up Pier sent into the same thread. Matching
+ * the reply's `In-Reply-To` against the follow-ups' own RFC ids is what keeps the second reply in a
+ * thread from being filed against a request that is already answered.
+ */
+export async function replyTargetFor(ctx: LiveContext, inquiryId: string, inReplyTo: string) {
+  const { rows } = await ctx.db.query<{ id: string; rfc_message_id: string }>(
+    `select id, rfc_message_id from gc_gmail_test_followups
+      where (org_id,binding_id,inquiry_id) = ($1,$2,$3) and status = 'provider_accepted'
+        and rfc_message_id is not null
+      order by created_at desc`,
+    [...scope(ctx), inquiryId],
+  );
+  const match = rows.find((row) => row.rfc_message_id === inReplyTo);
+  return match ? { target: "followup" as const, refId: match.id } : { target: "inquiry" as const, refId: inquiryId };
 }
 
 /** The digest of a provider id, as the inbox stores it. Exported for the tests that seed a row. */

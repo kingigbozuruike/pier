@@ -27,6 +27,11 @@ export type LiveContext = {
   directory: TradeDirectoryContact[];
   /** Why the directory could not be read, when it could not; a send then refuses rather than guesses. */
   directoryError?: string | null;
+  /**
+   * Why the inbox has no project rule to recognise project mail by (a missing or unreadable protected
+   * policy), so the page can say that instead of showing an empty inbox as a quiet mailbox.
+   */
+  policyError?: string | null;
   /** Reading the message's attachment parts needs its own gate, on top of the read and model gates. */
   attachments?: boolean;
 };
