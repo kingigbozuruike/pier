@@ -5,11 +5,10 @@ only things typed are the words a person would type in a message, and the two st
 marked so nobody has to pretend.
 
 Every button named below was checked against the build at `3634e237`, which carries the project inbox
-(pier#99) and the inquiry preparation flow (pier#100). Two steps are still not clicks, and **⟨open⟩** marks
-both: the initial forecast baseline, and the follow-up decision draft that the workspace then approves. Until
-they have controls, the presenter records them before the audience joins and says plainly, when they come up,
-that those two steps are not clicks yet. Everything between them — every send, reply, revision, acceptance and
-closure — is a click, and no message id is pasted anywhere.
+(pier#99) and the inquiry preparation flow (pier#100). One step is still not a click, and **⟨open⟩** marks it:
+recording the initial forecast baseline. Until it has a control the presenter records it before the audience
+joins and says plainly that this one step is not a click yet. Everything else — every send, reply, revision,
+acceptance, follow-up and closure — is a click, and no message id is pasted anywhere.
 
 Say nothing on screen that describes the project as a simulation. The company and the job are fictional; the
 product, the mailbox, the sends and the readings are not. If someone asks, the answer is: "the project is a
@@ -192,9 +191,9 @@ the selection and who owes it."
 
 ## Act 11 — the decision and the follow-through (4 minutes)
 
-**Click:** open the package's decision card and read what it proposes and why. The decision draft itself is
-recorded by a guarded command today ⟨open⟩; once it exists, the card offers **Draft the follow-up** →
-**Record the exact draft** → read the recipient, body and return-by date → tick → approve → **Send live now** →
+**Click:** open the package's decision card and read what it proposes and why, then **Draft the follow-up** on
+the same card → **Record the exact draft** → read the recipient, body and return-by date → tick → approve →
+**Send live now** →
 **Check mail** when the reply lands → **Review reply** → **Record and interpret this reply** → **Review this
 reply** → **Mark this reply reviewed** → **Record the closure**.
 
