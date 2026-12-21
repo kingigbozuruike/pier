@@ -130,6 +130,13 @@ export interface GcLiveStepsView {
   draftFollowup: { forecastRevisionId: string; prefill: GcDraftPrefill | null;
     /** The counterpart and subject the approved envelope will carry, so the dialog can name them. */
     to: string; subject: string } | null;
+  /**
+   * Record the first forecast baseline from the reviewed reply: the operator supplies the release and
+   * need-by assumptions, the cited lead time is prefilled. Nothing is accepted into a forecast until it
+   * exists, so this is the one step between a reviewed reply and a week.
+   */
+  createBaseline: { refId: string; registerSha256: string; packageLabel: string;
+    prefill: { requiredWeek: number | null; originalLeadWeeks: number | null } } | null;
   /** Change the need-by date, appending a new baseline version and keeping the last as history. */
   rebaseline: { priorBaselineVersion: number; currentRequiredWeek: number } | null;
   /** Raise one internal confirmation request for a project member about an ambiguous fact. */

@@ -7,8 +7,9 @@ import { getConfig } from "@/server/config";
 import { createLiveContext, liveActionPolicy } from "@/server/gc-intake/live-local";
 import { approveDraftFromWorkspace, decideIntakeFromWorkspace, deliverDraftFromWorkspace }
   from "@/server/gc-intake/live-workspace-actions";
-import { acceptRevisionFromWorkspace, closeFollowupFromWorkspace, draftFollowupFromWorkspace,
-  rebaselineFromWorkspace, requestConfirmationFromWorkspace, resolveConfirmationFromWorkspace } from "@/server/gc-intake/live-workspace-steps";
+import { acceptRevisionFromWorkspace, closeFollowupFromWorkspace, createBaselineFromWorkspace,
+  draftFollowupFromWorkspace, rebaselineFromWorkspace, requestConfirmationFromWorkspace,
+  resolveConfirmationFromWorkspace } from "@/server/gc-intake/live-workspace-steps";
 import { inspectReplyFromWorkspace, recordReplyFromWorkspace, reviewReplyFromWorkspace,
   type ReplyTarget } from "@/server/gc-intake/live-workspace-replies";
 import { checkLiveInbox } from "@/server/gc-intake/live-inbox";
@@ -93,6 +94,30 @@ export async function submitLiveStep(projectId: string, _state: ActionState, for
       });
       revalidatePath(`/projects/${projectId}/gc/live`);
       return { ok: true, message: `Follow-up draft recorded ${draft.id.slice(0, 8)}. Nothing was sent.` };
+    }
+    if (kind === "baseline") {
+      const dependency = form.get("dependency");
+      if (dependency !== "sequential" && dependency !== "overlap" && dependency !== "unknown") {
+        throw new Error("Choose how this package releases against its lead time.");
+      }
+      const weeks = (form.get("dependencyWeeks") ?? "").toString().trim();
+      // An overlap of zero weeks is sequential under another name, so a blank or zero overlap is
+      // refused here rather than recorded as a label the forecast does not mean.
+      if (dependency === "overlap" && !/^\d+$/.test(weeks)) {
+        throw new Error("Give the overlap as a whole number of weeks, or choose Sequential.");
+      }
+      const recorded = await createBaselineFromWorkspace(ctx, projectId, refId, {
+        sha256: text(form, "sha256"), origin: text(form, "origin"),
+        startWeek: Number(text(form, "startWeek")), startRationale: text(form, "startRationale"),
+        requiredWeek: Number(text(form, "requiredWeek")), requiredRationale: text(form, "requiredRationale"),
+        originalLeadWeeks: Number(text(form, "originalLeadWeeks")), leadRationale: text(form, "leadRationale"),
+        dependency: { kind: dependency, ...(dependency === "overlap" ? { weeks: Number(weeks) } : {}),
+          rationale: text(form, "dependencyRationale") },
+        reason: text(form, "reason"),
+      });
+      revalidatePath(`/projects/${projectId}/gc/live`);
+      return { ok: true, message: `Forecast baseline recorded against week ${recorded.week} for the need-by. `
+        + "That is an assumption record, not a supplier commitment, and nothing was sent." };
     }
     if (kind === "accept") {
       const target = form.get("target");
