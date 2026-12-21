@@ -20,6 +20,12 @@ export async function releaseMail() {
 }
 
 /** Sign in with the pairing code the fixture run issued, and land on the pilot. */
+/** The sign-in screen itself, as a person who is not signed in sees it. */
+export async function signInScreen(page: Page) {
+  await page.goto("/");
+  await page.getByLabel(/pairing code/i).waitFor();
+}
+
 export async function signIn(page: Page) {
   await page.goto("/");
   await page.getByLabel(/pairing code/i).fill("PNQ7K2MZTRXW4HHJ8C9M");

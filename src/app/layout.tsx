@@ -11,7 +11,8 @@ import { ThemeProvider } from "@/components/theme/provider";
 import { IdentitySummary } from "@/components/workspace/identity";
 import { WorkspaceShell } from "@/components/workspace/shell";
 import { StatusPage } from "@/components/workspace/status-page";
-import { PILOT_SESSION_ADAPTER, pilotSignInConfig } from "@/server/auth/pilot-signin";
+import { PILOT_SESSION_ADAPTER } from "@/server/auth/pilot-signin";
+import { pilotCopy } from "@/server/live-pilot/copy";
 import { getSessionProvider, listLocalIdentities } from "@/server/auth/session";
 import { getConfig } from "@/server/config";
 import { hasIntakeReceipts } from "@/server/gc-intake/review-workspace";
@@ -86,12 +87,9 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
             ) : pilot ? (
               <StatusPage
                 icon={KeyRound}
-                title="Pilot sign-in"
-                action={<PilotSignIn action={signInWithPairingCode} origin={pilotSignInConfig().origin} />}
-              >
-                This is the dedicated local pilot workspace. Ask the operator for a one-time pairing code from the
-                protected local file.
-              </StatusPage>
+                title={pilotCopy.signIn.title}
+                action={<PilotSignIn action={signInWithPairingCode} />}
+              />
             ) : (
               <StatusPage icon={UserRoundX} title="No buyer identity">
                 {local && process.env.NODE_ENV !== "production" ? (

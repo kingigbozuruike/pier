@@ -1,4 +1,6 @@
 import type { Actor } from "../actor";
+import { getConfig } from "../config";
+import { notFound } from "../errors";
 import { liveWorkspaceConfigured, pilotOfflineEnabled } from "../gc-intake/live-local";
 import type { LiveContext } from "../gc-intake/gmail-live-test";
 import { latestIntake, loadPilotProject, noticeFor, researchView, type PilotView } from "./brief";
@@ -15,6 +17,20 @@ import { createBindingLiveContext, livePagePolicy } from "../gc-intake/live-loca
  */
 export function pilotConfigured(): boolean {
   return liveWorkspaceConfigured();
+}
+
+/**
+ * Who may use the pilot at all. The manual workspace only ever opened for an admin on a local
+ * database, and the pilot is the same workspace with one screen: the check lives here, on the server,
+ * so the page, every action and the binding context PR B adds all get it from one place.
+ */
+export function pilotOperatorAllowed(actor: Actor | null): boolean {
+  return actor !== null && getConfig().mode === "local" && actor.role === "admin";
+}
+
+export function requirePilotOperator(actor: Actor): Actor {
+  if (!pilotOperatorAllowed(actor)) throw notFound("Live Pilot");
+  return actor;
 }
 
 export async function pilotContext(actor: Actor): Promise<LiveContext> {

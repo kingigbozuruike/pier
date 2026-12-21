@@ -4,6 +4,7 @@ import { admissionHeaders } from "../gc-intake/gmail-admission";
 import type { LiveContext } from "../gc-intake/gmail-live-test";
 import { recordLiveIntake } from "../gc-intake/gmail-live-intake";
 import { inboxScope, resolveInboxItem } from "../gc-intake/live-inbox";
+import { latestIntake } from "./brief";
 import { pilotFailure } from "./failure";
 import { checkPilotMailbox, listPilotMailbox, type PilotMailboxItem } from "./mailbox";
 import type { PilotModel } from "./model";
@@ -64,17 +65,20 @@ async function recordAttempt(ctx: LiveContext, messageKey: string, outcome: "unv
  */
 async function interpret(ctx: LiveContext, item: PilotMailboxItem, model: PilotModel) {
   const row = await resolveInboxItem(inboxScope(ctx), item.ref);
-  const inspected = await ctx.pilot.liveTest(async (connector) => {
+  // The sender is settled from metadata before a byte of the body is fetched. Gmail's own verdict
+  // decides whether the sender is who the From header says, and a message it cannot vouch for is held:
+  // Pier does not read a sender's mail on the sender's word alone, and does not read it to find out.
+  const headers = await ctx.pilot.liveTest(async (connector) =>
+    admissionHeaders(await connector.inspectTestMessage(ctx.operator, row.provider_message_id, ctx.ready)));
+  if (headers.authenticatedSender === undefined || headers.authenticatedSender !== headers.from.toLowerCase()) {
+    return { held: true as const };
+  }
+  const text = await ctx.pilot.liveTest(async (connector) => {
     const selected = await connector.inspectTestMessage(ctx.operator, row.provider_message_id, ctx.ready);
-    const text = await connector.readTestText(ctx.operator, selected, ctx.ready,
+    return connector.readTestText(ctx.operator, selected, ctx.ready,
       async () => { await requireGmailRetentionHealthy(ctx.db); });
-    return { headers: admissionHeaders(selected), text };
   });
-  // Gmail's own verdict decides whether the sender is who the From header says. A message it cannot
-  // vouch for is held: Pier does not read a sender's mail on the sender's word alone.
-  if (inspected.headers.authenticatedSender === undefined ||
-      inspected.headers.authenticatedSender !== inspected.headers.from.toLowerCase()) return { held: true as const };
-  const bodySha256 = createHash("sha256").update(Buffer.from(inspected.text, "utf8")).digest("hex");
+  const bodySha256 = createHash("sha256").update(Buffer.from(text, "utf8")).digest("hex");
   if (!model.enabled || !model.provider) throw new Error("Interpretation is disabled");
   await recordLiveIntake(ctx, { messageId: row.provider_message_id, bodySha256 },
     { enabled: true, provider: model.provider },
@@ -104,6 +108,9 @@ export async function advancePilot(ctx: LiveContext, model: PilotModel, options:
     return { state: "failed", ref: item.ref, message: attempt?.last_error ?? "Pier could not read that message." };
   }
   if (!model.enabled) return { state: "failed", ref: item.ref, message: model.reason };
+  // One message at a time: a second project message waits until the first is approved or rejected, so
+  // nothing is read and held behind a decision the person has not made yet.
+  if (await latestIntake(ctx)) return { state: "quiet" };
   // One read at a time per message: two tabs, a reload and a poll cannot both pay for the same body.
   const client = await ctx.db.connect();
   let locked = false;
@@ -112,17 +119,26 @@ export async function advancePilot(ctx: LiveContext, model: PilotModel, options:
       "select pg_try_advisory_lock(hashtextextended($1, 0)) as locked", [`pilot-intake:${item.ref}`]);
     locked = rows[0]?.locked === true;
     if (!locked) return { state: "quiet" };
+    // The attempt is on disk before the provider is called. A crash between the call and its answer
+    // therefore leaves a message that says so and offers one retry, instead of a reload that pays for
+    // the same body again with nothing recorded anywhere.
+    const attempts = Math.min((attempt?.attempts ?? 0) + 1, 2);
+    await recordAttempt(ctx, item.ref, "failed", "Pier did not finish reading this message.", attempts);
     try {
       const result = await interpret(ctx, item, model);
       if (result.held) {
         await recordAttempt(ctx, item.ref, "unverified",
-          "Gmail reported no usable authentication result for this sender.", 1);
+          "Gmail reported no usable authentication result for this sender.", attempts);
         return { state: "held", ref: item.ref };
       }
+      await ctx.db.query(
+        `delete from gc_live_pilot_attempts where (org_id,binding_id,message_key) = ($1,$2,$3)`,
+        [...scope(ctx), item.ref],
+      ).catch(() => undefined);
       return { state: "read", ref: item.ref };
     } catch (error) {
       const message = pilotFailure(error);
-      await recordAttempt(ctx, item.ref, "failed", message, Math.min((attempt?.attempts ?? 0) + 1, 2));
+      await recordAttempt(ctx, item.ref, "failed", message, attempts);
       return { state: "failed", ref: item.ref, message };
     }
   } finally {

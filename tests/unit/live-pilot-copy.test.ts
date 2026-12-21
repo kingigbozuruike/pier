@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { pilotCopy, formatCalendarDate } from "../../src/server/live-pilot/copy";
+import { pilotOriginRefusal, pilotSignInRefusal } from "../../src/server/auth/pilot-signin";
 import { pilotFailure } from "../../src/server/live-pilot/failure";
 
 /**
@@ -23,7 +24,7 @@ it("says nothing on the pilot screen that a person in construction would not use
   // Refusals are logged with their reason; the sentence a person sees is what this checks.
   vi.spyOn(console, "error").mockImplementation(() => undefined);
   for (const text of [...strings(pilotCopy), pilotFailure(new Error("anything")),
-    formatCalendarDate("2027-11-29")]) {
+    formatCalendarDate("2027-11-29"), pilotSignInRefusal, pilotOriginRefusal]) {
     const lower = text.toLowerCase();
     for (const word of banned) expect(lower, `“${text}” says “${word}”`).not.toContain(word);
   }
@@ -37,6 +38,17 @@ it("names the three things a person needs on a notice and nothing else", () => {
   expect(pilotCopy.documents(1)).toBe("1 document");
   expect(pilotCopy.documents(3)).toBe("3 documents");
   expect(pilotCopy.held("x@example.invalid")).toContain("could not confirm who sent it");
+});
+
+it("asks for one code on the sign-in screen and says nothing else", () => {
+  // A person types a code from a file they were handed. Anything beyond that is machinery they would
+  // have to be taught, so the screen is a title, the field, the button and one line about the code.
+  expect(pilotCopy.signIn).toMatchObject({ title: "Live Pilot", label: "Pairing code", submit: "Sign in" });
+  expect(pilotCopy.signIn.hint.split(" ").length).toBeLessThanOrEqual(10);
+  expect(pilotSignInRefusal).toBe("That code did not work. Check it and try again.");
+  for (const text of Object.values(pilotCopy.signIn)) {
+    expect(text).not.toMatch(/127\.0\.0\.1|localhost|loopback|operator|owner|workspace/i);
+  }
 });
 
 it("writes a date the way a job sheet does", () => {

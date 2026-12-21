@@ -22,6 +22,11 @@
           "filename": "milestone-schedule.csv",
           "path": "docs/demo/summit/milestone-schedule.csv",
           "mimeType": "text/csv"
+        },
+        {
+          "filename": "milestone-schedule.pdf",
+          "path": "docs/demo/summit/milestone-schedule.pdf",
+          "mimeType": "application/pdf"
         }
       ],
       "bodyFile": "tests/fixtures/live-pilot/project-email-body.txt"

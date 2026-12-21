@@ -197,6 +197,9 @@ export async function createLiveContext(actor: Actor, projectId: string): Promis
 }
 
 async function buildLiveContext(actor: Actor, projectId: string | null): Promise<LiveContext> {
+  // The same rule the manual workspace enforced, at the one place every live context is built: this
+  // database and an admin of it.
+  if (getConfig().mode !== "local" || actor.role !== "admin") throw new Error("The Gmail live workspace is not open to this account.");
   if (!liveWorkspaceConfigured()) throw new Error("The local Gmail live workspace is not configured for this database.");
   const config = localLiveConfig()!;
   if (config.orgId !== actor.orgId) throw new Error("The Gmail binding belongs to another tenant.");

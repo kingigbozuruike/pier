@@ -16,7 +16,14 @@ import type { LiveContext } from "./gmail-live-test";
  * and the attachment bytes are never copied here — a row carries the sender, subject, arrival time and
  * the declared attachment parts, and the body is read from the expiring pilot store when it is needed.
  */
-const candidateMinutes = 24 * 60;
+/**
+ * How long a recorded row stays on the screen. A reply is a notification about mail the operator keeps
+ * elsewhere, so a day is enough. A project message is the one thing Pier has not decided yet: it stays
+ * reachable as long as the retained copy it points at does, so a message that arrives while nobody is
+ * looking is still there to approve tomorrow, and the row never outlives the copy a read needs.
+ */
+const replyCandidateMinutes = 24 * 60;
+const projectCandidateMinutes = 168 * 60;
 
 export type LiveInboxKind = "project_message" | "inquiry_reply";
 
@@ -66,14 +73,15 @@ async function recordPage(db: Db, ctx: InboxScope, page: GmailHeaderPage,
          (org_id, binding_id, message_key, provider_message_id, thread_id, kind, disposition, reason, sender,
           subject, received_at, attachments, attachment_declared, parts_listed, inquiry_id, expires_at)
        values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13,$14,$15,
-         now() + interval '${candidateMinutes} minutes')
+         now() + ($16 || ' minutes')::interval)
        on conflict do nothing`,
       [...scope(ctx), gmailPilotMessageKey(message.messageId), message.messageId, message.threadId,
         decision.tier === "known" ? "inquiry_reply" : "project_message", decision.tier, decision.reason,
         fromLine(headers.from), headers.subject.slice(0, 512), message.receivedAt ?? null,
         JSON.stringify(listed.files.map((file) => ({ filename: file.filename.slice(0, 200),
           mimeType: file.mimeType.slice(0, 100), sizeBytes: file.size }))),
-        listed.files.length, listed.listed, known?.id ?? null],
+        listed.files.length, listed.listed, known?.id ?? null,
+        String(decision.tier === "known" ? replyCandidateMinutes : projectCandidateMinutes)],
     );
   }
 }

@@ -1,4 +1,5 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, expect, it, vi } from "vitest";
@@ -6,11 +7,14 @@ import type { LiveContext } from "../../src/server/gc-intake/gmail-live-test";
 import { closePool, getPool } from "../../src/server/db/pool";
 import { latestIntake, loadPilotProject, noticeFor } from "../../src/server/live-pilot/brief";
 import { advancePilot } from "../../src/server/live-pilot/advance";
+import { createBindingLiveContext } from "../../src/server/gc-intake/live-local";
+import { listPilotMailbox } from "../../src/server/live-pilot/mailbox";
+import { pilotOperatorAllowed, requirePilotOperator } from "../../src/server/live-pilot/screen";
 import { fixtureModel } from "../../src/server/live-pilot/offline-model";
 import { loadOfflineFixture, offlinePilot } from "../../src/server/live-pilot/offline-pilot";
 import { approveNotice, rejectNotice, pilotProjectId } from "../../src/server/live-pilot/steps";
 import { LocalFileStore } from "../../src/server/storage/object-store";
-import { avery, ORG_A } from "./helpers";
+import { avery, jordan, ORG_A } from "./helpers";
 
 /**
  * The screen's automatic work, held to its promises: one message is read once however many times the
@@ -65,7 +69,7 @@ async function cleanup() {
   await db.query(`delete from audit_events where entity_type = 'gc_interpretation_budget'`).catch(() => undefined);
 }
 
-async function scenario(options: { authentication?: string } = {}) {
+async function scenario(options: { authentication?: string; hold?: boolean; second?: boolean } = {}) {
   const db = getPool();
   ledger.reservations = [];
   await cleanup();
@@ -80,7 +84,15 @@ async function scenario(options: { authentication?: string } = {}) {
   if (options.authentication) {
     fixture.mailbox.messages[0] = { ...fixture.mailbox.messages[0]!, authentication: options.authentication };
   }
+  // A second project message in the same mailbox, so "one at a time" is a state a test can stand on.
+  if (options.second) {
+    fixture.mailbox.messages.push({ ...fixture.mailbox.messages[0]!,
+      messageId: "msg_summit_project_0002", threadId: "thr_summit_project_0002",
+      subject: "SUM-104 | Summit Office Development | revised package",
+      receivedAt: "2026-12-16T16:40:00Z" });
+  }
   const store = await mkdtemp(path.join(tmpdir(), "pier-pilot-run-"));
+  if (options.hold) await writeFile(path.join(store, "hold.json"), "{}\n");
   const ctx: LiveContext = {
     db, actor: avery, operator: { userId: avery.userId, sessionId: "pilot" },
     binding: { orgId: ORG_A, bindingId, email: mailbox },
@@ -105,8 +117,9 @@ it("reads one message once, however many times the screen advances", async () =>
   expect((await advancePilot(ctx, model())).state).toBe("quiet");
   const intakes = await getPool().query(`select id from gc_gmail_live_intakes where binding_id = $1`, [bindingId]);
   expect(intakes.rowCount).toBe(1);
-  // One message is one interpretation plus one reading per readable document.
-  expect(ledger.reservations.length).toBeLessThanOrEqual(4);
+  // One message is one interpretation plus one reading per readable document, and the real Summit
+  // email carries four.
+  expect(ledger.reservations.length).toBeLessThanOrEqual(5);
   await rm(store, { recursive: true, force: true });
 });
 
@@ -117,7 +130,7 @@ it("shows one notice, then creates the project with what the message and its doc
   if (!intake) throw new Error("no intake");
   const notice = noticeFor(intake);
   expect(notice).toMatchObject({ projectName: "Summit Office Development", jobReference: "SUM-104",
-    documentCount: 3, from: "dana.whitfield@halstead-pike.example" });
+    documentCount: 4, from: "dana.whitfield@halstead-pike.example" });
   expect(notice.facts).toContain("1180 Kestrel Parkway, Summit Ridge, Colorado");
   const projectId = await approveNotice(ctx, notice);
   expect(await pilotProjectId(ctx)).toBe(projectId);
@@ -125,11 +138,25 @@ it("shows one notice, then creates the project with what the message and its doc
   expect(project).toMatchObject({ name: "Summit Office Development", jobReference: "SUM-104",
     location: "1180 Kestrel Parkway, Summit Ridge, Colorado", stage: "Schematic design, about 60 percent complete" });
   expect(project.people.map((person) => person.name)).toEqual(["Summit Ridge Development LLC", "Halstead & Pike Architects"]);
+  // The real email carries four attachments, and the schedule arrives twice: as the GC's CSV and as
+  // the architect's PDF. Both are read, both cite the same five packages, and the register lists each
+  // package once.
   expect(project.documents.map((document) => document.filename).sort()).toEqual([
-    "architect-schematic-design.pdf", "milestone-schedule.csv", "owner-program.pdf"]);
+    "architect-schematic-design.pdf", "milestone-schedule.csv", "milestone-schedule.pdf", "owner-program.pdf"]);
+  expect(new Set(project.documents.map((document) => document.artifactId)).size).toBe(4);
   expect(project.packages.map((pkg) => [pkg.code, pkg.needByWeek])).toEqual([
     ["steel", 48], ["roofing", 52], ["cooling", 54], ["switchgear", 56], ["glazing", 58]]);
+  // Only concrete open items are listed: something owed, by somebody, by a week. A line that reports
+  // on the documents themselves is not an open item.
   expect(project.missing.length).toBeGreaterThan(0);
+  for (const item of project.missing) {
+    expect(item.text.length).toBeGreaterThan(10);
+    expect(item.owedBy).toMatch(/engineer|owner|architect/i);
+    expect(item.due).toMatch(/week \d+/i);
+  }
+  expect(project.missing.map((item) => item.text).join(" ")).not.toMatch(/gives no quantity|narrative carries/i);
+  // Every package's maturity is the job's own stage here, so no row repeats it as a badge.
+  expect(project.packages.every((pkg) => pkg.readiness === null)).toBe(true);
   // The register follows the documents, so the packages are the project's own rows.
   const register = await getPool().query<{ n: number }>(
     `select count(*)::int as n from gc_package_register where org_id = $1 and project_id = $2 and source = 'documents'`,
@@ -183,6 +210,94 @@ it("reads the message body only after the mailbox check", async () => {
   await advancePilot(ctx, model());
   const rows = await getPool().query<{ attachment_declared: number }>(
     `select attachment_declared from gc_gmail_live_inbox_items where binding_id = $1`, [bindingId]);
-  expect(rows.rows[0]?.attachment_declared).toBe(3);
+  expect(rows.rows[0]?.attachment_declared).toBe(4);
+  await rm(store, { recursive: true, force: true });
+});
+
+it("keeps the pilot to an admin of this database, at the one boundary every context comes from", async () => {
+  // The manual workspace only ever opened for an admin on a local database; the screen that replaced
+  // it keeps the same rule on the server, where the page, the actions and the live context all read it.
+  expect(pilotOperatorAllowed(avery)).toBe(true);
+  expect(pilotOperatorAllowed(jordan)).toBe(false);
+  expect(pilotOperatorAllowed(null)).toBe(false);
+  expect(() => requirePilotOperator(jordan)).toThrow();
+  await expect(createBindingLiveContext(jordan)).rejects.toThrow(/not open to this account/);
+});
+
+it("keeps an undecided project message reachable as long as the copy it reads", async () => {
+  const { ctx, store } = await scenario({ hold: true });
+  // A message nobody saw yesterday: detected 30 hours ago, and the copy it points at is still retained.
+  const key = createHash("sha256").update("msg_summit_project_0001", "utf8").digest("hex");
+  await getPool().query(
+    `insert into gc_gmail_live_inbox_items
+       (org_id,binding_id,message_key,provider_message_id,thread_id,kind,disposition,reason,sender,subject,
+        received_at,attachments,attachment_declared,parts_listed,detected_at,expires_at)
+     values ($1,$2,$3,'msg_summit_project_0001','thr','project_message','candidate','subject phrase',
+       'dana.whitfield@halstead-pike.example','SUM-104', now() - interval '30 hours','[]'::jsonb,4,true,
+       now() - interval '30 hours', now() - interval '30 hours' + interval '168 hours')`,
+    [ORG_A, bindingId, key]);
+  const mailbox = await listPilotMailbox(ctx);
+  expect(mailbox.items.filter((item) => item.ref === key)).toHaveLength(1);
+  // A message recorded now is reachable for the same 168 hours the retained copy lives, not a day.
+  const { rows } = await getPool().query<{ hours: number }>(
+    `select extract(epoch from (expires_at - detected_at)) / 3600 as hours
+       from gc_gmail_live_inbox_items where binding_id = $1 and message_key = $2`, [bindingId, key]);
+  expect(Math.round(rows[0]!.hours)).toBe(168);
+  await rm(store, { recursive: true, force: true });
+});
+
+it("records the attempt before it pays for the reading", async () => {
+  const { ctx, store } = await scenario();
+  const seen: { attempts: number; outcome: string; last_error: string }[] = [];
+  const watching = { enabled: true, reason: "", provider: {
+    kind: "anthropic-messages" as const,
+    messages: async () => {
+      // What a crash mid-call would leave behind is read from the store while the call is in flight.
+      const { rows } = await getPool().query<{ attempts: number; outcome: string; last_error: string }>(
+        `select attempts, outcome, last_error from gc_live_pilot_attempts where binding_id = $1`, [bindingId]);
+      seen.push(...rows);
+      throw new Error("Anthropic request rejected");
+    } } };
+  expect((await advancePilot(ctx, watching)).state).toBe("failed");
+  expect(seen).toHaveLength(1);
+  expect(seen[0]).toMatchObject({ attempts: 1, outcome: "failed" });
+  expect(seen[0]!.last_error).toMatch(/did not finish/);
+  await rm(store, { recursive: true, force: true });
+});
+
+it("reads one project message at a time, and the next once the first is decided", async () => {
+  const { ctx, store } = await scenario({ hold: true, second: true });
+  await rm(path.join(store, "hold.json"), { force: true });
+  expect((await advancePilot(ctx, model())).state).toBe("read");
+  const first = await latestIntake(ctx);
+  if (!first) throw new Error("no intake");
+  // A second message is in the mailbox, and nothing reads it while the first waits for a decision.
+  expect((await advancePilot(ctx, model())).state).toBe("quiet");
+  expect((await getPool().query(`select id from gc_gmail_live_intakes where binding_id = $1`, [bindingId])).rowCount)
+    .toBe(1);
+  await rejectNotice(ctx, noticeFor(first));
+  expect((await advancePilot(ctx, model())).state).toBe("read");
+  const second = await latestIntake(ctx);
+  expect(second?.id).not.toBe(first.id);
+  expect(second?.message_key).not.toBe(first.message_key);
+  await rm(store, { recursive: true, force: true });
+});
+
+it("settles who sent a message before it fetches a byte of the body", async () => {
+  const { ctx, store } = await scenario({ authentication: "mx.google.com; spf=softfail smtp.mailfrom=halstead-pike.example" });
+  const bodies: string[] = [];
+  const pilot = ctx.pilot;
+  ctx.pilot = {
+    ...pilot,
+    liveTest: (run) => pilot.liveTest((connector) => run({
+      ...connector,
+      readTestText: async (operator, selected, ready, before) => {
+        bodies.push(selected.messageId);
+        return connector.readTestText(operator, selected, ready, before);
+      },
+    })),
+  };
+  expect((await advancePilot(ctx, model())).state).toBe("held");
+  expect(bodies).toEqual([]);
   await rm(store, { recursive: true, force: true });
 });

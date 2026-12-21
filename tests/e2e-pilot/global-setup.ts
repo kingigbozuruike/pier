@@ -21,7 +21,8 @@ export default async function globalSetup() {
     await page.goto("/");
     await page.getByLabel(/pairing code/i).fill(PILOT_PAIRING_CODE);
     await page.getByRole("button", { name: /sign in/i }).click();
-    await page.getByRole("heading", { level: 1, name: "Live Pilot" }).waitFor();
+    // The heading is on both screens, so the form going away is what says the session landed.
+    await page.getByLabel(/pairing code/i).waitFor({ state: "detached" });
     await context.storageState({ path: state });
   } finally {
     await browser.close();

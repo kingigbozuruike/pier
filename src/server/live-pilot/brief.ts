@@ -54,9 +54,16 @@ export interface PilotProject {
   stage: string | null;
   people: { role: string; name: string }[];
   dates: { label: string; value: string }[];
-  documents: { filename: string; receivedAt: Date; readable: boolean }[];
+  documents: { filename: string; receivedAt: Date; readable: boolean; artifactId: string }[];
   packages: PilotPackage[];
-  missing: string[];
+  missing: PilotMissing[];
+}
+
+/** One concrete thing still owed before a package can be released, and who owes it by when. */
+export interface PilotMissing {
+  text: string;
+  owedBy: string | null;
+  due: string | null;
 }
 
 export interface PilotResearch {
@@ -145,8 +152,8 @@ export function intakeIdentity(intake: IntakeView) {
  */
 export function noticeFor(intake: IntakeView): PilotNotice {
   const identity = intakeIdentity(intake);
-  const facts = [fact(intake, "location"), fact(intake, "project_stage"), fact(intake, "scope")].filter(
-    (value): value is string => value !== null);
+  const facts = [fact(intake, "location"), fact(intake, "project_stage"), fact(intake, "scope")]
+    .filter((value): value is string => value !== null).map(sentenceStart);
   return {
     from: intake.headers.from, receivedAt: intake.received_at,
     projectName: identity.name ?? "A project Pier could not name",
@@ -167,22 +174,46 @@ const supported = <T>(value: { state: string; value?: T }): T | null =>
 
 const oneLine = (value: string) => value.replace(/\s+/g, " ").trim();
 
+/** A fact lifted from a document keeps the document's sentence, not its lower-case start. */
+export function sentenceStart(value: string) {
+  const text = oneLine(value);
+  return /^[a-z]/.test(text) ? `${text[0]!.toUpperCase()}${text.slice(1)}` : text;
+}
+
 /**
- * The open items, without the same one said twice. Two documents often point at the same missing
- * input in different words — a program says the narrative carries the open items and the narrative
- * lists them — so a line whose words are mostly already there is dropped and the first one stands.
+ * An open item worth showing is a concrete deliverable with an owner and a time: "Column and beam
+ * sizing and the mill order list are owed by the structural engineer in week 12". A line that reports
+ * on the documents — that a schedule states no supplier, that a narrative carries the open items — is
+ * commentary, and the rule for it is the missing owner or the missing time, not the words used.
  */
-export function uniqueLines(lines: string[], limit: number): string[] {
+export function owedItem(line: string): PilotMissing | null {
+  const text = oneLine(line);
+  const owner = /\bowed by (?:the )?([a-z][a-z ]{2,40}?)\s+(?:in|by)\s+(?:project )?(week \d{1,3}|\d{1,2} [A-Z][a-z]+ \d{4})/i.exec(text);
+  if (!owner) return null;
+  const owedBy = owner[1]!.trim();
+  const due = owner[2]!.trim();
+  const statement = text.slice(0, owner.index).replace(/[\s,;:]+$/, "")
+    .replace(/\s+(?:is|are|was|were)\s+owed$/, "").replace(/\s+(?:is|are|was|were)$/, "");
+  if (!statement) return null;
+  return { text: sentenceStart(statement), owedBy, due: /^week /i.test(due) ? sentenceStart(due) : due };
+}
+
+/**
+ * The open items worth a line on the screen, without the same one said twice. Two documents often
+ * state the same owed item — a program says the narrative carries the open items, the schedule names
+ * the same two things — so a line whose words are mostly already there is dropped and the first stands.
+ */
+export function owedLines(lines: string[], limit = 5): PilotMissing[] {
   const words = (text: string) => new Set(text.toLowerCase().match(/[a-z]{4,}/g) ?? []);
-  const kept: string[] = [];
-  for (const line of lines) {
-    const mine = words(line);
+  const kept: PilotMissing[] = [];
+  for (const item of lines.map(owedItem).filter((line): line is PilotMissing => line !== null)) {
+    const mine = words(item.text);
     const repeated = kept.some((other) => {
-      const theirs = words(other);
+      const theirs = words(other.text);
       const shared = [...mine].filter((word) => theirs.has(word)).length;
       return mine.size > 0 && shared / Math.min(mine.size, theirs.size) >= 0.6;
     });
-    if (!repeated) kept.push(line);
+    if (!repeated) kept.push(item);
     if (kept.length >= limit) break;
   }
   return kept;
@@ -218,7 +249,13 @@ export async function projectView(actor: Actor, ctx: LiveContext, projectId: str
     { role: "Owner", name: fields.owner.state === "supported" ? oneLine(fields.owner.value.text) : null },
     { role: "Architect", name: fields.architect.state === "supported" ? oneLine(fields.architect.value.text) : null },
   ].filter((person): person is { role: string; name: string } => !!person.name);
+  const stage = intake ? fact(intake, "project_stage") : null;
+  // A package's maturity is worth a badge only where it differs from the job's own stage; repeating
+  // the project's stage on every row says nothing about that package.
+  const stageWords = (stage ?? "").toLowerCase();
   const packages = documentation.register.packages.map(projectPackage)
+    .map((pkg) => (pkg.readiness && stageWords.includes(pkg.readiness.toLowerCase())
+      ? { ...pkg, readiness: null } : pkg))
     .sort((left, right) => (left.needByWeek ?? 999) - (right.needByWeek ?? 999)
       || left.label.localeCompare(right.label));
   // The package list carries each package's own required date, so a key date repeats only what the
@@ -230,16 +267,16 @@ export async function projectView(actor: Actor, ctx: LiveContext, projectId: str
     jobReference: documentation.project.jobReference,
     location: documentation.project.location
       ?? (fields.location.state === "supported" ? oneLine(fields.location.value.text) : null),
-    stage: intake ? fact(intake, "project_stage") : null,
+    stage,
     people,
     dates,
     documents: documentation.documents.map((document) => ({ filename: document.filename,
-      receivedAt: document.receivedAt, readable: document.reading.state === "read" })),
+      receivedAt: document.receivedAt, readable: document.reading.state === "read",
+      artifactId: document.artifactId })),
     packages,
     // What is still owed before these packages can be released, in the documents' own words, followed
     // by anything the documents disagree about — both are open items for the same person.
-    missing: uniqueLines([...documentation.register.informationNeeded.map((item) => oneLine(item.text)),
-      ...documentation.register.ambiguities.map((item) => oneLine(item))], 5),
+    missing: owedLines(documentation.register.informationNeeded.map((item) => oneLine(item.text))),
   };
 }
 

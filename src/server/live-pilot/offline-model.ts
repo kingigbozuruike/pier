@@ -70,15 +70,20 @@ export function fixtureModel(dir: string, options: FixtureModelOptions = {}): An
       const inputBound = Buffer.byteLength(request.system) + Buffer.byteLength(content) + 256;
       const answer = async (name: string) => JSON.stringify(await transcript(dir, name));
       if (request.system.includes("Classify one numbered project document")) {
-        const name = documentName(content).replace(/\.[a-z0-9]{1,8}$/i, "")
-          .replace(/[^a-z0-9]+/gi, "-").toLowerCase();
-        const file = `document-${name}.json`;
-        try {
-          return envelope(request.model, await answer(file), inputBound, request.max_tokens);
-        } catch (error) {
-          console.error("offline model: no transcript", file, error instanceof Error ? error.message : error);
-          throw new Error("Anthropic request rejected");
+        const file = documentName(content).replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").toLowerCase();
+        // The schedule arrives twice, as the GC's CSV and as the architect's PDF, and the two cite the
+        // same packages in different words: the transcript is named for the file it answers, extension
+        // included, and falls back to the bare name when a document has only one form.
+        for (const candidate of [`document-${file}.json`,
+          `document-${file.replace(/-(pdf|csv|md|txt|xlsx|docx)$/, "")}.json`]) {
+          try {
+            return envelope(request.model, await answer(candidate), inputBound, request.max_tokens);
+          } catch {
+            continue;
+          }
         }
+        console.error("offline model: no transcript for", file);
+        throw new Error("Anthropic request rejected");
       }
       if (request.system.includes("Write the opening of a preliminary trade inquiry")) {
         return envelope(request.model, await answer(`inquiry-${packageCode(content)}.json`), inputBound,

@@ -7,7 +7,7 @@ import { requireActor } from "@/server/auth/session";
 import { pilotFailure } from "@/server/live-pilot/failure";
 import { noticeFor, latestIntake } from "@/server/live-pilot/brief";
 import { approveNotice, rejectNotice } from "@/server/live-pilot/steps";
-import { pilotContext, tickPilot } from "@/server/live-pilot/screen";
+import { pilotContext, pilotOperatorAllowed, tickPilot } from "@/server/live-pilot/screen";
 
 /**
  * The only three things a person can do on this screen: approve the one project Pier read, say it is
@@ -23,6 +23,7 @@ function refused(message: string): ActionState {
 
 async function currentNotice(intakeId: string) {
   const actor = await requireActor();
+  if (!pilotOperatorAllowed(actor)) throw new Error("This screen is not open to your account.");
   const ctx = await pilotContext(actor);
   const intake = await latestIntake(ctx);
   if (!intake || intake.id !== intakeId) throw new Error("That message has changed. Reload the page.");
@@ -59,6 +60,7 @@ export async function retryReading(_state: ActionState, form: FormData): Promise
   const ref = String(form.get("ref") ?? "");
   try {
     const actor = await requireActor();
+    if (!pilotOperatorAllowed(actor)) throw new Error("This screen is not open to your account.");
     const result = await tickPilot(actor, { retry: ref });
     revalidatePath("/");
     return result.changed ? { ok: true } : { ok: false, message: "Pier could not read that message. Try again." };
@@ -74,6 +76,7 @@ export async function retryReading(_state: ActionState, form: FormData): Promise
 export async function pilotTick(): Promise<{ changed: boolean }> {
   try {
     const actor = await requireActor();
+    if (!pilotOperatorAllowed(actor)) throw new Error("This screen is not open to your account.");
     const result = await tickPilot(actor);
     if (result.changed) revalidatePath("/");
     return { changed: result.changed };

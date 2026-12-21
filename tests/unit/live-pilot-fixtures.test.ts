@@ -34,6 +34,7 @@ it.each([
   ["owner-program.pdf", "document-owner-program.json"],
   ["architect-schematic-design.pdf", "document-architect-schematic-design.json"],
   ["milestone-schedule.csv", "document-milestone-schedule.json"],
+  ["milestone-schedule.pdf", "document-milestone-schedule-pdf.json"],
 ])("holds the %s transcript to the document it quotes", async (filename, transcript) => {
   const text = await readDocumentText(await readFile(`docs/demo/summit/${filename}`));
   if (text.state !== "text_read") throw new Error(`${filename} is not readable`);

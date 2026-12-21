@@ -1,6 +1,6 @@
 import { getSessionProvider } from "@/server/auth/session";
 import { formatCalendarDate, pilotCopy } from "@/server/live-pilot/copy";
-import { loadPilotView, pilotContext } from "@/server/live-pilot/screen";
+import { loadPilotView, pilotContext, requirePilotOperator } from "@/server/live-pilot/screen";
 import type { PilotNotice, PilotProject, PilotResearch } from "@/server/live-pilot/brief";
 import { Badge, Card } from "@/components/ui";
 import { NoticeActions, RetryReading } from "./actions";
@@ -16,6 +16,7 @@ import { PilotWatcher } from "./watcher";
 export default async function LivePilotScreen() {
   const actor = await getSessionProvider().getActor();
   if (!actor) return null;
+  requirePilotOperator(actor);
   const view = await (async () => {
     const ctx = await pilotContext(actor);
     return loadPilotView(ctx);
@@ -28,7 +29,7 @@ export default async function LivePilotScreen() {
     <div className="mx-auto w-full max-w-3xl">
       <PilotWatcher />
       <header className="mb-8">
-        <h1 className="text-sm font-semibold tracking-widest text-muted uppercase">{pilotCopy.title}</h1>
+        <h1 className="text-xl font-semibold text-fg">{pilotCopy.title}</h1>
         {line ? <p className="mt-3 text-lg text-fg">{line}</p> : null}
       </header>
       {view.kind === "notice" && view.notice ? <Notice notice={view.notice} /> : null}
@@ -50,7 +51,9 @@ function Notice({ notice }: { notice: PilotNotice }) {
       <div className="space-y-4 px-5 py-5 sm:px-6">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h2 className="text-xl font-semibold text-fg">{notice.projectName}</h2>
-          {notice.jobReference ? <span className="font-mono text-sm text-muted">{notice.jobReference}</span> : null}
+          {notice.jobReference ? (
+            <span className="text-sm text-muted">{pilotCopy.project.job(notice.jobReference)}</span>
+          ) : null}
         </div>
         <p className="text-sm text-muted">
           {pilotCopy.from(notice.from)}
@@ -75,7 +78,9 @@ function Project({ project, research }: { project: PilotProject; research: Pilot
       <div>
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h2 className="text-xl font-semibold text-fg">{project.name}</h2>
-          {project.jobReference ? <span className="font-mono text-sm text-muted">{project.jobReference}</span> : null}
+          {project.jobReference ? (
+            <span className="text-sm text-muted">{pilotCopy.project.job(project.jobReference)}</span>
+          ) : null}
         </div>
         <p className="mt-1 text-sm text-muted">
           {[project.location, project.stage].filter(Boolean).join(" · ")}
@@ -131,8 +136,15 @@ function Project({ project, research }: { project: PilotProject; research: Pilot
           <h3 id="missing" className="mb-3 text-sm font-semibold tracking-wide text-muted uppercase">
             {pilotCopy.project.missing}
           </h3>
-          <ul className="space-y-1.5 text-sm text-fg">
-            {project.missing.map((item) => <li key={item}>{item}</li>)}
+          <ul className="space-y-2 text-sm text-fg">
+            {project.missing.map((item) => (
+              <li key={item.text}>
+                {item.text}
+                {item.owedBy && item.due ? (
+                  <span className="text-muted"> — {pilotCopy.project.owed(item.owedBy, item.due)}</span>
+                ) : null}
+              </li>
+            ))}
           </ul>
         </section>
       ) : null}
@@ -148,7 +160,10 @@ function Project({ project, research }: { project: PilotProject; research: Pilot
           <ul className="space-y-1 text-sm text-muted">
             {project.documents.map((document) => (
               <li key={document.filename} className="break-words">
-                {document.filename}{document.readable ? null : " · could not be read"}
+                <a href={`/artifacts/${document.artifactId}`} className="rounded-sm text-link hover:underline">
+                  {document.filename}
+                </a>
+                {document.readable ? null : " · could not be read"}
               </li>
             ))}
           </ul>
