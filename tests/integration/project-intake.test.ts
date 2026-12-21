@@ -9,6 +9,16 @@ import { gcFixture } from "../fixtures/gc-intake/mailbox";
 import { programMarkdown, schematicNarrative, summitDocuments } from "../fixtures/project-intake/summit";
 import { avery, expectAppError, jordan, sam, tempStore } from "./helpers";
 
+/** Summit projects this file opens, put aside at the end so another file can open the same email. */
+const summitProjects: string[] = [];
+
+afterAll(async () => {
+  if (!summitProjects.length) return;
+  await getPool().query(
+    `update projects set name = name || ' (intake run)', job_reference = null
+      where org_id = $1 and id = any($2::uuid[])`, [avery.orgId, summitProjects]);
+});
+
 
 /**
  * The document reading shares Pier's one aggregate interpretation ledger. This file mocks the
@@ -148,11 +158,13 @@ it("opens a project from the short form and reads its documents into a cited reg
   reservations.splice(0);
   const store = await tempStore();
   await requireFixtureOperator(getPool(), avery);
-  const { project, documentIds } = await openGcProject(store, avery, {
+  const opened = await openGcProject(store, avery, {
     profile: { name: "Summit Office Development", jobReference: "SUM-104", location: "2400 Summit Parkway, Boise, Idaho",
       owner: "Breakwater Holdings", architect: "Hollis & Park Architects", projectType: "office", phase: "schematic" },
     documents: summitDocuments(),
   });
+  const { project, documentIds } = opened;
+  summitProjects.push(project.id);
   expect(documentIds).toHaveLength(5);
 
   const before = await getProjectDocumentation(avery, project.id);

@@ -1,14 +1,28 @@
 import { randomUUID } from "node:crypto";
-import { expect, it } from "vitest";
+import { afterAll, expect, it } from "vitest";
 import { seedSummitWorkspace } from "../../scripts/gc-workspace-demo";
-import { closePool } from "../../src/server/db/pool";
+import { closePool, getPool } from "../../src/server/db/pool";
 import { exportWorkspaceRegisterCsv } from "../../src/server/gc-intake/workspace-export";
 import { loadGcWorkspace, type GcWorkspaceAdapter } from "../../src/server/gc-intake/workspace-read-model";
 import { packageCountLine } from "../../src/server/gc-intake/workspace-summary";
 import { avery, expectAppError, jordan, sam } from "./helpers";
 
+/** The demonstration project this file seeds, so it can put its own row aside when it finishes. */
+const seeded: string[] = [];
+
+afterAll(async () => {
+  // Another file approves an email that names the same project, and a second row with that name or job
+  // reference is refused by design. Only the rows this file seeded are renamed.
+  if (seeded.length) {
+    await getPool().query(
+      `update projects set name = name || ' (workspace run)', job_reference = null
+        where org_id = $1 and id = any($2::uuid[])`, [avery.orgId, seeded]);
+  }
+});
+
 it("binds the package register, canonical forecast, decision, follow-through and audit into one read model", async () => {
   const projectId = randomUUID();
+  seeded.push(projectId);
   expect(await seedSummitWorkspace({ actor: avery, projectId })).toMatchObject({ seeded: true });
   expect(await seedSummitWorkspace({ actor: avery, projectId })).toMatchObject({ seeded: false });
   await closePool();
