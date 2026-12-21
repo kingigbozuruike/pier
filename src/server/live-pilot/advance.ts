@@ -64,8 +64,12 @@ export async function attemptRow(ctx: LiveContext, messageKey: string) {
  * This is a state of the workspace, not a failure of the message, so it spends no attempt and clears by
  * itself as soon as the reader is enabled.
  */
-export function documentReadingBlocked(ctx: LiveContext, item: { attachmentCount: number }) {
-  return item.attachmentCount > 0 && ctx.documents !== true;
+export function documentReadingBlocked(ctx: LiveContext,
+  item: { attachmentCount: number; partsListed: boolean }) {
+  // A message that declared no parts and whose parts were never listed may still carry documents, and
+  // one whose listing failed looks the same: unknown counts as carrying documents, because the cost of
+  // being wrong the other way is a project with documents and no packages.
+  return (item.attachmentCount > 0 || !item.partsListed) && ctx.documents !== true;
 }
 
 const blockedLogged = new Set<string>();

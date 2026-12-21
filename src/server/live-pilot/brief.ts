@@ -71,8 +71,31 @@ export interface PilotResearch {
   state: "idle" | "running" | "done" | "failed";
 }
 
+/**
+ * What the screen shows, and whether a message also gets a line above the project.
+ *
+ * Only a notice may stand in place of an approved project: it is the one thing with buttons, and the
+ * decision is the person's. Everything else about a newer message is a line above a project that is
+ * still theirs to read, so a message Pier cannot read never hides the work it already did.
+ */
+export type PilotScene =
+  | { kind: "notice"; line: null }
+  | { kind: "waiting"; line: null }
+  | { kind: "reading" | "failed" | "held"; line: null }
+  | { kind: "project"; line: "reading" | "failed" | "held" | null };
+
+export function pilotScene(input: { notice: boolean; message: "reading" | "failed" | "held" | null;
+  project: boolean }): PilotScene {
+  if (input.notice) return { kind: "notice", line: null };
+  if (input.project) return { kind: "project", line: input.message };
+  if (input.message) return { kind: input.message, line: null };
+  return { kind: "waiting", line: null };
+}
+
 export interface PilotView {
   kind: PilotKind;
+  /** A message on screen beside a project: one line above it, and its retry when one is left. */
+  line: "reading" | "failed" | "held" | null;
   /** When Pier last looked at the mailbox, so the screen can say it is watching. */
   checkedAt: Date | null;
   notice: PilotNotice | null;

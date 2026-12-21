@@ -99,7 +99,7 @@ async function cleanup() {
 }
 
 async function scenario(options: { authentication?: string; hold?: boolean; second?: boolean;
-  documents?: boolean } = {}) {
+  documents?: boolean; attachments?: boolean } = {}) {
   const db = getPool();
   ledger.reservations = [];
   await cleanup();
@@ -136,7 +136,7 @@ async function scenario(options: { authentication?: string; hold?: boolean; seco
       projects: [{ projectId: "00000000-0000-4000-8000-000000000001", jobIds: ["SUM-104"], expectedSenders: [],
         subjectPhrases: ["Summit Office Development"] }] },
     ready: async () => undefined, directory: [], store: await new LocalFileStore(path.join(store, "artifacts")),
-    attachments: true, documents: options.documents ?? true,
+    attachments: options.attachments ?? true, documents: options.documents ?? true,
   };
   return { ctx, store };
 }
@@ -438,5 +438,25 @@ it("does not pay to read a message with documents when it cannot read documents"
   // Fixing the setting recovers the message by itself: the attempt it never spent is still there.
   ctx.documents = true;
   expect((await advancePilot(ctx, model())).state).toBe("read");
+  await rm(store, { recursive: true, force: true });
+});
+
+it("counts a message whose attachment parts were never listed as possibly carrying documents", async () => {
+  // With the attachment gate off the inbox row says "no parts, never listed" — which is exactly what a
+  // message whose listing failed looks like too. Unknown must count as documents, or the read pays for
+  // a project with documents it cannot see and no packages.
+  const { ctx, store } = await scenario({ attachments: false, documents: false });
+  await checkPilotMailbox(ctx);
+  const row = (await getPool().query<{ attachment_declared: number; parts_listed: boolean }>(
+    `select attachment_declared, parts_listed from gc_gmail_live_inbox_items where binding_id = $1`,
+    [bindingId])).rows[0]!;
+  expect(row).toMatchObject({ attachment_declared: 0, parts_listed: false });
+
+  expect((await advancePilot(ctx, model())).state).toBe("quiet");
+  expect(ledger.reservations).toEqual([]);
+  expect((await getPool().query(`select 1 from gc_live_pilot_attempts where binding_id = $1`, [bindingId])).rowCount)
+    .toBe(0);
+  expect((await getPool().query(`select 1 from gc_gmail_live_intakes where binding_id = $1`, [bindingId])).rowCount)
+    .toBe(0);
   await rm(store, { recursive: true, force: true });
 });

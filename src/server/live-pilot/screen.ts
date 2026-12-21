@@ -3,7 +3,7 @@ import { getConfig } from "../config";
 import { notFound } from "../errors";
 import { liveWorkspaceConfigured, pilotOfflineEnabled } from "../gc-intake/live-local";
 import type { LiveContext } from "../gc-intake/gmail-live-test";
-import { loadPilotProject, noticeFor, pendingIntake, researchView, type PilotView } from "./brief";
+import { loadPilotProject, noticeFor, pendingIntake, pilotScene, researchView, type PilotView } from "./brief";
 import { pilotCopy } from "./copy";
 import { listPilotMailbox } from "./mailbox";
 import { advancePilot, attemptRow, documentReadingBlocked, readInFlight, readLostCopy, readingInFlight } from "./advance";
@@ -38,16 +38,16 @@ export async function pilotContext(actor: Actor): Promise<LiveContext> {
 }
 
 /**
- * The one state the screen shows, in the order a person needs it.
+ * The one state the screen shows.
  *
- * Something waiting for a decision comes first, whatever else is on the screen: a message to approve,
- * then a newer one being read or needing one sentence of explanation, and only then the project an
- * earlier approval made. A project is a fact about the past; it is never a queue to stand behind, so a
- * second email is approved on a screen that still shows the first project behind it.
+ * A notice — the one thing on this screen with buttons — stands in place of everything else, because
+ * the decision is the person's. A newer message that is being read, failed or held is a line above the
+ * project an earlier approval made: the project is still theirs to read, and a message Pier cannot
+ * read must never hide the work it did. With no project yet, that message keeps the whole screen.
  */
 export async function loadPilotView(ctx: LiveContext): Promise<PilotView> {
-  const base: PilotView = { kind: "waiting", checkedAt: null, notice: null, project: null, failure: null,
-    held: null, unavailable: null, research: { state: "idle", notes: [] } };
+  const base: PilotView = { kind: "waiting", line: null, checkedAt: null, notice: null, project: null,
+    failure: null, held: null, unavailable: null, research: { state: "idle", notes: [] } };
   if (ctx.policyError) return { ...base, kind: "unavailable", unavailable: ctx.policyError };
   const policy = await livePagePolicy();
   if (!policy.approve) return { ...base, kind: "unavailable", unavailable: policy.reason };
@@ -56,41 +56,62 @@ export async function loadPilotView(ctx: LiveContext): Promise<PilotView> {
     checkedAt: mailbox.checkedAt };
 
   const intake = await pendingIntake(ctx);
-  if (intake) return { ...base, kind: "notice", checkedAt: mailbox.checkedAt, notice: noticeFor(intake) };
-
   const pending = mailbox.items.find((item) =>
     item.kind === "project_message" && item.disposition === "candidate" && !item.recorded);
-  if (pending && documentReadingBlocked(ctx, pending)) {
-    return { ...base, kind: "failed", checkedAt: mailbox.checkedAt, failure: {
-      message: pilotCopy.project.readingOff, canRetry: false, ref: pending.ref } };
-  }
-  if (pending) {
-    const attempt = await attemptRow(ctx, pending.ref);
-    // A read that is still in flight is not a failure. One whose attempt is older than the call it
-    // started died with its process — a restart, a sleeping laptop — and is reported as a failure with
-    // the one retry a message gets.
-    if (attempt?.outcome === "failed" && readInFlight(attempt)) {
-      return { ...base, kind: "reading", checkedAt: mailbox.checkedAt };
-    }
-    if (attempt?.outcome === "failed") {
-      return { ...base, kind: "failed", checkedAt: mailbox.checkedAt, failure: {
-        message: attempt.last_error === readingInFlight ? readLostCopy
-          : attempt.last_error ?? "Pier could not read that message.", canRetry: attempt.attempts < 2,
-        ref: pending.ref } };
-    }
-    if (attempt?.outcome === "unverified") {
-      return { ...base, kind: "held", checkedAt: mailbox.checkedAt, held: { sender: pending.sender } };
-    }
-    return { ...base, kind: "reading", checkedAt: mailbox.checkedAt };
-  }
-
+  const message = pending ? await pendingMessage(ctx, pending) : null;
   const projectId = await pilotProjectId(ctx);
+  const scene = pilotScene({ notice: intake !== null, message: message?.state ?? null, project: projectId !== null });
+
+  if (scene.kind === "notice" && intake) {
+    return { ...base, kind: "notice", checkedAt: mailbox.checkedAt, notice: noticeFor(intake) };
+  }
+  if (projectId && (scene.kind === "project" || scene.line)) {
+    const project = await loadPilotProject(ctx.actor, ctx, projectId);
+    return { ...base, kind: "project", line: scene.kind === "project" ? scene.line : null,
+      checkedAt: mailbox.checkedAt, project,
+      failure: message?.state === "failed" ? message.failure : null,
+      held: message?.state === "held" ? message.held : null,
+      research: await researchView(ctx.db, ctx.binding.orgId, projectId, await researchState(ctx, projectId)) };
+  }
+  if (message?.state === "failed") {
+    return { ...base, kind: "failed", checkedAt: mailbox.checkedAt, failure: message.failure };
+  }
+  if (message?.state === "held") {
+    return { ...base, kind: "held", checkedAt: mailbox.checkedAt, held: message.held };
+  }
+  if (message?.state === "reading") return { ...base, kind: "reading", checkedAt: mailbox.checkedAt };
   if (projectId) {
     const project = await loadPilotProject(ctx.actor, ctx, projectId);
     return { ...base, kind: "project", checkedAt: mailbox.checkedAt, project,
       research: await researchView(ctx.db, ctx.binding.orgId, projectId, await researchState(ctx, projectId)) };
   }
   return { ...base, checkedAt: mailbox.checkedAt };
+}
+
+type PendingMessage =
+  | { state: "reading" }
+  | { state: "failed"; failure: { message: string; canRetry: boolean; ref: string } }
+  | { state: "held"; held: { sender: string } };
+
+/** What the one unrecorded project message is doing, as the screen says it in a line. */
+async function pendingMessage(ctx: LiveContext,
+  pending: { ref: string; sender: string; attachmentCount: number; partsListed: boolean }): Promise<PendingMessage> {
+  if (documentReadingBlocked(ctx, pending)) {
+    return { state: "failed", failure: { message: pilotCopy.project.readingOff, canRetry: false, ref: pending.ref } };
+  }
+  const attempt = await attemptRow(ctx, pending.ref);
+  // A read that is still in flight is not a failure. One whose attempt is older than the call it
+  // started died with its process — a restart, a sleeping laptop — and is reported as a failure with
+  // the one retry a message gets.
+  if (attempt?.outcome === "failed" && readInFlight(attempt)) return { state: "reading" };
+  if (attempt?.outcome === "failed") {
+    return { state: "failed", failure: {
+      message: attempt.last_error === readingInFlight ? readLostCopy
+        : attempt.last_error ?? "Pier could not read that message.", canRetry: attempt.attempts < 2,
+      ref: pending.ref } };
+  }
+  if (attempt?.outcome === "unverified") return { state: "held", held: { sender: pending.sender } };
+  return { state: "reading" };
 }
 
 export interface PilotTick {

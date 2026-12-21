@@ -1,7 +1,7 @@
 import { getSessionProvider } from "@/server/auth/session";
 import { formatCalendarDate, pilotCopy } from "@/server/live-pilot/copy";
 import { loadPilotView, pilotContext, requirePilotOperator } from "@/server/live-pilot/screen";
-import type { PilotNotice, PilotProject, PilotResearch } from "@/server/live-pilot/brief";
+import type { PilotNotice, PilotProject, PilotResearch, PilotView } from "@/server/live-pilot/brief";
 import { Badge, Card } from "@/components/ui";
 import { NoticeActions, RetryReading } from "./actions";
 import { PilotWatcher } from "./watcher";
@@ -33,6 +33,9 @@ export default async function LivePilotScreen() {
         {line ? <p className="mt-3 text-lg text-fg">{line}</p> : null}
       </header>
       {view.kind === "notice" && view.notice ? <Notice notice={view.notice} /> : null}
+      {view.kind === "project" && view.line ? (
+        <PendingMessage line={view.line} view={view} />
+      ) : null}
       {view.kind === "project" && view.project ? <Project project={view.project} research={view.research} /> : null}
       {view.kind === "failed" && view.failure ? (
         <div className="space-y-4">
@@ -41,6 +44,24 @@ export default async function LivePilotScreen() {
         </div>
       ) : null}
       {view.kind === "held" && view.held ? <p className="text-lg text-fg">{pilotCopy.held(view.held.sender)}</p> : null}
+    </div>
+  );
+}
+
+/**
+ * A newer message beside a project: one line, and the one retry when a retry is left. It never takes
+ * the project off the screen, and it never asks for a decision the person does not owe it.
+ */
+function PendingMessage({ line, view }: { line: "reading" | "failed" | "held"; view: PilotView }) {
+  if (line === "reading") return <p className="mb-6 text-sm text-muted">{pilotCopy.reading}</p>;
+  if (line === "held" && view.held) {
+    return <p className="mb-6 text-sm text-fg">{pilotCopy.held(view.held.sender)}</p>;
+  }
+  if (!view.failure) return null;
+  return (
+    <div className="mb-6 space-y-2">
+      <p className="text-sm text-fg">{view.failure.message}</p>
+      {view.failure.canRetry && view.failure.ref ? <RetryReading messageRef={view.failure.ref} /> : null}
     </div>
   );
 }
