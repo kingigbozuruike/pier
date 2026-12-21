@@ -179,7 +179,7 @@ export function interpretationDiagnostic(error: unknown) {
   return error instanceof Error ? error.constructor.name : "unknown";
 }
 
-function validateProposals(raw: unknown, lines: (string | undefined)[], allowed: Field[], source: Omit<SourcePointer, "location">, liveReply: boolean) {
+function validateProposals(raw: unknown, lines: (string | undefined)[], allowed: Field[], source: Omit<SourcePointer, "location">, liveReply: boolean, dropUnanchored = false) {
   const envelope = replyEnvelope.parse(raw);
   const text = envelope.content[0].text.trim();
   const json = /^```(?:json)?\n([\s\S]*)\n```$/.exec(text)?.[1] ?? text;
@@ -188,31 +188,42 @@ function validateProposals(raw: unknown, lines: (string | undefined)[], allowed:
   if (liveReply) return anchorLiveReply(parsed, lines, allowed, source);
   const { facts } = nominations.parse(parsed);
   if (new Set(facts.map(({ field }) => field)).size !== facts.length) throw new Error("Duplicate proposed field");
-  return facts.map(({ field, citations }) => {
+  return facts.flatMap(({ field, citations }) => {
     if (!allowed.includes(field)) throw new Error("Unsupported proposed field");
     const literalLines = lines.flatMap((line, index) =>
       line?.startsWith(`${rules[field].label}:`) ? [index + 1] : []);
-    if (new Set(citations.map(({ line }) => line)).size !== citations.length ||
-        (literalLines.length > 0 && literalLines.length !== citations.length)) {
-      throw new Error("Incomplete evidence for proposed field");
-    }
-    const evidence = citations.map(({ line, quote, value: nominated }) => {
-      const text = lines[line - 1];
-      if (literalLines.length) {
-        const value = valueFromLine(field, quote);
-        if (text !== quote || !literalLines.includes(line) || value === undefined || (nominated !== undefined && nominated !== value)) {
+    const anchor = () => {
+      if (new Set(citations.map(({ line }) => line)).size !== citations.length ||
+          (literalLines.length > 0 && literalLines.length !== citations.length)) {
+        throw new Error("Incomplete evidence for proposed field");
+      }
+      const evidence = citations.map(({ line, quote, value: nominated }) => {
+        const text = lines[line - 1];
+        if (literalLines.length) {
+          const value = valueFromLine(field, quote);
+          if (text !== quote || !literalLines.includes(line) || value === undefined || (nominated !== undefined && nominated !== value)) {
+            throw new Error("Unsupported citation");
+          }
+          return { value, quote, basis: "labelled_line" as const, source: { ...source, location: `Body line ${line}` } };
+        }
+        if (text === undefined || !text.includes(quote) || nominated === undefined || !literalValue(field, quote, nominated)) {
           throw new Error("Unsupported citation");
         }
-        return { value, quote, basis: "labelled_line" as const, source: { ...source, location: `Body line ${line}` } };
-      }
-      if (text === undefined || !text.includes(quote) || nominated === undefined || !literalValue(field, quote, nominated)) {
-        throw new Error("Unsupported citation");
-      }
-      return { value: nominated, quote, basis: "selected_quote" as const, source: { ...source, location: `Body line ${line}` } };
-    });
-    const state = new Set(evidence.map(({ value }) => value)).size > 1 ? "conflicting" as const
-      : evidence.some(({ basis }) => basis === "selected_quote") ? "unresolved" as const : "provisional" as const;
-    return { field, state, evidence };
+        return { value: nominated, quote, basis: "selected_quote" as const, source: { ...source, location: `Body line ${line}` } };
+      });
+      const state = new Set(evidence.map(({ value }) => value)).size > 1 ? "conflicting" as const
+        : evidence.some(({ basis }) => basis === "selected_quote") ? "unresolved" as const : "provisional" as const;
+      return { field, state, evidence };
+    };
+    // A field with no labelled line is the model's own selection from prose, so one it cannot quote
+    // verbatim is left out rather than refusing the facts that did verify. A labelled field stays strict:
+    // a second line the model did not cite is a contradiction, not a gap.
+    if (!dropUnanchored || literalLines.length > 0) return [anchor()];
+    try {
+      return [anchor()];
+    } catch {
+      return [];
+    }
   });
 }
 
@@ -282,6 +293,7 @@ function requireProvider(options?: { enabled?: boolean; provider?: AnthropicMess
 async function propose(
   actor: Actor, kind: Input["kind"], lines: (string | undefined)[], source: Omit<SourcePointer, "location">, originalSha256: string,
   provider: AnthropicMessages, recheck?: () => Promise<void>, liveReply = false, qualitativeFollowup = false,
+  dropUnanchored = false,
 ) {
   const instruction = qualitativeFollowup ? liveFollowupSystem : liveReply ? liveReplySystem : system;
   const allowed = fieldKeys.filter((field) => (rules[field].kind === "both" || rules[field].kind === kind) &&
@@ -321,7 +333,7 @@ async function propose(
     await releaseInterpretationBudget(actor, reservationId, usage.actualMicros).catch(() => undefined);
     stage = "output_validation";
     const proposal = { model, schemaVersion: qualitativeFollowup ? "gc-mail-reply-spans-v2" : liveReply ? "gc-mail-reply-spans-v1" : schemaVersion,
-      originalSha256, facts: validateProposals(raw, lines, allowed, source, liveReply) };
+      originalSha256, facts: validateProposals(raw, lines, allowed, source, liveReply, dropUnanchored) };
     stage = "recheck_after_model";
     await recheck?.();
     return proposal;
@@ -365,5 +377,5 @@ export async function interpretGmailText(
   if (mode === "followup" && kind !== "reply") throw new Error("Follow-up interpretation requires a reply");
   return propose(actor, kind, lines, {
     artifactId: `gmail:${sha256}`, providerSourceId: message.messageId,
-  }, sha256, provider, recheck, kind === "reply", mode === "followup");
+  }, sha256, provider, recheck, kind === "reply", mode === "followup", kind === "project");
 }
