@@ -4,6 +4,11 @@ One scripted operator run of the GC procurement loop against the dedicated Gmail
 
 **Pinned at:** `main` `f658e744` plus this branch (counterparties from the approved trade directory). Migration set applied through `0038_gc_gmail_trade_counterparties.sql`.
 
+**Superseded in one respect.** This page is the narrative version; [the live run kit](gc-live-run-kit.md) is the
+current script. The architect's email is now plain prose with no package table in it, and the packages come from
+the attached program and schedule read by the document reader. Where the steps below say "body table", read the
+document readings as the source.
+
 **Demo run.** The project is Summit Office Development. Every counterparty is an approved trade directory contact whose address is an explicit pilot allowlist entry — for one operator inbox those are plus-addressed variants of the founder-controlled test recipient, each mapped to a distinct trade. The only durable writes outside the expiring pilot store are a `projects` row from a `create` intake decision.
 
 ## What this run proves, and what it does not

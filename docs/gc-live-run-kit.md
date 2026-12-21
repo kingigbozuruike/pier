@@ -5,7 +5,8 @@ architect's project email to a register CSV, a closure and the audit history. It
 `b4789b29`, not from the older prose, and it is **a script, not authorisation**: every live step below needs the
 specific approval named in [§2](#2-approvals-king-must-give-before-any-live-step).
 
-Companion documents: [participant playbook](demo/summit/participant-playbook.md) (what the humans send),
+Companion documents: [the presenter's script](demo/summit/demo-script.md) (the same run as clicks, for an
+audience), [participant playbook](demo/summit/participant-playbook.md) (what the humans send),
 [demo runbook](gc-demo-runbook.md) (the narrative version, with two argument defects this kit corrects),
 [acceptance audit](gc-mvp-acceptance-audit.md) (what is and is not built).
 
@@ -127,8 +128,8 @@ Two notes on this matrix:
    - `subjectPhrases` is what admits a **new** project message. The CLI sends no expected-sender list, so a
      message routed only by its job id lands `ambiguous insufficient_signals` and never reaches the intake
      card. The phrase must appear in the subject (the playbook subject is
-     `Summit Office Development SUM-104 - schematic design package for procurement`) and must not itself
-     contain the job id.
+     `Summit Office Development: schematic design package for procurement`) and must not itself contain the
+     job id.
    - `jobIds` must contain the job reference the interpretation reads (`SUM-104`), or `propose` refuses with
      "Proposal does not confirm the project job reference".
    After stage 2 creates the Summit project, add a second entry for its id (same `jobIds`, same phrase) and
@@ -163,12 +164,17 @@ spent, and when to stop.
 ### Stage 1 — the architect's project email arrives
 
 - **Who sends:** Dana Whitfield, from `kingparamount101+architect@gmail.com`, to `kingparamount101@gmail.com`.
-  Subject `Summit Office Development SUM-104 - schematic design package for procurement`, body exactly
+  Subject `Summit Office Development: schematic design package for procurement`, body exactly
   [`project-email.txt`](demo/summit/project-email.txt), five attachments exactly as in
   [`docs/demo/summit`](demo/summit/README.md). No cover note.
+- **Shape of the message:** plain prose from an architect. It names the project and the job reference, says
+  what the owner is asking for, names the three documents and what each one holds, gives the milestone dates
+  in sentences and asks the two questions, with a reply-by date. It carries **no** package table and no
+  machine-readable block: the packages are read from the attached program and schedule.
 - **Do:** on `/projects/<bootstrap id>/gc/live`, press **Check mail** in the **Project inbox**. The page also
-  checks by itself when it opens and once a minute while it stays open. The CLI equivalent,
-  `npm run gc-gmail:local -- poll`, reads the same mailbox and records the same dispositions.
+  checks by itself when it opens and once a minute while it stays open, so the CLI's
+  `npm run gc-gmail:local -- poll` is no longer a step in this run — it reads the same mailbox and records the
+  same dispositions if you prefer it.
 - **Expected:** the inbox lists the message as a card with the sender, the subject, its received time, the
   five attachment names and types, and how long it stays listed. Nothing has been read beyond headers: the
   body and the attachments are read in stage 2. Nothing is written outside the pilot store.
@@ -187,21 +193,22 @@ spent, and when to stop.
 - **Expected before spending:** the card's notice reads `…against the pilot ledger — $6 cap, $X left`.
   After recording: `Record intake` resolves to a message naming the package count and attachments read; the
   card shows `Project name` / `Job reference` with quotes and `artifact · location`, **Packages found**
-  (`steel` 48, `roofing` 52 depends on steel, `cooling` 54, `switchgear` 56 depends on cooling, `glazing` 58
-  depends on steel), five attachments with type, size and digest, and **Show full digests**.
+  read from the attachments (`steel` 48, `roofing` 52 depends on steel, `cooling` 54, `switchgear` 56 depends
+  on cooling, `glazing` 58 depends on steel, each citing the program or schedule row it came from), five
+  attachments with type, size and digest, and **Show full digests**.
 - **Then decide:** radio **Create a project**, name `Summit Office Development`, job reference `SUM-104`
   (both prefilled from the interpretation), reason, tick the decision sentence, **Record decision**.
 - **Expected:** badge `Created and linked`; a `projects` row is the only canonical write in the whole run.
 - **Spend:** one interpretation (~$0.002–0.04 reserved, settled to actual).
 - **Abort if:** the shown digest is not the one you attested; the ledger refuses; a package appears that the
-  body table does not contain; the interpretation names a project the body does not.
+  attached documents do not state; the interpretation names a project the body does not.
 - **Then:** add the new project id to the policy file (§4.3) before stage 4.
 
 ### Stage 3 — read the provisional packages
 
 - **Where:** the same card, **Packages found**.
-- **Expected:** the five rows above, each with `Body line N`, and the caveat "Provisional: read from the table
-  in the message body, not verified against a drawing or sheet."
+- **Expected:** the five rows above, each citing the document and the line it was read from, under the
+  provisional caveat the card shows. Nothing on this row is verified against a drawing or a vendor document.
 - **Spend:** none. **Abort if** a row is missing or invented.
 
 ### Stage 4 — propose the two steel inquiries
@@ -260,8 +267,9 @@ npm run gc-gmail:local -- propose <messageId> <summitProjectId> steel steel-b <b
 - **Spend:** one interpretation per reply (two).
 - **Abort if:** `Reply quarantined: thread_mismatch | sender_mismatch | recipient_mismatch |
   reference_mismatch | counterpart_unattested`; the reply cites no lead figure; the digest differs.
-  Expect steel-a (`34`, "from release of approved shop drawings and mill order placement, not from award") and
-  steel-b (`32`, "from contract execution, on the rolling slot we are holding to week 20").
+  Expect steel-a (`34`, "from release of approved shop drawings and mill order placement") and steel-b (`32`,
+  "from contract execution, on the rolling slot we are holding to week 20"). The revision at stage 10 restates
+  the steel-a basis word for word, so the forecast has one basis string to follow.
 
 ### Stage 7 — the comparison
 
@@ -346,16 +354,12 @@ reviewed follow-up reply as a forecast revision**).
 - **Expected:** the package's **What changed** card reads `week 50 → week 56 · 8 weeks past need · +6 weeks
   later than before`, and the earlier revision stays in the record (its week is what the left-hand side of that
   line, and the CSV's `prior_forecast_week`, come from).
-- **Read this before the run:** the forecast refuses to project when the revised reply's `lead_basis` does not
-  equal the baseline's basis string. The playbook's revision says "from release of approved shop drawings and
-  mill order placement" while its first reply said "…, not from award", so at this revision the honest outcome
-  is **Unknown** with "Lead-time basis is missing or does not match the baseline trigger". Two ways to keep
-  the arithmetic:
-  1. Accept the unknown on camera and show the named missing fact (recommended; it is the §5.5 honest case), or
-  2. Have Dale restate the basis **verbatim** from his first reply in the revision, and record the deviation
-     from the playbook in the record sheet.
-
-  Do not edit Pier's rows to force a number.
+- **Basis string:** the forecast refuses to project when the revised reply's `lead_basis` does not equal the
+  baseline's basis string. The playbook's revision now restates the first reply's basis word for word ("from
+  release of approved shop drawings and mill order placement"), so the arithmetic holds without anyone
+  restating it on the day. If a participant edits the message and the basis no longer matches, the honest
+  outcome is **Unknown** with "Lead-time basis is missing or does not match the baseline trigger": show that
+  and the missing fact rather than editing Pier's rows to force a number.
 - **Spend:** one interpretation.
 - **Abort if:** the reply cannot be correlated (quarantine reasons above), the revision is refused as stale, or
   the assessment would need a fact the reply does not carry.
@@ -414,7 +418,7 @@ fresh again from the running retention worker. Under 168 hours, nothing else may
 
 | # | From | To | Subject / body | When |
 |---|---|---|---|---|
-| 1 | `+architect` (Dana Whitfield) | base mailbox | `Summit Office Development SUM-104 - schematic design package for procurement` + [`project-email.txt`](demo/summit/project-email.txt) + five files | before stage 1 |
+| 1 | `+architect` (Dana Whitfield) | base mailbox | `Summit Office Development: schematic design package for procurement` + [`project-email.txt`](demo/summit/project-email.txt) + five files | before stage 1 |
 | 2 | `+owner` (Cordelia Vance) | base mailbox | optional program confirmation, [`participant-playbook.md` §Step 2](demo/summit/participant-playbook.md) | optional, after stage 1 |
 | 3 | `+steel-a` (Dale) | base mailbox | [`replies/steel-a-initial.txt`](demo/summit/replies/steel-a-initial.txt), as a **Reply** to the steel-a inquiry | after stage 5 |
 | 4 | `+steel-b` (Priya) | base mailbox | [`replies/steel-b-initial.txt`](demo/summit/replies/steel-b-initial.txt), as a **Reply** to the steel-b inquiry | after stage 5 |

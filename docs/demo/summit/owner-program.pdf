@@ -67,7 +67,7 @@ endobj
 << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 9 0 R /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> >>
 endobj
 9 0 obj
-<< /Length 5136 >>
+<< /Length 5884 >>
 stream
 0.6 w 0.35 0.35 0.35 RG
 54 750 m 558 750 l S
@@ -93,24 +93,29 @@ BT /F1 9.6 Tf 1 0 0 1 54.00 511.30 Tm (January 2027. A week number is Monday to 
 BT /F2 11.5 Tf 1 0 0 1 54.00 473.30 Tm (6. Procurement expectations) Tj ET
 BT /F1 9.6 Tf 1 0 0 1 54.00 449.10 Tm (The owner expects procurement to be planned against the milestones above, not after the design development set) Tj ET
 BT /F1 9.6 Tf 1 0 0 1 54.00 435.90 Tm (is issued. Three points govern that expectation.) Tj ET
-BT /F1 9.6 Tf 1 0 0 1 68.00 413.70 Tm (- Package required-on-site dates in the attached schedule are owner requirements. A trade that cannot meet) Tj ET
-BT /F1 9.6 Tf 1 0 0 1 68.00 400.50 Tm (one is expected to say so with a reason and with what would change it.) Tj ET
-BT /F1 9.6 Tf 1 0 0 1 68.00 386.30 Tm (- The owner will consider an alternative material, mill or supplier route that recovers a required-on-site) Tj ET
-BT /F1 9.6 Tf 1 0 0 1 68.00 373.10 Tm (date, including a cost premium, but only through a written recommendation from the construction manager with) Tj ET
-BT /F1 9.6 Tf 1 0 0 1 68.00 359.90 Tm (the technical and commercial conditions stated. The owner does not accept an award by omission.) Tj ET
-BT /F1 9.6 Tf 1 0 0 1 68.00 345.70 Tm (- The owner expects a procurement register that shows, for every package, the required date, the current) Tj ET
-BT /F1 9.6 Tf 1 0 0 1 68.00 332.50 Tm (forecast, the basis of that forecast and any schedule exposure. A package with no confirmed forecast is) Tj ET
-BT /F1 9.6 Tf 1 0 0 1 68.00 319.30 Tm (reported as unknown, not as on schedule.) Tj ET
-BT /F2 11.5 Tf 1 0 0 1 54.00 281.30 Tm (7. Design maturity and owner decisions) Tj ET
-BT /F1 9.6 Tf 1 0 0 1 54.00 257.10 Tm (Schematic design is approximately 60 percent complete at the date of this program. The design narrative carries) Tj ET
-BT /F1 9.6 Tf 1 0 0 1 54.00 243.90 Tm (the open items. The owner is responsible for the following decisions and will not delegate them:) Tj ET
-BT /F1 9.6 Tf 1 0 0 1 68.00 221.70 Tm (- Acceptance of glazing solar heat gain and U values, which set the cooling load) Tj ET
-BT /F1 9.6 Tf 1 0 0 1 68.00 207.50 Tm (- Approval of any cost premium for an alternate mill or supplier route) Tj ET
-BT /F1 9.6 Tf 1 0 0 1 68.00 193.30 Tm (- Approval of the utility service agreement and the electrical service capacity) Tj ET
-BT /F1 9.6 Tf 1 0 0 1 68.00 179.10 Tm (- Approval of any change to the phasing or the milestone dates in this program) Tj ET
-BT /F1 9.6 Tf 1 0 0 1 54.00 154.90 Tm (The architect is responsible for design compliance. Neither the construction manager nor a trade may approve an) Tj ET
-BT /F1 9.6 Tf 1 0 0 1 54.00 141.70 Tm (engineering change, a substitution or a scope reduction.) Tj ET
-BT /F2 11.5 Tf 1 0 0 1 54.00 103.70 Tm (8. Sustainability and performance targets) Tj ET
+BT /F1 9.6 Tf 1 0 0 1 54.00 411.70 Tm (The packages the owner expects to procure for the base building are listed below. The week is the) Tj ET
+BT /F1 9.6 Tf 1 0 0 1 54.00 398.50 Tm (required-on-site week counted from the notice to proceed, the date beside it is the Monday of that week, and) Tj ET
+BT /F1 9.6 Tf 1 0 0 1 54.00 385.30 Tm (depends on names the package whose progress gates this one.) Tj ET
+BT /F3 7 Tf 1 0 0 1 54.00 368.40 Tm (Package      Scope                                          Required on site       Depends on) Tj ET
+BT /F3 7 Tf 1 0 0 1 54.00 359.50 Tm (----------   --------------------------------------------   --------------------   ----------) Tj ET
+BT /F3 7 Tf 1 0 0 1 54.00 350.60 Tm (steel        Structural steel framing and steel deck        week 48 \(2027-11-29\)   -) Tj ET
+BT /F3 7 Tf 1 0 0 1 54.00 341.70 Tm (roofing      Roof assembly and roof accessories             week 52 \(2027-12-27\)   steel) Tj ET
+BT /F3 7 Tf 1 0 0 1 54.00 332.80 Tm (cooling      Packaged cooling equipment and air handling    week 54 \(2028-01-10\)   -) Tj ET
+BT /F3 7 Tf 1 0 0 1 54.00 323.90 Tm (switchgear   Main electrical switchgear and distribution    week 56 \(2028-01-24\)   cooling) Tj ET
+BT /F3 7 Tf 1 0 0 1 54.00 315.00 Tm (glazing      Unitized curtain wall and storefront glazing   week 58 \(2028-02-07\)   steel) Tj ET
+BT /F1 9.6 Tf 1 0 0 1 68.00 292.80 Tm (- Package required-on-site dates in the attached schedule are owner requirements. A trade that cannot meet) Tj ET
+BT /F1 9.6 Tf 1 0 0 1 68.00 279.60 Tm (one is expected to say so with a reason and with what would change it.) Tj ET
+BT /F1 9.6 Tf 1 0 0 1 68.00 265.40 Tm (- The owner will consider an alternative material, mill or supplier route that recovers a required-on-site) Tj ET
+BT /F1 9.6 Tf 1 0 0 1 68.00 252.20 Tm (date, including a cost premium, but only through a written recommendation from the construction manager with) Tj ET
+BT /F1 9.6 Tf 1 0 0 1 68.00 239.00 Tm (the technical and commercial conditions stated. The owner does not accept an award by omission.) Tj ET
+BT /F1 9.6 Tf 1 0 0 1 68.00 224.80 Tm (- The owner expects a procurement register that shows, for every package, the required date, the current) Tj ET
+BT /F1 9.6 Tf 1 0 0 1 68.00 211.60 Tm (forecast, the basis of that forecast and any schedule exposure. A package with no confirmed forecast is) Tj ET
+BT /F1 9.6 Tf 1 0 0 1 68.00 198.40 Tm (reported as unknown, not as on schedule.) Tj ET
+BT /F2 11.5 Tf 1 0 0 1 54.00 160.40 Tm (7. Design maturity and owner decisions) Tj ET
+BT /F1 9.6 Tf 1 0 0 1 54.00 136.20 Tm (Schematic design is approximately 60 percent complete at the date of this program. The design narrative carries) Tj ET
+BT /F1 9.6 Tf 1 0 0 1 54.00 123.00 Tm (the open items. The owner is responsible for the following decisions and will not delegate them:) Tj ET
+BT /F1 9.6 Tf 1 0 0 1 68.00 100.80 Tm (- Acceptance of glazing solar heat gain and U values, which set the cooling load) Tj ET
+BT /F1 9.6 Tf 1 0 0 1 68.00 86.60 Tm (- Approval of any cost premium for an alternate mill or supplier route) Tj ET
 BT /F1 7.5 Tf 1 0 0 1 54.00 60.00 Tm (Summit Ridge Development LLC - issued 2026-12-11 - program, not a construction document) Tj ET
 endstream
 endobj
@@ -118,33 +123,38 @@ endobj
 << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 11 0 R /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> >>
 endobj
 11 0 obj
-<< /Length 2775 >>
+<< /Length 3376 >>
 stream
 0.6 w 0.35 0.35 0.35 RG
 54 750 m 558 750 l S
 54 72 m 558 72 l S
 BT /F1 7.5 Tf 1 0 0 1 54.00 760.00 Tm (Summit Office Development - Owner Project Program SRD-2614-PGM-003 Rev 3) Tj ET
 BT /F1 7.5 Tf 1 0 0 1 514.54 760.00 Tm (Page 3 of 3) Tj ET
-BT /F1 9.6 Tf 1 0 0 1 68.00 715.80 Tm (- LEED Silver target under the owner's own assessment; certification is not a contract requirement) Tj ET
-BT /F1 9.6 Tf 1 0 0 1 68.00 701.60 Tm (- Whole-building energy use intensity target of 46 kBtu/sf/yr) Tj ET
-BT /F1 9.6 Tf 1 0 0 1 68.00 687.40 Tm (- Curtain wall solar heat gain coefficient 0.28 maximum and U value 0.32 maximum, subject to the owner's) Tj ET
-BT /F1 9.6 Tf 1 0 0 1 68.00 674.20 Tm (acceptance under section 7) Tj ET
-BT /F1 9.6 Tf 1 0 0 1 68.00 660.00 Tm (- Roof assembly to meet a 30-year manufacturer warranty with a 20-year labor and material guarantee) Tj ET
-BT /F2 11.5 Tf 1 0 0 1 54.00 622.00 Tm (9. Program assumptions and exclusions) Tj ET
-BT /F1 9.6 Tf 1 0 0 1 68.00 599.80 Tm (- Parking structure is cast-in-place concrete; the tower above Level 1 is structural steel) Tj ET
-BT /F1 9.6 Tf 1 0 0 1 68.00 585.60 Tm (- One tower crane is assumed for the whole structure) Tj ET
-BT /F1 9.6 Tf 1 0 0 1 68.00 571.40 Tm (- The owner provides the utility service agreement and pays utility connection charges) Tj ET
-BT /F1 9.6 Tf 1 0 0 1 68.00 557.20 Tm (- Tenant improvements, furniture, audiovisual and security systems are excluded from the base building) Tj ET
-BT /F1 9.6 Tf 1 0 0 1 68.00 543.00 Tm (- The existing building demolition is in the enabling package and is not part of this program's milestones) Tj ET
-BT /F1 9.6 Tf 1 0 0 1 68.00 528.80 Tm (- Quantities in trade documents are the trades' own. The owner has not verified any quantity) Tj ET
-BT /F2 11.5 Tf 1 0 0 1 54.00 490.80 Tm (10. Document control) Tj ET
-BT /F3 7 Tf 1 0 0 1 54.00 473.90 Tm (Revision   Date         Change) Tj ET
-BT /F3 7 Tf 1 0 0 1 54.00 465.00 Tm (--------   ----------   --------------------------------------------------------------------------) Tj ET
-BT /F3 7 Tf 1 0 0 1 54.00 456.10 Tm (0          2026-10-09   Issued for feasibility) Tj ET
-BT /F3 7 Tf 1 0 0 1 54.00 447.20 Tm (1          2026-11-02   Area program revised after zoning approval) Tj ET
-BT /F3 7 Tf 1 0 0 1 54.00 438.30 Tm (2          2026-11-20   Milestones adjusted for the parking permit) Tj ET
-BT /F3 7 Tf 1 0 0 1 54.00 429.40 Tm (3          2026-12-11   Program revised for the design package; schedule basis fixed at 2027-01-04) Tj ET
-BT /F1 9.6 Tf 1 0 0 1 54.00 405.20 Tm (Issued by Summit Ridge Development LLC. Questions to Cordelia Vance, Director of Development.) Tj ET
+BT /F1 9.6 Tf 1 0 0 1 68.00 715.80 Tm (- Approval of the utility service agreement and the electrical service capacity) Tj ET
+BT /F1 9.6 Tf 1 0 0 1 68.00 701.60 Tm (- Approval of any change to the phasing or the milestone dates in this program) Tj ET
+BT /F1 9.6 Tf 1 0 0 1 54.00 677.40 Tm (The architect is responsible for design compliance. Neither the construction manager nor a trade may approve an) Tj ET
+BT /F1 9.6 Tf 1 0 0 1 54.00 664.20 Tm (engineering change, a substitution or a scope reduction.) Tj ET
+BT /F2 11.5 Tf 1 0 0 1 54.00 626.20 Tm (8. Sustainability and performance targets) Tj ET
+BT /F1 9.6 Tf 1 0 0 1 68.00 604.00 Tm (- LEED Silver target under the owner's own assessment; certification is not a contract requirement) Tj ET
+BT /F1 9.6 Tf 1 0 0 1 68.00 589.80 Tm (- Whole-building energy use intensity target of 46 kBtu/sf/yr) Tj ET
+BT /F1 9.6 Tf 1 0 0 1 68.00 575.60 Tm (- Curtain wall solar heat gain coefficient 0.28 maximum and U value 0.32 maximum, subject to the owner's) Tj ET
+BT /F1 9.6 Tf 1 0 0 1 68.00 562.40 Tm (acceptance under section 7) Tj ET
+BT /F1 9.6 Tf 1 0 0 1 68.00 548.20 Tm (- Roof assembly to meet a 30-year manufacturer warranty with a 20-year labor and material guarantee) Tj ET
+BT /F2 11.5 Tf 1 0 0 1 54.00 510.20 Tm (9. Program assumptions and exclusions) Tj ET
+BT /F1 9.6 Tf 1 0 0 1 68.00 488.00 Tm (- Parking structure is cast-in-place concrete; the tower above Level 1 is structural steel) Tj ET
+BT /F1 9.6 Tf 1 0 0 1 68.00 473.80 Tm (- One tower crane is assumed for the whole structure) Tj ET
+BT /F1 9.6 Tf 1 0 0 1 68.00 459.60 Tm (- The owner provides the utility service agreement and pays utility connection charges) Tj ET
+BT /F1 9.6 Tf 1 0 0 1 68.00 445.40 Tm (- Tenant improvements, furniture, audiovisual and security systems are excluded from the base building) Tj ET
+BT /F1 9.6 Tf 1 0 0 1 68.00 431.20 Tm (- The existing building demolition is in the enabling package and is not part of this program's milestones) Tj ET
+BT /F1 9.6 Tf 1 0 0 1 68.00 417.00 Tm (- Quantities in trade documents are the trades' own. The owner has not verified any quantity) Tj ET
+BT /F2 11.5 Tf 1 0 0 1 54.00 379.00 Tm (10. Document control) Tj ET
+BT /F3 7 Tf 1 0 0 1 54.00 362.10 Tm (Revision   Date         Change) Tj ET
+BT /F3 7 Tf 1 0 0 1 54.00 353.20 Tm (--------   ----------   --------------------------------------------------------------------------) Tj ET
+BT /F3 7 Tf 1 0 0 1 54.00 344.30 Tm (0          2026-10-09   Issued for feasibility) Tj ET
+BT /F3 7 Tf 1 0 0 1 54.00 335.40 Tm (1          2026-11-02   Area program revised after zoning approval) Tj ET
+BT /F3 7 Tf 1 0 0 1 54.00 326.50 Tm (2          2026-11-20   Milestones adjusted for the parking permit) Tj ET
+BT /F3 7 Tf 1 0 0 1 54.00 317.60 Tm (3          2026-12-11   Program revised for the design package; schedule basis fixed at 2027-01-04) Tj ET
+BT /F1 9.6 Tf 1 0 0 1 54.00 293.40 Tm (Issued by Summit Ridge Development LLC. Questions to Cordelia Vance, Director of Development.) Tj ET
 BT /F1 7.5 Tf 1 0 0 1 54.00 60.00 Tm (Summit Ridge Development LLC - issued 2026-12-11 - program, not a construction document) Tj ET
 endstream
 endobj
@@ -160,10 +170,10 @@ xref
 0000000568 00000 n 
 0000005183 00000 n 
 0000005329 00000 n 
-0000010516 00000 n 
-0000010664 00000 n 
+0000011264 00000 n 
+0000011412 00000 n 
 trailer
 << /Size 12 /Root 1 0 R >>
 startxref
-13491
+14840
 %%EOF

@@ -66,8 +66,11 @@ mailbox; the suffix is what makes the sender a different counterparty.
 ### Step 1. The project arrives (Dana Whitfield)
 
 - From `+architect` to the GC inbox.
-- Subject: `Summit Office Development SUM-104 - schematic design package for procurement`
-- Body: exactly [`project-email.txt`](project-email.txt).
+- Subject: `Summit Office Development: schematic design package for procurement`
+- Body: exactly [`project-email.txt`](project-email.txt). It is ordinary prose from an architect: what the
+  job is, what the owner is asking for, the three documents by name and what each holds, the milestone dates
+  in sentences, the two questions and the reply-by date. There is no package list and no table in it, and you
+  do not add one: the packages are the ones the attached documents state.
 - Attach the five files exactly as they are in this folder: `owner-program.pdf`, `owner-program.md`,
   `architect-schematic-design.pdf`, `milestone-schedule.csv` and `milestone-schedule.pdf`. The document
   numbers in the body of the email name the same files.
@@ -79,7 +82,7 @@ no directory row, no schedule.
 ### Step 2. Program confirmation (Cordelia Vance, optional)
 
 - From `+owner` to the GC inbox, after step 1.
-- Subject: `Re: Summit Office Development SUM-104 - schematic design package for procurement`
+- Subject: `Re: Summit Office Development: schematic design package for procurement`
 
 ```text
 Morgan,
