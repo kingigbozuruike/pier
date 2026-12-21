@@ -27,8 +27,9 @@ Pier finds it.
 
 ## Act 1 — the job arrives (2 minutes)
 
-**Send:** as Dana Whitfield (`+architect`), subject `Summit Office Development: schematic design package for
-procurement`, body [`project-email.txt`](project-email.txt), the five documents attached.
+**Send:** as Dana Whitfield (`+architect`), the message in [`project-email.txt`](project-email.txt) — its first
+line is the subject, the rest is the body — with the five documents attached. The `SUM-104` in the subject is
+what routes the message to this job; leave it in.
 
 **Say:** "An architect has sent us a project: a nine-storey office building, about 240,000 square feet, with
 the owner's program, the schematic narrative and a preliminary schedule. This is the email a general

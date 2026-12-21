@@ -44,8 +44,14 @@ describe("the Summit demonstration document set", () => {
     }
   });
 
-  it("writes the project email as prose, with no package table in it", () => {
-    const body = text("project-email.txt");
+  it("writes the project email as a subject and prose, with no package table in it", () => {
+    const message = text("project-email.txt");
+    const [subject, ...rest] = message.split("\n\n");
+    const body = rest.join("\n\n");
+    expect(subject).toBe("Subject: Summit Office Development SUM-104: schematic design package for procurement");
+    expect(subject).toContain("SUM-104");
+    expect(subject).toContain("Summit Office Development");
+    expect(subject).toContain("schematic design package");
     expect(Buffer.byteLength(body)).toBeLessThanOrEqual(4_096);
     const lines = body.split("\n");
     expect(lines.some((line) => line.includes("package_code"))).toBe(false);
