@@ -39,6 +39,8 @@ export interface InquiryPlanPackage {
   scope: string | null;
   scopeSource: string | null;
   needBy: string | null;
+  /** The same need-by as a project week, so a later baseline can be prefilled from it. */
+  needByWeek: number | null;
   readiness: string | null;
   dependsOn: string | null;
   informationNeeded: string[];
@@ -102,7 +104,7 @@ async function planPackages(ctx: LiveContext, projectId: string) {
   const documents = await projectDocuments(ctx.db, ctx.binding.orgId, projectId);
   const documentation = await getProjectDocumentation(ctx.actor, projectId, ctx.db);
   const cited: { code: string; label: string; scope: string | null; scopeSource: string | null;
-    needBy: string | null; readiness: string | null; dependsOn: string | null;
+    needBy: string | null; needByWeek: number | null; readiness: string | null; dependsOn: string | null;
     informationNeeded: string[]; documents: InquiryPlanDocument[]; source: "documents" }[] = [];
   for (const pkg of documentation.register.packages) {
     const scope = pkg.scope.state === "supported" ? pkg.scope.value.text : null;
@@ -115,7 +117,7 @@ async function planPackages(ctx: LiveContext, projectId: string) {
     cited.push({
       code: pkg.code, label, scope: scope ? oneLine(scope) : null,
       scopeSource: evidence ? `${evidence.document} · line ${evidence.line}` : null,
-      needBy: needByText(needBy), readiness, dependsOn,
+      needBy: needByText(needBy), needByWeek: needBy?.week ?? null, readiness, dependsOn,
       // What the documents leave open for this package: their own missing-input lines plus any
       // disagreement the register flagged, named with the package so the screen reads plainly.
       informationNeeded: [...documentation.register.informationNeeded
@@ -139,6 +141,7 @@ async function planPackages(ctx: LiveContext, projectId: string) {
   return table.packages.map((row) => ({
     code: row.code, label: row.code, scope: row.scope ? oneLine(row.scope) : null,
     scopeSource: row.location, needBy: row.needByWeek === null ? null : `week ${row.needByWeek}`,
+    needByWeek: row.needByWeek,
     readiness: null, dependsOn: row.dependsOn, informationNeeded: [],
     documents: [], source: "message" as const,
   }));
@@ -267,7 +270,7 @@ export async function prepareLiveInquiries(ctx: LiveContext, projectId: string, 
       to: contact.address.trim().toLowerCase(),
       subject, bodyText, returnBy, rfcMessageId: `<pier-${randomUUID()}@pier.local>`,
       projectId,
-      package: { code: pkg.code, scope: pkg.scope, needByWeek: null },
+      package: { code: pkg.code, scope: pkg.scope, needByWeek: pkg.needByWeek },
       counterparty: { id: contact.id, trade: contact.trade, company: contact.company, address: contact.address },
       source: { kind: "documents" as const, projectId, packageCode: pkg.code,
         planSha256: canonicalHash({ code: pkg.code, scope: pkg.scope, scopeSource: pkg.scopeSource,

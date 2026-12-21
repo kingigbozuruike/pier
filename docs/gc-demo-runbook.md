@@ -143,7 +143,9 @@ the same digest. This is the only path that needs the CLI, and only when the scr
 
 ### 8. Baseline and forecast
 
-- **Where:** CLI `forecast-baseline`, then `forecast-accept`, both mirrored by the workspace's guarded form.
+- **Where:** the package card on `/gc/live` → **Record the forecast baseline**, then **Accept the reviewed reply
+  as a forecast revision**. The step prefills the need-by week and the cited lead time and leaves the release
+  assumptions to the operator; the package and the lead-time basis are read from the record, never typed.
 
 ```sh
 npm run gc-gmail:local -- forecast-baseline <inquiryId> <registerSha256> baseline.json

@@ -331,7 +331,20 @@ async function stepsFor({ inquiry, followup, reply, binding, db, clock, name, in
     ? { refId: followup.id, replySha256: reply.reply_sha256 } : null;
   const rebaseline = hasBaseline ? { priorBaselineVersion: version,
     currentRequiredWeek: inquiry.forecast_baseline!.baseline.requiredWeek.value } : null;
-  return { draftFollowup, acceptInquiryRevision, acceptFollowupRevision, closeFollowup, rebaseline,
+  // Before a baseline exists there is nothing to accept into: the reply's own figures seed the form,
+  // and the release and need-by weeks stay the operator's stated assumptions.
+  const citedLead = (inquiry.reviewed_facts ?? []).find((fact) => fact.field === "lead_weeks" && fact.state === "provisional");
+  const leadValues = [...new Set((citedLead?.evidence ?? []).flatMap((item) =>
+    typeof item.value === "number" ? [item.value] : []))];
+  // A baseline copies the reply's lead-time basis verbatim, so it is only offered when the reviewed
+  // reply carries exactly one. Offering a step that refuses on submit would be a trap.
+  const citedBasis = (inquiry.reviewed_facts ?? []).find((fact) => fact.field === "lead_basis" && fact.state === "provisional");
+  const singleBasis = citedBasis?.evidence.length === 1 && typeof citedBasis.evidence[0]?.value === "string";
+  const createBaseline = singleBasis && !hasBaseline && reviewedRegister && inquiry.register_sha256
+    ? { refId: inquiry.id, registerSha256: inquiry.register_sha256, packageLabel: packageLabel(inquiry.package_code ?? ""),
+      prefill: { requiredWeek: inquiry.envelope?.package?.needByWeek ?? null,
+        originalLeadWeeks: leadValues.length === 1 ? leadValues[0]! : null } } : null;
+  return { draftFollowup, acceptInquiryRevision, acceptFollowupRevision, closeFollowup, rebaseline, createBaseline,
     requestConfirmation: confirmationHint(inquiry), internalRequests,
     recordInquiryReply, recordFollowupReply, reviewInquiryReply, reviewFollowupReply };
 }

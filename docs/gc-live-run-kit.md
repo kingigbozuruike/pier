@@ -79,7 +79,7 @@ Per-stage gates, as the code enforces them:
 | 5 `send` / `Send live now` | ✓ | ✓ | | ✓ | | ✓ |
 | 6 reply record | ✓ | ✓ | ✓ | | | ✓ |
 | 6 reply review | ✓ | | | | | ✓ |
-| 8 `forecast-baseline` / `forecast-accept` | ✓ | | | | | ✓ |
+| 8 **Record the forecast baseline** / **Accept the reviewed reply** | ✓ | | | | | ✓ |
 | 9 `followup-draft` | ✓ | | | | | ✓ |
 | 9 follow-up approve / `Send live now` | ✓ | ✓ (send) | | ✓ | | ✓ |
 | 10 `followup-reply` | ✓ | ✓ | ✓ | | | ✓ |
@@ -294,32 +294,23 @@ spent, and when to stop.
 
 ### Stage 8 — baseline and first forecast revision
 
-Write `baseline.json` for the **steel-a** inquiry (its basis becomes the baseline trigger):
-
-```json
-{
-  "packageCode": "steel",
-  "timeBasis": { "unit": "project_week", "origin": "Project week 1 is the week of 2027-01-04, the owner's notice to proceed" },
-  "startWeek": { "kind": "assumption", "value": 16, "rationale": "Release assumed at the week-16 foundations milestone" },
-  "requiredWeek": { "kind": "assumption", "value": 48, "rationale": "Steel first delivery, milestone M-03" },
-  "originalLeadWeeks": { "kind": "assumption", "value": 34, "rationale": "The supplier's own estimate in the recorded reply" },
-  "dependency": { "kind": "sequential", "rationale": "Package dependency only: one lead after one release" },
-  "reason": "Assumed 16-week release against the sheet's week-48 need, with the 34-week steel estimate."
-}
-```
-
-```sh
-npm run gc-gmail:local -- forecast-baseline <steelAInquiryId> <steelARegisterSha256> baseline.json
-npm run gc-gmail:local -- forecast-accept  <steelAInquiryId> <steelARegisterSha256> none "Accept the 34-week steel estimate"
-```
-
-- `<steelARegisterSha256>` is the **reviewed** register digest shown after the review step (full value from
-  **Show full digests** / `show`).
+- **Where:** the steel-a package card on `/gc/live` → **Record the forecast baseline**.
+- **Do:** the step opens with the cited lead time prefilled and the rest as the operator's stated assumptions:
+  what week 1 is (`Project week 1, the owner's notice to proceed`), the release week (16), the need-by week (48,
+  prefilled from the inquiry's own package), the lead weeks the reply cites (34, prefilled from the reviewed
+  reply), how release and lead relate (sequential), and why. Tick the attestation and press
+  **Record the baseline**.
+- **Then, on the same card:** **Accept the reviewed reply as a forecast revision** with a reason.
+- **Gates:** live-test only. The package is read from the inquiry row, and the lead-time basis comes from the
+  reviewed digest, so neither is typed here.
 - **Expected:** the register reads **week 50, two weeks past the week-48 need**, with baseline and current
-  forecast kept separate.
+  forecast kept separate. Recording the baseline alone accepts nothing into the forecast: the revision is still
+  the separate acceptance.
 - **Spend:** none.
 - **Abort if:** the digest is not the reviewed one; the baseline is refused ("Reviewed register has no single
-  lead-time basis to copy" means the reply's basis was not a single cited value).
+  lead-time basis to copy" means the reply's basis was not a single cited value); or a baseline already exists.
+- **The CLI remains for recovery:** `npm run gc-gmail:local -- forecast-baseline <inquiryId> <reviewedSha256>
+  baseline.json` writes the same row from a file, and `forecast-accept` the same revision.
 
 ### Stage 9 — the follow-up, drafted, approved and sent from the UI
 
