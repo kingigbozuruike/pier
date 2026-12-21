@@ -1,14 +1,12 @@
 # Summit Office Development: presenter's script
 
-A click-by-click run of the Summit job for an audience, from the architect's email to the exported register. The
-only things typed are the words a person would type in a message, and the two steps still without a control are
-marked so nobody has to pretend.
+A click-by-click run of the Summit job for an audience, from the architect's email to the exported register.
+Every step is a click, and the only things typed are the words a person would type in a message.
 
-Every button named below was checked against the build at `3634e237`, which carries the project inbox
-(pier#99) and the inquiry preparation flow (pier#100). One step is still not a click, and **⟨open⟩** marks it:
-recording the initial forecast baseline. Until it has a control the presenter records it before the audience
-joins and says plainly that this one step is not a click yet. Everything else — every send, reply, revision,
-acceptance, follow-up and closure — is a click, and no message id is pasted anywhere.
+Every button named below was checked against the build at `315c5aba`, which carries the project inbox
+(pier#99), the inquiry preparation flow (pier#100) and the forecast baseline step (pier#102). Every step in
+the run is a click: no message id is pasted, nothing is typed except the words a person would say, and no
+terminal appears on screen.
 
 Say nothing on screen that describes the project as a simulation. The company and the job are fictional; the
 product, the mailbox, the sends and the readings are not. If someone asks, the answer is: "the project is a
@@ -148,12 +146,20 @@ different scopes into one comparison, and it will not convert a currency or aver
 
 ## Act 8 — the forecast (3 minutes)
 
-**Click:** record the assumed baseline for the package ⟨open⟩, then **Accept this revision** on the reviewed
-reply. The release week comes from the schedule and the lead from the reply; nobody types a date.
+**Click:** **Record the forecast baseline** on the steel-a package card. The dialog shows two fieldsets. **From
+the record** carries the need-by week (48) and the cited lead (34) as the reviewed reply and the schedule state
+them. **Assumptions you are signing for** carries the release week (16), the week-1 origin and a rationale line,
+which the presenter may edit. Pick **Sequential** under **Release against lead time**. Tick "I reviewed the
+need-by week, the cited lead time and the assumptions above.", then **Record the baseline**.
 
-**If the baseline is still a command on the day:** record it before the audience joins, say during the run that
-this one step is not a click yet, and do not present it as if it were. Everything after it — every revision,
-every acceptance — is a click.
+**Say:** "The two numbers that came from the record are marked as such, and the three I am signing for are
+mine, in my words. Nobody can record a baseline for a package or a basis the reply does not carry."
+
+**Then click:** **Accept the reviewed reply as a forecast revision** — a separate click, and the only one that
+puts anything into the forecast.
+
+**If the button is not offered at all:** the reviewed reply does not state one single lead basis. Say so, and say
+why the inquiry asked for one line of basis; do not click into a refusal and do not edit a row.
 
 **Appears:** **week 50, two weeks past the need**, with the baseline and the current forecast kept separate.
 
