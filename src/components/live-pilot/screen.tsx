@@ -2,8 +2,10 @@ import { getSessionProvider } from "@/server/auth/session";
 import { formatCalendarDate, pilotCopy } from "@/server/live-pilot/copy";
 import { loadPilotView, pilotContext, requirePilotOperator } from "@/server/live-pilot/screen";
 import type { PilotNotice, PilotProject, PilotResearch, PilotView } from "@/server/live-pilot/brief";
+import type { PilotAsk, PilotChange, PilotInquiryCard, PilotItem, PilotPackageAnswers, PilotQuestion,
+  PilotScheduleLine, PilotWork } from "@/server/live-pilot/register";
 import { Badge, Card } from "@/components/ui";
-import { NoticeActions, RetryReading } from "./actions";
+import { InquiryActions, NoticeActions, RetryReading, ApproveQuestion } from "./actions";
 import { PilotWatcher } from "./watcher";
 
 /**
@@ -36,7 +38,8 @@ export default async function LivePilotScreen() {
       {view.kind === "project" && view.line ? (
         <PendingMessage line={view.line} view={view} />
       ) : null}
-      {view.kind === "project" && view.project ? <Project project={view.project} research={view.research} /> : null}
+      {view.kind === "project" && view.project
+        ? <Project project={view.project} research={view.research} work={view.work} /> : null}
       {view.kind === "failed" && view.failure ? (
         <div className="space-y-4">
           <p className="text-lg text-fg">{view.failure.message}</p>
@@ -93,7 +96,9 @@ function Notice({ notice }: { notice: PilotNotice }) {
   );
 }
 
-function Project({ project, research }: { project: PilotProject; research: PilotResearch }) {
+function Project({ project, research, work }: { project: PilotProject; research: PilotResearch;
+  work: PilotWork | null }) {
+  const drafts = work?.inquiries.filter((inquiry) => inquiry.status === "prepared") ?? [];
   return (
     <div className="space-y-8">
       <div>
@@ -124,7 +129,15 @@ function Project({ project, research }: { project: PilotProject; research: Pilot
         ) : null}
       </div>
 
-      {project.packages.length ? (
+      {work ? <NeedsYou change={work.change} drafts={drafts} /> : null}
+      {work && work.schedule.length ? <Schedule lines={work.schedule} /> : null}
+      {work && work.answers.length ? <Answers packages={work.answers} /> : null}
+      {work && work.inquiries.length ? <InquiryLog inquiries={work.inquiries} drafts={drafts.length} /> : null}
+      {work && work.items.length ? <OpenItems items={work.items} /> : null}
+      {work ? <Records projectId={project.id} /> : null}
+
+      {/* The schedule is the register once a trade has answered; before that the packages are the list. */}
+      {project.packages.length && !work?.schedule.length ? (
         <section aria-labelledby="packages">
           <h3 id="packages" className="mb-3 text-sm font-semibold tracking-wide text-muted uppercase">
             {pilotCopy.project.packages}
@@ -191,6 +204,205 @@ function Project({ project, research }: { project: PilotProject; research: Pilot
         </section>
       ) : null}
     </div>
+  );
+}
+
+/**
+ * The one thing that needs a person, first on the screen: the change that moved the schedule with the
+ * question that settles it, or else the inquiries Pier prepared and nothing else. When neither is
+ * waiting, the screen says so in one line rather than leaving a gap.
+ */
+function NeedsYou({ change, drafts }: { change: PilotChange | null; drafts: PilotInquiryCard[] }) {
+  if (change) {
+    return (
+      <section aria-labelledby="needs-you">
+        <h3 id="needs-you" className="mb-3 text-sm font-semibold tracking-wide text-muted uppercase">
+          {pilotCopy.work.needsYou}
+        </h3>
+        <Card className="overflow-hidden">
+          <div className="space-y-4 px-5 py-5 sm:px-6">
+            <h4 className="text-lg font-semibold text-fg">{pilotCopy.work.changeHeading(change.label, change.toWeek)}</h4>
+            <dl className="space-y-3 text-sm">
+              <div><dt className="text-muted">{pilotCopy.work.whatChanged}</dt><dd className="text-fg">{change.whatChanged}</dd></div>
+              <div><dt className="text-muted">{pilotCopy.work.whatItMeans}</dt><dd className="text-fg">{change.means}</dd></div>
+              <div><dt className="text-muted">{pilotCopy.work.whatIsUnknown}</dt><dd className="text-fg">{change.unknown}</dd></div>
+              <div><dt className="text-muted">{pilotCopy.work.recommendation}</dt><dd className="text-fg">{change.recommends}</dd></div>
+            </dl>
+            <div className="rounded-md border border-divider bg-surface p-3">
+              <p className="mb-1 text-sm font-medium text-fg">{pilotCopy.work.question}</p>
+              <p className="whitespace-pre-line text-sm text-muted">{change.question}</p>
+            </div>
+            <ApproveQuestion followupId={change.followupId} />
+          </div>
+        </Card>
+      </section>
+    );
+  }
+  if (drafts.length) {
+    return (
+      <section aria-labelledby="needs-you">
+        <h3 id="needs-you" className="mb-3 text-sm font-semibold tracking-wide text-muted uppercase">
+          {pilotCopy.work.needsYou}
+        </h3>
+        <div className="space-y-3">
+          {drafts.map((inquiry) => <PreparedInquiry key={inquiry.id} inquiry={inquiry} />)}
+        </div>
+      </section>
+    );
+  }
+  return <p className="text-sm text-muted">{pilotCopy.work.nothingNeedsYou}</p>;
+}
+
+/** One prepared inquiry: who it is for, what it asks, when it asks for an answer, and the three actions. */
+function PreparedInquiry({ inquiry }: { inquiry: PilotInquiryCard }) {
+  return (
+    <Card className="overflow-hidden">
+      <div className="space-y-3 px-5 py-4 sm:px-6">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h4 className="font-semibold text-fg">{inquiry.company}</h4>
+          <span className="text-sm text-muted">{inquiry.label}</span>
+        </div>
+        <p className="text-sm text-fg">{pilotCopy.work.asks(inquiry.asked)}</p>
+        <p className="text-sm text-muted">
+          {[inquiry.returnBy ? pilotCopy.work.returnBy(inquiry.returnBy) : null,
+            inquiry.attachments.length ? pilotCopy.work.withDocuments(inquiry.attachments) : null]
+            .filter(Boolean).join(" · ")}
+        </p>
+        <InquiryActions inquiryId={inquiry.id} bodyText={inquiry.bodyText} />
+      </div>
+    </Card>
+  );
+}
+
+/** The register: what each package needs, the lead time the trade gave, and the week it lands in. */
+function Schedule({ lines }: { lines: PilotScheduleLine[] }) {
+  return (
+    <section aria-labelledby="schedule">
+      <h3 id="schedule" className="mb-3 text-sm font-semibold tracking-wide text-muted uppercase">
+        {pilotCopy.work.schedule}
+      </h3>
+      <Card className="divide-y divide-divider">
+        {lines.map((line) => (
+          <div key={line.packageCode} className="grid gap-1 px-5 py-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-baseline">
+            <div className="min-w-0">
+              <p className="font-medium text-fg">{line.label}</p>
+              <p className="mt-0.5 text-sm text-muted">
+                {[line.needByWeek !== null ? pilotCopy.work.needed(line.needByWeek) : null,
+                  line.leadWeeks !== null ? pilotCopy.work.lead(line.leadWeeks, line.company) : line.note]
+                  .filter(Boolean).join(" · ")}
+              </p>
+            </div>
+            {line.state === "forecast" && line.week !== null ? (
+              <Badge tone={line.exposureWeeks && line.exposureWeeks > 0 ? "danger" : "success"}>
+                {line.exposureWeeks && line.exposureWeeks > 0
+                  ? pilotCopy.work.late(line.week, line.exposureWeeks, line.needByWeek ?? 0)
+                  : pilotCopy.work.onTime(line.week)}
+              </Badge>
+            ) : (
+              <Badge>{line.state === "dependency" ? pilotCopy.work.waitsOnAPackage : pilotCopy.work.waitingForLead}</Badge>
+            )}
+          </div>
+        ))}
+      </Card>
+    </section>
+  );
+}
+
+/** What each trade answered, side by side only where the answers are like for like. */
+function Answers({ packages }: { packages: PilotPackageAnswers[] }) {
+  return (
+    <section aria-labelledby="answers">
+      <h3 id="answers" className="mb-3 text-sm font-semibold tracking-wide text-muted uppercase">
+        {pilotCopy.work.answers}
+      </h3>
+      <div className="space-y-4">
+        {packages.map((pkg) => (
+          <Card key={pkg.packageCode} className="overflow-hidden">
+            <div className="space-y-3 px-5 py-4 sm:px-6">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <h4 className="font-semibold text-fg">{pkg.label}</h4>
+                <span className="text-sm text-muted">{pilotCopy.work.comparison[pkg.comparison]}</span>
+              </div>
+              <ul className="space-y-2">
+                {pkg.offers.map((offer) => (
+                  <li key={offer.inquiryId} className="text-sm">
+                    <p className="text-fg">{pilotCopy.work.offer(offer.company, offer.leadWeeks, offer.nextWeek)}</p>
+                    {offer.price ? (
+                      <p className="text-muted">{pilotCopy.work.price(offer.price.amount, offer.price.currency, offer.price.basis)}</p>
+                    ) : null}
+                    {offer.basis ? <p className="text-muted">{pilotCopy.work.basis(offer.basis)}</p> : null}
+                    <p className="text-muted">
+                      {[pilotCopy.work.certainty(offer.certainty), offer.exclusions ? pilotCopy.work.exclusions(offer.exclusions) : null]
+                        .filter(Boolean).join(" · ")}
+                    </p>
+                    {offer.gaps.length ? <p className="text-muted">{pilotCopy.work.gaps(offer.gaps)}</p> : null}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </Card>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+/** The inquiries themselves, finished ones collapsed to one line each so the screen stays short. */
+function InquiryLog({ inquiries, drafts }: { inquiries: PilotInquiryCard[]; drafts: number }) {
+  const sent = inquiries.filter((inquiry) => inquiry.status !== "prepared");
+  if (!sent.length && drafts) return null;
+  return (
+    <section aria-labelledby="inquiries">
+      <h3 id="inquiries" className="mb-3 text-sm font-semibold tracking-wide text-muted uppercase">
+        {pilotCopy.work.inquiries}
+      </h3>
+      <ul className="space-y-1 text-sm">
+        {inquiries.map((inquiry) => (
+          <li key={inquiry.id} className="flex flex-wrap justify-between gap-2 text-muted">
+            <span className="text-fg">{inquiry.company}</span>
+            <span>
+              {[inquiry.label, inquiry.status === "answered" ? pilotCopy.work.answered
+                : inquiry.status === "sent" ? pilotCopy.work.sent
+                  : inquiry.status === "unclear" ? pilotCopy.work.unclear : pilotCopy.work.prepared,
+                inquiry.sentOn ? pilotCopy.work.sentOn(inquiry.sentOn) : null].filter(Boolean).join(" · ")}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** What is still waiting on an answer. An item closes when the trade answers it, not when it was sent. */
+function OpenItems({ items }: { items: PilotItem[] }) {
+  return (
+    <section aria-labelledby="open-items">
+      <h3 id="open-items" className="mb-3 text-sm font-semibold tracking-wide text-muted uppercase">
+        {pilotCopy.work.followThrough}
+      </h3>
+      <ul className="space-y-1 text-sm">
+        {items.map((item) => (
+          <li key={item.id} className="flex flex-wrap justify-between gap-2">
+            <span className="text-fg">{item.text}</span>
+            <span className="text-muted">{item.state === "answered" ? pilotCopy.work.itemAnswered : pilotCopy.work.itemOpen}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** The two records a person keeps: the register as a file, and what was asked and answered. */
+function Records({ projectId }: { projectId: string }) {
+  return (
+    <p className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
+      <a className="rounded-sm text-link hover:underline" href={`/projects/${projectId}/gc/register`}>
+        {pilotCopy.work.exportRegister}
+      </a>
+      <a className="rounded-sm text-link hover:underline" href={`/projects/${projectId}/gc/history`}>
+        {pilotCopy.work.history}
+      </a>
+    </p>
   );
 }
 

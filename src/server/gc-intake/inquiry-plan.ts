@@ -107,7 +107,11 @@ async function planPackages(ctx: LiveContext, projectId: string) {
     needBy: string | null; needByWeek: number | null; readiness: string | null; dependsOn: string | null;
     informationNeeded: string[]; documents: InquiryPlanDocument[]; source: "documents" }[] = [];
   for (const pkg of documentation.register.packages) {
-    const scope = pkg.scope.state === "supported" ? pkg.scope.value.text : null;
+    // Two documents may describe one package's scope differently. The one that lists the packages
+    // speaks first — the same choice the project screen makes — and the disagreement travels with the
+    // package as an open item, so an inquiry asks about a stated scope and never hides the other one.
+    const scope = pkg.scope.state === "supported" ? pkg.scope.value.text
+      : pkg.scope.state === "conflicting" ? pkg.scope.alternatives[0]?.value.text ?? null : null;
     const evidence = pkg.scope.state === "supported" ? pkg.scope.evidence[0] ?? null
       : pkg.scope.state === "conflicting" ? pkg.scope.alternatives[0]?.evidence[0] ?? null : null;
     const needBy = pkg.needBy.state === "supported" ? pkg.needBy.value : null;

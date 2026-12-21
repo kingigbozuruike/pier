@@ -9,6 +9,8 @@ import { listPilotMailbox } from "./mailbox";
 import { advancePilot, attemptRow, documentReadingBlocked, readInFlight, readLostCopy, readingInFlight } from "./advance";
 import { pilotModel } from "./model";
 import { pilotProjectId, researchState, runResearchStep } from "./steps";
+import { loadPilotWork } from "./register";
+import { prepareInquiries, prepareQuestions, readReplies } from "./work";
 import { createBindingLiveContext, livePagePolicy } from "../gc-intake/live-local";
 
 /**
@@ -46,7 +48,8 @@ export async function pilotContext(actor: Actor): Promise<LiveContext> {
  * read must never hide the work it did. With no project yet, that message keeps the whole screen.
  */
 export async function loadPilotView(ctx: LiveContext): Promise<PilotView> {
-  const base: PilotView = { kind: "waiting", line: null, checkedAt: null, notice: null, project: null,
+  const base: PilotView = { kind: "waiting", line: null, work: null, checkedAt: null, notice: null,
+    project: null,
     failure: null, held: null, unavailable: null, research: { state: "idle", notes: [] } };
   if (ctx.policyError) return { ...base, kind: "unavailable", unavailable: ctx.policyError };
   const policy = await livePagePolicy();
@@ -83,6 +86,7 @@ export async function loadPilotView(ctx: LiveContext): Promise<PilotView> {
   if (projectId) {
     const project = await loadPilotProject(ctx.actor, ctx, projectId);
     return { ...base, kind: "project", checkedAt: mailbox.checkedAt, project,
+      work: await loadPilotWork(ctx, projectId),
       research: await researchView(ctx.db, ctx.binding.orgId, projectId, await researchState(ctx, projectId)) };
   }
   return { ...base, checkedAt: mailbox.checkedAt };
@@ -117,7 +121,7 @@ async function pendingMessage(ctx: LiveContext,
 export interface PilotTick {
   changed: boolean;
   /** The step the tick took, for the server log; never shown. */
-  step: "read" | "research" | "idle" | "failed" | "held";
+  step: "read" | "research" | "inquiries" | "replies" | "questions" | "idle" | "failed" | "held";
 }
 
 /**
@@ -138,9 +142,19 @@ export async function tickPilot(actor: Actor, options: { retry?: string | null }
     jobReference: project.jobReference, location: project.location,
     packages: project.packages.map((pkg) => ({ code: pkg.code, label: pkg.label, scope: pkg.scope,
       needByWeek: pkg.needByWeek })) }, model, { offline: pilotOfflineEnabled() });
-  const changed = outcome.state !== "quiet" || (project !== null && (await researchState(ctx, projectId)) !== before);
+  const researched = project !== null && (await researchState(ctx, projectId)) !== before;
+  // With a project in place the same pass prepares the inquiries for the matched trades, reads the
+  // replies the mailbox admitted against them, and drafts the one question worth asking next. Each of
+  // these is refused by the database if another tab already did it.
+  const prepared = await prepareInquiries(ctx, projectId, model);
+  const mailbox = await listPilotMailbox(ctx);
+  const replies = await readReplies(ctx, projectId, model, mailbox);
+  const questions = await prepareQuestions(ctx, projectId);
+  const changed = outcome.state !== "quiet" || researched || prepared > 0 || replies.recorded > 0 || questions > 0;
   if (!changed) return { changed, step: "idle" };
-  return { changed, step: outcome.state === "quiet" ? "research" : outcome.state };
+  return { changed, step: outcome.state !== "quiet" ? outcome.state
+    : researched ? "research"
+      : replies.recorded ? "replies" : prepared ? "inquiries" : "questions" };
 }
 
 export const pilotScreenCopy = pilotCopy;

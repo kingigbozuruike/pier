@@ -1,0 +1,448 @@
+[
+  {
+    "match": "Lead weeks: 34",
+    "facts": [
+      {
+        "field": "lead_weeks",
+        "state": "proposed",
+        "value": 34,
+        "citations": [
+          {
+            "line": 5
+          }
+        ]
+      },
+      {
+        "field": "lead_basis",
+        "state": "proposed",
+        "value": "from release of approved shop drawings and mill order placement",
+        "citations": [
+          {
+            "line": 6
+          }
+        ]
+      },
+      {
+        "field": "certainty",
+        "state": "proposed",
+        "value": "estimate",
+        "citations": [
+          {
+            "line": 7
+          }
+        ]
+      },
+      {
+        "field": "exclusions",
+        "state": "proposed",
+        "value": "erection labor and crane; connection design and detail drawings; fireproofing; freight beyond 150 miles of our Delta yard",
+        "citations": [
+          {
+            "line": 13
+          }
+        ]
+      },
+      {
+        "field": "unit_price",
+        "state": "proposed",
+        "value": "1240",
+        "citations": [
+          {
+            "line": 8
+          }
+        ]
+      },
+      {
+        "field": "price_currency",
+        "state": "proposed",
+        "value": "USD",
+        "citations": [
+          {
+            "line": 9
+          }
+        ]
+      },
+      {
+        "field": "price_basis",
+        "state": "proposed",
+        "value": "per ton",
+        "citations": [
+          {
+            "line": 10
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "match": "Lead weeks: 36",
+    "facts": [
+      {
+        "field": "lead_weeks",
+        "state": "proposed",
+        "value": 36,
+        "citations": [
+          {
+            "line": 5
+          }
+        ]
+      },
+      {
+        "field": "lead_basis",
+        "state": "proposed",
+        "value": "from release of approved shop drawings and mill order placement",
+        "citations": [
+          {
+            "line": 6
+          }
+        ]
+      },
+      {
+        "field": "certainty",
+        "state": "proposed",
+        "value": "estimate",
+        "citations": [
+          {
+            "line": 7
+          }
+        ]
+      },
+      {
+        "field": "exclusions",
+        "state": "proposed",
+        "value": "shop priming; delivery; galvanizing; freight beyond the mill gate",
+        "citations": [
+          {
+            "line": 11
+          }
+        ]
+      },
+      {
+        "field": "unit_price",
+        "state": "proposed",
+        "value": "1325",
+        "citations": [
+          {
+            "line": 8
+          }
+        ]
+      },
+      {
+        "field": "price_currency",
+        "state": "proposed",
+        "value": "USD",
+        "citations": [
+          {
+            "line": 9
+          }
+        ]
+      },
+      {
+        "field": "price_basis",
+        "state": "proposed",
+        "value": "per ton",
+        "citations": [
+          {
+            "line": 10
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "match": "Lead weeks: 32",
+    "facts": [
+      {
+        "field": "lead_weeks",
+        "state": "proposed",
+        "value": 32,
+        "citations": [
+          {
+            "line": 5
+          }
+        ]
+      },
+      {
+        "field": "lead_basis",
+        "state": "proposed",
+        "value": "from contract execution, on the rolling slot we are holding to week 20",
+        "citations": [
+          {
+            "line": 6
+          }
+        ]
+      },
+      {
+        "field": "certainty",
+        "state": "proposed",
+        "value": "estimate",
+        "citations": [
+          {
+            "line": 7
+          }
+        ]
+      },
+      {
+        "field": "exclusions",
+        "state": "proposed",
+        "value": "fireproofing; freight; engineering beyond connection design; permits",
+        "citations": [
+          {
+            "line": 13
+          }
+        ]
+      },
+      {
+        "field": "unit_price",
+        "state": "proposed",
+        "value": "1380",
+        "citations": [
+          {
+            "line": 8
+          }
+        ]
+      },
+      {
+        "field": "price_currency",
+        "state": "proposed",
+        "value": "USD",
+        "citations": [
+          {
+            "line": 9
+          }
+        ]
+      },
+      {
+        "field": "price_basis",
+        "state": "proposed",
+        "value": "per ton",
+        "citations": [
+          {
+            "line": 10
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "match": "utility fault current letter",
+    "facts": [
+      {
+        "field": "lead_weeks",
+        "state": "proposed",
+        "value": 30,
+        "citations": [
+          {
+            "line": 3
+          }
+        ]
+      },
+      {
+        "field": "lead_basis",
+        "state": "proposed",
+        "value": "from release of the approved single-line diagram and receipt of the utility fault current letter",
+        "citations": [
+          {
+            "line": 4
+          }
+        ]
+      },
+      {
+        "field": "certainty",
+        "state": "proposed",
+        "value": "estimate",
+        "citations": [
+          {
+            "line": 5
+          }
+        ]
+      },
+      {
+        "field": "exclusions",
+        "state": "proposed",
+        "value": "installation labor; conduit and wire; generator and its paralleling gear; commissioning by the electrical contractor",
+        "citations": [
+          {
+            "line": 6
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "match": "Capacity: we can hold four roof units",
+    "facts": [
+      {
+        "field": "lead_weeks",
+        "state": "proposed",
+        "value": 30,
+        "citations": [
+          {
+            "line": 3
+          }
+        ]
+      },
+      {
+        "field": "lead_basis",
+        "state": "proposed",
+        "value": "from receipt of approved equipment submittals and the released cooling load calculation",
+        "citations": [
+          {
+            "line": 4
+          }
+        ]
+      },
+      {
+        "field": "certainty",
+        "state": "proposed",
+        "value": "estimate",
+        "citations": [
+          {
+            "line": 5
+          }
+        ]
+      },
+      {
+        "field": "exclusions",
+        "state": "proposed",
+        "value": "rigging and crane; final piping and duct connections; controls integration by the BAS vendor; electrical power wiring; roof curbs and dunnage",
+        "citations": [
+          {
+            "line": 6
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "match": "Lead weeks: 22",
+    "facts": [
+      {
+        "field": "lead_weeks",
+        "state": "proposed",
+        "value": 22,
+        "citations": [
+          {
+            "line": 3
+          }
+        ]
+      },
+      {
+        "field": "lead_basis",
+        "state": "proposed",
+        "value": "from approved shop drawings and receipt of the curb and dunnage details",
+        "citations": [
+          {
+            "line": 4
+          }
+        ]
+      },
+      {
+        "field": "certainty",
+        "state": "proposed",
+        "value": "estimate",
+        "citations": [
+          {
+            "line": 5
+          }
+        ]
+      },
+      {
+        "field": "exclusions",
+        "state": "proposed",
+        "value": "structural steel and deck; roof curbs and dunnage; roof screen; lightning protection; terrace pavers",
+        "citations": [
+          {
+            "line": 9
+          }
+        ]
+      },
+      {
+        "field": "unit_price",
+        "state": "proposed",
+        "value": "14",
+        "citations": [
+          {
+            "line": 6
+          }
+        ]
+      },
+      {
+        "field": "price_currency",
+        "state": "proposed",
+        "value": "USD",
+        "citations": [
+          {
+            "line": 7
+          }
+        ]
+      },
+      {
+        "field": "price_basis",
+        "state": "proposed",
+        "value": "per square foot",
+        "citations": [
+          {
+            "line": 8
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "match": "Lead weeks: 40",
+    "facts": [
+      {
+        "field": "lead_weeks",
+        "state": "proposed",
+        "value": 40,
+        "citations": [
+          {
+            "line": 5
+          }
+        ]
+      },
+      {
+        "field": "lead_basis",
+        "state": "proposed",
+        "value": "from release of approved shop drawings and mill order placement",
+        "citations": [
+          {
+            "line": 6
+          }
+        ]
+      },
+      {
+        "field": "certainty",
+        "state": "proposed",
+        "value": "estimate",
+        "citations": [
+          {
+            "line": 7
+          }
+        ]
+      },
+      {
+        "field": "supplier_capacity_assertion",
+        "state": "proposed",
+        "value": "our alternate mill can hold a 36-week rolling position if we place the mill order within 10 business days",
+        "citations": [
+          {
+            "line": 17,
+            "endLine": 18
+          }
+        ]
+      },
+      {
+        "field": "supplier_schedule_assertion",
+        "state": "proposed",
+        "value": "Rolling Line 4 at our primary mill has moved to an extended outage",
+        "citations": [
+          {
+            "line": 11
+          }
+        ]
+      }
+    ]
+  }
+]

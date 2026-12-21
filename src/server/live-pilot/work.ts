@@ -1,0 +1,545 @@
+import type pg from "pg";
+import { canonicalHash } from "../sourcing/canonical";
+import { approvedAddresses } from "../gc-intake/trade-directory";
+import { acceptLiveFollowupForecast, acceptLiveForecastRevision, createLiveForecastBaseline }
+  from "../gc-intake/gmail-live-forecast";
+import { approveLiveFollowup, draftLiveFollowup, sendLiveFollowup } from "../gc-intake/gmail-live-followup";
+import {
+  approveLiveInquiry, inspectLiveMessage, recordLiveFollowupReply, recordLiveReply, reviewLiveFollowupReply,
+  reviewLiveRegister, sendLiveInquiry, type LiveContext,
+} from "../gc-intake/gmail-live-test";
+import { loadInquiryPlan, prepareLiveInquiries } from "../gc-intake/inquiry-plan";
+import { inboxScope, replyTargetFor, resolveInboxItem, singleMessageId } from "../gc-intake/live-inbox";
+import type { PilotModel } from "./model";
+import { pilotFailure } from "./failure";
+
+/**
+ * What Pier does by itself once a project exists, and the four things a person approves.
+ *
+ * The automatic half: prepare the inquiries for the matched trades, read every reply Pier sent a
+ * request to, record and compare it, turn the reviewed figures into a schedule, and draft the one
+ * question that is worth asking next. The half a person owns: each outbound message (its exact
+ * content, its approved recipient) and declining a prepared inquiry.
+ *
+ * Every automatic step is idempotent at the database, not at the screen: the inquiry plan refuses a
+ * second inquiry for the same package and contact, the reply record refuses a second copy of the same
+ * message, a forecast baseline is written once, and a question is one open draft per inquiry.
+ */
+const scope = (ctx: LiveContext) => [ctx.binding.orgId, ctx.binding.bindingId] as const;
+const digest = /^[0-9a-f]{64}$/;
+
+export type StepName = "inquiries" | "research" | "questions";
+
+interface StepRow {
+  state: "running" | "done" | "failed";
+  attempts: number;
+  last_error: string | null;
+}
+
+async function stepRow(ctx: LiveContext, projectId: string, step: StepName): Promise<StepRow | null> {
+  // The questions step repeats: one question is prepared after each answer, so it is not a one-time
+  // step and only the inquiries step is written here.
+  const { rows } = await ctx.db.query<StepRow>(
+    `select state, attempts, last_error from gc_live_pilot_steps
+      where (org_id,binding_id,project_id,step) = ($1,$2,$3,$4)`, [...scope(ctx), projectId, step]);
+  return rows[0] ?? null;
+}
+
+async function markStep(ctx: LiveContext, projectId: string, step: StepName, state: StepRow["state"],
+  error: string | null = null) {
+  await ctx.db.query(
+    `insert into gc_live_pilot_steps (org_id,binding_id,project_id,step,state,attempts,last_error)
+     values ($1,$2,$3,$4,$5,1,$6)
+     on conflict (org_id,binding_id,project_id,step) do update
+       set state = excluded.state, last_error = excluded.last_error, updated_at = now()`,
+    [...scope(ctx), projectId, step, state, error?.slice(0, 300) ?? null]);
+}
+
+export interface InquiryRow {
+  id: string;
+  project_id: string;
+  package_code: string | null;
+  contact_id: string | null;
+  status: "draft" | "approved" | "sending" | "provider_accepted" | "uncertain" | "rejected";
+  envelope: {
+    to: string; from: string; subject: string; bodyText: string; returnBy?: string | null;
+    package?: { code: string; scope: string; needByWeek: number | null };
+    counterparty?: { id: string; trade: string; company: string; address: string };
+    attachments?: { filename: string; contentType: string; byteSize: number; sha256: string }[];
+    readiness?: string | null;
+  };
+  envelope_sha256: string;
+  approved_at: Date | null;
+  provider_thread_id: string | null;
+  rfc_message_id: string | null;
+  register: { messageId: string; correlatedTo: string; from?: string; proposal: { facts: PilotFact[] } } | null;
+  register_sha256: string | null;
+  register_reviewed_by: string | null;
+  forecast_baseline: {
+    packageCode: string; reason: string;
+    baseline: { requiredWeek: { value: number }; startWeek: { value: number }; originalLeadWeeks: { value: number };
+      dependency: { kind: string } };
+  } | null;
+  forecast_revisions: {
+    id: string; priorRevisionId: string | null; registerSha256: string; acceptedAt: string;
+    evidence: { leadWeeks: PilotReplyFact<number>; basis: PilotReplyFact<string>; certainty: PilotReplyFact<string> };
+    result: { forecast: { week: number; weeksBeyondNeed: number; exposure: string } | null; unknowns: string[];
+      changeFromPreviousWeeks: number | null; baselineWeek: number | null };
+  }[];
+  baseline_version: number;
+  created_at: Date;
+  expires_at: Date;
+}
+
+export interface PilotFact {
+  field: string; state: string; qualification?: string;
+  evidence: { value?: string | number; quote?: string }[];
+}
+
+export type PilotReplyFact<T> =
+  | { state: "found"; value: T }
+  | { state: "missing" | "unreadable" }
+  | { state: "conflicting"; alternatives: { value: T }[] };
+
+export async function inquiryRows(ctx: LiveContext, projectId: string, db: pg.Pool | pg.PoolClient = ctx.db) {
+  const { rows } = await db.query<InquiryRow>(
+    `select id, project_id, package_code, contact_id, status, envelope, envelope_sha256, approved_at,
+            provider_thread_id, rfc_message_id, register, register_sha256, register_reviewed_by,
+            forecast_baseline, forecast_revisions, baseline_version, created_at, expires_at
+       from gc_gmail_test_inquiries
+      where (org_id,binding_id) = ($1,$2) and project_id = $3 and status <> 'rejected'
+        and expires_at > clock_timestamp()
+      order by package_code nulls last, created_at, id`,
+    [...scope(ctx), projectId]);
+  return rows;
+}
+
+/**
+ * Prepare the inquiries the project's own packages and the approved directory already name: one per
+ * approved firm that covers a package, preferred relationships first, and only while the package has
+ * a scope line and something to attach. It runs once per project; a firm a person declined is never
+ * prepared again, because the decline is a stored row rather than a deleted draft.
+ */
+export async function prepareInquiries(ctx: LiveContext, projectId: string, model: PilotModel) {
+  const step = await stepRow(ctx, projectId, "inquiries");
+  if (step && (step.state === "done" || step.state === "running")) return 0;
+  if (!model.enabled || !model.provider) return 0;
+  const plan = await loadInquiryPlan(ctx, projectId, { modelReady: model.enabled, modelReason: model.reason });
+  if (!plan.packages.length) return 0;
+  await markStep(ctx, projectId, "inquiries", "running");
+  try {
+    const { rows: declined } = await ctx.db.query<{ package_code: string | null; contact_id: string | null }>(
+      `select package_code, contact_id from gc_gmail_test_inquiries
+        where (org_id,binding_id) = ($1,$2) and project_id = $3 and status = 'rejected'`,
+      [...scope(ctx), projectId]);
+    const refused = new Set(declined.map((row) => `${row.package_code}:${row.contact_id}`));
+    const selections = plan.packages
+      .filter((pkg) => !pkg.blocked)
+      .flatMap((pkg) => pkg.contacts
+        .filter((contact) => !contact.existing && !refused.has(`${pkg.code}:${contact.id}`))
+        .map((contact) => ({ packageCode: pkg.code, contactId: contact.id })))
+      .slice(0, 8);
+    if (selections.length) {
+      await prepareLiveInquiries(ctx, projectId, selections, { enabled: true, provider: model.provider });
+    }
+    await markStep(ctx, projectId, "inquiries", "done");
+    return selections.length;
+  } catch (error) {
+    await markStep(ctx, projectId, "inquiries", "failed", pilotFailure(error));
+    console.error("Live Pilot inquiry preparation failed:", error instanceof Error ? error.message : error);
+    return 0;
+  }
+}
+
+/** What a package's own schedule row says, from the register the documents seeded. */
+export interface PackageSchedule {
+  code: string; label: string; releaseWeek: number | null; needByWeek: number | null; dependsOn: string | null;
+}
+
+export async function packageSchedule(ctx: LiveContext, projectId: string): Promise<Map<string, PackageSchedule>> {
+  const { rows } = await ctx.db.query<{ package_code: string; label: string; release_week: number | null;
+    need_by_week: number | null; depends_on: string | null }>(
+    `select package_code, label, release_week, need_by_week, depends_on from gc_package_register
+      where org_id = $1 and project_id = $2 and package_code is not null`,
+    [ctx.binding.orgId, projectId]);
+  return new Map(rows.map((row) => [row.package_code, { code: row.package_code, label: row.label,
+    releaseWeek: row.release_week, needByWeek: row.need_by_week, dependsOn: row.depends_on }]));
+}
+
+const found = <T>(fact: PilotReplyFact<T> | undefined): T | null =>
+  fact && fact.state === "found" ? fact.value : null;
+
+const provisional = (facts: PilotFact[], field: string) => {
+  const fact = facts.find((item) => item.field === field);
+  if (!fact || fact.state !== "provisional" || fact.evidence.length !== 1) return null;
+  const value = fact.evidence[0]?.value;
+  return value === undefined ? null : value;
+};
+
+/**
+ * The schedule each answered reply implies, recorded once per inquiry: the week the plan can start
+ * the release, the week the documents need the package, the lead the trade stated and the trigger it
+ * runs from. Every one of the four comes from a stored row; the two that are read from the schedule
+ * are kept as stated assumptions with the sentence they were read from.
+ */
+export async function ensureBaseline(ctx: LiveContext, inquiry: InquiryRow, packages: Map<string, PackageSchedule>) {
+  if (inquiry.forecast_baseline || !inquiry.package_code || !inquiry.register || !inquiry.register_sha256 ||
+      !inquiry.register_reviewed_by) return null;
+  const pkg = packages.get(inquiry.package_code);
+  if (!pkg || pkg.needByWeek === null || pkg.releaseWeek === null) return null;
+  const facts = inquiry.register.proposal.facts;
+  const lead = provisional(facts, "lead_weeks");
+  if (typeof lead !== "number" || !Number.isInteger(lead) || lead < 1) return null;
+  const basis = provisional(facts, "lead_basis");
+  if (typeof basis !== "string" || !basis.trim()) return null;
+  const company = inquiry.envelope.counterparty?.company ?? "the trade";
+  const dependency = pkg.dependsOn
+    ? { kind: "unknown" as const, rationale: `The schedule lists ${pkg.dependsOn} before this package and does not `
+      + "say how much of its lead overlaps that release." }
+    : { kind: "sequential" as const, rationale: "The package is released on its own, so its lead runs from the "
+      + "week the schedule gives for procurement to start." };
+  try {
+    const created = await createLiveForecastBaseline(ctx, inquiry.id, inquiry.register_sha256, {
+      packageCode: pkg.code,
+      timeBasis: { unit: "project_week", origin: "Project week 1 is the notice to proceed in the milestone schedule." },
+      startWeek: { kind: "assumption", value: pkg.releaseWeek,
+        rationale: `Assumed from the milestone schedule: procurement for this package can start in project week ${pkg.releaseWeek}.` },
+      requiredWeek: { kind: "assumption", value: pkg.needByWeek,
+        rationale: `Assumed from the milestone schedule: the package is required on site in project week ${pkg.needByWeek}.` },
+      originalLeadWeeks: { kind: "assumption", value: lead,
+        rationale: `The reply from ${company} states ${lead} weeks.` },
+      dependency,
+      reason: `Recorded from the reply ${company} sent.`,
+    });
+    // The baseline says where the lead time runs from; the forecast is the week it lands in, computed
+    // from the same reviewed reply so the register states the figure the trade's own words support.
+    await acceptLiveForecastRevision(ctx, inquiry.id, { registerSha256: inquiry.register_sha256,
+      priorRevisionId: null, reason: "Recorded from the reply." }).catch((error: unknown) => {
+      if (!(error instanceof Error) || !/already accepted/i.test(error.message)) throw error;
+    });
+    return created;
+  } catch (error) {
+    if (error instanceof Error && /already exists|already accepted/i.test(error.message)) return null;
+    throw error;
+  }
+}
+
+interface FollowupRow {
+  id: string; inquiry_id: string; status: string; forecast_revision_id: string; envelope: { subject: string; bodyText: string; to: string };
+  rfc_message_id: string | null; created_at: Date; approved_at: Date | null;
+}
+
+export async function followupRows(ctx: LiveContext, projectId: string) {
+  const { rows } = await ctx.db.query<FollowupRow>(
+    `select f.id, f.inquiry_id, f.status, f.forecast_revision_id, f.envelope, f.rfc_message_id, f.created_at, f.approved_at
+       from gc_gmail_test_followups f join gc_gmail_test_inquiries i on i.id = f.inquiry_id
+      where (f.org_id,f.binding_id) = ($1,$2) and i.project_id = $3 and i.status <> 'rejected'
+        and i.expires_at > clock_timestamp()
+      order by f.created_at, f.id`,
+    [...scope(ctx), projectId]);
+  return rows;
+}
+
+export interface AnswerRow {
+  followup_id: string; messageId: string; reply_sha256: string; reviewed_sha256: string | null; created_at: Date;
+}
+
+export async function answerRows(ctx: LiveContext, projectId: string) {
+  const { rows } = await ctx.db.query<AnswerRow>(
+    `select r.followup_id, r.reply->>'messageId' as "messageId", r.reply_sha256, v.reviewed_sha256, r.created_at
+       from gc_gmail_followup_replies r
+       join gc_gmail_test_followups f on f.id = r.followup_id
+       join gc_gmail_test_inquiries i on i.id = f.inquiry_id
+       left join gc_gmail_followup_reviews v on v.reply_id = r.id
+      where (f.org_id,f.binding_id) = ($1,$2) and i.project_id = $3`,
+    [...scope(ctx), projectId]);
+  return rows;
+}
+
+function tipRevision(inquiry: InquiryRow) {
+  const version = inquiry.baseline_version ?? 1;
+  return inquiry.forecast_revisions.filter((item) =>
+    ((item as { baselineVersion?: number }).baselineVersion ?? 1) === version).at(-1) ?? null;
+}
+
+/**
+ * One reply, read once. The message is inspected for its own identity and body, correlated to the
+ * request it answers inside the server, interpreted once against the durable ledger, reviewed against
+ * that exact record and, when it carries a lead time, turned into the package's schedule.
+ *
+ * A person never sees the body and never attests it: the checks that used to prove an operator had
+ * read the text are still run, on Pier's own read, so a reply that does not answer a request Pier
+ * sent — wrong thread, wrong sender, wrong references, more than one Message-ID — is refused here.
+ */
+export async function readReply(ctx: LiveContext, item: { ref: string }, model: PilotModel) {
+  if (!model.provider) throw new Error("Reading a reply needs the model gate.");
+  const row = await resolveInboxItem(inboxScope(ctx), item.ref);
+  if (!row.inquiry_id) throw new Error("That message does not answer a request Pier sent.");
+  const inspected = await inspectLiveMessage(ctx, row.provider_message_id);
+  const messageId = singleMessageId(inspected.rfcMessageId);
+  const inReplyTo = await ctx.pilot.liveTest(async (connector) => {
+    const selected = await connector.inspectTestMessage(ctx.operator, row.provider_message_id, ctx.ready);
+    return selected.headers.find((header) => header.name.toLowerCase() === "in-reply-to")?.value.trim() ?? "";
+  });
+  const target = await replyTargetFor(ctx, row.inquiry_id, inReplyTo);
+  const attestation = { counterpartSentMessageId: messageId, bodySha256: inspected.bodySha256 };
+  const options = { enabled: true as const, provider: model.provider };
+  if (target.target === "inquiry") {
+    const recorded = await recordLiveReply(ctx, target.refId, row.provider_message_id, attestation, options);
+    await reviewLiveRegister(ctx, target.refId, recorded.sha256);
+    // The first answer on a request is also the schedule it puts the package on, when the reply carries
+    // a lead time and the project's own documents say when the release can start and when it is needed.
+    const owner = await ctx.db.query<{ project_id: string }>(
+      `select project_id from gc_gmail_test_inquiries where id = $1`, [target.refId]);
+    const projectId = owner.rows[0]?.project_id;
+    if (projectId) {
+      const [packages, rows] = await Promise.all([packageSchedule(ctx, projectId), inquiryRows(ctx, projectId)]);
+      const inquiry = rows.find((item) => item.id === target.refId);
+      if (inquiry) await ensureBaseline(ctx, inquiry, packages);
+    }
+    return { target: "inquiry" as const, refId: target.refId };
+  }
+  const recorded = await recordLiveFollowupReply(ctx, target.refId, row.provider_message_id, attestation, options);
+  const reviewed = await reviewLiveFollowupReply(ctx, target.refId, recorded.sha256);
+  const current = await ctx.db.query<{ id: string; forecast_baseline: unknown; forecast_revisions: { id: string;
+    baselineVersion?: number }[]; baseline_version: number }>(
+    `select i.id, i.forecast_baseline, i.forecast_revisions, i.baseline_version
+       from gc_gmail_test_followups f join gc_gmail_test_inquiries i on i.id = f.inquiry_id where f.id = $1`,
+    [target.refId]);
+  const inquiry = current.rows[0];
+  const version = inquiry?.baseline_version ?? 1;
+  const tip = inquiry?.forecast_revisions.filter((revision) => (revision.baselineVersion ?? 1) === version).at(-1);
+  if (inquiry && tip) {
+    await acceptLiveFollowupForecast(ctx, target.refId, { reviewedSha256: reviewed.sha256,
+      priorRevisionId: tip.id, reason: "Recorded from the reply." }).catch((error: unknown) => {
+      // An answer whose figures do not change the record is still an answer; only a refusal to accept
+      // because the revision is stale or not new is ignored.
+      if (!(error instanceof Error) || !/stale|already|not newly reviewed/i.test(error.message)) throw error;
+    });
+  }
+  return { target: "followup" as const, refId: target.refId };
+}
+
+/** Whether this mailbox has already recorded the reply behind one admitted message. */
+async function alreadyRecorded(ctx: LiveContext, messageKey: string) {
+  const { rows } = await ctx.db.query<{ recorded: boolean }>(
+    `select exists (select 1 from gc_gmail_test_inquiries q
+                     where (q.org_id,q.binding_id) = ($1,$2) and q.reply_message_key = $3)
+          or exists (select 1 from gc_gmail_followup_replies fr
+                      join gc_gmail_test_followups f on f.id = fr.followup_id
+                     where (f.org_id,f.binding_id) = ($1,$2) and fr.message_key = $3) as recorded`,
+    [...scope(ctx), messageKey]);
+  return rows[0]?.recorded === true;
+}
+
+export interface ReplyPass {
+  recorded: number;
+  failed: number;
+}
+
+/**
+ * Every reply the mailbox admitted as an answer to a request Pier sent, newest last, read once. A
+ * reply that fails is counted against its message and not retried on the next pass: the same one
+ * bounded retry the project message gets belongs to the person, and there is nothing on the screen
+ * for a reply to press.
+ */
+export async function readReplies(ctx: LiveContext, projectId: string, model: PilotModel,
+  mailbox: { items: { ref: string; kind: string; disposition: string; recorded: boolean }[] }): Promise<ReplyPass> {
+  const pass: ReplyPass = { recorded: 0, failed: 0 };
+  const pending = mailbox.items.filter((item) => item.kind === "inquiry_reply" && item.disposition === "known" && !item.recorded);
+  for (const item of pending.slice(0, 3)) {
+    // The list a tab holds can be a second old, so the record decides: a reply already answered is
+    // never read, or counted as a failure, a second time.
+    if (await alreadyRecorded(ctx, item.ref)) continue;
+    const { rows } = await ctx.db.query<{ outcome: string }>(
+      `select outcome from gc_live_pilot_attempts where (org_id,binding_id,message_key) = ($1,$2,$3)`,
+      [...scope(ctx), item.ref]);
+    if (rows[0]?.outcome === "failed") continue;
+    const client = await ctx.db.connect();
+    let locked = false;
+    try {
+      const { rows: lock } = await client.query<{ locked: boolean }>(
+        "select pg_try_advisory_lock(hashtextextended($1, 0)) as locked", [`pilot-reply:${item.ref}`]);
+      locked = lock[0]?.locked === true;
+      if (!locked) continue;
+      await readReply(ctx, item, model);
+      pass.recorded += 1;
+    } catch (error) {
+      pass.failed += 1;
+      await ctx.db.query(
+        `insert into gc_live_pilot_attempts (org_id, binding_id, message_key, attempts, outcome, last_error, updated_at, expires_at)
+         values ($1,$2,$3,1,'failed',$4,now(), now() + interval '24 hours')
+         on conflict (org_id,binding_id,message_key) do update set last_error = excluded.last_error, updated_at = now()`,
+        [...scope(ctx), item.ref, pilotFailure(error).slice(0, 300)]).catch(() => undefined);
+      console.error("Live Pilot reply read failed:", pilotFailure(error));
+    } finally {
+      if (locked) {
+        await client.query("select pg_advisory_unlock(hashtextextended($1, 0))", [`pilot-reply:${item.ref}`])
+          .catch(() => undefined);
+      }
+      client.release();
+    }
+  }
+  return pass;
+}
+
+/**
+ * The one question worth asking next, prepared and not sent: after a package is forecast past the
+ * week it is needed and the trade's answer is still an estimate, or after a reply states a capacity it
+ * cannot yet stand behind. One open question per inquiry, at most two per request, so nobody is
+ * chased twice for the same fact.
+ */
+export async function prepareQuestions(ctx: LiveContext, projectId: string) {
+  const inquiries = await inquiryRows(ctx, projectId);
+  const followups = await followupRows(ctx, projectId);
+  let prepared = 0;
+  for (const inquiry of inquiries) {
+    if (inquiry.status !== "provider_accepted" || !inquiry.register_reviewed_by) continue;
+    const mine = followups.filter((item) => item.inquiry_id === inquiry.id);
+    if (mine.length >= 2 || mine.some((item) => ["draft", "approved", "sending", "uncertain"].includes(item.status))) continue;
+    const tip = tipRevision(inquiry);
+    const forecast = tip?.result.forecast ?? null;
+    if (!tip || !forecast || forecast.weeksBeyondNeed === 0) continue;
+    // The claim a question is built from is the newest thing the trade actually said about it.
+    const latest = await ctx.db.query<{ facts: PilotFact[] | null }>(
+      `select v.reviewed_register->'proposal'->'facts' as facts
+         from gc_gmail_followup_replies r join gc_gmail_test_followups f on f.id = r.followup_id
+         left join gc_gmail_followup_reviews v on v.reply_id = r.id
+        where f.inquiry_id = $1 order by r.created_at desc, r.id limit 1`, [inquiry.id]);
+    const facts = latest.rows[0]?.facts ?? inquiry.register?.proposal.facts ?? [];
+    const question = buildQuestion(inquiry, tip, facts);
+    if (!question) continue;
+    const draft = await draftLiveFollowup(ctx, inquiry.id, { forecastRevisionId: tip.id,
+      objective: question.objective, selection: question.selection, bodyText: question.bodyText })
+      .catch((error: unknown) => {
+        if (error instanceof Error && /still unresolved/.test(error.message)) return null;
+        throw error;
+      });
+    if (draft) prepared += 1;
+  }
+  return prepared;
+}
+
+/**
+ * The question and why it is asked, written from the record: the week the package now lands in, the
+ * fact the answer left open, and — when the trade stated a capacity it made conditional — the trade's
+ * own words for what would make it real. Nothing here is written for one project.
+ */
+export function buildQuestion(inquiry: InquiryRow, tip: InquiryRow["forecast_revisions"][number], facts: PilotFact[]) {
+  const pkg = inquiry.envelope.package;
+  const forecast = tip.result.forecast;
+  if (!pkg || !forecast) return null;
+  const lead = found(tip.evidence.leadWeeks);
+  const basis = found(tip.evidence.basis);
+  const certainty = found(tip.evidence.certainty);
+  const supplier = inquiry.envelope.counterparty?.company ?? "the trade";
+  const label = pkg.scope ? pkg.scope.split(/[.;]/)[0]!.trim() : pkg.code;
+  // A stated capacity is what a question can settle; a stated schedule problem is what it explains.
+  const claims = facts.filter((fact) =>
+    ["supplier_capacity_assertion", "supplier_schedule_assertion"].includes(fact.field) &&
+    fact.state !== "unknown" && fact.evidence.length > 0);
+  const claim = claims.find((fact) => fact.field === "supplier_capacity_assertion") ?? claims.at(-1);
+  const questions: string[] = [];
+  if (claim) {
+    const words = String(claim.evidence[0]?.value ?? claim.evidence[0]?.quote ?? "").replace(/\s+/g, " ").trim();
+    if (words) {
+      questions.push(`1. You told us that ${words.replace(/^we\s+/i, "you ").replace(/^our\s+/i, "your ")}. `
+        + "Can you confirm that in writing, and say what you need from us before it holds?");
+    }
+  }
+  if (certainty === "estimate" || certainty === null) {
+    questions.push(`${questions.length + 1}. What would move this from an estimate to a commitment, and what would `
+      + "make you withdraw it?");
+  }
+  if (!questions.length) {
+    questions.push("1. Has anything changed since your last message that would move this figure?");
+  }
+  const bodyText = [
+    `Following your last message, the ${label} is forecast in project week ${forecast.week} against a need in `
+      + `project week ${pkg.needByWeek ?? "not recorded"}, so we are ${forecast.weeksBeyondNeed} `
+      + `${forecast.weeksBeyondNeed === 1 ? "week" : "weeks"} past when we need it.`,
+    "",
+    `The record has ${lead ?? "no"} week${lead === 1 ? "" : "s"}${basis ? ` counted from ${basis}` : ""}, `
+      + `recorded as ${certainty ?? "unstated"}.`,
+    "",
+    ...questions,
+  ].join("\r\n");
+  return {
+    objective: `Confirm the ${label.toLowerCase()} lead time with ${supplier}`,
+    selection: claim ? "The capacity the trade stated" : "What would make the lead time a commitment",
+    bodyText,
+    basis: `The package is forecast in project week ${forecast.week} against a need in week ${pkg.needByWeek}.`,
+  };
+}
+
+export type InquiryAction =
+  | { kind: "sent"; inquiryId: string }
+  | { kind: "edited"; inquiryId: string }
+  | { kind: "rejected"; inquiryId: string };
+
+async function requireDraft(ctx: LiveContext, projectId: string, inquiryId: string) {
+  const { rows } = await ctx.db.query<{ id: string; status: string; envelope: InquiryRow["envelope"] }>(
+    `select id, status, envelope from gc_gmail_test_inquiries
+      where id = $1 and project_id = $2 and (org_id,binding_id) = ($3,$4)`,
+    [inquiryId, projectId, ...scope(ctx)]);
+  const row = rows[0];
+  if (!row) throw new Error("That inquiry is not on this project.");
+  if (row.status !== "draft") throw new Error("That inquiry was already dealt with. Reload the page.");
+  return row;
+}
+
+/** Approve one exact inquiry and send it, in that order and to nothing but its approved recipient. */
+export async function sendInquiry(ctx: LiveContext, projectId: string, inquiryId: string) {
+  const row = await requireDraft(ctx, projectId, inquiryId);
+  const { rows } = await ctx.db.query<{ envelope_sha256: string }>(
+    `select envelope_sha256 from gc_gmail_test_inquiries where id = $1`, [row.id]);
+  const sha256 = rows[0]?.envelope_sha256 ?? "";
+  if (!digest.test(sha256)) throw new Error("That inquiry cannot be approved. Reload the page.");
+  await approveLiveInquiry(ctx, row.id, sha256);
+  if (!ctx.directory.length) throw new Error(ctx.directoryError ?? "No approved trade directory contact is configured.");
+  return sendLiveInquiry(ctx, row.id, approvedAddresses(ctx.directory));
+}
+
+/**
+ * Change the wording of one prepared inquiry. A send is approved against the exact message, so the
+ * stored digest is recomputed here and the approval a later click records is the approval of the
+ * edited text, never of the text it replaced.
+ */
+export async function editInquiry(ctx: LiveContext, projectId: string, inquiryId: string, bodyText: string) {
+  const row = await requireDraft(ctx, projectId, inquiryId);
+  const text = bodyText.replace(/\r\n/g, "\n").trim();
+  if (text.length < 40) throw new Error("An inquiry needs a short message before it can be sent.");
+  if (text.length > 4000) throw new Error("That message is too long to send.");
+  if (!/^[\x20-\x7e\n]+$/.test(text)) throw new Error("That message carries characters mail cannot send.");
+  const envelope = { ...row.envelope, bodyText: text.replace(/\n/g, "\r\n") };
+  const { rowCount } = await ctx.db.query(
+    `update gc_gmail_test_inquiries set envelope = $2, envelope_sha256 = $3
+      where id = $1 and status = 'draft' and (org_id,binding_id) = ($4,$5)`,
+    [row.id, envelope, canonicalHash(envelope), ...scope(ctx)]);
+  if (rowCount !== 1) throw new Error("That inquiry changed while it was being edited. Reload the page.");
+  return envelope.bodyText;
+}
+
+/** Decline one prepared inquiry. The firm is not asked, and is not prepared again. */
+export async function rejectInquiry(ctx: LiveContext, projectId: string, inquiryId: string) {
+  const row = await requireDraft(ctx, projectId, inquiryId);
+  const { rowCount } = await ctx.db.query(
+    `update gc_gmail_test_inquiries set status = 'rejected'
+      where id = $1 and status = 'draft' and (org_id,binding_id) = ($2,$3)`, [row.id, ...scope(ctx)]);
+  if (rowCount !== 1) throw new Error("That inquiry was already dealt with. Reload the page.");
+}
+
+/** Approve the exact prepared question and send it into the thread it belongs to. */
+export async function sendQuestion(ctx: LiveContext, projectId: string, followupId: string) {
+  const { rows } = await ctx.db.query<{ id: string; status: string; envelope_sha256: string }>(
+    `select f.id, f.status, f.envelope_sha256 from gc_gmail_test_followups f
+       join gc_gmail_test_inquiries i on i.id = f.inquiry_id
+      where f.id = $1 and i.project_id = $2 and (f.org_id,f.binding_id) = ($3,$4)`,
+    [followupId, projectId, ...scope(ctx)]);
+  const row = rows[0];
+  if (!row) throw new Error("That question is not on this project.");
+  if (row.status !== "draft") throw new Error("That question was already dealt with. Reload the page.");
+  await approveLiveFollowup(ctx, row.id, row.envelope_sha256);
+  if (!ctx.directory.length) throw new Error(ctx.directoryError ?? "No approved trade directory contact is configured.");
+  return sendLiveFollowup(ctx, row.id, approvedAddresses(ctx.directory));
+}

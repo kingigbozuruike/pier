@@ -54,7 +54,8 @@ export function pilotOfflineEnabled(env: Record<string, string | undefined> = pr
   return env.PIER_PILOT_OFFLINE === "1" && getConfig().mode === "local" && pilotDatabaseConfigured();
 }
 
-async function offlineMailbox(db: ReturnType<typeof getPool>): Promise<LiveMailbox> {
+async function offlineMailbox(db: ReturnType<typeof getPool>,
+  binding: { orgId: string; bindingId: string }): Promise<LiveMailbox> {
   // The connected mailbox has a cleanup worker keeping its retention lease alive. An offline run has
   // nothing to sweep, so the run itself keeps the same lease fresh: the pilot store still refuses to
   // serve rows without one, and that check is not weakened for a fixture.
@@ -67,7 +68,7 @@ async function offlineMailbox(db: ReturnType<typeof getPool>): Promise<LiveMailb
   const { loadOfflineFixture, offlinePilot } = await import("../live-pilot/offline-pilot");
   return offlinePilot(db, { dir: process.env.PIER_PILOT_OFFLINE_DIR?.trim() || ".pier-data/pilot-offline",
     fixture: await loadOfflineFixture(dir),
-    mailboxAddress: localLiveConfig()?.mailboxAddress ?? "" });
+    mailboxAddress: localLiveConfig()?.mailboxAddress ?? "", binding });
 }
 
 /** The pilot store is a dedicated loopback database (`pier_gmail_local`), never the product database. */
@@ -212,7 +213,8 @@ async function buildLiveContext(actor: Actor, projectId: string | null): Promise
     mailboxAddress: config.mailboxAddress, excludedLabels: ["SPAM", "TRASH", "DRAFT", "SENT"], knownThreads: [],
     projects: signals.projects,
   };
-  const pilot = pilotOfflineEnabled() ? await offlineMailbox(db) : new GmailReadOnlyPilot(db,
+  const pilot = pilotOfflineEnabled() ? await offlineMailbox(db, { orgId: binding.orgId, bindingId: binding.bindingId })
+    : new GmailReadOnlyPilot(db,
     { operator, binding, ...gmailCredentials(), testSendGrant: true as const }, policy,
     googleGmailLiveTestTransport(globalThis.fetch, ready));
   const { directory, error } = await liveDirectory();

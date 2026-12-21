@@ -1,0 +1,25 @@
+Morgan,
+
+Yes, we can put the alternate mill position in writing for SUM-104.
+
+Lead weeks: 36
+Lead basis: from release of approved shop drawings and mill order placement
+Certainty: estimate
+Unit price: 1325
+Price currency: USD
+Price basis: per ton
+Exclusions: shop priming; delivery; galvanizing; freight beyond the mill gate
+
+The alternate mill has confirmed a rolling position that holds for fifty business days from the mill order
+date, and it covers the W14 columns and the plate girders on the mill order list we have today. If the
+column sizes move after that, the position is re-quoted and the clock restarts.
+
+Two conditions come with it. The route is ex-works, so there is no shop priming and no delivery in the
+price, and galvanizing is not available from that mill at all. The price steps up accordingly. The second
+condition is the one I would not soften: the mill confirmation is what makes the position real. Our own
+schedule does not reserve rolling time.
+
+Send me the connection design criteria and the mill order list and we will place the order the same week.
+
+Dale Brannigan
+Chief Estimator, Kestrel Iron Works LLC

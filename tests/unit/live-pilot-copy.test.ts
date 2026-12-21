@@ -13,9 +13,21 @@ const banned = ["anthropic", "claude", "sonnet", "haiku", "gpt", "llm", "ledger"
   "interpretation", "attest", "retention", "pilot operator", "fictional", "synthetic", "simulated",
   "demo", "local", "recorded in", "decided by pilot", "just use this text"];
 
+/**
+ * Every sentence the copy module can produce. A function is called with the shapes the screen calls it
+ * with — a count and a date, and a list where a line names several things — so the words a list or a
+ * week produces are checked too, not only the words a bare string carries.
+ */
+const argumentShapes = [[2, "2027-01-04"], [["a document", "another document"], "Kestrel Iron Works LLC"]];
 function strings(value: unknown): string[] {
   if (typeof value === "string") return [value];
-  if (typeof value === "function") return [String(value(2, "2027-01-04"))];
+  if (typeof value === "function") return argumentShapes.flatMap((args) => {
+    try {
+      return [String((value as (...rest: unknown[]) => unknown)(...args))];
+    } catch {
+      return [];
+    }
+  });
   if (value && typeof value === "object") return Object.values(value).flatMap(strings);
   return [];
 }

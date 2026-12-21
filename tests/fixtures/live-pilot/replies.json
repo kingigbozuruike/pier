@@ -1,0 +1,74 @@
+[
+  {
+    "to": "kingparamount101+steel-a@gmail.com",
+    "messageId": "msg_offline_reply_steel_a_1",
+    "from": "kingparamount101+steel-a@gmail.com",
+    "subject": "Re: Summit Office Development (SUM-104) - Structural steel framing: preliminary lead time and budget",
+    "authentication": "mx.google.com; dkim=pass header.i=gmail.com; spf=pass smtp.mailfrom=gmail.com; dmarc=pass (p=NONE) header.from=gmail.com",
+    "bodyFile": "docs/demo/summit/replies/steel-a-initial.txt",
+    "delay": 1
+  },
+  {
+    "to": "kingparamount101+steel-a@gmail.com",
+    "messageId": "msg_offline_reply_steel_a_revision",
+    "from": "kingparamount101+steel-a@gmail.com",
+    "subject": "Re: Summit Office Development (SUM-104) - Structural steel framing: preliminary lead time and budget",
+    "authentication": "mx.google.com; dkim=pass header.i=gmail.com; spf=pass smtp.mailfrom=gmail.com; dmarc=pass (p=NONE) header.from=gmail.com",
+    "bodyFile": "docs/demo/summit/replies/steel-a-revised-lead.txt",
+    "delay": 1
+  },
+  {
+    "to": "kingparamount101+steel-a@gmail.com",
+    "messageId": "msg_offline_reply_steel_a_2",
+    "from": "kingparamount101+steel-a@gmail.com",
+    "subject": "Re: Summit Office Development (SUM-104) - Structural steel framing: preliminary lead time and budget",
+    "authentication": "mx.google.com; dkim=pass header.i=gmail.com; spf=pass smtp.mailfrom=gmail.com; dmarc=pass (p=NONE) header.from=gmail.com",
+    "bodyFile": "docs/demo/summit/replies/steel-a-alternate-confirmed.txt",
+    "delay": 1
+  },
+  {
+    "to": "kingparamount101+steel-b@gmail.com",
+    "messageId": "msg_offline_reply_steel_b_1",
+    "from": "kingparamount101+steel-b@gmail.com",
+    "subject": "Re: Summit Office Development (SUM-104) - Structural steel framing: preliminary lead time and budget",
+    "authentication": "mx.google.com; dkim=pass header.i=gmail.com; spf=pass smtp.mailfrom=gmail.com; dmarc=pass (p=NONE) header.from=gmail.com",
+    "bodyFile": "docs/demo/summit/replies/steel-b-initial.txt",
+    "delay": 1
+  },
+  {
+    "to": "kingparamount101+elec@gmail.com",
+    "messageId": "msg_offline_reply_elec_1",
+    "from": "kingparamount101+elec@gmail.com",
+    "subject": "Re: Summit Office Development (SUM-104) - Electrical switchgear: preliminary lead time and budget",
+    "authentication": "mx.google.com; dkim=pass header.i=gmail.com; spf=pass smtp.mailfrom=gmail.com; dmarc=pass (p=NONE) header.from=gmail.com",
+    "bodyFile": "docs/demo/summit/replies/switchgear-initial.txt",
+    "delay": 1
+  },
+  {
+    "to": "kingparamount101+mech@gmail.com",
+    "messageId": "msg_offline_reply_mech_1",
+    "from": "kingparamount101+mech@gmail.com",
+    "subject": "Re: Summit Office Development (SUM-104) - Cooling equipment: preliminary lead time and budget",
+    "authentication": "mx.google.com; dkim=pass header.i=gmail.com; spf=pass smtp.mailfrom=gmail.com; dmarc=pass (p=NONE) header.from=gmail.com",
+    "bodyFile": "docs/demo/summit/replies/mechanical-design-readiness.txt",
+    "delay": 1
+  },
+  {
+    "to": "kingparamount101+roof@gmail.com",
+    "messageId": "msg_offline_reply_roof_1",
+    "from": "kingparamount101+roof@gmail.com",
+    "subject": "Re: Summit Office Development (SUM-104) - Roof assembly: preliminary lead time and budget",
+    "authentication": "mx.google.com; dkim=pass header.i=gmail.com; spf=pass smtp.mailfrom=gmail.com; dmarc=pass (p=NONE) header.from=gmail.com",
+    "bodyFile": "docs/demo/summit/replies/roofing-initial.txt",
+    "delay": 1
+  },
+  {
+    "to": "kingparamount101+glaze@gmail.com",
+    "messageId": "msg_offline_reply_glaze_1",
+    "from": "kingparamount101+glaze@gmail.com",
+    "subject": "Re: Summit Office Development (SUM-104) - Curtain wall and glazing: preliminary lead time and budget",
+    "authentication": "mx.google.com; dkim=pass header.i=gmail.com; spf=pass smtp.mailfrom=gmail.com; dmarc=pass (p=NONE) header.from=gmail.com",
+    "bodyFile": "docs/demo/summit/replies/glazing-decline.txt",
+    "delay": 1
+  }
+]
