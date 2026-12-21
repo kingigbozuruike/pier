@@ -1,0 +1,46 @@
+{
+  "results": [
+    { "url": "https://example.com/market/colorado-steel-mill-orders", "title": "Colorado structural steel mill order lead times" },
+    { "url": "https://example.com/market/rooftop-cooling-equipment-availability", "title": "Packaged rooftop cooling equipment availability" },
+    { "url": "https://example.com/market/switchgear-utility-service", "title": "Switchgear delivery and utility service queue" }
+  ],
+  "notes": [
+    {
+      "packageCode": "steel",
+      "question": "Current lead time and availability for structural steel framing and steel deck in the Colorado market.",
+      "finding": "Regional mill order books for structural shapes are reported running longer than the two-year average for work scheduled in late 2027.",
+      "state": "unverified",
+      "citations": [{
+        "url": "https://example.com/market/colorado-steel-mill-orders",
+        "title": "Colorado structural steel mill order lead times",
+        "quote": "Fabricators in the Front Range report mill order books extending for commercial work scheduled into the second half of 2027.",
+        "publishedOrUpdated": "2026-11-18"
+      }]
+    },
+    {
+      "packageCode": "cooling",
+      "question": "Current lead time and availability for packaged cooling equipment and air handling in the Colorado market.",
+      "finding": "Packaged rooftop equipment is reported in stock at distributor level, while chiller modules are quoted to order.",
+      "state": "unverified",
+      "citations": [{
+        "url": "https://example.com/market/rooftop-cooling-equipment-availability",
+        "title": "Packaged rooftop cooling equipment availability",
+        "quote": "Distributors report packaged rooftop units available from stock for common tonnages, with chillers built to order.",
+        "publishedOrUpdated": "2026-10-30"
+      }]
+    },
+    {
+      "packageCode": "switchgear",
+      "question": "Current lead time and availability for main electrical switchgear and distribution in the Colorado market.",
+      "finding": "Switchgear delivery is reported to depend on the utility fault current letter being issued before the lineup is released.",
+      "state": "unverified",
+      "citations": [{
+        "url": "https://example.com/market/switchgear-utility-service",
+        "title": "Switchgear delivery and utility service queue",
+        "quote": "Utilities are reported taking several weeks to issue a fault current letter, and switchgear builders do not schedule a lineup without it.",
+        "publishedOrUpdated": "2026-11-04"
+      }]
+    }
+  ],
+  "gaps": ["No public source states a capacity commitment or a binding lead time for any of these packages."]
+}

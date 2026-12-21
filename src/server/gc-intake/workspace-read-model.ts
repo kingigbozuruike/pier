@@ -2,7 +2,6 @@ import { requireProject, type ProjectRef } from "../access";
 import type { Actor } from "../actor";
 import { getPool, type Db } from "../db/pool";
 import { readDecisionDraft } from "./decision-approval";
-import type { LiveInboxView } from "./live-inbox";
 import { readFollowupState } from "./followup-result";
 import { deriveProcurementForecast, type ProcurementBaseline } from "./procurement-forecast";
 import type { PackageCode } from "./proposal";
@@ -269,80 +268,12 @@ export interface GcAuditEntry {
   metadata: Record<string, unknown>;
 }
 
-/** One live, body-only intake in the expiring pilot store: evidence, its deterministic package read and the decision. */
-export interface GcLiveIntakeReadingCitation {
-  field: string;
-  line: number;
-  quote: string;
-  /** The value the document states inside the quote, when it states one. */
-  text: string | null;
-}
-export interface GcLiveIntakeReadingPackage {
-  code: string;
-  label: string;
-  scope: string | null;
-  quantity: string | null;
-  needBy: string | null;
-  dependsOn: string | null;
-  citations: GcLiveIntakeReadingCitation[];
-}
-export interface GcLiveIntakeReadingView {
-  filename: string;
-  sha256: string;
-  state: "read" | "unreadable";
-  documentType: string | null;
-  documentLabel: string | null;
-  reason: string | null;
-  packages: GcLiveIntakeReadingPackage[];
-  informationNeeded: string[];
-}
-
-export interface GcLiveIntakeView {
-  id: string;
-  source: { messageId: string; threadId: string; from: string; subject: string };
-  /** The earlier intake on the same thread this record replaces, when the operator recorded one. */
-  supersedes: { id: string; subject: string; decidedAt: Date | null } | null;
-  /** The newer intake on the same thread that replaces this record, when one exists. */
-  supersededBy: { id: string; subject: string; decidedAt: Date | null } | null;
-  bodySha256: string;
-  proposalSha256: string;
-  /** The deterministic package read the decision also pins, so a later scan cannot be substituted. */
-  packagesSha256: string;
-  facts: { field: string; state: string; value: string | null; quote: string; location: string }[];
-  packages: {
-    state: "found" | "not_read";
-    /** The artifact the table came from, so the card can name it instead of saying "the body". */
-    source: string | null;
-    reason: string | null;
-    items: { code: string; scope: string | null; needByWeek: number | null; dependsOn: string | null; location: string }[];
-  };
-  /** The message's own attachment parts, reduced to text or an explicit reason; never the bytes. */
-  attachments: { filename: string; mimeType: string; sizeBytes: number; sha256: string;
-    state: "text_read" | "unsupported_type" | "unreadable"; text: string | null; reason: string | null;
-    truncated: boolean }[];
-  /** How many attachment parts the message declared, so a capped read is never silently short. */
-  attachmentDeclared: number;
-  /** The digest the decision pins over the readings the operator reviewed; null when none were read. */
-  readingsSha256: string | null;
-  /** One reading per attachment the document reader classified, with the packages it cited. */
-  readings: GcLiveIntakeReadingView[];
-  decision: { kind: "create" | "link" | "reject"; projectId: string | null; reason: string;
-    decidedByName: string; decidedAt: Date } | null;
-  expiresAt: Date;
-}
-
 export interface GcWorkspace {
   label: string;
   transport: GcTransport;
   project: ProjectRef;
   packages: GcPackageView[];
   audit: GcAuditEntry[];
-  /** Live pilot only: undecided intakes and the ones already linked to this project. */
-  liveIntakes?: GcLiveIntakeView[];
-  /** Live pilot only: the messages the mailbox check admitted, and when it last ran. */
-  liveInbox?: LiveInboxView;
-  /** Live pilot only: rejected intakes kept as a one-line audit record until the row expires. */
-  rejectedIntakes?: GcLiveIntakeView[];
   /** When the project's documents propose packages the register does not hold yet, how many. */
   proposedFromDocuments?: { count: number; intakeHref: string } | null;
   /** Null when the source records never expire (canonical tables). */

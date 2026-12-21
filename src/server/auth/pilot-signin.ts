@@ -26,8 +26,8 @@ const sessionTokenPattern = /^[A-Za-z0-9_-]{43}$/;
 const loopbackOrigin = /^http:\/\/127\.0\.0\.1:(\d{1,5})$/;
 const pilotDatabasePath = "/pier_gmail_local";
 
-export const pilotSignInRefusal = "That pairing code is not valid or has expired. Ask the operator for a new one.";
-export const pilotOriginRefusal = "Sign-in is only accepted from the configured loopback pilot address.";
+export const pilotSignInRefusal = "That code did not work. Check it and try again.";
+export const pilotOriginRefusal = "Sign in from the pilot page on this machine.";
 
 export class PilotSignInError extends Error {}
 

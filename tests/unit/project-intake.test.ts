@@ -300,8 +300,10 @@ it("merges documents into one register and flags a disagreement instead of picki
   const steel = merged.packages.find((pkg) => pkg.code === "steel")!;
   expect(steel.scope.state).toBe("supported");
   expect(steel.quantity.state).toBe("conflicting");
+  // Both quantities are kept; the schedule answers first because a schedule states what is bought,
+  // and the narrative that disagrees with it follows.
   expect(steel.quantity.state === "conflicting" ? steel.quantity.alternatives.map((item) => item.value.value) : [])
-    .toEqual([2700, 2650]);
+    .toEqual([2650, 2700]);
   expect(steel.needBy.state === "supported" ? steel.needBy.value.week : null).toBe(48);
   expect(steel.ambiguities).toContain("Documents disagree about the quantity.");
   expect(merged.informationNeeded.map((item) => item.text))

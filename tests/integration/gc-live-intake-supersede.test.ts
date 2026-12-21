@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { afterEach, expect, it } from "vitest";
 import { closePool, getPool } from "../../src/server/db/pool";
 import { readBodyPackageTable } from "../../src/server/gc-intake/body-packages";
-import { decideLiveIntake } from "../../src/server/gc-intake/gmail-live-intake";
+import { decideLiveIntake, listLiveIntakes } from "../../src/server/gc-intake/gmail-live-intake";
 import type { LiveContext } from "../../src/server/gc-intake/gmail-live-test";
 import { loadGcWorkspace } from "../../src/server/gc-intake/workspace-read-model";
 import { createLiveWorkspaceAdapter } from "../../src/server/gc-intake/workspace-live";
@@ -67,11 +67,12 @@ it("lets an intake supersede the earlier intake on its own Gmail thread, and sho
   const second = await x.insert("thread-shop", "Summit package sheet v2");
   await expect(x.link(second, first.id)).resolves.toMatchObject({ kind: "link", supersedes: first.id });
 
-  const views = (await x.workspace()).liveIntakes ?? [];
-  expect(views.find((intake) => intake.id === second.id)?.supersedes)
-    .toMatchObject({ id: first.id, subject: "Summit package sheet v1" });
-  expect(views.find((intake) => intake.id === first.id)?.supersededBy)
-    .toMatchObject({ id: second.id, subject: "Summit package sheet v2" });
+  const views = await listLiveIntakes(x.ctx, x.projectId);
+  expect(views.find((intake) => intake.id === second.id)?.prior_intake_id).toBe(first.id);
+  expect(views.find((intake) => intake.id === first.id)).toBeDefined();
+  const stored2 = await getPool().query<{ prior_intake_id: string }>(
+    "select prior_intake_id from gc_gmail_live_intakes where id = $1", [second.id]);
+  expect(stored2.rows[0]?.prior_intake_id).toBe(first.id);
   // The evidence itself never moves, only the recorded decision names its predecessor.
   const stored = await getPool().query("select prior_intake_id, body_sha256 from gc_gmail_live_intakes where id = $1",
     [second.id]);

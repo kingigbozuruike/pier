@@ -1,0 +1,152 @@
+{
+  "document_type": "program",
+  "project": {
+    "name": {
+      "line": 3,
+      "quote": "Summit Office Development",
+      "text": "Summit Office Development"
+    },
+    "job_reference": null,
+    "location": {
+      "line": 24,
+      "quote": "Site: 1180 Kestrel Parkway, Summit Ridge, Colorado.",
+      "text": "1180 Kestrel Parkway, Summit Ridge, Colorado"
+    },
+    "owner": {
+      "line": 18,
+      "quote": "Owner: Summit Ridge Development LLC",
+      "text": "Summit Ridge Development LLC"
+    },
+    "architect": {
+      "line": 20,
+      "quote": "Architect of record: Halstead & Pike Architects",
+      "text": "Halstead & Pike Architects"
+    },
+    "start_date": {
+      "line": 65,
+      "quote": "Notice to proceed 2027-01-04",
+      "date": "2027-01-04"
+    }
+  },
+  "packages": [
+    {
+      "label": "Structural steel framing and steel deck",
+      "code": "steel",
+      "scope": {
+        "line": 83,
+        "quote": "Structural steel framing and steel deck",
+        "text": "Structural steel framing and steel deck"
+      },
+      "need_by": {
+        "line": 83,
+        "quote": "steel Structural steel framing and steel deck week 48 (2027-11-29)",
+        "date": "2027-11-29",
+        "week": 48
+      },
+      "readiness": {
+        "line": 100,
+        "quote": "Schematic design is approximately 60 percent complete at the date of this program.",
+        "state": "schematic"
+      }
+    },
+    {
+      "label": "Roof assembly and roof accessories",
+      "code": "roofing",
+      "scope": {
+        "line": 84,
+        "quote": "Roof assembly and roof accessories",
+        "text": "Roof assembly and roof accessories"
+      },
+      "need_by": {
+        "line": 84,
+        "quote": "roofing Roof assembly and roof accessories week 52 (2027-12-27)",
+        "date": "2027-12-27",
+        "week": 52
+      },
+      "depends_on": {
+        "line": 84,
+        "quote": "week 52 (2027-12-27) steel",
+        "code": "steel"
+      },
+      "readiness": {
+        "line": 100,
+        "quote": "Schematic design is approximately 60 percent complete at the date of this program.",
+        "state": "schematic"
+      }
+    },
+    {
+      "label": "Packaged cooling equipment and air handling",
+      "code": "cooling",
+      "scope": {
+        "line": 85,
+        "quote": "Packaged cooling equipment and air handling",
+        "text": "Packaged cooling equipment and air handling"
+      },
+      "need_by": {
+        "line": 85,
+        "quote": "cooling Packaged cooling equipment and air handling week 54 (2028-01-10)",
+        "date": "2028-01-10",
+        "week": 54
+      },
+      "readiness": {
+        "line": 100,
+        "quote": "Schematic design is approximately 60 percent complete at the date of this program.",
+        "state": "schematic"
+      }
+    },
+    {
+      "label": "Main electrical switchgear and distribution",
+      "code": "switchgear",
+      "scope": {
+        "line": 86,
+        "quote": "Main electrical switchgear and distribution",
+        "text": "Main electrical switchgear and distribution"
+      },
+      "need_by": {
+        "line": 86,
+        "quote": "switchgear Main electrical switchgear and distribution week 56 (2028-01-24)",
+        "date": "2028-01-24",
+        "week": 56
+      },
+      "depends_on": {
+        "line": 86,
+        "quote": "week 56 (2028-01-24) cooling",
+        "code": "cooling"
+      },
+      "readiness": {
+        "line": 100,
+        "quote": "Schematic design is approximately 60 percent complete at the date of this program.",
+        "state": "schematic"
+      }
+    },
+    {
+      "label": "Unitized curtain wall and storefront glazing",
+      "code": "glazing",
+      "scope": {
+        "line": 87,
+        "quote": "Unitized curtain wall and storefront glazing",
+        "text": "Unitized curtain wall and storefront glazing"
+      },
+      "need_by": {
+        "line": 87,
+        "quote": "glazing Unitized curtain wall and storefront glazing week 58 (2028-02-07)",
+        "date": "2028-02-07",
+        "week": 58
+      },
+      "depends_on": {
+        "line": 87,
+        "quote": "week 58 (2028-02-07) steel",
+        "code": "steel"
+      },
+      "readiness": {
+        "line": 100,
+        "quote": "Schematic design is approximately 60 percent complete at the date of this program.",
+        "state": "schematic"
+      }
+    }
+  ],
+  "information_needed": [
+    "Column and beam sizing and the mill order list are owed by the structural engineer in week 12.",
+    "The design narrative carries the open design items; the owner keeps the glazing performance and electrical service decisions."
+  ]
+}

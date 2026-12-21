@@ -14,14 +14,30 @@ export function WorkspaceShell({
   railFooter,
   synthetic,
   intakeReview,
+  pilot,
   children,
 }: {
   workspace?: string;
   railFooter?: ReactNode;
   synthetic: boolean;
   intakeReview?: boolean;
+  /** The pilot shows one screen with no rail, no environment strip and no navigation to lose it in. */
+  pilot?: boolean;
   children: ReactNode;
 }) {
+  if (pilot) {
+    return (
+      <div className="flex min-h-dvh flex-col">
+        <header className="flex h-13 shrink-0 items-center justify-between gap-3 border-b border-divider px-4 sm:px-6">
+          <Brand />
+          <div className="flex items-center gap-3">{railFooter}</div>
+        </header>
+        <main id="main" tabIndex={-1} className="flex-1 px-4 py-8 outline-none sm:px-6 lg:py-12">
+          {children}
+        </main>
+      </div>
+    );
+  }
   return (
     <div className="min-h-dvh lg:grid lg:grid-cols-[232px_minmax(0,1fr)]">
       <aside

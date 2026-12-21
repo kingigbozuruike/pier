@@ -1,0 +1,41 @@
+{
+  "facts": [
+    {
+      "field": "project_name",
+      "citations": [
+        {
+          "line": 11,
+          "quote": "Project name: Summit Office Development"
+        }
+      ]
+    },
+    {
+      "field": "job_reference",
+      "citations": [
+        {
+          "line": 12,
+          "quote": "Job reference: SUM-104"
+        }
+      ]
+    },
+    {
+      "field": "location",
+      "citations": [
+        {
+          "line": 13,
+          "quote": "Location: 1180 Kestrel Parkway, Summit Ridge, Colorado"
+        }
+      ]
+    },
+    {
+      "field": "scope",
+      "citations": [
+        {
+          "line": 16,
+          "quote": "It is a nine-storey office building over two levels of below-grade parking",
+          "value": "A nine storey Class A office tower over two levels of below grade parking"
+        }
+      ]
+    }
+  ]
+}

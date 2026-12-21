@@ -32,6 +32,8 @@ export interface MergedPackage {
   scope: MergedValue<TextValue>;
   quantity: MergedValue<{ value: number; unit: string }>;
   needBy: MergedValue<{ date: string | null; week: number | null }>;
+  /** The week procurement may start, when a schedule states it; the forecast works forward from here. */
+  releaseStart: MergedValue<{ date: string | null; week: number | null }>;
   dependsOn: MergedValue<string>;
   readiness: MergedValue<string>;
   documents: string[];
@@ -85,8 +87,22 @@ const quoted = (cited: { line: number; quote: string; text: string | null } | nu
  * Merge every stored reading for one project into one provisional register. The resulting view is a
  * pure function of the readings and their order, so the same documents always give the same register.
  */
+/**
+ * Which document speaks first for a package. A package list, a program or a schedule states what is
+ * to be bought; a narrative or a specification describes design intent. When two of them name a
+ * package's scope differently, the one that lists packages is the one the inquiry quotes, and the
+ * disagreement is still reported as an ambiguity.
+ */
+const sourcePriority: Record<DocumentReading["documentType"], number> = {
+  package_list: 0, procurement_register: 0, program: 1, schedule: 2, specification: 3, schematic: 4,
+  correspondence: 5, other: 6,
+};
+
 export function mergeReadings(documents: ReadDocument[], unreadable: UnreadableDocument[] = [],
   unread: UnreadDocument[] = []): ProjectDocumentation {
+  const ordered = [...documents].sort((left, right) =>
+    sourcePriority[left.reading.documentType] - sourcePriority[right.reading.documentType]);
+  documents = ordered;
   const projectFields = {
     name: merge<TextValue>(gather(documents, (reading) => quoted(reading.project.name)), textKey),
     jobReference: merge<TextValue>(gather(documents, (reading) => quoted(reading.project.jobReference)), textKey),
@@ -119,6 +135,11 @@ export function mergeReadings(documents: ReadDocument[], unreadable: UnreadableD
         week: item.needBy.week ?? (start && item.needBy.date ? projectWeek(start, item.needBy.date) : null) },
       line: item.needBy.line, quote: item.needBy.quote,
     });
+    const releaseStart = field((item) => item.releaseStart ? {
+      value: { date: item.releaseStart.date,
+        week: item.releaseStart.week ?? (start && item.releaseStart.date ? projectWeek(start, item.releaseStart.date) : null) },
+      line: item.releaseStart.line, quote: item.releaseStart.quote,
+    } : null);
     const dependsOn = field((item) => item.dependsOn && {
       value: item.dependsOn.code, line: item.dependsOn.line, quote: item.dependsOn.quote,
     });
@@ -144,7 +165,7 @@ export function mergeReadings(documents: ReadDocument[], unreadable: UnreadableD
       ambiguities.push(`Depends on ${dependsOn.value}, which no document names.`);
     }
     packages.push({
-      code, label: members[0]!.item.label, scope, quantity, needBy, dependsOn, readiness,
+      code, label: members[0]!.item.label, scope, quantity, needBy, releaseStart, dependsOn, readiness,
       documents: [...new Set(members.map((member) => member.document.id))], ambiguities,
     });
   }

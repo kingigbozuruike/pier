@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { requireGmailRetentionHealthy } from "../mail/gmail-pilot-retention";
-import type { GmailAttachmentPart, GmailHeaderPage, GmailReadOnlyConnector } from "../mail/gmail-readonly";
+import type { GmailAttachmentPart, GmailHeaderPage } from "../mail/gmail-readonly";
 import { readAttachmentText } from "./attachment-text";
-import type { LiveContext } from "./gmail-live-test";
+import type { LiveConnector, LiveContext } from "./gmail-live-test";
 
 /** A message can carry at most this many readable attachment parts, and no file above 2 MiB. */
 export const maxAttachments = 5;
@@ -28,7 +28,7 @@ const readable = (part: GmailAttachmentPart) => part.size >= 1 && part.size <= m
  * bytes read, and reduced to text or an explicit reason. Nothing is interpreted here.
  */
 export async function readLiveAttachmentSources(
-  connector: GmailReadOnlyConnector, ctx: LiveContext, metadata: GmailHeaderPage[number],
+  connector: LiveConnector, ctx: LiveContext, metadata: GmailHeaderPage[number],
 ): Promise<LiveAttachmentSourceRead> {
   const eligible = async () => { await requireGmailRetentionHealthy(ctx.db); };
   const declared = await connector.listTestAttachments(ctx.operator, metadata, ctx.ready, eligible);
@@ -58,7 +58,7 @@ export async function readLiveAttachmentSources(
 }
 
 export async function readLiveAttachments(
-  connector: GmailReadOnlyConnector, ctx: LiveContext, metadata: GmailHeaderPage[number],
+  connector: LiveConnector, ctx: LiveContext, metadata: GmailHeaderPage[number],
 ): Promise<LiveAttachmentRead> {
   const { sources, declared } = await readLiveAttachmentSources(connector, ctx, metadata);
   return { attachments: sources.map((source) => source.attachment), declared };

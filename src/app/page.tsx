@@ -5,12 +5,19 @@ import { Card, CardHeader, PageHeader } from "@/components/ui";
 import { CreatePanel } from "@/components/workspace/create-panel";
 import { DirectoryEmpty, DirectoryLoading, DirectoryRow, DirectorySurface } from "@/components/workspace/directory";
 import type { Actor } from "@/server/actor";
-import { requireActor } from "@/server/auth/session";
+import { getSessionProvider } from "@/server/auth/session";
 import { readingEnabled } from "@/server/project-intake/reading";
 import { listProjects } from "@/server/projects/service";
+import { pilotConfigured } from "@/server/live-pilot/screen";
+import LivePilotScreen from "@/components/live-pilot/screen";
 
 export default async function ProjectsPage() {
-  const actor = await requireActor();
+  // The layout renders the sign-in in place when no buyer is signed in, so this page contributes
+  // nothing then rather than throwing before that page can be drawn.
+  const actor = await getSessionProvider().getActor();
+  if (!actor) return null;
+  // The pilot has one screen and it is this one: signing in lands here, not on a project list.
+  if (pilotConfigured()) return <LivePilotScreen />;
   return (
     <DirectorySurface>
       <Suspense fallback={<DirectoryLoading title="Projects" label="Loading projects…" />}>

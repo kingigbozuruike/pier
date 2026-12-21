@@ -1,10 +1,9 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { attachmentPartsOf } from "../../src/server/mail/gmail-readonly";
 import { googleGmailLiveTestTransport } from "../../src/server/mail/gmail-google-transport";
 import { readLiveAttachmentSources } from "../../src/server/gc-intake/live-attachments";
-import { singleMessageId } from "../../src/server/gc-intake/live-workspace-inbox";
-import { inboxFailure } from "../../src/server/gc-intake/operator-failure";
-import { inboxCopy } from "../../src/components/gc-intake/live-intake-copy";
+import { singleMessageId } from "../../src/server/gc-intake/live-inbox";
+import { pilotFailure } from "../../src/server/live-pilot/failure";
 
 /**
  * The ids a real mailbox returns are not the ids the pilot's fixtures used. A Gmail attachment
@@ -75,15 +74,14 @@ it("stops the whole read when the retention lease refuses, and wraps only a file
     .rejects.toThrow(/^Attachment unreadable: Program v2\.pdf$/);
 });
 
-it("says a schema refusal in the operator's words instead of printing the issue list", () => {
+it("says a refusal in one plain sentence instead of printing the reason it failed", () => {
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
   const raw = `[{"origin":"string","code":"invalid_format","format":"regex","path":[],
     "message":"Invalid string: must match pattern /^[A-Za-z0-9_-]{1,128}$/"}]`;
-  const state = inboxFailure(new Error(raw));
-  expect(state.message).toBe(inboxCopy.failureUnreadable);
-  expect(state.message).not.toMatch(/regex|invalid_format|pattern/i);
-  const part = inboxFailure(new Error("Attachment unreadable: Program v2.pdf"));
-  // The filename is quoted, and the sentence offers no control that does not exist.
-  expect(part.message).toBe("Pier couldn't read the attachment “Program v2.pdf”, so nothing was recorded. "
-    + "Open it in Gmail, check the file, then try again.");
-  expect(part.message).not.toMatch(/without attachments/);
+  const state = pilotFailure(new Error(raw));
+  expect(state).toBe("Pier could not finish reading that message.");
+  expect(state).not.toMatch(/regex|invalid_format|pattern|schema/i);
+  // A document Pier cannot read is said as itself, and the sentence offers only a step that exists.
+  expect(pilotFailure(new Error("Attachment unreadable: Program v2.pdf")))
+    .toBe("Pier could not read one of the documents, so it has not used them yet.");
 });

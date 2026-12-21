@@ -1,8 +1,7 @@
 import { readFileSync } from "node:fs";
 import { afterEach, expect, it, vi } from "vitest";
-import { inboxCopy } from "../../src/components/gc-intake/live-intake-copy";
 import { interpretGmailText } from "../../src/server/gc-intake/model-interpretation";
-import { inboxFailure } from "../../src/server/gc-intake/operator-failure";
+import { pilotFailure } from "../../src/server/live-pilot/failure";
 
 vi.mock("../../src/server/gc-intake/interpretation-budget", () => ({
   reserveInterpretationBudget: async () => "reservation", haltInterpretationBudget: async () => undefined,
@@ -63,15 +62,12 @@ it("still refuses what must be strict: a labelled field, an unsupported field an
     diagnostic: expect.stringContaining("output_validation") });
 });
 
-it("tells the operator what to do and logs only the stage and rule when nothing verified", async () => {
+it("says one plain sentence and logs only the stage and rule when nothing verified", async () => {
   const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
   const failure = await read([{ field: "send_mail", citations: [{ line: 1, quote: "x" }] }]).catch((error) => error);
-  const state = inboxFailure(failure);
-  expect(state.message).toBe("Pier couldn't confirm its reading against the message text, so nothing was recorded. "
-    + "That attempt used part of the pilot ledger. Try again; if it keeps happening, check that the message "
-    + "states the project name and job reference.");
-  expect(state.message).toBe(inboxCopy.failureUnverified);
-  expect(state.message).not.toMatch(/offline|fictional|simulated|synthetic|zod/i);
-  expect(logged).toHaveBeenCalledWith("Live intake not verified:", expect.stringMatching(/^output_validation: /));
+  const sentence = pilotFailure(failure);
+  expect(sentence).toBe("Pier could not find the project in that message.");
+  expect(sentence).not.toMatch(/model|offline|fictional|simulated|synthetic|zod/i);
+  expect(JSON.stringify(logged.mock.calls)).toContain("output_validation: ");
   expect(JSON.stringify(logged.mock.calls)).not.toContain("Summit");
 });

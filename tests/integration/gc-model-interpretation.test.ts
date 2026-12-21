@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { expect, it, vi } from "vitest";
+import { afterAll, expect, it, vi } from "vitest";
 import { demoTradeReply } from "../../scripts/gc-trade-reply-demo";
 import { closePool, getPool } from "../../src/server/db/pool";
 import { approveInquiry, dispatchNextInquiry, getInquiryReview } from "../../src/server/gc-intake/inquiry";
@@ -24,8 +24,17 @@ function text(body: string) {
   return Buffer.from(`From: fixture@example.invalid\r\nSubject: Private fixture subject\r\n\r\n${body}`);
 }
 
+const opened: string[] = [];
+
+afterAll(async () => {
+  // Only one enabled synthetic mailbox may exist for the sourcing approval tests that come later.
+  if (opened.length) await getPool().query("update sourcing_mailboxes set enabled = false where id = any($1::uuid[])", [opened]);
+  await closePool();
+});
+
 async function setup(actor: typeof avery) {
   const id = randomUUID();
+  opened.push(id);
   const store = await tempStore();
   await getPool().query(`insert into sourcing_mailboxes (id,org_id,provider,address,display_name,enabled,created_by)
     values ($1,$2,'synthetic',$3,'Fictional interpretation mailbox',true,$4)`,
@@ -74,6 +83,11 @@ it("gates fictional source evidence and keeps one durable aggregate budget acros
   const before = [
     await getIntakeReview(avery, a.review.id), await getInquiryReview(avery, a.review.id), reply,
   ];
+  // The interpretation ceiling is one deployment-wide ledger, so another file's spend is already on
+  // it: this file measures the two reservations its own two calls make.
+  const budgetBefore = await readInterpretationBudget();
+  const lastReservation = await getPool().query<{ id: string }>(
+    "select coalesce(max(id), 0) as id from audit_events");
   messages.mockResolvedValueOnce(output([
     { field: "scope", citations: [{ line: 2, quote: "Scope: Steel frame" }, { line: 3, quote: "Scope: Steel and deck" }] },
   ])).mockResolvedValueOnce(output([
@@ -98,11 +112,12 @@ it("gates fictional source evidence and keeps one durable aggregate budget acros
 
   const afterTwo = await readInterpretationBudget();
   const own = await getPool().query<{ metadata: { worstCaseMicros: number; reservationId: string } }>(
-    "select metadata from audit_events where event_type = 'gc_interpretation.reserved' order by id");
+    "select metadata from audit_events where event_type = 'gc_interpretation.reserved' and id > $1 order by id",
+    [lastReservation.rows[0]!.id]);
   expect(own.rows).toHaveLength(2);
   const perCall = own.rows[0]!.metadata.worstCaseMicros;
   expect(perCall).toBeLessThan(40_000);
-  expect(afterTwo.reservedMicros).toBeLessThan(2 * 3_000);
+  expect(afterTwo.reservedMicros - budgetBefore.reservedMicros).toBeLessThan(2 * 3_000);
   const ledgerId = "611eb7c4-aeec-40fd-84d0-5e6a898dbcea";
   const seed = (micros: number) => getPool().query(
     `insert into audit_events (org_id, actor_user_id, event_type, entity_type, entity_id, metadata)
@@ -112,7 +127,8 @@ it("gates fictional source evidence and keeps one durable aggregate budget acros
   const withHistory = await readInterpretationBudget();
   expect(withHistory.reservedMicros).toBe(afterTwo.reservedMicros + 4 * 615_360);
   expect(withHistory.capMicros).toBe(6_000_000);
-  expect(withHistory.remainingMicros).toBeGreaterThan(3_500_000);
+  expect(afterTwo.remainingMicros - withHistory.remainingMicros).toBe(4 * 615_360);
+  expect(withHistory.remainingMicros).toBeGreaterThan(4 * 615_360);
 
   const b = await setup(sam);
   await decideIntake(sam, b.review.id, {

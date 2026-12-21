@@ -1,0 +1,86 @@
+{
+  "document_type": "schematic",
+  "project": {
+    "name": {
+      "line": 3,
+      "quote": "Summit Office Development",
+      "text": "Summit Office Development"
+    },
+    "job_reference": null,
+    "location": null,
+    "owner": null,
+    "architect": {
+      "line": 9,
+      "quote": "Halstead & Pike Architects prepared this narrative",
+      "text": "Halstead & Pike Architects"
+    },
+    "start_date": null
+  },
+  "packages": [
+    {
+      "label": "Structural steel",
+      "code": "steel",
+      "scope": {
+        "line": 28,
+        "quote": "structural steel frame on drilled pier foundations bearing on rock",
+        "text": "structural steel frame on drilled pier foundations"
+      },
+      "readiness": {
+        "line": 132,
+        "quote": "Structural and roofing are at the end of schematic design.",
+        "state": "schematic"
+      }
+    },
+    {
+      "label": "Roofing and envelope",
+      "code": "roofing",
+      "scope": {
+        "line": 86,
+        "quote": "60-mil thermoplastic polyolefin membrane over polyisocyanurate insulation on a metal deck",
+        "text": "thermoplastic polyolefin membrane over polyisocyanurate insulation"
+      },
+      "readiness": {
+        "line": 132,
+        "quote": "Structural and roofing are at the end of schematic design.",
+        "state": "schematic"
+      }
+    },
+    {
+      "label": "Cooling equipment",
+      "code": "cooling",
+      "scope": {
+        "line": 45,
+        "quote": "variable air volume air handling with packaged rooftop equipment",
+        "text": "variable air volume air handling with packaged rooftop equipment"
+      }
+    },
+    {
+      "label": "Electrical switchgear",
+      "code": "switchgear",
+      "scope": {
+        "line": 67,
+        "quote": "dual-ended 480Y/277 V main-tie-main switchgear lineup",
+        "text": "main-tie-main switchgear lineup"
+      }
+    },
+    {
+      "label": "Curtain wall and glazing",
+      "code": "glazing",
+      "scope": {
+        "line": 105,
+        "quote": "unitized curtain wall with a 1 in insulating glass unit and a low-e coating",
+        "text": "unitized curtain wall"
+      }
+    }
+  ],
+  "information_needed": [
+    "ST-02 Column and beam sizing and mill order list, owed by the structural engineer in week 12.",
+    "ST-03 Connection design criteria, owed by the structural engineer in week 16.",
+    "EL-05 Utility fault current and service letter, owed by the owner in week 18.",
+    "ME-04 Cooling load calculation and selections, owed by the MEP engineer in week 20.",
+    "EN-06 Owner acceptance of glazing solar heat gain and U values, in week 22.",
+    "RO-07 Curb, dunnage and screen criteria, owed by the structural engineer in week 22.",
+    "GL-08 Curtain wall performance specification and mock-up, owed by the architect in week 24.",
+    "ME-09 Condenser water and remote cooling routing, owed by the MEP engineer in week 24."
+  ]
+}

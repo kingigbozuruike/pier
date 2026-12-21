@@ -44,6 +44,8 @@ export interface PackageCandidate {
   scope: CitedText | null;
   quantity: CitedQuantity | null;
   needBy: CitedNeedBy | null;
+  /** The week procurement may start for this package; absent unless the document states it. */
+  releaseStart?: CitedNeedBy | null;
   dependsOn: CitedCode | null;
   readiness: CitedReadiness | null;
 }
@@ -92,6 +94,11 @@ const rawReading = z.strictObject({
       week: z.int().min(1).max(156).nullish(),
       ambiguous: z.boolean().nullish().transform((value) => value ?? false),
     }).nullish(),
+    release_start: cited.extend({
+      date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullish(),
+      week: z.int().min(1).max(156).nullish(),
+      ambiguous: z.boolean().nullish().transform((value) => value ?? false),
+    }).nullish(),
     depends_on: cited.extend({ code: z.string().trim().max(64) }).nullish(),
     readiness: citedReadiness.nullish(),
   })).max(maxPackages),
@@ -112,6 +119,9 @@ export const storedReadingSchema = z.strictObject({
     scope: cited.nullable(), quantity: citedQuantity.nullable(),
     needBy: cited.extend({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(),
       week: z.int().min(1).max(156).nullable(), ambiguous: z.boolean().nullish().transform((value) => value ?? false) }).nullable(),
+    releaseStart: cited.extend({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(),
+      week: z.int().min(1).max(156).nullable(), ambiguous: z.boolean().nullish().transform((value) => value ?? false) })
+      .nullish().transform((value) => value ?? null),
     dependsOn: cited.extend({ code: z.string().max(64) }).nullable(), readiness: citedReadiness.nullable(),
   })).max(maxPackages),
   // The model may return ten notes and the validator adds one more when the start date stays
@@ -141,11 +151,13 @@ export const readingSystem = `Classify one numbered project document from a gene
   `"start_date":{"line":9,"quote":"...","date":"YYYY-MM-DD"}},` +
   `"packages":[{"label":"Structural steel","code":"steel","scope":{"line":12,"quote":"...","value":"Hot-rolled structural frame"},` +
   `"quantity":{"line":14,"quote":"...","value":420,"unit":"short tons"},"need_by":{"line":15,"quote":"...","date":"YYYY-MM-DD"},` +
+  `"release_start":{"line":15,"quote":"...","week":16},` +
   `"depends_on":{"line":16,"quote":"...","code":"cooling"},"readiness":{"line":18,"quote":"...","state":"schematic"}}],` +
   `"information_needed":["one short line per missing fact"]}. ` +
   `Cite every value with its 1-based line number, a quote copied verbatim from that line, and "text": the fact itself as short plain text taken from the quote (a name, place, scope phrase), never the whole row or a label; use null when the document does not state it. ` +
   `Never invent a quantity, date, code, specification or supplier. Code is a lowercase token: lowercase letters, digits and underscores, starting with a letter. ` +
   `readiness is one of not_started, schematic, design_development, ready_for_pricing, and only when the document says so. ` +
+  `release_start is the week or date the document says procurement for that package may start, never the required-on-site date repeated. ` +
   `A date must be written in the document. information_needed lists what the document does not say that a package needs.`;
 
 export function readingEnabled(env: Record<string, string | undefined> = process.env) {
@@ -202,6 +214,19 @@ function citeNeedBy(value: { line: number; quote: string; date?: string | null; 
   const ambiguous = date.ambiguous || (value?.ambiguous === true && date.date === null);
   if (!date.date && week === null && !ambiguous) return null;
   return { line: date.line, quote: date.quote, text: null, date: date.date, week, ambiguous };
+}
+
+/**
+ * The week procurement may start for a package, when the document states one. It is a schedule
+ * detail rather than something a package needs, so a quote the document does not carry leaves it out
+ * instead of refusing a reading everything else in it supports.
+ */
+function citeReleaseStart(value: Parameters<typeof citeNeedBy>[0], lines: string[], label: string): CitedNeedBy | null {
+  try {
+    return citeNeedBy(value, lines, label);
+  } catch {
+    return null;
+  }
 }
 
 const normalise = (value: string) => value.replace(/\s+/g, " ").trim();
@@ -278,6 +303,7 @@ export function validateReading(raw: unknown, lines: string[]): DocumentReading 
     packages.push({
       code, label: item.label, scope, quantity,
       needBy: citeNeedBy(item.need_by, lines, `${item.label} need-by date`),
+      releaseStart: citeReleaseStart(item.release_start, lines, `${item.label} release week`),
       dependsOn: dependsOn && dependsCode ? { ...dependsOn, code: dependsCode } : null,
       readiness,
     });

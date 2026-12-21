@@ -5,6 +5,7 @@ import { storeArtifact } from "../artifacts/service";
 import { isUuid, withTx, type Db } from "../db/pool";
 import { requireGmailRetentionHealthy } from "../mail/gmail-pilot-retention";
 import { gmailPilotMessageKey } from "../mail/gmail-pilot-store";
+import { mergeReadings } from "../project-intake/register";
 import { createProjectInTx } from "../projects/service";
 import type { ObjectStore } from "../storage/object-store";
 import { canonicalHash } from "../sourcing/canonical";
@@ -118,8 +119,10 @@ export async function recordLiveIntake(ctx: LiveContext, target: { messageId: st
       ? await readLiveDocuments(ctx.actor, attachments, documents.documents) : [];
     const proposal = await interpretGmailText(ctx.actor, "project", { messageId: selected, text }, model,
       async () => { await requireGmailRetentionHealthy(ctx.db); });
+    // A name the model had to select from prose is still quoted from the message; only a field with no
+    // source at all leaves the project without an identity.
     const identity = proposal.facts.filter((fact) => fact.field === "project_name" || fact.field === "job_reference");
-    if (!identity.some((fact) => fact.state === "provisional")) {
+    if (!identity.some((fact) => fact.state === "provisional" || fact.state === "unresolved")) {
       throw new Error("Intake has no source-backed project identity");
     }
     return { headers, text, proposal, threadId: metadata.threadId, attachments, declared: read.declared,
@@ -190,7 +193,7 @@ const readingsSha256 = z.string().regex(digest).nullish();
 const decisionSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("create"), proposalSha256: z.string().regex(digest),
     packagesSha256: z.string().regex(digest), readingsSha256, name: z.string().trim().min(1).max(200),
-    jobReference: z.string().trim().min(1).max(100), reason: z.string().trim().min(1).max(500),
+    jobReference: z.string().trim().min(1).max(100).nullish(), reason: z.string().trim().min(1).max(500),
     supersedesIntakeId: z.string().refine(isUuid).nullish() }),
   z.strictObject({ kind: z.literal("link"), proposalSha256: z.string().regex(digest),
     packagesSha256: z.string().regex(digest), readingsSha256, projectId: z.string().refine(isUuid),
@@ -198,6 +201,35 @@ const decisionSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("reject"), proposalSha256: z.string().regex(digest),
     packagesSha256: z.string().regex(digest), readingsSha256, reason: z.string().trim().min(1).max(500) }),
 ]);
+
+/**
+ * The project the message describes, as far as its own words and documents go: where it is, who owns
+ * it and who designed it. Every value comes from the audit-stored proposal or from a document reading
+ * that is already in this expiring row, so a create decision cannot be given facts nobody read.
+ */
+async function intakeProjectContext(tx: Db, ctx: LiveContext, intakeId: string, proposal: Proposal) {
+  const fact = (field: string) => {
+    const found = (proposal.facts ?? []).find((item) => item.field === field);
+    if (!found || (found.state !== "provisional" && found.state !== "unresolved")) return null;
+    const value = found.evidence[0]?.value;
+    return value === undefined || value === null ? null : String(value).trim().slice(0, 200) || null;
+  };
+  const { rows } = await tx.query<{ reading: import("../project-intake/reading").DocumentReading | null }>(
+    `select reading from gc_gmail_live_intake_attachments
+      where (org_id,binding_id,intake_id) = ($1,$2,$3) and reading_state = 'read' and reading is not null
+      order by position`,
+    [...scope(ctx), intakeId],
+  );
+  const merged = mergeReadings(rows.flatMap((row, index) => row.reading
+    ? [{ id: String(index + 1), filename: "", reading: row.reading }] : []));
+  const field = (value: { state: string; value?: { text: string } }) =>
+    value.state === "supported" && value.value ? value.value.text.replace(/\s+/g, " ").trim().slice(0, 200) : null;
+  return {
+    location: fact("location") ?? field(merged.projectFields.location),
+    owner: field(merged.projectFields.owner),
+    architect: field(merged.projectFields.architect),
+  };
+}
 
 interface PromotedDocumentRow {
   filename: string;
@@ -342,11 +374,17 @@ export async function decideLiveIntake(ctx: LiveContext, id: string, input: z.in
       projectId = (await requireProject(tx, ctx.actor, parsed.projectId)).id;
     } else if (parsed.kind === "create") {
       const match = await tx.query(
-        `select 1 from projects where org_id = $1 and (lower(btrim(name)) = lower($2) or lower(btrim(job_reference)) = lower($3))`,
-        [ctx.binding.orgId, parsed.name, parsed.jobReference],
+        `select 1 from projects where org_id = $1 and (lower(btrim(name)) = lower($2)
+           or ($3::text is not null and lower(btrim(job_reference)) = lower($3)))`,
+        [ctx.binding.orgId, parsed.name, parsed.jobReference ?? null],
       );
       if (match.rowCount) throw new Error("A project already matches that name or job reference. Review before linking.");
-      projectId = (await createProjectInTx(tx, ctx.actor, { name: parsed.name, jobReference: parsed.jobReference })).id;
+      const context = await intakeProjectContext(tx, ctx, id, row.proposal);
+      projectId = (await createProjectInTx(tx, ctx.actor, { name: parsed.name,
+        ...(parsed.jobReference ? { jobReference: parsed.jobReference } : {}),
+        ...(context.location ? { location: context.location } : {}),
+        ...(context.owner ? { owner: context.owner } : {}),
+        ...(context.architect ? { architect: context.architect } : {}) })).id;
     }
     // A new project has no earlier record of its own, so a create cannot supersede one: link the
     // message to the project it revises instead.

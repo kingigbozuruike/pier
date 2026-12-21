@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { expect, it, vi } from "vitest";
-import { closePool } from "../../src/server/db/pool";
+import { afterAll, expect, it, vi } from "vitest";
+import { closePool, getPool } from "../../src/server/db/pool";
 import { getProjectDocumentation, openGcProject, readProjectDocuments } from "../../src/server/project-intake/service";
 import { avery, tempStore } from "./helpers";
 
@@ -33,6 +33,20 @@ const envelope = (value: unknown) => ({
 const emptyProject = { name: null, job_reference: null, location: null, owner: null, architect: null, start_date: null };
 const labels: Record<string, string> = { steel: "Structural steel framing", roofing: "Roof assembly",
   cooling: "Cooling equipment", switchgear: "Electrical switchgear", glazing: "Curtain wall and glazing" };
+
+/** The projects this file opened, so it puts its own rows aside and no one else's. */
+const opened: string[] = [];
+
+afterAll(async () => {
+  // Another file reads the same Summit email, and a second project with that name or job reference is
+  // refused by design, so the rows this file opened are renamed at the end of it.
+  if (opened.length) {
+    await getPool().query(
+      `update projects set name = name || ' (summit run)', job_reference = null
+        where org_id = $1 and id = any($2::uuid[])`, [avery.orgId, opened]);
+  }
+  await closePool();
+});
 
 it("reads the Summit Office demonstration set into a cited register that matches its own schedule", async () => {
   const store = await tempStore();
@@ -110,6 +124,7 @@ it("reads the Summit Office demonstration set into a cited register that matches
     },
   };
 
+  opened.push(project.id);
   const result = await readProjectDocuments(avery, project.id, store, { enabled: true, provider });
   expect(result).toMatchObject({ read: 3, unreadable: 0, pending: 0 });
   expect(reservations).toHaveLength(3);

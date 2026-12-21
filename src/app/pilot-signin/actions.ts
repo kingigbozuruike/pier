@@ -9,8 +9,9 @@ import {
 } from "@/server/auth/pilot-signin";
 import { getConfig } from "@/server/config";
 import { getPool } from "@/server/db/pool";
+import { pilotCopy } from "@/server/live-pilot/copy";
 
-const refused = "Sign-in was refused. Use the loopback pilot address on this Mac and a fresh pairing code.";
+const refused = pilotCopy.signIn.refused;
 
 /** Same-origin POST on the exact configured loopback origin only. */
 export async function signInWithPairingCode(_previous: ActionState, form: FormData): Promise<ActionState> {

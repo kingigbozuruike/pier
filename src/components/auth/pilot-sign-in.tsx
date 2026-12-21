@@ -3,24 +3,23 @@
 import { useActionState } from "react";
 import { Callout } from "@/components/ui";
 import { INITIAL_ACTION_STATE, type ActionState } from "@/server/action-state";
+import { pilotCopy } from "@/server/live-pilot/copy";
 
 /**
- * One-time pairing code form for the dedicated local pilot. The code is typed by the operator from
- * the protected local file; it is never in this page's URL, its markup or the action's result.
+ * One-time pairing code form for the pilot. The code is typed by the operator from the protected file;
+ * it is never in this page's URL, its markup or the action's result.
  */
 export function PilotSignIn({
   action,
-  origin,
 }: {
   action: (state: ActionState, form: FormData) => Promise<ActionState>;
-  origin: string;
 }) {
   const [state, submit, pending] = useActionState(action, INITIAL_ACTION_STATE);
   return (
     <form action={submit} className="w-full space-y-3 text-left">
       <div>
         <label htmlFor="pilot-pairing-code" className="mb-1 block text-xs font-medium text-muted">
-          One-time pairing code
+          {pilotCopy.signIn.label}
         </label>
         <input
           id="pilot-pairing-code"
@@ -41,12 +40,9 @@ export function PilotSignIn({
         </Callout>
       ) : null}
       <button type="submit" className="btn btn-primary w-full" disabled={pending}>
-        {pending ? "Signing in…" : "Sign in"}
+        {pending ? pilotCopy.signIn.busy : pilotCopy.signIn.submit}
       </button>
-      <p className="text-xs text-muted">
-        Only {origin} accepts this sign-in, and only the exact current pilot mailbox owner can use it. The code
-        expires in ten minutes and works once.
-      </p>
+      <p className="text-xs text-muted">{pilotCopy.signIn.hint}</p>
     </form>
   );
 }
