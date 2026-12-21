@@ -82,7 +82,7 @@ no directory row, no schedule.
 ### Step 2. Program confirmation (Cordelia Vance, optional)
 
 - From `+owner` to the GC inbox, after step 1.
-- Subject: `Re: Summit Office Development SUM-104 - schematic design package for procurement`
+- Subject: `Re: Summit Office Development: schematic design package for procurement`
 
 ```text
 Morgan,

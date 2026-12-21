@@ -127,8 +127,8 @@ Two notes on this matrix:
    - `subjectPhrases` is what admits a **new** project message. The CLI sends no expected-sender list, so a
      message routed only by its job id lands `ambiguous insufficient_signals` and never reaches the intake
      card. The phrase must appear in the subject (the playbook subject is
-     `Summit Office Development SUM-104 - schematic design package for procurement`) and must not itself
-     contain the job id.
+     `Summit Office Development: schematic design package for procurement`) and must not itself contain the
+     job id.
    - `jobIds` must contain the job reference the interpretation reads (`SUM-104`), or `propose` refuses with
      "Proposal does not confirm the project job reference".
    After stage 2 creates the Summit project, add a second entry for its id (same `jobIds`, same phrase) and
@@ -408,7 +408,7 @@ fresh again from the running retention worker. Under 168 hours, nothing else may
 
 | # | From | To | Subject / body | When |
 |---|---|---|---|---|
-| 1 | `+architect` (Dana Whitfield) | base mailbox | `Summit Office Development SUM-104 - schematic design package for procurement` + [`project-email.txt`](demo/summit/project-email.txt) + five files | before stage 1 |
+| 1 | `+architect` (Dana Whitfield) | base mailbox | `Summit Office Development: schematic design package for procurement` + [`project-email.txt`](demo/summit/project-email.txt) + five files | before stage 1 |
 | 2 | `+owner` (Cordelia Vance) | base mailbox | optional program confirmation, [`participant-playbook.md` §Step 2](demo/summit/participant-playbook.md) | optional, after stage 1 |
 | 3 | `+steel-a` (Dale) | base mailbox | [`replies/steel-a-initial.txt`](demo/summit/replies/steel-a-initial.txt), as a **Reply** to the steel-a inquiry | after stage 5 |
 | 4 | `+steel-b` (Priya) | base mailbox | [`replies/steel-b-initial.txt`](demo/summit/replies/steel-b-initial.txt), as a **Reply** to the steel-b inquiry | after stage 5 |
