@@ -237,7 +237,10 @@ export async function checkLiveMailbox(projectId: string, _state: ActionState, f
       ? `${result.added} new message${result.added === 1 ? "" : "s"} in the project inbox. Nothing was read beyond headers.`
       : quiet ? "" : "No new mail. Nothing was read beyond the mailbox's own headers." };
   } catch (error) {
-    return failure(error);
+    // A check the page ran by itself stays silent when it fails, so a mailbox Pier cannot open does not
+    // shout across the screen on every page load; pressing Check mail always says what happened.
+    const state = failure(error);
+    return form.get("source") === "auto" ? { ...state, message: "" } : state;
   }
 }
 
