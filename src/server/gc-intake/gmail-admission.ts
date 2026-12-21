@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { Db } from "../db/pool";
 import type { GmailHeaderPage } from "../mail/gmail-readonly";
+import { authenticatedSender, gmailAuthentication } from "./gmail-authentication";
 import { replySenderMatches } from "./trade-directory";
 
 const batchLimit = 50;
@@ -36,7 +37,7 @@ type Correspondence = {
   referenceIds: readonly string[];
 };
 
-type ProjectSignal = {
+export type ProjectSignal = {
   projectId: string;
   jobIds: readonly string[];
   expectedSenders: readonly string[];
@@ -85,8 +86,12 @@ export function admissionHeaders(message: GmailHeaderPage[number]): GmailMetadat
   const refs = one("references").trim();
   const references = refs ? refs.split(/[ \t]+/) : [];
   const reference = /^<[^<>\s]+>$/;
+  // Gmail's own result for this message; the header is optional, and only a passing result names a
+  // verified sender, so a mailbox that carries none leaves every sender unverified as before.
+  const authentication = gmailAuthentication(one("authentication-results"));
   return {
     from, to: to ? [to] : [], subject, inReplyTo: inReplyTo || undefined, references,
+    authenticatedSender: authenticatedSender(from, authentication),
     invalid: invalid || !from || !to || (!!messageId && !reference.test(messageId.trim())) ||
       (!!inReplyTo && !reference.test(inReplyTo)) || references.some((id) => !reference.test(id)),
   };

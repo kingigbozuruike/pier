@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useRef, useState } from "react";
+import { useActionState, useState } from "react";
 import { Badge, Card, CardHeader, formatDateTime } from "@/components/ui";
 import { INITIAL_ACTION_STATE, type ActionState } from "@/server/action-state";
 import { factLabel, intakeCopy, intakeNotice, shortDigest } from "@/components/gc-intake/live-intake-copy";
@@ -14,21 +14,22 @@ type Action = (state: ActionState, form: FormData) => Promise<ActionState>;
  * nothing is sent, and the record stays in the expiring pilot store.
  */
 export function LiveIntakes({ intakes, rejected, attachmentsEnabled, documentsEnabled, projects, canAct, canRecord,
-  reason, recordReason, ledgerMicros, inspect, record, decide }: {
+  reason, recordReason, ledgerMicros, decide }: {
   intakes: GcLiveIntakeView[]; rejected: GcLiveIntakeView[]; attachmentsEnabled: boolean; documentsEnabled: boolean;
   projects: { id: string; name: string; jobReference: string | null }[];
   canAct: boolean; canRecord: boolean; reason: string; recordReason: string;
-  ledgerMicros: number | null; inspect: Action; record: Action; decide: Action;
+  ledgerMicros: number | null; decide: Action;
 }) {
   return <Card>
-    <CardHeader title="Live intake"
-      description="One project message, interpreted once under the read and model gates. Nothing is sent." />
+    <CardHeader title="Recorded intakes"
+      description="Each message reviewed in the project inbox, its cited readings, and the one create/link/reject decision." />
     <div className="space-y-4 p-4 text-sm">
+      <p className="text-xs text-muted">{intakeNotice(ledgerMicros, attachmentsEnabled, documentsEnabled)}</p>
       {!canRecord ? <p className="text-xs text-muted">
         {recordReason || "Recording an intake needs the mail read gate and the model gate."}
-      </p> : <RecordIntakeForm action={record} inspect={inspect}
-        notice={intakeNotice(ledgerMicros, attachmentsEnabled, documentsEnabled)}
-        attachmentsEnabled={attachmentsEnabled} documentsEnabled={documentsEnabled} />}
+      </p> : null}
+      {attachmentsEnabled ? null : <p className="text-xs text-muted">{intakeCopy.attachmentsOff}</p>}
+      {attachmentsEnabled && !documentsEnabled ? <p className="text-xs text-muted">{intakeCopy.readingReasonOff}</p> : null}
       {intakes.length ? intakes.map((intake) => <IntakeCard key={intake.id} intake={intake} projects={projects}
         supersedable={intakes.filter((prior) => prior.id !== intake.id
           && prior.source.threadId === intake.source.threadId
@@ -50,66 +51,6 @@ export function LiveIntakes({ intakes, rejected, attachmentsEnabled, documentsEn
       </div> : null}
     </div>
   </Card>;
-}
-
-function RecordIntakeForm({ action, inspect, notice, attachmentsEnabled, documentsEnabled }: { action: Action;
-  inspect: Action; notice: string; attachmentsEnabled: boolean; documentsEnabled: boolean }) {
-  const [state, submit, pending] = useActionState(action, INITIAL_ACTION_STATE);
-  const [inspectState, submitInspect, inspecting] = useActionState(inspect, INITIAL_ACTION_STATE);
-  const details = inspectState.data as { messageId?: string; threadId?: string; sha256?: string; from?: string;
-    subject?: string; text?: string; attachments?: string } | undefined;
-  const [captured, setCaptured] = useState<string | null>(null);
-  const digest = captured ?? (typeof details?.sha256 === "string" ? details.sha256 : "");
-  const [opened, setOpened] = useState(false);
-  const trigger = useRef<HTMLButtonElement>(null);
-  return <div className="space-y-2 rounded-lg border border-divider p-3">
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <div>
-        <h3 className="font-semibold">Record an intake from a retained message</h3>
-        <p className="text-xs text-muted">{notice}</p>
-      </div>
-      <button ref={trigger} type="button" className="btn btn-secondary" onClick={() => { setCaptured(null); setOpened(true); }}>
-        Inspect a message
-      </button>
-    </div>
-    {attachmentsEnabled ? null : <p className="text-xs text-muted">{intakeCopy.attachmentsOff}</p>}
-    {attachmentsEnabled && !documentsEnabled ? <p className="text-xs text-muted">{intakeCopy.readingReasonOff}</p> : null}
-    {state.message ? <p className={state.ok ? "text-xs text-success" : "text-xs text-warning"} role="status">{state.message}</p> : null}
-    {opened ? <form action={submitInspect} className="flex flex-wrap items-end gap-2">
-      <label className="text-xs text-muted">Gmail message ID
-        <input name="messageId" className="input mt-1 block w-full font-mono text-xs" required autoComplete="off" />
-      </label>
-      <button className="btn btn-secondary" disabled={inspecting}>{inspecting ? "Reading…" : "Read the retained body"}</button>
-      {inspectState.message && !inspectState.ok ? <p className="text-xs text-warning" role="alert">{inspectState.message}</p> : null}
-    </form> : null}
-    {details ? <div className="space-y-2 rounded bg-rail p-3 text-xs">
-      <p><span className="font-medium">{intakeCopy.inspectedFrom} {details.from}</span> · {intakeCopy.inspectedSubject} “{details.subject}”</p>
-      <p>{intakeCopy.messageIdLabel} <code className="break-all">{details.messageId}</code> · {intakeCopy.threadLabel}{" "}
-        <code className="break-all">{details.threadId}</code></p>
-      <p>{intakeCopy.bodyDigestLabel} <code className="break-all">{details.sha256}</code></p>
-      {details.attachments ? <div>
-        <p className="font-medium">Attachments on this message</p>
-        <ul className="space-y-0.5">{details.attachments.split("\n").map((line) => <li key={line}>{line}</li>)}</ul>
-        <p className="text-muted">{intakeCopy.attachmentsInspectNote}</p>
-      </div> : null}
-      <p className="whitespace-pre-wrap break-words">{details.text}</p>
-      <p>{intakeCopy.attestSentence}</p>
-      <button type="button" className="btn btn-secondary" onClick={() => { setCaptured(details.sha256 ?? ""); }}>
-        {intakeCopy.attestButton}
-      </button>
-      {details.sha256 === digest && captured ? <p className="text-success">{intakeCopy.attested}</p> : null}
-    </div> : null}
-    <form action={submit} className="space-y-2">
-      <input type="hidden" name="messageId" value={details?.messageId ?? ""} />
-      <input type="hidden" name="sha256" value={digest} />
-      <p className="text-xs text-muted">{intakeCopy.digestNote}</p>
-      <label className="flex items-start gap-2 text-xs">
-        <input type="checkbox" name="confirmed" className="mt-0.5" disabled={!digest} />
-        <span>{intakeCopy.confirmSentence}</span>
-      </label>
-      <button className="btn btn-primary" disabled={pending || !digest}>{pending ? "Recording…" : "Record intake"}</button>
-    </form>
-  </div>;
 }
 
 function IntakeCard({ intake, projects, supersedable, canAct, reason, action }: { intake: GcLiveIntakeView;

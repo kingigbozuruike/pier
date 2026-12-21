@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { Badge, Callout, Card, CardHeader, EmptyState, formatDateTime, PageHeader, type Tone } from "@/components/ui";
 import { LiveDraftActions, type LiveActionPolicyView, type LiveDraft } from "@/components/gc-intake/live-actions";
 import { LiveIntakes } from "@/components/gc-intake/live-intakes";
+import { ProjectInbox } from "@/components/gc-intake/live-inbox";
 import { LiveReplyStepRows } from "@/components/gc-intake/live-replies";
 import { LiveSteps } from "@/components/gc-intake/live-steps";
 import { ResearchNotes } from "@/components/gc-intake/research-notes";
@@ -11,6 +12,7 @@ import type { ActionState } from "@/server/action-state";
 import { comparisonNote } from "@/server/gc-intake/supplier-comparison";
 import { assessRecordedAlternatives } from "@/server/gc-intake/workspace-alternatives";
 import { packageCountLine } from "@/server/gc-intake/workspace-summary";
+import type { LiveInboxItemView } from "@/server/gc-intake/live-inbox";
 import type {
   GcAuditEntry, GcPackageView, GcRevisionView, GcWorkspace,
 } from "@/server/gc-intake/workspace-read-model";
@@ -108,7 +110,10 @@ function draftStatus(raw: string): LiveDraft["status"] {
   return known.includes(raw as LiveDraft["status"]) ? raw as LiveDraft["status"] : "uncertain";
 }
 
-function LivePilotCard({ pkg, actions, expiresAt, asOf, projectId }: { pkg: GcPackageView; actions: GcLiveActionSet;
+function LivePilotCard({ pkg, actions, detected, expiresAt, asOf, projectId }: {
+  pkg: GcPackageView; actions: GcLiveActionSet;
+  /** Replies Pier found on this package's inquiry thread. */
+  detected: LiveInboxItemView[];
   expiresAt: Date | null; asOf: Date; projectId: string }) {
   const inquiry = pkg.inquiry;
   const followup = pkg.followup;
@@ -189,7 +194,7 @@ function LivePilotCard({ pkg, actions, expiresAt, asOf, projectId }: { pkg: GcPa
         reviewReason={actions.policy.reason}
         recordReason={!actions.readEnabled ? "Recording a reply needs the mail read gate as well." : actions.model.reason}
         ledgerMicros={actions.model.ledgerMicros}
-        action={actions.step} inspect={actions.inspect} /> : null}
+        action={actions.step} inspect={actions.inspect} detected={detected} inbox={actions.inbox} /> : null}
       {expired ? null : !actions.policy.approve ? <p className="text-xs text-muted">
         Nothing here is enabled: the operator has not opened the local Gmail live-test gate for this workspace.
       </p> : !actions.policy.send ? <p className="text-xs text-muted">
@@ -216,6 +221,8 @@ function Digests({ entries }: { entries: { label: string; value: string }[] }) {
 }
 
 export interface GcLiveActionSet {
+  /** Why the inbox has no project rule to recognise project mail by, when it has none. */
+  inboxRuleNote?: string | null;
   approve: (state: ActionState, form: FormData) => Promise<ActionState>;
   send: (state: ActionState, form: FormData) => Promise<ActionState>;
   step?: (state: ActionState, form: FormData) => Promise<ActionState>;
@@ -224,12 +231,17 @@ export interface GcLiveActionSet {
   linkableProjects?: { id: string; name: string; jobReference: string | null }[];
   /** Project members who can be asked for an internal confirmation. */
   members?: { id: string; name: string }[];
-  /** Body-only live intake: inspect a retained message, record it, then decide create/link/reject. */
-  intake?: {
+  /** The project inbox: check the mailbox, review one admitted message, record it, decide it. */
+  inbox?: {
+    check: (state: ActionState, form: FormData) => Promise<ActionState>;
     inspect: (state: ActionState, form: FormData) => Promise<ActionState>;
     record: (state: ActionState, form: FormData) => Promise<ActionState>;
-    decide: (state: ActionState, form: FormData) => Promise<ActionState>;
+    /** A reply Pier detected on an inquiry thread: review it and record it from its own evidence. */
+    inspectReply: (state: ActionState, form: FormData) => Promise<ActionState>;
+    recordReply: (state: ActionState, form: FormData) => Promise<ActionState>;
   };
+  /** Body-only live intake: the recorded intake list and its create/link/reject decision. */
+  intake?: { decide: (state: ActionState, form: FormData) => Promise<ActionState> };
   model: { enabled: boolean; reason: string; ledgerMicros: number | null };
   readEnabled: boolean;
   policy: LiveActionPolicyView;
@@ -254,6 +266,12 @@ export function GcWorkspaceView({ workspace, attentionOnly, liveActions, liveHre
   const anchor = workspace.packages.find((pkg) => pkg.baseline)?.baseline?.baseline.timeBasis.origin;
   const sourceNote = [...new Set(workspace.packages.map((pkg) => pkg.sourceLabel))].join(" · ");
   const decisionPackages = workspace.packages.filter((pkg) => pkg.baseline);
+  // The replies Pier detected, under the inquiry each one answers.
+  const repliesByInquiry = new Map<string, LiveInboxItemView[]>();
+  for (const item of workspace.liveInbox?.items ?? []) {
+    if (item.kind !== "inquiry_reply" || !item.reply) continue;
+    repliesByInquiry.set(item.reply.inquiryId, [...(repliesByInquiry.get(item.reply.inquiryId) ?? []), item]);
+  }
   return (
     <div className="space-y-5">
       <PageHeader
@@ -285,10 +303,18 @@ export function GcWorkspaceView({ workspace, attentionOnly, liveActions, liveHre
         {workspace.packages.length && workspace.packages.every((pkg) => pkg.cited) ? " Source: this project's documents." : workspace.label ? ` Source: ${workspace.label}.` : null}
       </Callout>
       {workspace.transport === "live" && workspace.expiresAt ? <Callout tone="warning" title="Live pilot rows expire">
-        These records live in the dedicated Gmail pilot store and are deleted after {formatDateTime(workspace.expiresAt)}.
-        After that the register shows <strong>Expired</strong> and no forecast. Nothing is copied into the product tables,
-        so the CSV you export is the evidence: it carries these rows and its retention is yours to manage.
+        These records are deleted after {formatDateTime(workspace.expiresAt)}; nothing is copied into the product tables.
+        {" "}<details className="mt-1">
+          <summary className="cursor-pointer text-link">What happens after that</summary>
+          <p className="mt-1">The register shows <strong>Expired</strong> and no forecast. The CSV you export is the
+            evidence: it carries these rows, and its retention is yours to manage.</p>
+        </details>
       </Callout> : null}
+      {liveActions?.inbox && workspace.liveInbox ? <ProjectInbox inbox={workspace.liveInbox} asOf={workspace.asOf}
+        canCheck={liveActions.readEnabled} checkReason={liveActions.policy.reason}
+        canRecord={liveActions.policy.interpret && liveActions.readEnabled} ruleNote={liveActions.inboxRuleNote}
+        recordReason={liveActions.model.reason} ledgerMicros={liveActions.model.ledgerMicros}
+        action={liveActions.inbox.check} inspect={liveActions.inbox.inspect} record={liveActions.inbox.record} /> : null}
       <section id="register" aria-labelledby="register-heading" className="space-y-3 scroll-mt-24">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -325,11 +351,11 @@ export function GcWorkspaceView({ workspace, attentionOnly, liveActions, liveHre
         projects={liveActions.linkableProjects ?? []}
         canAct={liveActions.policy.approve} canRecord={liveActions.policy.interpret && liveActions.readEnabled}
         reason={liveActions.policy.reason} recordReason={liveActions.model.reason}
-        ledgerMicros={liveActions.model.ledgerMicros} inspect={liveActions.intake.inspect}
-        record={liveActions.intake.record} decide={liveActions.intake.decide} /> : null}
+        ledgerMicros={liveActions.model.ledgerMicros} decide={liveActions.intake.decide} /> : null}
       {liveActions ? workspace.packages.filter((pkg) => pkg.inquiry || pkg.decision).map((pkg) =>
-        <LivePilotCard key={`live-${pkg.id}`} pkg={pkg} actions={liveActions} expiresAt={workspace.expiresAt}
-          asOf={workspace.asOf} projectId={workspace.project.id} />) : null}
+        <LivePilotCard key={`live-${pkg.id}`} pkg={pkg} actions={liveActions}
+          detected={repliesByInquiry.get(pkg.inquiry?.id ?? "") ?? []}
+          expiresAt={workspace.expiresAt} asOf={workspace.asOf} projectId={workspace.project.id} />) : null}
       {research ? <ResearchNotes notes={research.notes} enabled={research.enabled} reason={research.reason}
         canAct={research.canAct} projectId={research.projectId} run={research.run} review={research.review}
         costMicros={research.costMicros} /> : null}

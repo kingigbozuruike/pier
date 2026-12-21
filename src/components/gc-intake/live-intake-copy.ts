@@ -6,13 +6,7 @@
 export const intakeCopy = {
   inspectedFrom: "From",
   inspectedSubject: "Subject",
-  messageIdLabel: "Message-ID",
-  threadLabel: "thread",
   bodyDigestLabel: "Body digest",
-  attestButton: "Attest this exact body",
-  attested: "Body digest attested.",
-  attestSentence: "Attesting pins this body digest. The interpretation reads this text once; it fetches no attachment and sends nothing.",
-  confirmSentence: "I reviewed this exact message. This reads the body only, fetches no attachment and sends nothing.",
   decisionConfirmSentence: "I decided against this exact proposal digest. Creating or linking writes the project only; it sends nothing.",
   digestNote: "The digest is filled in only by attesting the body you just read. Nothing is recorded without it.",
   reasonPlaceholder: "Why this decision is right for this message.",
@@ -41,9 +35,53 @@ export const intakeCopy = {
   rejectedDescription: "Each reject leaves one line with who decided, when and why. The row itself leaves the list.",
   reasons: {
     attestation: "Review the exact proposal digest before deciding.",
-    wrongMessageId: "Use the Gmail message ID, not a subject, link or search text.",
     reason: "Give the reason you decided this way.",
   },
+} as const;
+
+/**
+ * The project inbox's own copy: what the check reads, what a review shows, and the one sentence the
+ * operator confirms before the single metered intake. The page never asks for or shows a message id.
+ */
+export const inboxCopy = {
+  checkButton: "Check mail",
+  checking: "Checking mail…",
+  reviewButton: "Review this message",
+  readButton: "Read this message",
+  reading: "Reading…",
+  recordButton: "Record intake",
+  recording: "Recording…",
+  reviewNote: "Reads the retained body of this exact message and the parts it declares. Nothing is interpreted and nothing is sent.",
+  checkNote: "Checking reads headers only. Nothing is read in full until you review a message.",
+  checkScope: "Pier checks the connected mailbox itself, on the button, when this page opens and once a minute while it stays open.",
+  emptyTitle: "No project message in this window",
+  emptyBody: "When the architect or owner sends the project email to the connected mailbox, Pier finds it here. "
+    + "A message stays listed for 24 hours after Pier admits it.",
+  rowExpiry: "Expires in",
+  confirmSentence: "I read this exact body and these attachments, and I am recording this message once.",
+  recordNote: (ledgerMicros: number | null) => "Recording interprets this message once against the pilot ledger"
+    + `${ledgerMicros === null ? "" : ` — $6 cap, $${(ledgerMicros / 1_000_000).toFixed(2)} left`}. `
+    + "Each attachment with readable text is classified once, and every package it proposes quotes its own line.",
+  /** A reply's evidence line, before the operator records it. */
+  replyAttribution: (rfcMessageId: string) => `Message-ID read from this message: ${rfcMessageId}`,
+  replyConfirmSentence: "This reply is on the thread Pier sent on, from the counterpart, and I am recording it once.",
+  replyWarning: "Gmail's authentication of this sender did not pass or was not reported. Recording is still possible, "
+    + "but the reply is attributed to this thread's counterpart on thread, sender and reference match alone.",
+  noReplyYet: "Pier has not detected a reply on this thread yet. Check the project inbox for new mail.",
+  /** A read that failed says what happened and what the operator can do next, in their words. */
+  failureConnection: "Pier couldn't open the Gmail connection, so nothing was read. Try again, or check the "
+    + "connection under Live pilot.",
+  failureNotStored: "This message is no longer stored in Pier, so it can't be reviewed. Check the mailbox and "
+    + "press Check mail again.",
+  /** A sender Pier cannot vouch for is badged before the operator reads the reason. */
+  badgeUnauthenticated: "Sender not authenticated",
+  badgeUnapproved: "Sender not approved",
+  unverifiedNotice: "Anyone can send to this mailbox. Pier shows this message because it may concern this project, "
+    + "and it will only be stored if you record it.",
+  /** The by-hand path is a recovery step, named in the operator's words. */
+  recoveryLabel: "Link a reply to this inquiry by its Gmail message ID",
+  answersInquiry: "the inquiry",
+  answersFollowup: "the follow-up Pier sent into this thread",
 } as const;
 
 /** The metered-call sentence, with the ledger balance when it is known and what this run reads. */

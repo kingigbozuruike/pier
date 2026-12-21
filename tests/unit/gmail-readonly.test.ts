@@ -153,14 +153,20 @@ describe("Gmail read-only connector boundary", () => {
       }));
     const accept = vi.fn(async () => { expect(vault.advance).not.toHaveBeenCalled(); });
     expect(await connector.poll(operator, accept)).toBe("advanced");
+    // Gmail's own authentication result is part of the selected metadata now, so a reply's sender can
+    // be shown with the result Google reported; `raw` and every other part still never surface.
     expect(accept).toHaveBeenCalledWith([{
-      messageId: "newid", threadId: "newthread", labelIds: [], headers: [{ name: "From", value: "sender@example.invalid" }],
+      messageId: "newid", threadId: "newthread", labelIds: [], headers: [
+        { name: "From", value: "sender@example.invalid" },
+        { name: "Authentication-Results", value: "untrusted" },
+      ],
     }]);
     const targets = request.mock.calls.map(([url]) => url);
     expect(targets.map((url) => url.pathname)).toEqual(["/token", "/gmail/v1/users/me/history", "/gmail/v1/users/me/messages/newid"]);
     expect(targets[1]?.searchParams.get("startHistoryId")).toBe("100");
     expect(targets[2]?.searchParams.get("format")).toBe("metadata");
-    expect(targets[2]?.searchParams.getAll("metadataHeaders")).toEqual(["From", "To", "Subject", "Message-ID", "In-Reply-To", "References"]);
+    expect(targets[2]?.searchParams.getAll("metadataHeaders"))
+      .toEqual(["From", "To", "Subject", "Date", "Message-ID", "In-Reply-To", "References", "Authentication-Results"]);
     expect((await vault.get(binding))?.cursor).toEqual({ historyId: "100", pageToken: "opaque" });
     request.mockResolvedValueOnce(Response.json(grant)).mockResolvedValueOnce(Response.json({ historyId: "150" }));
     await expect(connector.poll(operator, async () => { throw new Error("Disposition not durable"); }))

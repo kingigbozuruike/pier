@@ -96,7 +96,7 @@ describe("supervised Gmail metadata poll through mocked REST transport", () => {
       expect(requests[1]?.searchParams.get("startHistoryId")).toBe("100");
       expect(requests[1]?.searchParams.get("historyTypes")).toBe("messageAdded");
       expect(requests.slice(2).every((url) => url.searchParams.get("format") === "metadata")).toBe(true);
-      expect(requests[4]?.searchParams.get("fields")).toBe("id,threadId,labelIds,payload(headers)");
+      expect(requests[4]?.searchParams.get("fields")).toBe("id,threadId,labelIds,internalDate,payload(headers)");
       const before = (await f.rows()).rows;
       f.http.mockResolvedValueOnce(Response.json(grant)).mockResolvedValueOnce(f.history([], "150"));
       await expect(f.worker.pollRetained(operator)).resolves.toBe("advanced");

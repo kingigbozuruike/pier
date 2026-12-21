@@ -35,9 +35,9 @@ procurement`, body [`project-email.txt`](project-email.txt), the five documents 
 the owner's program, the schematic narrative and a preliminary schedule. This is the email a general
 contractor actually gets — no takeoff, no spreadsheet of packages, just a design package and two questions."
 
-**Click:** open the connected inbox in Pier and pick the new message from the list ⟨57⟩. *The list and the
-button name are the intake work's; it is expected to read **Read this message**. No message id is typed any
-way, and no terminal appears on screen.*
+**Click:** **Check mail** in the **Project inbox** — the page also checks by itself when it opens — then
+**Review this message** on the new card ⟨57⟩. No message id is typed any way, and no terminal appears on
+screen.
 
 **Appears:** the message with its sender, subject, thread, the five attachments with their type and size, and
 the body as received.
@@ -47,9 +47,9 @@ the body as received.
 **Say:** "Pier reads the email and then reads each attached document, and it has to show me the line it read
 every value from. If a document does not state something, it stays empty rather than being filled in."
 
-**Click:** confirm the sender, subject and the five attachments, then accept the message as received ⟨57⟩
-(**Record intake**), and **Read N documents** on the project documents page if the reading is a separate
-step there.
+**Click:** **Read this message** to see the sender, subject, the five attachments with their type and size and
+the exact body; tick "I read this exact body and these attachments…", then **Record intake** ⟨57⟩. The five
+documents are classified in that one metered step, so nothing else is clicked to read them.
 
 **Appears:** a reading per document with a quote and a line for every value it proposes: the project name, the
 job reference, the location, the phase, and the candidate packages — steel, roofing, cooling, switchgear and
@@ -103,8 +103,11 @@ Repeat for the second steel firm.
 
 **Send:** Dale's and Priya's first replies from [the replies folder](replies/).
 
-**Click:** the reply appears in the inquiry's reply list ⟨57⟩; select it, check the sender, thread and body,
-then **Record and interpret this reply**, and afterwards **Review this reply** → **Mark this reply reviewed**.
+**Click:** press **Check mail** in the **Project inbox**; the reply appears under the inquiry's own package
+card in **Replies to this inquiry** ⟨57⟩, so no id is looked up. **Review reply** → **Read this reply** shows
+the sender header, the Message-ID read from the reply itself and Gmail's authentication result beside the
+body; tick and press **Record and interpret this reply**, then **Review this reply** → **Mark this reply
+reviewed**.
 
 **Appears:** cited `Lead weeks` 34 and 32, each basis, `estimate` certainty, exclusions and an indicative
 price — every one with its quote. The reply feeds nothing until the review step.

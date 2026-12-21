@@ -6,7 +6,7 @@ import { getPool } from "@/server/db/pool";
 import { AppError } from "@/server/errors";
 import { remainingInterpretationMicros } from "@/server/gc-intake/interpretation-budget";
 import { projectMemberOptions } from "@/server/gc-intake/live-internal-requests";
-import { livePagePolicy, liveWorkspaceConfigured, localLiveConfig } from "@/server/gc-intake/live-local";
+import { livePagePolicy, liveProjectRuleNote, liveWorkspaceConfigured, localLiveConfig } from "@/server/gc-intake/live-local";
 import { canViewGcWorkspace } from "@/server/gc-intake/workspace-access";
 import { loadGcWorkspace } from "@/server/gc-intake/workspace-read-model";
 import { createLiveWorkspaceAdapter } from "@/server/gc-intake/workspace-live";
@@ -14,8 +14,8 @@ import { nativeNotFound } from "@/server/not-found";
 import { listProjects } from "@/server/projects/service";
 import { listResearchNotes, researchEnabled } from "@/server/gc-intake/web-research";
 import { runResearch, reviewResearch } from "../research-actions";
-import { approveLiveDraft, decideLiveIntake, inspectLiveIntake, inspectLiveReply, recordLiveIntake, submitLiveDraft,
-  submitLiveStep } from "./actions";
+import { approveLiveDraft, checkLiveMailbox, decideLiveIntake, inspectInboxMessage, inspectInboxReply, inspectLiveReply,
+  recordInboxIntake, recordInboxReply, submitLiveDraft, submitLiveStep } from "./actions";
 
 export const metadata = { title: "Live GC workspace" };
 
@@ -32,6 +32,7 @@ export default async function LiveGcWorkspacePage({ params }: { params: Promise<
     throw error;
   });
   const policy = await livePagePolicy();
+  const ruleNote = await liveProjectRuleNote().catch(() => null);
   const ledgerMicros = policy.interpret && policy.read
     ? await (async () => { const client = await getPool().connect();
       try { return await remainingInterpretationMicros(client); } finally { client.release(); } })().catch(() => null)
@@ -43,10 +44,13 @@ export default async function LiveGcWorkspacePage({ params }: { params: Promise<
   return <GcWorkspaceView workspace={workspace} attentionOnly={false}
     liveHref={`/projects/${projectId}/gc`} registerHref={`/projects/${projectId}/gc/live/register`}
     prepareHref={`/projects/${projectId}/gc/live/inquiries`}
-    liveActions={{ approve: approveLiveDraft.bind(null, projectId), send: submitLiveDraft.bind(null, projectId),
+    liveActions={{ inboxRuleNote: ruleNote, approve: approveLiveDraft.bind(null, projectId),
+      send: submitLiveDraft.bind(null, projectId),
       step: submitLiveStep.bind(null, projectId), inspect: inspectLiveReply.bind(null, projectId),
-      intake: { inspect: inspectLiveIntake.bind(null, projectId), record: recordLiveIntake.bind(null, projectId),
-        decide: decideLiveIntake.bind(null, projectId) }, policy,
+      inbox: { check: checkLiveMailbox.bind(null, projectId), inspect: inspectInboxMessage.bind(null, projectId),
+        record: recordInboxIntake.bind(null, projectId), inspectReply: inspectInboxReply.bind(null, projectId),
+        recordReply: recordInboxReply.bind(null, projectId) },
+      intake: { decide: decideLiveIntake.bind(null, projectId) }, policy,
       linkableProjects: (await listProjects(actor)).map((project) => ({ id: project.id, name: project.name,
         jobReference: project.jobReference ?? null })),
       members: await projectMemberOptions(getPool(), actor, projectId).catch(() => []),
