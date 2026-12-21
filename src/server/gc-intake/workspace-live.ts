@@ -60,7 +60,10 @@ interface InquiryRow {
   id: string;
   status: "draft" | "approved" | "sending" | "provider_accepted" | "uncertain";
   envelope: { from: string; to: string; subject: string; bodyText: string; projectId: string; returnBy?: string | null;
-    package?: { code: string; scope: string; needByWeek: number | null }; counterparty?: LiveCounterparty };
+    package?: { code: string; scope: string; needByWeek: number | null }; counterparty?: LiveCounterparty;
+    attachments?: { documentId: string; artifactId: string; filename: string; contentType: string; sha256: string;
+      byteSize: number }[];
+    readiness?: string | null };
   /** The pinned package and directory contact; null only on a row drafted before a contact was required. */
   package_code: string | null;
   contact_id: string | null;
