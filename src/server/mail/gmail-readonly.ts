@@ -15,6 +15,12 @@ const tokenUrl = "https://oauth2.googleapis.com/token";
 const api = "https://gmail.googleapis.com/gmail/v1/users/me";
 const headers = ["From", "To", "Subject", "Date", "Message-ID", "In-Reply-To", "References", "Authentication-Results"];
 const providerId = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
+/**
+ * A provider attachment reference is base64url like a message id, but far longer: real Gmail
+ * attachment ids run to several hundred characters, so the message id's 128-character bound does not
+ * apply to them and using it here refused every attachment on a real message.
+ */
+const attachmentReference = z.string().regex(/^[A-Za-z0-9_-]{1,2048}$/);
 const historyId = z.string().regex(/^\d{1,32}$/);
 const pageToken = z.string().min(1).max(2048);
 const token = z.object({
@@ -127,6 +133,7 @@ const anyPart = z.object({
   mimeType: z.string().max(200).optional(),
   filename: z.string().max(200).optional(),
   body: z.object({
+    // Permissive here on purpose: one unusable reference must drop that part, not refuse the message.
     attachmentId: z.string().min(1).max(2048).optional(),
     // Declared metadata only: an oversized file is still listed, so the attachment policy can say so
     // instead of the whole message failing to parse. `attachmentBytes` bounds the bytes actually read.
@@ -159,6 +166,7 @@ export function attachmentPartsOf(payload: unknown): GmailAttachmentPart[] {
     const attachmentId = part.body?.attachmentId;
     const size = part.body?.size;
     if (!part.filename || !attachmentId || !size || !part.mimeType) return [];
+    if (!attachmentReference.safeParse(attachmentId).success) return [];
     return [{ filename: part.filename, mimeType: part.mimeType, size, attachmentId }];
   }).slice(0, 20);
 }
@@ -453,7 +461,7 @@ export class GmailReadOnlyConnector {
     ready: () => Promise<void>, eligible: () => Promise<void>): Promise<Buffer> {
     if (!this.config.testSendGrant) throw new Error("Gmail test session disabled");
     const url = new URL(`${api}/messages/${providerId.parse(selected.messageId)}/attachments/` +
-      encodeURIComponent(providerId.parse(part.attachmentId)));
+      encodeURIComponent(attachmentReference.parse(part.attachmentId)));
     url.searchParams.set("fields", "data,size");
     await ready();
     const { auth } = await this.access(operator);

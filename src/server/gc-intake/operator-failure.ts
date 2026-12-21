@@ -9,8 +9,19 @@ const conflict = /changed|stale|uncertain|different thread|unavailable|not appro
  * step, not a diagnostic. Anything this module does not recognise is passed through unchanged, so a
  * real refusal is never flattened into a friendly sentence.
  */
+/** A schema refusal arrives as a JSON issue list; the operator needs the step, not the schema. */
+const schemaIssue = (message: string) => /^\s*\[/.test(message) && /"code"|"message"|"path"/.test(message);
+
 export function inboxFailure(error: unknown): ActionState {
   const message = error instanceof Error ? error.message : "";
+  if (schemaIssue(message)) {
+    return { ...INITIAL_ACTION_STATE, message: inboxCopy.failureUnreadable, conflict: false };
+  }
+  if (/^Attachment unreadable: /.test(message)) {
+    return { ...INITIAL_ACTION_STATE,
+      message: `Pier couldn't read the attachment “${message.slice("Attachment unreadable: ".length)}”, so nothing `
+        + "was recorded. Open it in Gmail, check the file, then try again.", conflict: false };
+  }
   if (/credential could not be opened|mailbox is not connected|provider unavailable|configuration is incomplete|not configured/i.test(message)) {
     return { ...INITIAL_ACTION_STATE, message: inboxCopy.failureConnection, conflict: false };
   }

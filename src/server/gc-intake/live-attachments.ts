@@ -35,7 +35,17 @@ export async function readLiveAttachmentSources(
   const parts = declared.filter(readable).slice(0, maxAttachments);
   const sources: LiveAttachmentSource[] = [];
   for (const part of parts) {
-    const bytes = await connector.readTestAttachment(ctx.operator, metadata, part, ctx.ready, eligible);
+    let bytes: Buffer;
+    try {
+      bytes = await connector.readTestAttachment(ctx.operator, metadata, part, ctx.ready, eligible);
+    } catch (error) {
+      // A lease refusal is not about this file: if retention is unhealthy the whole read must stop
+      // rather than be reported as one unreadable attachment and quietly skipped.
+      const reason = error instanceof Error ? error.message : "";
+      if (/retention|paused|lease/i.test(reason)) throw error;
+      // Otherwise the operator can act on a named file; the provider's own reason stays out of the screen.
+      throw new Error(`Attachment unreadable: ${part.filename}`);
+    }
     const sha256 = createHash("sha256").update(bytes).digest("hex");
     const read = await readAttachmentText({ mimeType: part.mimeType, bytes });
     sources.push({ bytes, attachment: read.state === "text_read"
