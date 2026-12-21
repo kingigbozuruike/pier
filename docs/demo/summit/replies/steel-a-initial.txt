@@ -3,7 +3,7 @@ Morgan,
 Thanks for the inquiry on SUM-104. Here is where we are on the steel package.
 
 Lead weeks: 34
-Lead basis: from release of approved shop drawings and mill order placement, not from award
+Lead basis: from release of approved shop drawings and mill order placement
 Certainty: estimate
 Unit price: 1240
 Price currency: USD

@@ -44,29 +44,42 @@ describe("the Summit demonstration document set", () => {
     }
   });
 
-  it("gives the project email one package table the deterministic scan can read", () => {
+  it("writes the project email as prose, with no package table in it", () => {
     const body = text("project-email.txt");
     expect(Buffer.byteLength(body)).toBeLessThanOrEqual(4_096);
+    const lines = body.split("\n");
+    expect(lines.some((line) => line.includes("package_code"))).toBe(false);
+    expect(lines.some((line) => line.split(",").length >= 6)).toBe(false);
+    expect(readBodyPackageTable(body).state).toBe("not_read");
+    for (const document of ["SRD-2614-PGM-003 Rev 3", "HPA-2614-SD-100 Rev 0", "SRD-2614-SCH-001 Rev A"]) {
+      expect(body).toContain(document);
+    }
     expect(body).toContain("Project name: Summit Office Development");
     expect(body).toContain("Job reference: SUM-104");
-    const table = readBodyPackageTable(body);
-    expect(table.state).toBe("found");
-    if (table.state !== "found") return;
-    expect(table.packages.map((row) => ({ code: row.code, needByWeek: row.needByWeek, dependsOn: row.dependsOn })))
-      .toEqual(expected);
-    const lines = body.split("\n");
-    const header = lines.findIndex((line) => line.startsWith("package_code,project_name,"));
-    expect(header).toBeGreaterThan(0);
-    expect(table.packages.map((row) => row.location)).toEqual(expected.map((_, index) => `Body line ${header + 2 + index}`));
-    for (const [index, row] of table.packages.entries()) {
-      const line = lines[header + 1 + index]!;
-      expect(line.startsWith(`${row.code},Summit Office Development,SUM-104,`)).toBe(true);
-      expect(line.split(",")[3]).toBe(row.scope);
-    }
-    expect(table.packages.every((row) => row.scope && row.scope.length > 10)).toBe(true);
+    expect(body).toContain("week 48, which is\nMonday 29 November 2027");
+    expect(body).toMatch(/Two questions, please/);
+    expect(body).toContain("Please reply by 23 December 2026");
+    expect(body).toContain("Dana Whitfield AIA");
   });
 
-  it("keeps the schedule CSV and the project email on the same packages, weeks and dates", () => {
+  it("states every package, its required-on-site week and its dependency in the attached documents", async () => {
+    const program = text("owner-program.md");
+    for (const row of expected) {
+      expect(program).toContain(`| ${row.code} |`);
+      expect(program).toContain(`week ${row.needByWeek} (${weekDate(row.needByWeek)}) | ${row.dependsOn ?? "-"} |`);
+    }
+    const read = await readAttachmentText({ mimeType: "application/pdf", bytes: file("milestone-schedule.pdf") });
+    const schedulePdf = read.state === "text_read" ? read.text : "";
+    for (const row of expected) {
+      const line = schedulePdf.split("\n").find((candidate) => candidate.startsWith(`${row.code} `));
+      expect(line, `the schedule PDF should carry ${row.code}`).toBeDefined();
+      expect(line).toContain(String(row.needByWeek));
+      expect(line).toContain(weekDate(row.needByWeek));
+      expect(line!.endsWith(row.dependsOn ?? "-")).toBe(true);
+    }
+  });
+
+  it("keeps the schedule CSV on the packages, weeks and dates the program states", () => {
     const csv = parseCsv(file("milestone-schedule.csv"));
     const packages = csv.rows.filter((row) => row.cells[0] === "package").map((row) => ({
       code: row.cells[1]!, phase: row.cells[3]!, startWeek: Number(row.cells[6]!),
