@@ -79,9 +79,9 @@ it("says a refusal in one plain sentence instead of printing the reason it faile
   const raw = `[{"origin":"string","code":"invalid_format","format":"regex","path":[],
     "message":"Invalid string: must match pattern /^[A-Za-z0-9_-]{1,128}$/"}]`;
   const state = pilotFailure(new Error(raw));
-  expect(state).toBe("Pier could not finish reading that message. Try again.");
+  expect(state).toBe("Pier could not finish reading that message.");
   expect(state).not.toMatch(/regex|invalid_format|pattern|schema/i);
   // A document Pier cannot read is said as itself, and the sentence offers only a step that exists.
   expect(pilotFailure(new Error("Attachment unreadable: Program v2.pdf")))
-    .toBe("Pier could not read one of the documents, so it has not used them yet. Try again.");
+    .toBe("Pier could not read one of the documents, so it has not used them yet.");
 });

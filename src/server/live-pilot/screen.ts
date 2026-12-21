@@ -6,7 +6,7 @@ import type { LiveContext } from "../gc-intake/gmail-live-test";
 import { latestIntake, loadPilotProject, noticeFor, researchView, type PilotView } from "./brief";
 import { pilotCopy } from "./copy";
 import { listPilotMailbox } from "./mailbox";
-import { advancePilot, attemptRow } from "./advance";
+import { advancePilot, attemptRow, readingInFlight } from "./advance";
 import { pilotModel } from "./model";
 import { pilotProjectId, researchState, runResearchStep } from "./steps";
 import { createBindingLiveContext, livePagePolicy } from "../gc-intake/live-local";
@@ -67,6 +67,10 @@ export async function loadPilotView(ctx: LiveContext): Promise<PilotView> {
     item.kind === "project_message" && item.disposition === "candidate" && !item.recorded);
   if (!pending) return { ...base, checkedAt: mailbox.checkedAt };
   const attempt = await attemptRow(ctx, pending.ref);
+  // A read that is still in flight is not a failure: the row says so until the answer is settled.
+  if (attempt?.outcome === "failed" && attempt.last_error === readingInFlight) {
+    return { ...base, kind: "reading", checkedAt: mailbox.checkedAt };
+  }
   if (attempt?.outcome === "failed") {
     return { ...base, kind: "failed", checkedAt: mailbox.checkedAt, failure: {
       message: attempt.last_error ?? "Pier could not read that message.", canRetry: attempt.attempts < 2,

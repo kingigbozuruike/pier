@@ -7,12 +7,13 @@ export function pilotFailure(error: unknown): string {
   const message = error instanceof Error ? error.message : "";
   console.error("Live Pilot step failed:", message, (error as { diagnostic?: unknown })?.diagnostic ?? "");
   if (/credential could not be opened|mailbox is not connected|provider unavailable|not configured|unavailable/i
-    .test(message)) return "Pier could not reach the mailbox. Try again in a moment.";
-  if (/^Attachment unreadable: /i.test(message)) return "Pier could not read one of the documents, so it has not used them yet. Try again.";
+    .test(message)) return "Pier could not reach the mailbox.";
+  if (/^Attachment unreadable: /i.test(message)) return "Pier could not read one of the documents, so it has not used them yet.";
   if (/no verified proposal|no source-backed project identity|could not find/i.test(message)) {
-    return "Pier could not find the project in that message. Try again.";
+    return "Pier could not find the project in that message.";
   }
   if (/expired|no longer stored|not retained/i.test(message)) return "That message is no longer held. Check the inbox again.";
-  if (/budget|ceiling|halted/i.test(message)) return "Pier has reached its limit for reading messages this month. Try again once that is raised.";
-  return "Pier could not finish reading that message. Try again.";
+  if (/budget|ceiling|halted/i.test(message)) return "Pier has reached its limit for reading messages this month.";
+  // The retry is the button under this sentence, so the sentence does not ask for it twice.
+  return "Pier could not finish reading that message.";
 }

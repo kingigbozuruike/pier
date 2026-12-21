@@ -103,6 +103,19 @@ interface IntakeView {
 
 /** The intake the screen is working on: the newest one that was not rejected. */
 export async function latestIntake(ctx: LiveContext): Promise<IntakeView | null> {
+  return newestIntake(ctx, false);
+}
+
+/**
+ * A message that is still waiting for a person. An approved intake is answered by the project, not by
+ * the notice, and it stays on the ledger for a week — so the screen's own work asks this, not
+ * `latestIntake`, before it decides whether it may read the next message.
+ */
+export async function pendingIntake(ctx: LiveContext): Promise<IntakeView | null> {
+  return newestIntake(ctx, true);
+}
+
+async function newestIntake(ctx: LiveContext, undecided: boolean): Promise<IntakeView | null> {
   const { rows } = await ctx.db.query<{
     id: string; message_key: string; headers: IntakeView["headers"]; proposal: IntakeView["proposal"];
     proposal_sha256: string; packages_sha256: string; readings_sha256: string | null;
@@ -112,9 +125,10 @@ export async function latestIntake(ctx: LiveContext): Promise<IntakeView | null>
     `select i.id, i.source_message_key as message_key, i.headers, i.proposal, i.proposal_sha256, i.packages_sha256,
             i.readings_sha256, i.decision, i.project_id, i.attachment_count, i.attachment_declared_count
        from gc_gmail_live_intakes i
-      where (i.org_id,i.binding_id) = ($1,$2) and i.expires_at > clock_timestamp() and i.decision is distinct from 'reject'
+      where (i.org_id,i.binding_id) = ($1,$2) and i.expires_at > clock_timestamp()
+        and i.decision is distinct from 'reject' and ($3 = false or i.decision is null)
       order by i.created_at desc, i.id desc limit 1`,
-    [...scope(ctx)],
+    [...scope(ctx), undecided],
   );
   const row = rows[0];
   if (!row) return null;
@@ -195,7 +209,9 @@ export function owedItem(line: string): PilotMissing | null {
   const statement = text.slice(0, owner.index).replace(/[\s,;:]+$/, "")
     .replace(/\s+(?:is|are|was|were)\s+owed$/, "").replace(/\s+(?:is|are|was|were)$/, "");
   if (!statement) return null;
-  return { text: sentenceStart(statement), owedBy, due: /^week /i.test(due) ? sentenceStart(due) : due };
+  // The packages count in project weeks, so the date an item is owed by does too.
+  return { text: sentenceStart(statement), owedBy,
+    due: /^week \d/i.test(due) ? sentenceStart(due.replace(/^week /i, "project week ")) : due };
 }
 
 /**

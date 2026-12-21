@@ -66,7 +66,7 @@ it("says one plain sentence and logs only the stage and rule when nothing verifi
   const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
   const failure = await read([{ field: "send_mail", citations: [{ line: 1, quote: "x" }] }]).catch((error) => error);
   const sentence = pilotFailure(failure);
-  expect(sentence).toBe("Pier could not find the project in that message. Try again.");
+  expect(sentence).toBe("Pier could not find the project in that message.");
   expect(sentence).not.toMatch(/model|offline|fictional|simulated|synthetic|zod/i);
   expect(JSON.stringify(logged.mock.calls)).toContain("output_validation: ");
   expect(JSON.stringify(logged.mock.calls)).not.toContain("Summit");

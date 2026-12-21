@@ -286,18 +286,13 @@ for (const width of [1280, 390]) {
     expect(csv.cell(cooling!, "package_code")).toBe("");
     expect(csv.cell(cooling!, "variance")).toBe("Not interpreted");
 
-    // 9. The live pilot stays closed: no entry point and the route refuses without the gates.
+    // 9. The per-project live pages are gone: the pilot is one screen of its own now, and this
+    // workspace offers no way into it.
     await expect(page.getByRole("link", { name: "Live pilot" })).toHaveCount(0);
     const live = await context.request.get(`/projects/${projectId}/gc/live`, { maxRedirects: 0 });
-    expect(live.status()).toBe(307);
-    expect(live.headers()["location"]).toBe("/not-found");
-    // The screen that drafts trade inquiries sits behind the same gate, so it is not reachable here either.
+    expect(live.status()).toBe(404);
     const prepare = await context.request.get(`/projects/${projectId}/gc/live/inquiries`, { maxRedirects: 0 });
-    expect(prepare.status()).toBe(307);
-    expect(prepare.headers()["location"]).toBe("/not-found");
-    await page.goto(`/projects/${projectId}/gc/live`);
-    await expect(page.getByRole("heading", { name: "Not found", exact: true })).toBeVisible();
-    await expect(page.getByText(/does not exist, or you do not have access/)).toBeVisible();
+    expect(prepare.status()).toBe(404);
 
     await context.close();
   });

@@ -4,7 +4,7 @@ import { admissionHeaders } from "../gc-intake/gmail-admission";
 import type { LiveContext } from "../gc-intake/gmail-live-test";
 import { recordLiveIntake } from "../gc-intake/gmail-live-intake";
 import { inboxScope, resolveInboxItem } from "../gc-intake/live-inbox";
-import { latestIntake } from "./brief";
+import { pendingIntake } from "./brief";
 import { pilotFailure } from "./failure";
 import { checkPilotMailbox, listPilotMailbox, type PilotMailboxItem } from "./mailbox";
 import type { PilotModel } from "./model";
@@ -28,6 +28,13 @@ export type PilotAdvanceOutcome =
   | { state: "failed"; ref: string; message: string };
 
 const scope = (ctx: LiveContext) => [ctx.binding.orgId, ctx.binding.bindingId] as const;
+
+/**
+ * The line an attempt carries from the moment it starts until its answer is settled. It is what says a
+ * read is in flight, so the screen can say "reading" rather than alarm someone about a failure that has
+ * not happened yet.
+ */
+export const readingInFlight = "Pier did not finish reading this message.";
 
 /** The automation's clock: whichever of the two is more recent, the mailbox's own check included. */
 async function pendingProjectMessage(ctx: LiveContext): Promise<PilotMailboxItem | null> {
@@ -109,8 +116,9 @@ export async function advancePilot(ctx: LiveContext, model: PilotModel, options:
   }
   if (!model.enabled) return { state: "failed", ref: item.ref, message: model.reason };
   // One message at a time: a second project message waits until the first is approved or rejected, so
-  // nothing is read and held behind a decision the person has not made yet.
-  if (await latestIntake(ctx)) return { state: "quiet" };
+  // nothing is read and held behind a decision the person has not made yet. An approved intake is not
+  // a decision pending — the screen is on its project then — so it never blocks the mailbox.
+  if (await pendingIntake(ctx)) return { state: "quiet" };
   // One read at a time per message: two tabs, a reload and a poll cannot both pay for the same body.
   const client = await ctx.db.connect();
   let locked = false;
@@ -123,7 +131,7 @@ export async function advancePilot(ctx: LiveContext, model: PilotModel, options:
     // therefore leaves a message that says so and offers one retry, instead of a reload that pays for
     // the same body again with nothing recorded anywhere.
     const attempts = Math.min((attempt?.attempts ?? 0) + 1, 2);
-    await recordAttempt(ctx, item.ref, "failed", "Pier did not finish reading this message.", attempts);
+    await recordAttempt(ctx, item.ref, "failed", readingInFlight, attempts);
     try {
       const result = await interpret(ctx, item, model);
       if (result.held) {

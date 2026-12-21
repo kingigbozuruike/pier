@@ -63,6 +63,14 @@ async function cleanup() {
     await db.query(`delete from gc_research_notes where project_id = $1`, [row.project_id]).catch(() => undefined);
   }
   await db.query(`delete from gc_gmail_readonly_accounts where binding_id = $1`, [bindingId]).catch(() => undefined);
+  // Another file may hold the Summit project this email names, and approving a second project with the
+  // same name or job reference is refused. The other row is not this file's to delete, so it is set
+  // aside under another name for the length of the run.
+  await db.query(
+    `update projects set name = name || ' (another run)', job_reference = null
+      where org_id = $1 and (name = 'Summit Office Development' or job_reference = 'SUM-104')`,
+    [ORG_A],
+  ).catch(() => undefined);
   await db.query(`delete from gc_gmail_retention_health where singleton`).catch(() => undefined);
   // The interpretation ceiling is one deployment-wide ledger, so a scenario that spends against it
   // would otherwise leave the rest of the suite unable to read anything.
@@ -301,3 +309,20 @@ it("settles who sent a message before it fetches a byte of the body", async () =
   expect(bodies).toEqual([]);
   await rm(store, { recursive: true, force: true });
 });
+
+it("keeps reading the mailbox after a project is approved", async () => {
+  const { ctx, store } = await scenario({ hold: true, second: true });
+  await rm(path.join(store, "hold.json"), { force: true });
+  expect((await advancePilot(ctx, model())).state).toBe("read");
+  const first = await latestIntake(ctx);
+  if (!first) throw new Error("no intake");
+  const projectId = await approveNotice(ctx, noticeFor(first));
+  expect(projectId).toBeTruthy();
+  // The approved intake stays on the ledger for a week. It is not a decision waiting on a person, so it
+  // does not make the mailbox deaf: the next project message is still read.
+  expect((await advancePilot(ctx, model())).state).toBe("read");
+  const second = await latestIntake(ctx);
+  expect(second?.id).not.toBe(first.id);
+  await rm(store, { recursive: true, force: true });
+});
+
