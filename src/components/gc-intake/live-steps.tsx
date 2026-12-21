@@ -6,7 +6,7 @@ import { Badge, Callout } from "@/components/ui";
 import { INITIAL_ACTION_STATE, type ActionState } from "@/server/action-state";
 import type { GcAcceptStepView, GcLiveStepsView } from "@/server/gc-intake/workspace-read-model";
 
-type Step = "draft" | "accept" | "close" | "rebaseline" | "confirm" | "resolve-confirm";
+type Step = "draft" | "accept" | "close" | "baseline" | "rebaseline" | "confirm" | "resolve-confirm";
 
 interface StepView {
   kind: Step;
@@ -15,7 +15,7 @@ interface StepView {
   summary: string;
   hidden: Record<string, string>;
   fields: { name: string; label: string; multiline?: boolean; required?: boolean; value?: string;
-    type?: "text" | "date" }[];
+    type?: "text" | "date" | "number"; hint?: string }[];
   choices?: { name: string; legend: string; options: { value: string; label: string }[] };
   select?: { name: string; label: string; options: { value: string; label: string }[] };
   attest: string;
@@ -67,6 +67,40 @@ export interface LiveStepChoices {
 
 function stepsFor(steps: GcLiveStepsView, refId: string, members: { id: string; name: string }[]): StepView[] {
   const list: StepView[] = [];
+  if (steps.createBaseline) {
+    const { prefill } = steps.createBaseline;
+    list.push({
+      kind: "baseline", refId, title: "Record the forecast baseline", submit: "Record the baseline",
+      summary: "Turns the reviewed reply into a first forecast: the release and need-by weeks are your stated assumptions, "
+        + "and the lead time is the one the reply cites. Nothing is accepted into a forecast until this exists.",
+      hidden: { sha256: steps.createBaseline.registerSha256 },
+      fields: [
+        { name: "origin", label: "What is week 1 (for example the notice to proceed)",
+          value: "Project week 1, the owner's notice to proceed" },
+        { name: "startWeek", label: "Release assumed at project week", type: "number", value: "16" },
+        { name: "startRationale", label: "Why that release week", value: "Assumed release at the foundations milestone" },
+        { name: "requiredWeek", label: "Required on site, project week", type: "number",
+          value: prefill.requiredWeek === null ? "" : String(prefill.requiredWeek) },
+        { name: "requiredRationale", label: "Where the need-by week comes from",
+          value: "The required-on-site week the project documents cite" },
+        { name: "originalLeadWeeks", label: "Lead weeks the reply cites", type: "number",
+          value: prefill.originalLeadWeeks === null ? "" : String(prefill.originalLeadWeeks) },
+        { name: "leadRationale", label: "Where that lead time comes from", value: "The supplier's own estimate in the recorded reply" },
+        { name: "dependencyRationale", label: "How release and lead relate", value: "Package dependency only: one lead after one release" },
+        { name: "dependencyWeeks", label: "Overlap weeks (only for an overlapping release)", type: "number", required: false, value: "0" },
+        { name: "reason", label: "Why this baseline", multiline: true,
+          value: `Assumed release against the need-by week with the ${steps.createBaseline.packageLabel} lead time from the reply.` },
+      ],
+      choices: { name: "dependency", legend: "Release against lead time", options: [
+        { value: "sequential", label: "Sequential — the lead starts when the release is complete" },
+        { value: "overlap", label: "Overlap — the lead starts N weeks into the release" },
+        { value: "unknown", label: "Unknown — the documents do not say" }] },
+      attest: "These weeks are my stated assumptions and the lead time is the one the reply cites.",
+      pinned: `Reviewed reply digest ${steps.createBaseline.registerSha256.slice(0, 8)}`,
+      rows: [{ label: "Package", value: steps.createBaseline.packageLabel },
+        { label: "Purpose", value: "A planning assumption record — not a supplier commitment, an award or a release." }],
+    });
+  }
   if (steps.rebaseline) {
     list.push({
       kind: "rebaseline", refId, title: "Change the need-by week", submit: "Record the re-baseline",
@@ -225,8 +259,10 @@ function StepDialog({ step, action, close }: { step: StepView; action: (state: A
         <span className="text-xs text-muted">{field.label}</span>
         {field.multiline ? <textarea name={field.name} rows={6} required defaultValue={field.value}
           className="mt-1 w-full rounded border border-divider bg-panel p-2" />
-          : <input name={field.name} type={field.type ?? "text"} required defaultValue={field.value}
+          : <input name={field.name} type={field.type ?? "text"} required={field.required !== false}
+            defaultValue={field.value} min={field.type === "number" ? 0 : undefined}
             className="mt-1 w-full rounded border border-divider bg-panel p-2" />}
+        {field.hint ? <span className="mt-1 block text-xs text-muted">{field.hint}</span> : null}
       </label>)}
       {step.select ? <label className="block text-sm">
         <span className="text-xs text-muted">{step.select.label}</span>

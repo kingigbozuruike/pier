@@ -1,4 +1,6 @@
-import { acceptLiveForecastRevision, acceptLiveFollowupForecast, closeLiveFollowup } from "./gmail-live-forecast";
+import { z } from "zod";
+import { acceptLiveForecastRevision, acceptLiveFollowupForecast, closeLiveFollowup,
+  createLiveForecastBaseline } from "./gmail-live-forecast";
 import { draftLiveFollowup } from "./gmail-live-followup";
 import type { LiveContext } from "./gmail-live-test";
 import { requestInternalConfirmation, resolveInternalConfirmation } from "./live-internal-requests";
@@ -44,6 +46,43 @@ export async function acceptRevisionFromWorkspace(ctx: LiveContext, projectId: s
   const revision = await acceptLiveFollowupForecast(ctx, input.refId,
     { reviewedSha256: input.sha256, priorRevisionId: input.priorRevisionId, reason: input.reason });
   return { revisionId: revision.id };
+}
+
+const basisText = z.string().trim().min(1).max(1000);
+const basisWeek = z.number().int().min(0).max(10_000);
+
+/**
+ * Record the first forecast baseline from the reviewed reply. The package is read from the inquiry
+ * row, never taken from the form, and the cited lead-time basis and lead weeks still come from the
+ * reviewed digest; the operator supplies only the release and need-by assumptions, exactly as the
+ * guarded CLI does from its baseline file.
+ */
+export async function createBaselineFromWorkspace(ctx: LiveContext, projectId: string, inquiryId: string, input: {
+  sha256: string; origin: string; startWeek: number; startRationale: string; requiredWeek: number;
+  requiredRationale: string; originalLeadWeeks: number; leadRationale: string;
+  dependency: { kind: "sequential" | "overlap" | "unknown"; weeks?: number; rationale: string }; reason: string;
+}) {
+  requireDigest(input.sha256);
+  await requireInquiryOfProject(ctx, inquiryId, projectId);
+  const { rows } = await ctx.db.query<{ package_code: string | null }>(
+    `select package_code from gc_gmail_test_inquiries where id = $1 and (org_id,binding_id) = ($2,$3)`,
+    [inquiryId, ctx.binding.orgId, ctx.binding.bindingId]);
+  const packageCode = rows[0]?.package_code;
+  if (!packageCode) throw new Error("The inquiry does not pin a package, so no forecast can be based on it.");
+  const baseline = await createLiveForecastBaseline(ctx, inquiryId, input.sha256, {
+    packageCode,
+    timeBasis: { unit: "project_week", origin: basisText.parse(input.origin) },
+    startWeek: { kind: "assumption", value: basisWeek.parse(input.startWeek), rationale: basisText.parse(input.startRationale) },
+    requiredWeek: { kind: "assumption", value: basisWeek.parse(input.requiredWeek),
+      rationale: basisText.parse(input.requiredRationale) },
+    originalLeadWeeks: { kind: "assumption", value: basisWeek.parse(input.originalLeadWeeks),
+      rationale: basisText.parse(input.leadRationale) },
+    dependency: input.dependency.kind === "overlap"
+      ? { kind: "overlap", weeks: basisWeek.parse(input.dependency.weeks), rationale: basisText.parse(input.dependency.rationale) }
+      : { kind: input.dependency.kind, rationale: basisText.parse(input.dependency.rationale) },
+    reason: basisText.parse(input.reason),
+  });
+  return { sha256: baseline.sha256, week: baseline.baseline.baseline.requiredWeek.value };
 }
 
 /** The owner moved the need-by date: append the next baseline version and keep the last as history. */
