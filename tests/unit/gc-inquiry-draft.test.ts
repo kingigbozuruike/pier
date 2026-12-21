@@ -1,0 +1,90 @@
+import { describe, expect, it } from "vitest";
+import { buildMessage, safeFilename } from "../../src/server/gc-intake/inquiry-mime";
+import { composeInquiryBody, validateInquiryOpening, type InquiryGrounding } from "../../src/server/gc-intake/inquiry-draft";
+
+const grounding: InquiryGrounding = {
+  projectName: "Summit Office Development", jobReference: "SUM-104",
+  packageLabel: "Structural steel framing", packageCode: "steel",
+  scope: "Structural steel framing for levels 1-9, Phase 1 delivery at week 48", scopeSource: "architect-schematic-design.pdf · line 12",
+  needBy: "week 48 (2027-11-29)", readiness: "schematic", dependsOn: null,
+  informationNeeded: ["Structural steel framing: the documents state no quantity."],
+  counterpart: { company: "Kestrel Iron Works LLC", contactName: "Dale Brannigan", trade: "Structural steel" },
+  documentNames: ["architect-schematic-design.pdf"], returnBy: "2027-01-15",
+};
+
+const answer = (opening: string) => ({
+  stop_reason: "end_turn" as const,
+  content: [{ type: "text" as const, text: JSON.stringify({ opening }) }],
+});
+const grounded = "Thank you for taking a look at the structural steel framing for Summit Office Development. "
+  + "The drawings are at schematic stage, so this is a preliminary conversation about lead time and budget rather than a bid.";
+
+describe("the inquiry draft is held to the facts it was given", () => {
+  it("accepts an opening that quotes the cited scope and adds no figure", () => {
+    expect(validateInquiryOpening(answer(grounded), grounding)).toBe(grounded);
+  });
+
+  it("refuses an opening that states a figure the documents do not", () => {
+    expect(() => validateInquiryOpening(answer(`${grounded} We expect 40 weeks of mill time.`), grounding))
+      .toThrow("stated a figure the documents do not");
+  });
+
+  it("accepts a figure the scope itself cites", () => {
+    const withWeek = `${grounded} The delivery we are planning around is week 48.`;
+    expect(validateInquiryOpening(answer(withWeek), grounding)).toContain("week 48");
+  });
+
+  it("refuses an opening that never names the package scope", () => {
+    expect(() => validateInquiryOpening(answer("Thank you for taking a look at this package for Summit Office Development. "
+      + "The drawings are at schematic stage, so this is a preliminary conversation about lead time rather than a bid."), grounding))
+      .toThrow("does not quote the cited package scope");
+  });
+
+  it("refuses a link, non-ASCII text, an over-long opening and a short one", () => {
+    expect(() => validateInquiryOpening(answer(`${grounded} See https://example.invalid for the drawings.`), grounding))
+      .toThrow("carried a link");
+    expect(() => validateInquiryOpening(answer(`${grounded} — Dale`), grounding)).toThrow("cannot be sent");
+    expect(() => validateInquiryOpening(answer(`${grounded} ${"steel ".repeat(300)}`), grounding))
+      .toThrow("outside the reviewable length");
+    expect(() => validateInquiryOpening(answer("Structural steel framing?"), grounding)).toThrow("outside the reviewable length");
+  });
+
+  it("composes the exact body with the cited facts and the questions the reply reader can read back", () => {
+    const body = composeInquiryBody(grounded, grounding);
+    expect(body).toContain("Scope per the documents: Structural steel framing for levels 1-9");
+    expect(body).toContain("Required on site: week 48 (2027-11-29)");
+    expect(body).toContain("Design maturity: schematic design");
+    expect(body).toContain("Attached for reference: architect-schematic-design.pdf");
+    expect(body).toContain("Please reply in this thread by 2027-01-15");
+    expect(body).toContain("Lead weeks: <number>");
+    expect(body).toContain("This is a preliminary lead-time and budget inquiry, not an RFQ, order or authorization to proceed.");
+    expect(body).not.toMatch(/(?<!\r)\n/);
+  });
+});
+
+describe("the exact message", () => {
+  const base = { from: "pilot@example.invalid", to: "trade@example.invalid", subject: "Summit SUM-104 - steel",
+    rfcMessageId: "<pier-1@pier.local>", bodyText: "Line one.\nLine two." };
+
+  it("is a plain text message when nothing is attached", () => {
+    const raw = Buffer.from(buildMessage({ ...base, attachments: [] }), "base64url").toString();
+    expect(raw).toContain("Content-Type: text/plain; charset=UTF-8");
+    expect(raw).toContain("Line one.\r\nLine two.");
+    expect(raw).not.toContain("multipart");
+  });
+
+  it("carries each approved document as its own named part", () => {
+    const raw = Buffer.from(buildMessage({ ...base, attachments: [{ filename: "architect-schematic-design.pdf",
+      contentType: "application/pdf", sha256: "a".repeat(64), bytes: Buffer.from("%PDF-1.7 test") }] }), "base64url").toString();
+    expect(raw).toContain("Content-Type: multipart/mixed; boundary=\"pier-");
+    expect(raw).toContain("Content-Type: application/pdf; name=\"architect-schematic-design.pdf\"");
+    expect(raw).toContain("Content-Disposition: attachment; filename=\"architect-schematic-design.pdf\"");
+    expect(raw).toContain(Buffer.from("%PDF-1.7 test").toString("base64"));
+    expect(raw).toContain("Line one.");
+  });
+
+  it("keeps a filename that would break a header inside quotes", () => {
+    expect(safeFilename('plan "rev B"/site:2.pdf')).toBe("plan _rev B__site_2.pdf");
+    expect(safeFilename("")).toBe("document");
+  });
+});
