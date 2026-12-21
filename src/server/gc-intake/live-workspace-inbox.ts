@@ -25,7 +25,7 @@ export interface InboxMessageReview {
 }
 
 /** The reply's own Message-ID header: exactly one, or the reply is not attributable from the message. */
-function singleMessageId(values: string[]) {
+export function singleMessageId(values: string[]) {
   const one = values.filter((value) => value.trim() !== "");
   if (one.length !== 1 || !/^<[^<>\s]{1,500}>$/.test(one[0]!.trim())) {
     throw new Error("Reply quarantined: counterpart_unattested");

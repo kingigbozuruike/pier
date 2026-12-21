@@ -73,6 +73,8 @@ export const inboxCopy = {
     + "connection under Live pilot.",
   failureNotStored: "This message is no longer stored in Pier, so it can't be reviewed. Check the mailbox and "
     + "press Check mail again.",
+  failureUnreadable: "Pier couldn't read this message the way it needs to, so nothing was recorded. Open it in "
+    + "Gmail to check what it carries, then try again.",
   /** A sender Pier cannot vouch for is badged before the operator reads the reason. */
   badgeUnauthenticated: "Sender not authenticated",
   badgeUnapproved: "Sender not approved",

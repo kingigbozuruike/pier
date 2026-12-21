@@ -35,7 +35,13 @@ export async function readLiveAttachmentSources(
   const parts = declared.filter(readable).slice(0, maxAttachments);
   const sources: LiveAttachmentSource[] = [];
   for (const part of parts) {
-    const bytes = await connector.readTestAttachment(ctx.operator, metadata, part, ctx.ready, eligible);
+    let bytes: Buffer;
+    try {
+      bytes = await connector.readTestAttachment(ctx.operator, metadata, part, ctx.ready, eligible);
+    } catch {
+      // The operator can act on a named file; the provider's own reason stays out of the screen.
+      throw new Error(`Attachment unreadable: ${part.filename}`);
+    }
     const sha256 = createHash("sha256").update(bytes).digest("hex");
     const read = await readAttachmentText({ mimeType: part.mimeType, bytes });
     sources.push({ bytes, attachment: read.state === "text_read"
