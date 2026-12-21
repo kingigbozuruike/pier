@@ -1,26 +1,31 @@
 import { expect, it } from "vitest";
-import { factLabel, intakeCopy, intakeNotice, shortDigest } from "../../src/components/gc-intake/live-intake-copy";
+import { factLabel, inboxCopy, intakeCopy, intakeNotice, shortDigest } from "../../src/components/gc-intake/live-intake-copy";
 
 /**
- * The inspected-body and attested states need a real Gmail read to render, so their copy is pinned
+ * The project-inbox and reading states need a real Gmail read to render, so their copy is pinned
  * here instead: the labels a person relies on before one metered interpretation runs, and the
  * sentences that say what that call does and does not do.
  */
-it("pins the inspected-message block: sender, subject, Message-ID, thread and body digest", () => {
-  expect(intakeCopy.inspectedFrom).toBe("From");
-  expect(intakeCopy.inspectedSubject).toBe("Subject");
-  expect(intakeCopy.messageIdLabel).toBe("Message-ID");
-  expect(intakeCopy.threadLabel).toBe("thread");
-  expect(intakeCopy.bodyDigestLabel).toBe("Body digest");
+it("pins the inbox's own words: it checks the mailbox and never asks for a message id", () => {
+  expect(inboxCopy.checkButton).toBe("Check mail");
+  expect(inboxCopy.checkNote).toBe("Checking reads headers only. Nothing is read in full until you review a message.");
+  expect(inboxCopy.reviewButton).toBe("Review this message");
+  expect(inboxCopy.recordButton).toBe("Record intake");
+  expect(inboxCopy.emptyTitle).toBe("No project message in this window");
+  expect(inboxCopy.emptyBody).toContain("A message stays listed for 24 hours after Pier admits it.");
+  // Nothing on this path names a provider id as something a person does: it is checked, not typed.
+  expect([inboxCopy.checkNote, inboxCopy.reviewNote, inboxCopy.confirmSentence].join(" ")).not.toMatch(/paste|message id/i);
 });
 
-it("pins the attestation copy, its cost line and that nothing is sent", () => {
-  expect(intakeCopy.attestButton).toBe("Attest this exact body");
-  expect(intakeCopy.attested).toBe("Body digest attested.");
-  expect(intakeCopy.attestSentence)
-    .toBe("Attesting pins this body digest. The interpretation reads this text once; it fetches no attachment and sends nothing.");
-  expect(intakeCopy.confirmSentence)
-    .toBe("I reviewed this exact message. This reads the body only, fetches no attachment and sends nothing.");
+it("pins the intake's review copy, its cost line and that nothing is sent", () => {
+  expect(inboxCopy.confirmSentence)
+    .toBe("I read this exact body and these attachments, and I am recording this message once.");
+  expect(inboxCopy.recordNote(5_820_000))
+    .toBe("Recording interprets this message once against the pilot ledger — $6 cap, $5.82 left. "
+      + "Each attachment with readable text is classified once, and every package it proposes quotes its own line.");
+  expect(inboxCopy.recordNote(null)).not.toContain("left");
+  expect(intakeCopy.inspectedFrom).toBe("From");
+  expect(intakeCopy.bodyDigestLabel).toBe("Body digest");
   expect(intakeNotice(5_820_000))
     .toBe("Recording interprets this message once against the pilot ledger — $6 cap, $5.82 left. "
       + "It reads the body only, fetches no attachment and sends nothing.");
@@ -52,7 +57,9 @@ it("keeps the decision honest: a digest attestation, an empty reason and an edit
   expect(intakeCopy.reasonPlaceholder).not.toMatch(/Reviewed the exact proposal/);
   expect(intakeCopy.createPrefillNote).toMatch(/editable/);
   expect(intakeCopy.reasons.attestation).toBe("Review the exact proposal digest before deciding.");
-  expect(intakeCopy.reasons.wrongMessageId).toBe("Use the Gmail message ID, not a subject, link or search text.");
+  expect(inboxCopy.replyConfirmSentence)
+    .toBe("This reply is on the thread Pier sent on, from the counterpart, and I am recording it once.");
+  expect(inboxCopy.replyWarning).toMatch(/did not pass/);
   expect(intakeCopy.reasons.reason).toBe("Give the reason you decided this way.");
 });
 

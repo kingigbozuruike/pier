@@ -14,8 +14,8 @@ import { nativeNotFound } from "@/server/not-found";
 import { listProjects } from "@/server/projects/service";
 import { listResearchNotes, researchEnabled } from "@/server/gc-intake/web-research";
 import { runResearch, reviewResearch } from "../research-actions";
-import { approveLiveDraft, decideLiveIntake, inspectLiveIntake, inspectLiveReply, recordLiveIntake, submitLiveDraft,
-  submitLiveStep } from "./actions";
+import { approveLiveDraft, checkLiveMailbox, decideLiveIntake, inspectInboxMessage, inspectInboxReply, inspectLiveReply,
+  recordInboxIntake, recordInboxReply, submitLiveDraft, submitLiveStep } from "./actions";
 
 export const metadata = { title: "Live GC workspace" };
 
@@ -44,8 +44,10 @@ export default async function LiveGcWorkspacePage({ params }: { params: Promise<
     liveHref={`/projects/${projectId}/gc`} registerHref={`/projects/${projectId}/gc/live/register`}
     liveActions={{ approve: approveLiveDraft.bind(null, projectId), send: submitLiveDraft.bind(null, projectId),
       step: submitLiveStep.bind(null, projectId), inspect: inspectLiveReply.bind(null, projectId),
-      intake: { inspect: inspectLiveIntake.bind(null, projectId), record: recordLiveIntake.bind(null, projectId),
-        decide: decideLiveIntake.bind(null, projectId) }, policy,
+      inbox: { check: checkLiveMailbox.bind(null, projectId), inspect: inspectInboxMessage.bind(null, projectId),
+        record: recordInboxIntake.bind(null, projectId), inspectReply: inspectInboxReply.bind(null, projectId),
+        recordReply: recordInboxReply.bind(null, projectId) },
+      intake: { decide: decideLiveIntake.bind(null, projectId) }, policy,
       linkableProjects: (await listProjects(actor)).map((project) => ({ id: project.id, name: project.name,
         jobReference: project.jobReference ?? null })),
       members: await projectMemberOptions(getPool(), actor, projectId).catch(() => []),

@@ -1,8 +1,9 @@
 import type pg from "pg";
+import type { Db } from "../db/pool";
 import { admissionHeaders, admitGmailBatch, classifyGmailMetadata, type AdmissionPolicy } from "./gmail-admission";
 import {
   GmailReadOnlyConnector, gmailRedirectUri,
-  type GmailConnectorConfig, type GmailOperator, type GmailProviderRequest,
+  type GmailConnectorConfig, type GmailHeaderPage, type GmailOperator, type GmailProviderRequest,
 } from "../mail/gmail-readonly";
 import { PostgresGmailVault } from "../mail/gmail-vault";
 import { requireGmailRetentionHealthy } from "../mail/gmail-pilot-retention";
@@ -107,6 +108,32 @@ export class GmailReadOnlyPilot {
           return "advanced";
         }
         return store.commitPage(previous, next, items, requireGmailRetentionHealthy);
+      });
+    });
+  }
+
+  /**
+   * One metadata-only poll that also records the operator-facing inbox rows for the page it consumed.
+   * `items` classifies the page for the expiring pilot store and may read declared attachment parts
+   * (never their bytes); `record` writes the inbox rows in the same transaction as the cursor advance.
+   */
+  async pollInbox(operator: GmailOperator, options: {
+    items: (page: GmailHeaderPage) => Promise<{ stored: GmailPilotItem[] }>;
+    record: (db: Db, page: GmailHeaderPage) => Promise<void>;
+  }) {
+    return this.exclusive(async () => {
+      await requireGmailRetentionHealthy(this.db);
+      const store = new GmailPilotStore(this.db, this.config.binding, operator.userId, this.config.encryptionKey);
+      return this.connector.pollAndCommit(operator, async (page, previous, next) => {
+        const { stored } = await options.items(page);
+        if (stored.length === 0 && JSON.stringify(previous) === JSON.stringify(next)) {
+          await requireGmailRetentionHealthy(this.db);
+          return "advanced";
+        }
+        return store.commitPage(previous, next, stored, requireGmailRetentionHealthy, async (client) => {
+          // The retention lease is rechecked inside the transaction before any row is written.
+          await options.record(client, page);
+        });
       });
     });
   }

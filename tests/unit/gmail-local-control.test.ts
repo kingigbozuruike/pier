@@ -135,8 +135,8 @@ describe("local Gmail account setup boundary", () => {
     expect(ready).not.toHaveBeenCalled();
     const selected = new URL("https://gmail.googleapis.com/gmail/v1/users/me/messages/fixture");
     selected.searchParams.set("format", "metadata");
-    selected.searchParams.set("fields", "id,threadId,labelIds,payload(headers)");
-    for (const name of ["From", "To", "Subject", "Message-ID", "In-Reply-To", "References"]) {
+    selected.searchParams.set("fields", "id,threadId,labelIds,internalDate,payload(headers)");
+    for (const name of ["From", "To", "Subject", "Date", "Message-ID", "In-Reply-To", "References", "Authentication-Results"]) {
       selected.searchParams.append("metadataHeaders", name);
     }
     ready.mockRejectedValueOnce(new Error("retention down"));

@@ -57,7 +57,12 @@ export class GmailPilotStore {
     return Buffer.concat([iv, cipher.getAuthTag(), encrypted]);
   }
 
-  async commitPage(previous: GmailCursor, next: GmailCursor, items: readonly GmailPilotItem[], ready?: (db: Db) => Promise<void>) {
+  /**
+   * `record` runs inside the same transaction as the cursor advance and the item inserts, so a page's
+   * admitted rows and the cursor that consumed them commit together or not at all.
+   */
+  async commitPage(previous: GmailCursor, next: GmailCursor, items: readonly GmailPilotItem[],
+    ready?: (db: Db) => Promise<void>, record?: (db: Db) => Promise<void>) {
     if (![previous.historyId, next.historyId].every((id) => /^\d{1,32}$/.test(id)) ||
         BigInt(next.historyId) < BigInt(previous.historyId) ||
         (next.historyId === previous.historyId && !next.pageToken && !next.resume) ||
@@ -106,6 +111,7 @@ export class GmailPilotStore {
         }
       }
       await ready?.(client);
+      await record?.(client);
       await client.query("commit");
       return "advanced";
     } catch {

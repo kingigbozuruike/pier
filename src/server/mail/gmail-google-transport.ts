@@ -8,9 +8,9 @@ function allowed(url: URL, method: string) {
     (origin === "https://gmail.googleapis.com" && method === "GET" && pathname === "/gmail/v1/users/me/profile");
 }
 
-const headerFields = ["From", "To", "Subject", "Message-ID", "In-Reply-To", "References"];
+const headerFields = ["From", "To", "Subject", "Date", "Message-ID", "In-Reply-To", "References", "Authentication-Results"];
 const historyFields = "history(messagesAdded(message(id,threadId)),id),nextPageToken,historyId";
-const messageFields = "id,threadId,labelIds,payload(headers)";
+const messageFields = "id,threadId,labelIds,internalDate,payload(headers)";
 
 function metadataLimit(url: URL, method: string) {
   if (method !== "GET" || url.origin !== "https://gmail.googleapis.com" || url.username || url.password || url.hash) return 0;

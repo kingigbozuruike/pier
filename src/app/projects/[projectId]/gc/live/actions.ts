@@ -5,12 +5,15 @@ import { INITIAL_ACTION_STATE, type ActionState } from "@/server/action-state";
 import { getSessionProvider } from "@/server/auth/session";
 import { getConfig } from "@/server/config";
 import { createLiveContext, liveActionPolicy } from "@/server/gc-intake/live-local";
-import { approveDraftFromWorkspace, decideIntakeFromWorkspace, deliverDraftFromWorkspace, inspectIntakeMessageFromWorkspace,
-  recordIntakeFromWorkspace } from "@/server/gc-intake/live-workspace-actions";
+import { approveDraftFromWorkspace, decideIntakeFromWorkspace, deliverDraftFromWorkspace }
+  from "@/server/gc-intake/live-workspace-actions";
 import { acceptRevisionFromWorkspace, closeFollowupFromWorkspace, draftFollowupFromWorkspace,
   rebaselineFromWorkspace, requestConfirmationFromWorkspace, resolveConfirmationFromWorkspace } from "@/server/gc-intake/live-workspace-steps";
 import { inspectReplyFromWorkspace, recordReplyFromWorkspace, reviewReplyFromWorkspace,
   type ReplyTarget } from "@/server/gc-intake/live-workspace-replies";
+import { checkLiveInbox } from "@/server/gc-intake/live-inbox";
+import { inspectInboxMessageFromWorkspace, inspectInboxReplyFromWorkspace, recordInboxIntakeFromWorkspace,
+  recordInboxReplyFromWorkspace } from "@/server/gc-intake/live-workspace-inbox";
 import { canViewGcWorkspace } from "@/server/gc-intake/workspace-access";
 import { getObjectStore } from "@/server/storage/object-store";
 
@@ -179,57 +182,6 @@ export async function inspectLiveReply(projectId: string, _state: ActionState, f
   }
 }
 
-export async function inspectLiveIntake(projectId: string, _state: ActionState, form: FormData): Promise<ActionState> {
-  try {
-    const policy = liveActionPolicy();
-    if (!policy.approve) return failure(new Error(policy.reason));
-    if (!policy.read) return failure(new Error("Inspecting a retained message needs the mail read gate."));
-    const requested = text(form, "messageId");
-    if (!/^[A-Za-z0-9_-]{1,128}$/.test(requested)) {
-      throw new Error("Use the Gmail message ID, not a subject, link or search text.");
-    }
-    const actor = await authorized();
-    const ctx = await createLiveContext(actor, projectId);
-    if (policy.attachments) ctx.attachments = true;
-    const inspected = await inspectIntakeMessageFromWorkspace(ctx, requested);
-    return { ok: true, data: { messageId: inspected.messageId, threadId: inspected.threadId, sha256: inspected.bodySha256,
-      from: inspected.from || "Not recorded", subject: inspected.subject || "Not recorded", text: inspected.text,
-      attachments: inspected.attachments.map((file) =>
-        `${file.filename} · ${file.mimeType} · ${Math.ceil(file.sizeBytes / 1024)} KB`).join("\n") } };
-  } catch (error) {
-    return failure(error);
-  }
-}
-
-export async function recordLiveIntake(projectId: string, _state: ActionState, form: FormData): Promise<ActionState> {
-  try {
-    const policy = liveActionPolicy();
-    if (!policy.approve) return failure(new Error(policy.reason));
-    if (!policy.read) return failure(new Error("Recording an intake needs the mail read gate."));
-    if (!policy.interpret) return failure(new Error(policy.modelReason));
-    if (form.get("confirmed") !== "on") throw new Error("Attest the exact retained message and digest first.");
-    const actor = await authorized();
-    const recorded = await recordIntakeFromWorkspace(await createLiveContext(actor, projectId), projectId, {
-      messageId: text(form, "messageId"), bodySha256: text(form, "sha256"), attachments: policy.attachments,
-      documents: policy.documents,
-    }, process.env.ANTHROPIC_API_KEY?.trim() ?? "");
-    revalidatePath(`/projects/${projectId}/gc/live`);
-    const read = recorded.packages.state === "found"
-      ? `${recorded.packages.packages.length} provisional package${recorded.packages.packages.length === 1 ? "" : "s"} read from the message`
-      : "packages not read from this message";
-    const files = recorded.attachmentCount
-      ? ` ${recorded.attachmentCount} attachment${recorded.attachmentCount === 1 ? "" : "s"} read for text only`
-      : "";
-    const readDocuments = recorded.readings.length
-      ? ` ${recorded.readings.filter((item) => item.state === "read").length} of ${recorded.readings.length} `
-        + `attachment${recorded.readings.length === 1 ? "" : "s"} classified with cited packages`
-      : "";
-    return { ok: true, message: `Intake recorded ${recorded.sha256.slice(0, 8)} — ${read}.${files}${readDocuments} Nothing was sent.` };
-  } catch (error) {
-    return failure(error);
-  }
-}
-
 export async function decideLiveIntake(projectId: string, _state: ActionState, form: FormData): Promise<ActionState> {
   try {
     const policy = liveActionPolicy();
@@ -257,6 +209,109 @@ export async function decideLiveIntake(projectId: string, _state: ActionState, f
       ? `Intake ${decided.kind === "create" ? "created and linked" : "linked"} to project ${decided.projectId.slice(0, 8)}.` +
         `${replaced}${attached} Nothing was sent.`
       : "Intake rejected. Nothing was sent." };
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+/**
+ * The project inbox. The operator checks the connected mailbox from the page, reviews one admitted
+ * message, and records it; nothing here takes a provider message id from the browser.
+ */
+export async function checkLiveMailbox(projectId: string, _state: ActionState, form: FormData): Promise<ActionState> {
+  try {
+    const policy = liveActionPolicy();
+    if (!policy.approve) return failure(new Error(policy.reason));
+    if (!policy.read) return failure(new Error("Checking the mailbox needs the mail read gate."));
+    const actor = await authorized();
+    const result = await checkLiveInbox(await createLiveContext(actor, projectId), projectId);
+    revalidatePath(`/projects/${projectId}/gc/live`);
+    // A check the page ran by itself says nothing when the mailbox is quiet; the button always answers.
+    const quiet = form.get("source") === "auto";
+    if (result.state === "checked_recently") {
+      return { ok: true, message: quiet ? "" : "The mailbox was checked a moment ago." };
+    }
+    if (result.state !== "advanced") return { ok: true, message: "The mailbox has moved since Pier last read it. "
+      + "Check again to start from its current position; nothing was recorded." };
+    return { ok: true, message: result.added
+      ? `${result.added} new message${result.added === 1 ? "" : "s"} in the project inbox. Nothing was read beyond headers.`
+      : quiet ? "" : "No new mail. Nothing was read beyond the mailbox's own headers." };
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+export async function inspectInboxMessage(projectId: string, _state: ActionState, form: FormData): Promise<ActionState> {
+  try {
+    const policy = liveActionPolicy();
+    if (!policy.approve) return failure(new Error(policy.reason));
+    if (!policy.read) return failure(new Error("Reviewing a message needs the mail read gate."));
+    const actor = await authorized();
+    const ctx = await createLiveContext(actor, projectId);
+    if (policy.attachments) ctx.attachments = true;
+    const inspected = await inspectInboxMessageFromWorkspace(ctx, text(form, "ref"));
+    return { ok: true, data: { from: inspected.from, subject: inspected.subject, sha256: inspected.sha256,
+      threadId: inspected.threadId, text: inspected.text,
+      attachments: inspected.attachments.map((file) =>
+        `${file.filename} · ${file.mimeType} · ${Math.ceil(file.sizeBytes / 1024)} KB`).join("\n") } };
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+export async function recordInboxIntake(projectId: string, _state: ActionState, form: FormData): Promise<ActionState> {
+  try {
+    const policy = liveActionPolicy();
+    if (!policy.approve) return failure(new Error(policy.reason));
+    if (!policy.read) return failure(new Error("Recording an intake needs the mail read gate."));
+    if (!policy.interpret) return failure(new Error(policy.modelReason));
+    if (form.get("confirmed") !== "on") throw new Error("Attest the exact retained message and digest first.");
+    const actor = await authorized();
+    const recorded = await recordInboxIntakeFromWorkspace(await createLiveContext(actor, projectId), projectId,
+      { ref: text(form, "ref"), bodySha256: text(form, "sha256") }, process.env.ANTHROPIC_API_KEY?.trim() ?? "",
+      { attachments: policy.attachments, documents: policy.documents });
+    revalidatePath(`/projects/${projectId}/gc/live`);
+    const read = recorded.packages.state === "found"
+      ? `${recorded.packages.packages.length} provisional package${recorded.packages.packages.length === 1 ? "" : "s"} read from the message`
+      : "packages not read from the message";
+    const readDocuments = recorded.readings.filter((item) => item.state === "read").length;
+    return { ok: true, message: `Intake recorded ${recorded.sha256.slice(0, 8)} — ${read}.`
+      + (readDocuments ? ` ${readDocuments} attachment${readDocuments === 1 ? "" : "s"} classified with cited packages.` : "")
+      + " Nothing was sent." };
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+export async function inspectInboxReply(projectId: string, _state: ActionState, form: FormData): Promise<ActionState> {
+  try {
+    const policy = liveActionPolicy();
+    if (!policy.approve) return failure(new Error(policy.reason));
+    if (!policy.read) return failure(new Error("Reviewing a reply needs the mail read gate."));
+    const actor = await authorized();
+    const inspected = await inspectInboxReplyFromWorkspace(await createLiveContext(actor, projectId), text(form, "ref"));
+    return { ok: true, data: { from: inspected.from, subject: inspected.subject, sha256: inspected.sha256,
+      rfcMessageId: inspected.rfcMessageId, authentication: inspected.authentication,
+      authenticated: inspected.authenticationPassed ? "passed" : "not_verified",
+      inquiryId: inspected.inquiryId, text: inspected.text } };
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+export async function recordInboxReply(projectId: string, _state: ActionState, form: FormData): Promise<ActionState> {
+  try {
+    const policy = liveActionPolicy();
+    if (!policy.approve) return failure(new Error(policy.reason));
+    if (!policy.read) return failure(new Error("Recording a reply needs the mail read gate."));
+    if (!policy.interpret) return failure(new Error(policy.modelReason));
+    if (form.get("confirmed") !== "on") throw new Error("Confirm this exact reply before recording it.");
+    const actor = await authorized();
+    const recorded = await recordInboxReplyFromWorkspace(await createLiveContext(actor, projectId), projectId,
+      { ref: text(form, "ref"), bodySha256: text(form, "sha256") }, process.env.ANTHROPIC_API_KEY?.trim() ?? "");
+    revalidatePath(`/projects/${projectId}/gc/live`);
+    return { ok: true, message: `Reply recorded ${recorded.sha256.slice(0, 8)}. `
+      + "Review it against that digest before it feeds a forecast. Nothing was sent." };
   } catch (error) {
     return failure(error);
   }

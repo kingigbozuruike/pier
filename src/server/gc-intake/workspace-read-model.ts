@@ -2,6 +2,7 @@ import { requireProject, type ProjectRef } from "../access";
 import type { Actor } from "../actor";
 import { getPool, type Db } from "../db/pool";
 import { readDecisionDraft } from "./decision-approval";
+import type { LiveInboxView } from "./live-inbox";
 import { readFollowupState } from "./followup-result";
 import { deriveProcurementForecast, type ProcurementBaseline } from "./procurement-forecast";
 import type { PackageCode } from "./proposal";
@@ -327,6 +328,8 @@ export interface GcWorkspace {
   audit: GcAuditEntry[];
   /** Live pilot only: undecided intakes and the ones already linked to this project. */
   liveIntakes?: GcLiveIntakeView[];
+  /** Live pilot only: the messages the mailbox check admitted, and when it last ran. */
+  liveInbox?: LiveInboxView;
   /** Live pilot only: rejected intakes kept as a one-line audit record until the row expires. */
   rejectedIntakes?: GcLiveIntakeView[];
   /** When the project's documents propose packages the register does not hold yet, how many. */

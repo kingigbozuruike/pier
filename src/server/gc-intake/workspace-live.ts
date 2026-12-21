@@ -15,6 +15,7 @@ import {
 } from "./workspace-read-model";
 import { comparePackage } from "./live-comparison";
 import { listRejectedLiveIntakes, listLiveIntakes } from "./gmail-live-intake";
+import { listLiveInbox } from "./live-inbox";
 import { documentTypeLabels, storedReadingSchema } from "../project-intake/reading";
 import { releaseReadiness } from "./release-readiness";
 import { replyClock, type ReplyClock } from "./reply-clock";
@@ -643,6 +644,9 @@ export function createLiveWorkspaceAdapter(ctx: LiveWorkspaceSource): GcWorkspac
       const rejectedIntakes = leaseHealthy
         ? (await listRejectedLiveIntakes(intakeCtx)).map((row) => toLiveIntakeView(row, attachments.get(row.id) ?? []))
         : [];
+      // The inbox rows stay under the same lease as everything else here, so an unhealthy lease
+      // withholds them rather than showing a queue the page could not then act on.
+      const liveInbox = await listLiveInbox(intakeCtx, projectId);
       const label = leaseHealthy ? "Live Gmail test pilot (expires ≤168h)"
         : "Live Gmail test pilot (content withheld: retention lease unavailable)";
       return {
@@ -650,7 +654,7 @@ export function createLiveWorkspaceAdapter(ctx: LiveWorkspaceSource): GcWorkspac
         project,
         packages: sortPackages(packages), audit: packages.flatMap((pkg) => pkg.audit)
           .sort((a, b) => b.occurredAt.getTime() - a.occurredAt.getTime()).slice(0, 100),
-        liveIntakes, rejectedIntakes,
+        liveIntakes, rejectedIntakes, liveInbox,
         expiresAt: inquiries.rows.reduce<Date | null>((earliest, row) =>
           !earliest || row.expires_at < earliest ? row.expires_at : earliest, null), asOf: now,
       };

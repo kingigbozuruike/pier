@@ -53,7 +53,7 @@ The page and the CLI read the same flags. Set them for the dev-server process **
 | `PIER_GMAIL_DATABASE_URL` | the same URL | the CLI and the retention worker |
 | `PIER_GMAIL_LOCAL_ENABLE` | `1` | the pilot CLI |
 | `PIER_GMAIL_LIVE_TEST` | `1` | live-test transport, workspace approve and send, every CLI live step |
-| `PIER_GMAIL_READ_ENABLE` | `1` | retained-text reads: `poll`, `inspect`, `propose`, `send`, `reply`, `followup-reply`, `Inspect a message` |
+| `PIER_GMAIL_READ_ENABLE` | `1` | retained-text reads: `poll`, `inspect`, `propose`, `send`, `reply`, `followup-reply`, and the workspace's **Check mail** and **Review this message** |
 | `PIER_GMAIL_MODEL_ENABLE` | `1` | one metered interpretation per message |
 | `PIER_ANTHROPIC_PRICING_CONFIRMED` | `claude-sonnet-4-6 input=3 output=15 cache_write_5m=3.75 cache_write_1h=6 cache_read=0.30 USD/MTok inference_geo=global service_tier=standard_only` | exact match required, byte for byte |
 | `ANTHROPIC_API_KEY` | set | the provider call |
@@ -68,8 +68,8 @@ Per-stage gates, as the code enforces them:
 
 | Stage | live-test | read | model | send | attachments | retention |
 |---|---|---|---|---|---|---|
-| 1 `poll` | | ✓ | | | | ✓ |
-| 2 intake (UI) | ✓ | ✓ | ✓ | | ✓ (for attachment text) | ✓ |
+| 1 **Check mail** (or `poll`) | | ✓ | | | ✓ (attachment names) | ✓ |
+| 2 **Review this message** → **Record intake** (UI) | ✓ | ✓ | ✓ | | ✓ (for attachment text) | ✓ |
 | 4 `propose` | ✓ | ✓ | ✓ | | | ✓ |
 | 5 approve (UI) | ✓ | | | | | ✓ |
 | 5 `send` / `Send live now` | ✓ | ✓ | | ✓ | | ✓ |
@@ -86,9 +86,10 @@ Per-stage gates, as the code enforces them:
 
 Two notes on this matrix:
 
-- `poll` does **not** need the live-test gate: it is a metadata read, and `PIER_GMAIL_LIVE_TEST` only changes
-  whether the poll also loads known threads, so replies already in a Pier thread are classified `known` rather
-  than merely excluded. Leave it on for the run so the reply correlation is exercised.
+- The mailbox check does **not** need the live-test gate: it is a metadata read. **Check mail** on the live
+  page and `poll` on the CLI run the same poll, and the page's check also loads the inquiry threads Pier has
+  sent on, so a reply already in one of them is filed under that inquiry as a detected reply. The CLI's `poll`
+  does that only with `PIER_GMAIL_LIVE_TEST=1`; leave it on for the run so both paths agree.
 - `followup-assess` takes a **follow-up** id, not an inquiry id.
 
 ## 4. Preconditions, once per run
@@ -165,17 +166,23 @@ spent, and when to stop.
   Subject `Summit Office Development SUM-104 - schematic design package for procurement`, body exactly
   [`project-email.txt`](demo/summit/project-email.txt), five attachments exactly as in
   [`docs/demo/summit`](demo/summit/README.md). No cover note.
-- **Do:** `npm run gc-gmail:local -- poll`
-- **Expected:** `Gmail supervised metadata poll: advanced`. Nothing is read yet and nothing is written.
+- **Do:** on `/projects/<bootstrap id>/gc/live`, press **Check mail** in the **Project inbox**. The page also
+  checks by itself when it opens and once a minute while it stays open. The CLI equivalent,
+  `npm run gc-gmail:local -- poll`, reads the same mailbox and records the same dispositions.
+- **Expected:** the inbox lists the message as a card with the sender, the subject, its received time, the
+  five attachment names and types, and how long it stays listed. Nothing has been read beyond headers: the
+  body and the attachments are read in stage 2. Nothing is written outside the pilot store.
 - **Spend:** none.
-- **Abort if:** the result is anything but `advanced`; or the message is excluded. A project-message row is a
-  **candidate** for 24 hours only — record it in stage 2 inside that window or re-send.
+- **Abort if:** the card shows a different sender or subject; or the message is not listed at all, which means
+  admission excluded it. An inbox row lives 24 hours — review it in stage 2 inside that window or re-send.
 
 ### Stage 2 — live intake in the UI
 
-- **Where:** `/projects/<bootstrap id>/gc/live` → **Live intake** card.
-- **Do:** paste the Gmail message id into **Gmail message ID** → **Read the retained body** → **Attest this
-  exact body** → tick "I reviewed this exact message…" → **Record intake**.
+- **Where:** `/projects/<bootstrap id>/gc/live` → **Project inbox** → the message card → **Review this
+  message**.
+- **Do:** **Review this message** → **Read this message** → read the From line, the subject, the five
+  attachment names and types and the exact body → tick "I read this exact body and these attachments…" →
+  **Record intake**. There is no message id to find, copy or type: the card is the message.
 - **Gates:** live-test, read, model, attachments (for text).
 - **Expected before spending:** the card's notice reads `…against the pilot ledger — $6 cap, $X left`.
   After recording: `Record intake` resolves to a message naming the package count and attachments read; the
@@ -239,10 +246,13 @@ npm run gc-gmail:local -- propose <messageId> <summitProjectId> steel steel-b <b
   the alias that received the mail if `Send mail as` is configured; otherwise reply from the base mailbox — the
   code accepts a plus-addressed contact's own base address, and the thread, references and attested Sent-copy
   Message-ID still decide. Nothing else is accepted.
-- **Do, per reply:** the card's **Record the inquiry reply** → paste the reply's Gmail message id → **Inspect
-  the retained text** → check From, Subject, exact body and **Body digest** → enter the counterpart's **Sent**
-  Message-ID (from their Sent copy) → tick "I compared this body digest…" → **Record and interpret this
-  reply**. Then **Review this reply** → tick → **Mark this reply reviewed**.
+- **Do, per reply:** press **Check mail** in the **Project inbox** so the reply is detected, then on that
+  package's card under **Replies to this inquiry** → **Review reply** → **Read this reply** → check the From
+  header, the Message-ID read from the message and **Gmail authentication** → read the exact body → tick →
+  **Record and interpret this reply**. Then **Review this reply** → tick → **Mark this reply reviewed**.
+  Nothing is pasted: the Message-ID is read from the reply itself and the record re-derives the thread, sender,
+  recipient and reference match before it writes. A reply Gmail did not authenticate is shown with a warning
+  and is still recordable on that match alone — the warning is part of the evidence.
 - **Gates:** record = live-test + read + model; review = live-test only.
 - **Expected:** the register gains cited `Lead weeks`, `Lead basis`, `Certainty`, `Exclusions`, `Unit price`,
   `Price currency`, `Price basis` with quotes and `Body lines N–M`; the reply stays unreviewed — feeding
