@@ -17,6 +17,12 @@ export function inboxFailure(error: unknown): ActionState {
   if (schemaIssue(message)) {
     return { ...INITIAL_ACTION_STATE, message: inboxCopy.failureUnreadable, conflict: false };
   }
+  if (/^Offline interpretation returned no verified proposal$/.test(message)) {
+    // The stage and rule that refused the model's answer, never its content, so the server log can say why.
+    const diagnostic = (error as { diagnostic?: unknown }).diagnostic;
+    if (typeof diagnostic === "string") console.error("Live intake not verified:", diagnostic);
+    return { ...INITIAL_ACTION_STATE, message: inboxCopy.failureUnverified, conflict: false };
+  }
   if (/^Attachment unreadable: /.test(message)) {
     return { ...INITIAL_ACTION_STATE,
       message: `Pier couldn't read the attachment “${message.slice("Attachment unreadable: ".length)}”, so nothing `
