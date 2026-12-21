@@ -36,6 +36,7 @@ export const pilotCopy = {
     research: "Market research",
     researchPending: "Pier is looking up current lead times for these packages.",
     researchNone: "No public market research was available for these packages.",
+    readingOff: "Pier is not set up to read documents yet, so it has not started on this message.",
     week: (week: number) => `Project week ${week}`,
     need: (week: number, date: string) => `needed week ${week}, ${date}`,
     readiness: (value: string) => readinessWords[value] ?? value,

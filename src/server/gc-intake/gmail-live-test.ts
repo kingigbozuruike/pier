@@ -52,6 +52,8 @@ export type LiveContext = {
   attachments?: boolean;
   /** Reading those attachments as documents is a further gate of its own. */
   documents?: boolean;
+  /** Why the document reader is off, when it is; the screen says one line and the log keeps this. */
+  documentsReason?: string;
   /** Originating file storage, needed only when an approved inquiry carries authorized documents. */
   store?: ObjectStore;
 };

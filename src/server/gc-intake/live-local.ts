@@ -218,7 +218,7 @@ async function buildLiveContext(actor: Actor, projectId: string | null): Promise
   const { directory, error } = await liveDirectory();
   const gates = liveActionPolicy();
   return { db, pilot, operator, binding, policy, ready, directory, directoryError: error, store: getObjectStore(),
-    attachments: gates.attachments, documents: gates.documents,
+    attachments: gates.attachments, documents: gates.documents, documentsReason: gates.documentsReason,
     policyError: signals.error,
     actor: { orgId: actor.orgId, userId: actor.userId, role: actor.role, displayName: actor.displayName, orgName: actor.orgName } };
 }

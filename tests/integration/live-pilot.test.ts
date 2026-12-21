@@ -1,14 +1,15 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, expect, it, vi } from "vitest";
 import type { LiveContext } from "../../src/server/gc-intake/gmail-live-test";
 import { closePool, getPool } from "../../src/server/db/pool";
-import { latestIntake, loadPilotProject, noticeFor } from "../../src/server/live-pilot/brief";
+import { latestIntake, loadPilotProject, noticeFor, pendingIntake } from "../../src/server/live-pilot/brief";
 import { advancePilot, readLostCopy, readingInFlight } from "../../src/server/live-pilot/advance";
 import { createBindingLiveContext } from "../../src/server/gc-intake/live-local";
-import { listPilotMailbox } from "../../src/server/live-pilot/mailbox";
+import { checkPilotMailbox, listPilotMailbox } from "../../src/server/live-pilot/mailbox";
+import { pilotCopy } from "../../src/server/live-pilot/copy";
 import { pilotOperatorAllowed, requirePilotOperator } from "../../src/server/live-pilot/screen";
 import { fixtureModel } from "../../src/server/live-pilot/offline-model";
 import { loadOfflineFixture, offlinePilot } from "../../src/server/live-pilot/offline-pilot";
@@ -74,6 +75,21 @@ async function cleanup() {
       `update projects set name = name || ' (this run)', job_reference = null
         where org_id = $1 and id = any($2::uuid[])`, [ORG_A, created],
     ).catch(() => undefined);
+    // A document's artifact id is derived from the message and its position, so a second scenario that
+    // approves the same email again would collide with the first one's row. The project rows stay (an
+    // audit row is immutable and names them); the documents this file stored do not.
+    const documents = await db.query<{ artifact_id: string }>(
+      `select artifact_id from gc_project_documents where org_id = $1 and project_id = any($2::uuid[])`,
+      [ORG_A, created]).catch(() => ({ rows: [] }));
+    const artifacts = documents.rows.map((row) => row.artifact_id);
+    await db.query(`delete from gc_document_readings where org_id = $1 and project_id = any($2::uuid[])`,
+      [ORG_A, created]).catch(() => undefined);
+    await db.query(`delete from gc_project_documents where org_id = $1 and project_id = any($2::uuid[])`,
+      [ORG_A, created]).catch(() => undefined);
+    if (artifacts.length) {
+      await db.query(`delete from artifacts where org_id = $1 and id = any($2::uuid[])`,
+        [ORG_A, artifacts]).catch(() => undefined);
+    }
     created.length = 0;
   }
   await db.query(`delete from gc_gmail_retention_health where singleton`).catch(() => undefined);
@@ -82,7 +98,8 @@ async function cleanup() {
   await db.query(`delete from audit_events where entity_type = 'gc_interpretation_budget'`).catch(() => undefined);
 }
 
-async function scenario(options: { authentication?: string; hold?: boolean; second?: boolean } = {}) {
+async function scenario(options: { authentication?: string; hold?: boolean; second?: boolean;
+  documents?: boolean } = {}) {
   const db = getPool();
   ledger.reservations = [];
   await cleanup();
@@ -94,13 +111,18 @@ async function scenario(options: { authentication?: string; hold?: boolean; seco
      on conflict (singleton) do update set worker_id = excluded.worker_id, healthy_at = excluded.healthy_at`,
     ["00000000-0000-4000-e000-000000000002"]);
   const fixture = await loadOfflineFixture(fixtureDir);
+  // Every run gets its own message id: an original document is immutable, and its stored artifact is
+  // keyed by the message it arrived on, so a run that reused an id could not store the same file twice.
+  const uniqueId = () => `msg_summit_project_${randomUUID().replaceAll("-", "").slice(0, 20)}`;
+  fixture.mailbox.messages[0] = { ...fixture.mailbox.messages[0]!, messageId: uniqueId(),
+    threadId: `thr_summit_project_${randomUUID().slice(0, 8)}` };
   if (options.authentication) {
     fixture.mailbox.messages[0] = { ...fixture.mailbox.messages[0]!, authentication: options.authentication };
   }
   // A second project message in the same mailbox, so "one at a time" is a state a test can stand on.
   if (options.second) {
-    fixture.mailbox.messages.push({ ...fixture.mailbox.messages[0]!,
-      messageId: "msg_summit_project_0002", threadId: "thr_summit_project_0002",
+    fixture.mailbox.messages.push({ ...fixture.mailbox.messages[0]!, messageId: uniqueId(),
+      threadId: `thr_summit_project_${randomUUID().slice(0, 8)}`,
       subject: "SUM-104 | Summit Office Development | revised package",
       receivedAt: "2026-12-16T16:40:00Z" });
   }
@@ -114,7 +136,7 @@ async function scenario(options: { authentication?: string; hold?: boolean; seco
       projects: [{ projectId: "00000000-0000-4000-8000-000000000001", jobIds: ["SUM-104"], expectedSenders: [],
         subjectPhrases: ["Summit Office Development"] }] },
     ready: async () => undefined, directory: [], store: await new LocalFileStore(path.join(store, "artifacts")),
-    attachments: true, documents: true,
+    attachments: true, documents: options.documents ?? true,
   };
   return { ctx, store };
 }
@@ -128,7 +150,7 @@ it("reads one message once, however many times the screen advances", async () =>
   // A reload, a second tab and a restart all run the same step; none of them pays for a second read.
   expect((await advancePilot(ctx, model())).state).toBe("quiet");
   expect((await advancePilot(ctx, model())).state).toBe("quiet");
-  const intakes = await getPool().query(`select id from gc_gmail_live_intakes where binding_id = $1`, [bindingId]);
+  const intakes = await getPool().query(`select 1 from gc_gmail_live_intakes where binding_id = $1`, [bindingId]);
   expect(intakes.rowCount).toBe(1);
   // One message is one interpretation plus one reading per readable document, and the real Summit
   // email carries four.
@@ -193,7 +215,7 @@ it("dismissing a notice leaves no project behind", async () => {
 it("holds a message from a sender Gmail could not vouch for instead of reading it", async () => {
   const { ctx, store } = await scenario({ authentication: "mx.google.com; spf=softfail smtp.mailfrom=halstead-pike.example" });
   expect((await advancePilot(ctx, model())).state).toBe("held");
-  const intakes = await getPool().query(`select id from gc_gmail_live_intakes where binding_id = $1`, [bindingId]);
+  const intakes = await getPool().query(`select 1 from gc_gmail_live_intakes where binding_id = $1`, [bindingId]);
   expect(intakes.rowCount).toBe(0);
   // A held message is not retried in a loop: the screen says so once and waits for a person.
   expect((await advancePilot(ctx, model())).state).toBe("held");
@@ -287,7 +309,7 @@ it("reads one project message at a time, and the next once the first is decided"
   if (!first) throw new Error("no intake");
   // A second message is in the mailbox, and nothing reads it while the first waits for a decision.
   expect((await advancePilot(ctx, model())).state).toBe("quiet");
-  expect((await getPool().query(`select id from gc_gmail_live_intakes where binding_id = $1`, [bindingId])).rowCount)
+  expect((await getPool().query(`select 1 from gc_gmail_live_intakes where binding_id = $1`, [bindingId])).rowCount)
     .toBe(1);
   await rejectNotice(ctx, noticeFor(first));
   expect((await advancePilot(ctx, model())).state).toBe("read");
@@ -299,7 +321,10 @@ it("reads one project message at a time, and the next once the first is decided"
 
 it("reports a read that died mid-call as a failure with its one retry", async () => {
   const { ctx, store } = await scenario();
-  const key = createHash("sha256").update("msg_summit_project_0001", "utf8").digest("hex");
+  // The check records the message without reading it, so the attempt below is about the real row.
+  await checkPilotMailbox(ctx);
+  const key = (await getPool().query<{ message_key: string }>(
+    `select message_key from gc_gmail_live_inbox_items where binding_id = $1`, [bindingId])).rows[0]!.message_key;
   const inFlight = async (minutesAgo: number) => {
     await getPool().query(
       `insert into gc_live_pilot_attempts (org_id,binding_id,message_key,attempts,outcome,last_error,updated_at,expires_at)
@@ -357,3 +382,61 @@ it("keeps reading the mailbox after a project is approved", async () => {
   await rm(store, { recursive: true, force: true });
 });
 
+
+it("shows a second email's notice above the project an earlier approval made", async () => {
+  const { ctx, store } = await scenario({ hold: true, second: true });
+  await rm(path.join(store, "hold.json"), { force: true });
+  expect((await advancePilot(ctx, model())).state).toBe("read");
+  const first = await pendingIntake(ctx);
+  if (!first) throw new Error("no intake");
+  const firstProject = await approveNotice(ctx, noticeFor(first));
+  created.push(firstProject);
+  // The earlier project stands under another name, as the real one does.
+  await getPool().query(`update projects set name = 'Harbor Point offices', job_reference = 'HP-9'
+    where id = $1`, [firstProject]);
+
+  expect((await advancePilot(ctx, model())).state).toBe("read");
+  // Both are true at once: the second message waits for a decision while the first project exists. The
+  // screen shows the notice first and the project behind it — that is the state the old order hid.
+  const second = await pendingIntake(ctx);
+  if (!second) throw new Error("no second intake");
+  expect(second.id).not.toBe(first.id);
+  expect(second.message_key).not.toBe(first.message_key);
+  expect(await pilotProjectId(ctx)).toBe(firstProject);
+
+  // Approving it creates the new project from the same email and the same four attachments, all read.
+  const secondProject = await approveNotice(ctx, noticeFor(second));
+  created.push(secondProject);
+  expect(secondProject).not.toBe(firstProject);
+  expect(await pilotProjectId(ctx)).toBe(secondProject);
+  const project = await loadPilotProject(avery, ctx, secondProject);
+  expect(project).toMatchObject({ name: "Summit Office Development", jobReference: "SUM-104",
+    location: "1180 Kestrel Parkway, Summit Ridge, Colorado",
+    stage: "Schematic design, about 60 percent complete" });
+  expect(project.documents).toHaveLength(4);
+  expect(project.documents.every((document) => document.readable)).toBe(true);
+  expect(project.packages.map((pkg) => pkg.code)).toEqual(["steel", "roofing", "cooling", "switchgear", "glazing"]);
+  expect(project.people.map((person) => person.name))
+    .toEqual(["Summit Ridge Development LLC", "Halstead & Pike Architects"]);
+  await rm(store, { recursive: true, force: true });
+});
+
+it("does not pay to read a message with documents when it cannot read documents", async () => {
+  const { ctx, store } = await scenario({ documents: false });
+  // Nothing is spent and nothing is recorded: this is the workspace's setting, not the message's fault.
+  expect((await advancePilot(ctx, model())).state).toBe("quiet");
+  expect((await getPool().query(`select 1 from gc_live_pilot_attempts where binding_id = $1`, [bindingId])).rowCount)
+    .toBe(0);
+  expect((await getPool().query(`select 1 from gc_gmail_live_intakes where binding_id = $1`, [bindingId])).rowCount)
+    .toBe(0);
+  expect(ledger.reservations).toEqual([]);
+  // The screen says one plain line and offers no retry: nothing is wrong with the message, so the
+  // message's one retry is not what would fix it.
+  expect(pilotCopy.project.readingOff).toMatch(/documents/);
+  expect(pilotCopy.project.readingOff).not.toMatch(/try again/i);
+
+  // Fixing the setting recovers the message by itself: the attempt it never spent is still there.
+  ctx.documents = true;
+  expect((await advancePilot(ctx, model())).state).toBe("read");
+  await rm(store, { recursive: true, force: true });
+});
