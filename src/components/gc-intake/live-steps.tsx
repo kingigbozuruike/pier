@@ -34,7 +34,8 @@ interface StepView {
   fields: StepField[];
   /** Named groups of fields, rendered as fieldsets in the order they are listed here. */
   groups?: { legend: string; names: string[] }[];
-  choices?: { name: string; legend: string; options: { value: string; label: string }[] };
+  /** A choice group; `after` places it directly under that field, so its dependent fields stay close. */
+  choices?: { name: string; legend: string; options: { value: string; label: string }[]; after?: string };
   select?: { name: string; label: string; options: { value: string; label: string }[] };
   attest: string;
   submit: string;
@@ -102,10 +103,10 @@ function stepsFor(steps: GcLiveStepsView, refId: string, members: { id: string; 
           hint: "Project week number the package is released", value: "16" },
         { name: "origin", label: "What week 1 is", source: "default",
           value: "Project week 1, the owner's notice to proceed" },
-        { name: "dependencyRationale", label: "How release and lead relate", source: "default",
+        { name: "dependencyRationale", label: "Why that release-to-lead relationship", source: "default",
           value: "Package dependency only: one lead after one release" },
-        { name: "dependencyWeeks", label: "Overlap", type: "number", suffix: "weeks", showWhen: { name: "dependency", value: "overlap" },
-          hint: "Weeks the lead starts into the release" },
+        { name: "dependencyWeeks", label: "Overlap weeks", type: "number", suffix: "weeks",
+          showWhen: { name: "dependency", value: "overlap" }, hint: "Weeks the lead starts into the release" },
         { name: "startRationale", label: "Why that release week", value: "Assumed release at the foundations milestone" },
         { name: "requiredRationale", label: "Where the need-by week comes from",
           value: "The required-on-site week the project documents cite" },
@@ -116,13 +117,13 @@ function stepsFor(steps: GcLiveStepsView, refId: string, members: { id: string; 
       groups: [
         { legend: "From the record", names: ["requiredWeek", "originalLeadWeeks"] },
         { legend: "Assumptions you are signing for",
-          names: ["startWeek", "origin", "dependencyRationale", "dependencyWeeks", "startRationale", "requiredRationale",
+          names: ["startWeek", "origin", "dependencyWeeks", "dependencyRationale", "startRationale", "requiredRationale",
             "leadRationale", "reason"] },
       ],
       choices: { name: "dependency", legend: "Release against lead time", options: [
         { value: "sequential", label: "Sequential — the lead starts when the release is complete" },
         { value: "overlap", label: "Overlap — the lead starts N weeks into the release" },
-        { value: "unknown", label: "Unknown — the documents do not say" }] },
+        { value: "unknown", label: "Unknown — the documents do not say" }], after: "origin" },
       attest: "I reviewed the need-by week, the cited lead time and the assumptions above.",
       pinned: `Reviewed reply digest ${steps.createBaseline.registerSha256.slice(0, 8)}`,
       rows: [{ label: "Package", value: steps.createBaseline.packageLabel },
@@ -278,11 +279,11 @@ function NumberedField({ field, form }: { field: StepField; form: "number" }) {
         {field.source === "record" ? "From the record" : "Default"}</Badge> : null}
       {dirty ? <span className="text-warning">Edited</span> : null}
     </span>
-    <span className="mt-1 flex items-center gap-2">
+    <span className="mt-1 flex w-full items-center gap-2 rounded border border-divider bg-panel px-2">
       {field.prefix ? <span aria-hidden="true" className="text-sm text-muted">{field.prefix}</span> : null}
       <input name={field.name} type="number" inputMode="numeric" min={0} required={field.required !== false}
         value={value} onChange={(event) => { setValue(event.target.value); setDirty(event.target.value !== (field.value ?? "")); }}
-        className="w-full rounded border border-divider bg-panel p-2" onBlur={() => setEdited(true)} data-edited={edited} />
+        className="w-full bg-transparent p-2 outline-none" onBlur={() => setEdited(true)} data-edited={edited} />
       {field.suffix ? <span aria-hidden="true" className="text-sm text-muted">{field.suffix}</span> : null}
     </span>
     {field.hint ? <span className="mt-1 block text-xs text-muted">{field.hint}</span> : null}
@@ -339,15 +340,20 @@ function StepDialog({ step, action, close }: { step: StepView; action: (state: A
         <dt className="text-xs text-muted">{row.label}</dt>
         <dd className="wrap-anywhere">{row.value}</dd>
       </div>)}</dl> : null}
-      {groups.map((group, index) => <div key={group.legend ?? `group-${index}`} className="space-y-3">
-        {index > 0 && choices ? choices : null}
-        {group.legend ? <fieldset className="space-y-3">
-          <legend className="text-sm font-semibold">{group.legend}</legend>
-          {group.fields.filter(visible).map(renderField)}
-        </fieldset> : group.fields.filter(visible).map(renderField)}
-        {index === 0 && !step.groups?.length && choices ? choices : null}
-      </div>)}
-      {!step.groups?.length && !choices ? null : null}
+      {groups.map((group, index) => {
+        const after = step.choices?.after;
+        const body = group.fields.filter(visible).flatMap((field) => {
+          const rendered = renderField(field);
+          return after === field.name && choices ? [rendered, <div key={`${field.name}-choices`}>{choices}</div>] : [rendered];
+        });
+        return <div key={group.legend ?? `group-${index}`} className="space-y-3">
+          {group.legend ? <fieldset className="space-y-3">
+            <legend className="text-sm font-semibold">{group.legend}</legend>
+            {body}
+          </fieldset> : body}
+        </div>;
+      })}
+      {!step.choices?.after && choices}
       {step.select ? <label className="block text-sm">
         <span className="text-xs text-muted">{step.select.label}</span>
         <select name={step.select.name} required defaultValue={step.select.options[0]?.value}
