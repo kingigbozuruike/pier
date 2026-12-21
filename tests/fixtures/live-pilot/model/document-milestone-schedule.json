@@ -1,0 +1,115 @@
+{
+  "document_type": "schedule",
+  "project": {
+    "name": null,
+    "job_reference": null,
+    "location": null,
+    "owner": null,
+    "architect": null,
+    "start_date": {
+      "line": 2,
+      "quote": "Notice to proceed; base building construction start,Preconstruction,1,2027-01-04",
+      "date": "2027-01-04"
+    }
+  },
+  "packages": [
+    {
+      "label": "Structural steel framing",
+      "code": "steel",
+      "need_by": {
+        "line": 14,
+        "quote": "package,steel,Structural steel framing,Phase 1-2,,,16,2027-04-19,48,2027-11-29",
+        "date": "2027-11-29",
+        "week": 48
+      },
+      "release_start": {
+        "line": 14,
+        "quote": "package,steel,Structural steel framing,Phase 1-2,,,16,2027-04-19,48,2027-11-29",
+        "date": "2027-04-19",
+        "week": 16
+      }
+    },
+    {
+      "label": "Roof assembly",
+      "code": "roofing",
+      "need_by": {
+        "line": 15,
+        "quote": "package,roofing,Roof assembly,Phase 1-2,,,30,2027-07-26,52,2027-12-27",
+        "date": "2027-12-27",
+        "week": 52
+      },
+      "release_start": {
+        "line": 15,
+        "quote": "package,roofing,Roof assembly,Phase 1-2,,,30,2027-07-26,52,2027-12-27",
+        "date": "2027-07-26",
+        "week": 30
+      },
+      "depends_on": {
+        "line": 15,
+        "quote": "package,roofing,Roof assembly,Phase 1-2,,,30,2027-07-26,52,2027-12-27,66,steel",
+        "code": "steel"
+      }
+    },
+    {
+      "label": "Cooling equipment",
+      "code": "cooling",
+      "need_by": {
+        "line": 16,
+        "quote": "package,cooling,Cooling equipment,Phase 2,,,24,2027-06-14,54,2028-01-10",
+        "date": "2028-01-10",
+        "week": 54
+      },
+      "release_start": {
+        "line": 16,
+        "quote": "package,cooling,Cooling equipment,Phase 2,,,24,2027-06-14,54,2028-01-10",
+        "date": "2027-06-14",
+        "week": 24
+      }
+    },
+    {
+      "label": "Electrical switchgear",
+      "code": "switchgear",
+      "need_by": {
+        "line": 17,
+        "quote": "package,switchgear,Electrical switchgear,Phase 1,,,26,2027-06-28,56,2028-01-24",
+        "date": "2028-01-24",
+        "week": 56
+      },
+      "release_start": {
+        "line": 17,
+        "quote": "package,switchgear,Electrical switchgear,Phase 1,,,26,2027-06-28,56,2028-01-24",
+        "date": "2027-06-28",
+        "week": 26
+      },
+      "depends_on": {
+        "line": 17,
+        "quote": "package,switchgear,Electrical switchgear,Phase 1,,,26,2027-06-28,56,2028-01-24,60,cooling",
+        "code": "cooling"
+      }
+    },
+    {
+      "label": "Curtain wall and glazing",
+      "code": "glazing",
+      "need_by": {
+        "line": 18,
+        "quote": "package,glazing,Curtain wall and glazing,Phase 2,,,30,2027-07-26,58,2028-02-07",
+        "date": "2028-02-07",
+        "week": 58
+      },
+      "release_start": {
+        "line": 18,
+        "quote": "package,glazing,Curtain wall and glazing,Phase 2,,,30,2027-07-26,58,2028-02-07",
+        "date": "2027-07-26",
+        "week": 30
+      },
+      "depends_on": {
+        "line": 18,
+        "quote": "package,glazing,Curtain wall and glazing,Phase 2,,,30,2027-07-26,58,2028-02-07,78,steel",
+        "code": "steel"
+      }
+    }
+  ],
+  "information_needed": [
+    "The schedule gives no quantity and no supplier for any package."
+  ]
+}

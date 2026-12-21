@@ -28,12 +28,14 @@ export async function seedPackagesFromReadings(actor: Actor, projectId: string,
   const packages = view.register.packages;
   let seeded = 0;
   for (const pkg of packages) {
-    const values: MergedValue<unknown>[] = [pkg.scope, pkg.quantity, pkg.needBy, pkg.dependsOn, pkg.readiness];
+    const values: MergedValue<unknown>[] = [pkg.scope, pkg.quantity, pkg.needBy, pkg.releaseStart, pkg.dependsOn,
+      pkg.readiness];
     const evidence = values.flatMap((value) => evidenceOf(value));
     const first = evidence[0];
     if (!first) continue;
     const code = packageToken.test(pkg.code) ? pkg.code : null;
     const needBy = one(pkg.needBy);
+    const releaseStart = one(pkg.releaseStart);
     const dependsOn = one(pkg.dependsOn);
     const readiness = one(pkg.readiness);
     const documents = [...new Map(evidence.map((item) => [`${item.document}:${item.line}:${item.quote}`,
@@ -41,12 +43,12 @@ export async function seedPackagesFromReadings(actor: Actor, projectId: string,
     const { rows } = await db.query<{ id: string }>(
       `insert into gc_package_register
          (org_id, project_id, label, package_code, code_verified, source_label, created_by, source,
-          need_by_date, need_by_week, depends_on, readiness, documents)
-       values ($1,$2,$3,$4,true,$5,$6,'documents',$7,$8,$9,$10,$11)
+          need_by_date, need_by_week, release_date, release_week, depends_on, readiness, documents)
+       values ($1,$2,$3,$4,true,$5,$6,'documents',$7,$8,$9,$10,$11,$12,$13)
        on conflict do nothing returning id`,
       [actor.orgId, projectId, pkg.label.slice(0, 200), code,
         `${first.document} · line ${first.line}`.slice(0, 200), actor.userId,
-        needBy?.date ?? null, needBy?.week ?? null,
+        needBy?.date ?? null, needBy?.week ?? null, releaseStart?.date ?? null, releaseStart?.week ?? null,
         dependsOn && packageToken.test(dependsOn) ? dependsOn : null,
         readiness, JSON.stringify(documents)],
     );

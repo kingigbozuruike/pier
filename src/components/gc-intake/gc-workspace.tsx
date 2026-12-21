@@ -2,17 +2,10 @@ import { AlertTriangle, ArrowLeft, Ban, CircleCheck, Clock, Download, FileText, 
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { Badge, Callout, Card, CardHeader, EmptyState, formatDateTime, PageHeader, type Tone } from "@/components/ui";
-import { LiveDraftActions, type LiveActionPolicyView, type LiveDraft } from "@/components/gc-intake/live-actions";
-import { LiveIntakes } from "@/components/gc-intake/live-intakes";
-import { ProjectInbox } from "@/components/gc-intake/live-inbox";
-import { LiveReplyStepRows } from "@/components/gc-intake/live-replies";
-import { LiveSteps } from "@/components/gc-intake/live-steps";
 import { ResearchNotes } from "@/components/gc-intake/research-notes";
 import type { ActionState } from "@/server/action-state";
-import { comparisonNote } from "@/server/gc-intake/supplier-comparison";
 import { assessRecordedAlternatives } from "@/server/gc-intake/workspace-alternatives";
 import { packageCountLine } from "@/server/gc-intake/workspace-summary";
-import type { LiveInboxItemView } from "@/server/gc-intake/live-inbox";
 import type {
   GcAuditEntry, GcPackageView, GcRevisionView, GcWorkspace,
 } from "@/server/gc-intake/workspace-read-model";
@@ -105,106 +98,6 @@ function codeText(pkg: GcPackageView) {
   return pkg.code ? "No package code · sheet label only" : "No package code";
 }
 
-function draftStatus(raw: string): LiveDraft["status"] {
-  const known: LiveDraft["status"][] = ["draft", "approved", "sending", "provider_accepted", "uncertain", "thread_mismatch", "expired"];
-  return known.includes(raw as LiveDraft["status"]) ? raw as LiveDraft["status"] : "uncertain";
-}
-
-function LivePilotCard({ pkg, actions, detected, expiresAt, asOf, projectId }: {
-  pkg: GcPackageView; actions: GcLiveActionSet;
-  /** Replies Pier found on this package's inquiry thread. */
-  detected: LiveInboxItemView[];
-  expiresAt: Date | null; asOf: Date; projectId: string }) {
-  const inquiry = pkg.inquiry;
-  const followup = pkg.followup;
-  const decision = pkg.decision;
-  const expires = inquiry?.expiresAt ?? expiresAt;
-  const expired = expires ? expires.getTime() <= asOf.getTime() : false;
-  return <Card>
-    <CardHeader title={`${pkg.name} · Live Gmail pilot actions`}
-      description={expired ? "The pilot rows for this package have expired; no approval or send is possible."
-        : "Exact approval and the existing live-gated send. Each action rechecks the digest, recipient and pinned basis."} />
-    <div className="space-y-4 p-4 text-sm">
-      {inquiry ? <section>
-        <h3 className="font-semibold">Initial inquiry</h3>
-        {inquiry.envelope ? <p className="text-xs text-muted">
-          {inquiry.envelope.package ? `Package ${inquiry.envelope.package.code} · ` : ""}
-          Recipient {inquiry.envelope.counterparty ? `${inquiry.envelope.counterparty.company} (${inquiry.envelope.counterparty.trade}) ·`
-            : ""} {inquiry.envelope.to} · subject “{inquiry.envelope.subject}” · see the exact message
-        </p>
-          : <p className="text-xs text-muted">The exact message is no longer retained.</p>}
-        <div className="mt-2"><LiveDraftActions draft={{
-          kind: "inquiry", refId: inquiry.id, sha256: inquiry.sha256, status: expired || inquiry.expired ? "expired" : inquiry.status,
-          recipient: inquiry.envelope?.to ?? "Not retained", subject: inquiry.envelope?.subject ?? "Not retained",
-          body: inquiry.envelope?.bodyText ?? "",
-          pinned: inquiry.registerReviewed ? "Reviewed Gmail register" : "Gmail proposal (unreviewed)",
-          receipt: inquiry.sent?.messageId ?? null,
-          attachments: inquiry.envelope?.attachments?.map((item) => `${item.filename} · ${item.contentType}`) ?? [],
-        }} policy={actions.policy} approve={actions.approve} send={actions.send} /></div>
-      </section> : null}
-      {!decision && !expired ? <p className="text-xs text-muted">
-        No follow-up yet. It needs a reviewed reply and an accepted forecast revision first; recording a pilot reply stays a
-        guarded operator step, not a browser action.
-      </p> : null}
-      {decision && followup ? <section>
-        <h3 className="font-semibold">Follow-up</h3>
-        <p className="text-xs text-muted">Pinned forecast revision {(followup.pinnedForecastRevisionId ?? followup.forecastRevisionId)?.slice(0, 8) ?? "not recorded"} ·
-          exact payload digest frozen</p>
-        <div className="mt-2"><LiveDraftActions draft={{
-          kind: "followup", refId: decision.id, sha256: decision.payloadSha256, status: expired ? "expired" : draftStatus(followup.status),
-          recipient: decision.payload.participant.email, subject: decision.payload.subject, body: decision.payload.body,
-          pinned: `Forecast revision ${(followup.pinnedForecastRevisionId ?? followup.forecastRevisionId)?.slice(0, 8) ?? "not recorded"}`,
-          receipt: followup.providerMessageId,
-        }} policy={actions.policy} approve={actions.approve} send={actions.send} /></div>
-        {followup.status === "provider_accepted" ? <a className="mt-2 inline-flex items-center gap-1.5 text-xs text-link hover:underline"
-          download href={`/projects/${projectId}/gc/live/followups/${followup.attemptId}/export`}>
-          <Download aria-hidden="true" className="size-3.5" /> Export this follow&#39;up evidence CSV</a> : null}
-      </section> : null}
-      {pkg.comparison ? <section>
-        <h3 className="font-semibold">Prices across counterparties</h3>
-        {pkg.comparison.state === "comparable" ? <>
-          <ul className="mt-1 space-y-1 text-xs">
-            {pkg.comparison.offers.map((offer) => <li key={offer.inquiryId}>
-              <span className="font-medium">{offer.amount} {offer.currency}</span> {offer.basis}
-              {" · "}{offer.counterparty.company}{" · "}{offer.counterparty.trade}
-              {offer.leadWeeks === null ? "" : ` · lead ${offer.leadWeeks} weeks`}
-              {" · "}<span className="text-muted">{offer.counterparty.address} · contact {offer.counterparty.id}</span>
-              {offer.quote ? <span className="block text-muted">“{offer.quote}”{offer.location ? ` · ${offer.location}` : ""}</span> : null}
-            </li>)}
-          </ul>
-          <p className="mt-1 text-xs text-muted">Lowest is {pkg.comparison.lowest.amount} {pkg.comparison.currency}
-            {" "}{pkg.comparison.basis}; the spread is {pkg.comparison.spread}. {pkg.comparison.note}</p>
-        </> : pkg.comparison.state === "incomparable" ? <>
-          <p className="mt-1 text-xs text-muted">{pkg.comparison.reason}</p>
-          <ul className="mt-1 space-y-1 text-xs">
-            {pkg.comparison.offers.map((offer) => <li key={offer.inquiryId}>
-              <span className="font-medium">{offer.counterparty.company}</span> ({offer.counterparty.id}) states{" "}
-              {offer.amount} {offer.currency} {offer.basis}
-              {offer.quote ? <span className="block text-muted">“{offer.quote}”{offer.location ? ` · ${offer.location}` : ""}</span> : null}
-            </li>)}
-          </ul>
-          <p className="mt-1 text-xs text-muted">{comparisonNote}</p>
-        </> : <p className="mt-1 text-xs text-muted">{pkg.comparison.reason}</p>}
-      </section> : null}
-      {pkg.steps && actions.step ? <LiveSteps steps={pkg.steps} refId={pkg.inquiry?.id ?? pkg.id}
-        enabled={!expired && actions.policy.approve} reason={actions.policy.reason} action={actions.step}
-        members={actions.members ?? []} /> : null}
-      {pkg.steps && actions.step && actions.inspect ? <LiveReplyStepRows steps={pkg.steps}
-        canReview={!expired && actions.policy.approve} canRecord={!expired && actions.policy.interpret && actions.readEnabled}
-        reviewReason={actions.policy.reason}
-        recordReason={!actions.readEnabled ? "Recording a reply needs the mail read gate as well." : actions.model.reason}
-        ledgerMicros={actions.model.ledgerMicros}
-        action={actions.step} inspect={actions.inspect} detected={detected} inbox={actions.inbox} /> : null}
-      {expired ? null : !actions.policy.approve ? <p className="text-xs text-muted">
-        Nothing here is enabled: the operator has not opened the local Gmail live-test gate for this workspace.
-      </p> : !actions.policy.send ? <p className="text-xs text-muted">
-        Live send stays closed until the operator also opens the mail read and send gates and configures the protected
-        trade directory whose approved contacts are the only test recipients. Approval never sends on its own.
-      </p> : null}
-    </div>
-  </Card>;
-}
-
 function StatusBadge({ status }: { status: GcPackageStatus }) {
   const { label, tone, Icon } = statusMeta[status];
   return <Badge tone={tone}><Icon aria-hidden="true" className="mr-1 size-3" />{label}</Badge>;
@@ -220,33 +113,6 @@ function Digests({ entries }: { entries: { label: string; value: string }[] }) {
   </details>;
 }
 
-export interface GcLiveActionSet {
-  /** Why the inbox has no project rule to recognise project mail by, when it has none. */
-  inboxRuleNote?: string | null;
-  approve: (state: ActionState, form: FormData) => Promise<ActionState>;
-  send: (state: ActionState, form: FormData) => Promise<ActionState>;
-  step?: (state: ActionState, form: FormData) => Promise<ActionState>;
-  inspect?: (state: ActionState, form: FormData) => Promise<ActionState>;
-  /** Projects the operator may link an intake to, shown by name and job reference. */
-  linkableProjects?: { id: string; name: string; jobReference: string | null }[];
-  /** Project members who can be asked for an internal confirmation. */
-  members?: { id: string; name: string }[];
-  /** The project inbox: check the mailbox, review one admitted message, record it, decide it. */
-  inbox?: {
-    check: (state: ActionState, form: FormData) => Promise<ActionState>;
-    inspect: (state: ActionState, form: FormData) => Promise<ActionState>;
-    record: (state: ActionState, form: FormData) => Promise<ActionState>;
-    /** A reply Pier detected on an inquiry thread: review it and record it from its own evidence. */
-    inspectReply: (state: ActionState, form: FormData) => Promise<ActionState>;
-    recordReply: (state: ActionState, form: FormData) => Promise<ActionState>;
-  };
-  /** Body-only live intake: the recorded intake list and its create/link/reject decision. */
-  intake?: { decide: (state: ActionState, form: FormData) => Promise<ActionState> };
-  model: { enabled: boolean; reason: string; ledgerMicros: number | null };
-  readEnabled: boolean;
-  policy: LiveActionPolicyView;
-}
-
 export interface ResearchPanelView {
   notes: StoredResearchNote[]; enabled: boolean; reason: string; canAct: boolean; projectId: string;
   costMicros: number | null;
@@ -254,24 +120,16 @@ export interface ResearchPanelView {
   review: (state: ActionState, form: FormData) => Promise<ActionState>;
 }
 
-export function GcWorkspaceView({ workspace, attentionOnly, liveActions, liveHref, registerHref, prepareHref, research }: {
-  workspace: GcWorkspace; attentionOnly: boolean; liveActions?: GcLiveActionSet; liveHref?: string;
+export function GcWorkspaceView({ workspace, attentionOnly, registerHref, research }: {
+  workspace: GcWorkspace; attentionOnly: boolean;
   /** Where this adapters own register CSV lives; the canonical route is the default. */
   registerHref?: string;
-  /** The screen that drafts trade inquiries from this project's cited packages. */
-  prepareHref?: string;
   research?: ResearchPanelView;
 }) {
   const base = `/projects/${workspace.project.id}/gc`;
   const anchor = workspace.packages.find((pkg) => pkg.baseline)?.baseline?.baseline.timeBasis.origin;
   const sourceNote = [...new Set(workspace.packages.map((pkg) => pkg.sourceLabel))].join(" · ");
   const decisionPackages = workspace.packages.filter((pkg) => pkg.baseline);
-  // The replies Pier detected, under the inquiry each one answers.
-  const repliesByInquiry = new Map<string, LiveInboxItemView[]>();
-  for (const item of workspace.liveInbox?.items ?? []) {
-    if (item.kind !== "inquiry_reply" || !item.reply) continue;
-    repliesByInquiry.set(item.reply.inquiryId, [...(repliesByInquiry.get(item.reply.inquiryId) ?? []), item]);
-  }
   return (
     <div className="space-y-5">
       <PageHeader
@@ -280,9 +138,7 @@ export function GcWorkspaceView({ workspace, attentionOnly, liveActions, liveHre
         </Link>}
         title="GC procurement workspace"
         description={<>{workspace.project.name}{workspace.project.jobReference ? <> · Job <span className="font-mono break-all">{workspace.project.jobReference}</span></> : null}</>}
-        actions={(workspace.packages.length || liveHref) ? <div className="flex flex-wrap items-center gap-2">
-          {liveHref ? <Link href={liveHref} className="btn btn-secondary">Live pilot</Link> : null}
-          {prepareHref ? <Link href={prepareHref} className="btn btn-primary">Prepare trade inquiries</Link> : null}
+        actions={workspace.packages.length ? <div className="flex flex-wrap items-center gap-2">
           {workspace.packages.length && (workspace.transport !== "live" || registerHref) ? <a className="btn btn-secondary" download
             href={registerHref ?? `${base}/register`}>
             <Download aria-hidden="true" className="size-4" /> Export CSV
@@ -310,11 +166,6 @@ export function GcWorkspaceView({ workspace, attentionOnly, liveActions, liveHre
             evidence: it carries these rows, and its retention is yours to manage.</p>
         </details>
       </Callout> : null}
-      {liveActions?.inbox && workspace.liveInbox ? <ProjectInbox inbox={workspace.liveInbox} asOf={workspace.asOf}
-        canCheck={liveActions.readEnabled} checkReason={liveActions.policy.reason}
-        canRecord={liveActions.policy.interpret && liveActions.readEnabled} ruleNote={liveActions.inboxRuleNote}
-        recordReason={liveActions.model.reason} ledgerMicros={liveActions.model.ledgerMicros}
-        action={liveActions.inbox.check} inspect={liveActions.inbox.inspect} record={liveActions.inbox.record} /> : null}
       <section id="register" aria-labelledby="register-heading" className="space-y-3 scroll-mt-24">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -332,9 +183,7 @@ export function GcWorkspaceView({ workspace, attentionOnly, liveActions, liveHre
           <PackageCards packages={workspace.packages} />
         </> : <Card><EmptyState title="No packages in the register">
           {attentionOnly ? "No package needs attention right now."
-            : workspace.transport === "live" && prepareHref
-              ? "Packages appear here once you prepare their trade inquiries. Use Prepare trade inquiries above."
-              : workspace.proposedFromDocuments
+            : workspace.proposedFromDocuments
               ? `${workspace.proposedFromDocuments.count} package${workspace.proposedFromDocuments.count === 1 ? " is" : "s are"} proposed from this project's documents and cited line by line. Open the documents to review them, then read the documents once more to put them in this register.`
               : "Read this project's documents to propose packages, or add a material package from the project page."}
         </EmptyState>
@@ -345,17 +194,6 @@ export function GcWorkspaceView({ workspace, attentionOnly, liveActions, liveHre
         </div> : null}</Card>}
       </section>
       {decisionPackages.map((pkg) => <DecisionDetail key={pkg.id} pkg={pkg} transport={workspace.transport} />)}
-      {liveActions?.intake ? <LiveIntakes intakes={workspace.liveIntakes ?? []}
-        rejected={workspace.rejectedIntakes ?? []} attachmentsEnabled={liveActions.policy.attachments}
-        documentsEnabled={liveActions.policy.documents}
-        projects={liveActions.linkableProjects ?? []}
-        canAct={liveActions.policy.approve} canRecord={liveActions.policy.interpret && liveActions.readEnabled}
-        reason={liveActions.policy.reason} recordReason={liveActions.model.reason}
-        ledgerMicros={liveActions.model.ledgerMicros} decide={liveActions.intake.decide} /> : null}
-      {liveActions ? workspace.packages.filter((pkg) => pkg.inquiry || pkg.decision).map((pkg) =>
-        <LivePilotCard key={`live-${pkg.id}`} pkg={pkg} actions={liveActions}
-          detected={repliesByInquiry.get(pkg.inquiry?.id ?? "") ?? []}
-          expiresAt={workspace.expiresAt} asOf={workspace.asOf} projectId={workspace.project.id} />) : null}
       {research ? <ResearchNotes notes={research.notes} enabled={research.enabled} reason={research.reason}
         canAct={research.canAct} projectId={research.projectId} run={research.run} review={research.review}
         costMicros={research.costMicros} /> : null}

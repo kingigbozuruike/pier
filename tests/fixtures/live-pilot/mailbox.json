@@ -1,0 +1,30 @@
+{
+  "messages": [
+    {
+      "messageId": "msg_summit_project_0001",
+      "threadId": "thr_summit_project_0001",
+      "from": "Dana Whitfield <dana.whitfield@halstead-pike.example>",
+      "subject": "SUM-104 | Summit Office Development | project package",
+      "authentication": "mx.google.com; dkim=pass header.i=@halstead-pike.example; spf=pass smtp.mailfrom=halstead-pike.example; dmarc=pass (p=REJECT) header.from=halstead-pike.example",
+      "receivedAt": "2026-12-16T16:20:00Z",
+      "attachments": [
+        {
+          "filename": "owner-program.pdf",
+          "path": "docs/demo/summit/owner-program.pdf",
+          "mimeType": "application/pdf"
+        },
+        {
+          "filename": "architect-schematic-design.pdf",
+          "path": "docs/demo/summit/architect-schematic-design.pdf",
+          "mimeType": "application/pdf"
+        },
+        {
+          "filename": "milestone-schedule.csv",
+          "path": "docs/demo/summit/milestone-schedule.csv",
+          "mimeType": "text/csv"
+        }
+      ],
+      "bodyFile": "tests/fixtures/live-pilot/project-email-body.txt"
+    }
+  ]
+}

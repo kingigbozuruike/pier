@@ -18,6 +18,8 @@ const maxBodyBytes = 4_096;
 const rules = {
   project_name: { kind: "project", label: "Project name" },
   job_reference: { kind: "project", label: "Job reference" },
+  location: { kind: "project", label: "Location" },
+  project_stage: { kind: "project", label: "Project phase" },
   scope: { kind: "both", label: "Scope" },
   lead_weeks: { kind: "reply", label: "Lead weeks" },
   lead_basis: { kind: "reply", label: "Lead basis" },

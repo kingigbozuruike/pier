@@ -5,7 +5,7 @@ import { getPool } from "../db/pool";
 import { requireGmailRetentionHealthy } from "../mail/gmail-pilot-retention";
 import { googleGmailLiveTestTransport } from "../mail/gmail-google-transport";
 import { getObjectStore } from "../storage/object-store";
-import type { LiveContext } from "./gmail-live-test";
+import type { LiveContext, LiveMailbox } from "./gmail-live-test";
 import type { ProjectSignal } from "./gmail-admission";
 import { GmailReadOnlyPilot } from "./gmail-readonly-pilot";
 import { anthropicPricing } from "./model-interpretation";
@@ -45,6 +45,31 @@ export function localLiveConfig(): LiveLocalConfig | null {
   return orgId && bindingId && mailboxAddress ? { orgId, bindingId, mailboxAddress } : null;
 }
 
+/**
+ * The offline mailbox: a fixture transport and a fixture model, for the browser run and the tests.
+ * It is only ever on with the dedicated pilot database and an explicit flag, and with it on there is
+ * no provider transport to call, so the gates it opens cannot reach a mailbox or a model.
+ */
+export function pilotOfflineEnabled(env: Record<string, string | undefined> = process.env): boolean {
+  return env.PIER_PILOT_OFFLINE === "1" && getConfig().mode === "local" && pilotDatabaseConfigured();
+}
+
+async function offlineMailbox(db: ReturnType<typeof getPool>): Promise<LiveMailbox> {
+  // The connected mailbox has a cleanup worker keeping its retention lease alive. An offline run has
+  // nothing to sweep, so the run itself keeps the same lease fresh: the pilot store still refuses to
+  // serve rows without one, and that check is not weakened for a fixture.
+  await db.query(
+    `insert into gc_gmail_retention_health (singleton, worker_id, healthy_at)
+     values (true, '00000000-0000-4000-e000-000000000001', clock_timestamp())
+     on conflict (singleton) do update set worker_id = excluded.worker_id, healthy_at = excluded.healthy_at`,
+  );
+  const dir = process.env.PIER_PILOT_FIXTURE_DIR?.trim() || ".pier-data/pilot-fixtures";
+  const { loadOfflineFixture, offlinePilot } = await import("../live-pilot/offline-pilot");
+  return offlinePilot(db, { dir: process.env.PIER_PILOT_OFFLINE_DIR?.trim() || ".pier-data/pilot-offline",
+    fixture: await loadOfflineFixture(dir),
+    mailboxAddress: localLiveConfig()?.mailboxAddress ?? "" });
+}
+
 /** The pilot store is a dedicated loopback database (`pier_gmail_local`), never the product database. */
 export function pilotDatabaseConfigured(): boolean {
   return isPilotDatabaseUrl(getConfig().databaseUrl);
@@ -67,6 +92,12 @@ export function liveActionPolicy(env: Record<string, string | undefined> = proce
     && !!env.ANTHROPIC_API_KEY;
   const modelReason = interpret ? ""
     : "Recording a reply needs the model gate, the confirmed Anthropic pricing line and an API key.";
+  // The offline mailbox answers from fixtures and never calls a provider, so the gates a fixture run
+  // needs are the ones it can honestly open; nothing behind them can reach a mailbox or a model.
+  if (pilotOfflineEnabled(env)) {
+    return { approve: true, send: true, read: true, interpret: true, attachments: true, documents: true,
+      documentsReason: "", reason: "", modelReason: "" };
+  }
   if (env.PIER_GMAIL_LOCAL_ENABLE !== "1" || env.PIER_GMAIL_LIVE_TEST !== "1") {
     return { approve: false, send: false, read, interpret: false, attachments, documents: attachments && reader.enabled,
       documentsReason: reader.reason, modelReason,
@@ -133,9 +164,10 @@ export async function liveProjectRuleNote(env: Record<string, string | undefined
  * excludes a new project's email before the operator ever sees it; the page says so rather than
  * showing an empty inbox as if nothing had arrived.
  */
-async function liveProjectSignals(projectId: string, path = read("PIER_GMAIL_POLICY_FILE")):
+async function liveProjectSignals(projectId: string | null, path = read("PIER_GMAIL_POLICY_FILE")):
   Promise<{ projects: ProjectSignal[]; error: string | null }> {
-  const fallback = [{ projectId, jobIds: [], expectedSenders: [], subjectPhrases: [] }];
+  const fallback = [{ projectId: projectId ?? "00000000-0000-4000-8000-000000000000", jobIds: [],
+    expectedSenders: [], subjectPhrases: [] }];
   if (!path) {
     return { projects: fallback, error: "No protected policy file is configured, so Pier has no project rule "
       + "to recognise project mail by." };
@@ -151,17 +183,23 @@ async function liveProjectSignals(projectId: string, path = read("PIER_GMAIL_POL
   }
 }
 
+/**
+ * The Live Pilot reads the mailbox once for the whole binding, so it has no project of its own when it
+ * starts: the signals it recognises project mail by are the ones the protected policy names, and the
+ * project it creates is chosen by its own approval rather than by which screen asked.
+ */
+export async function createBindingLiveContext(actor: Actor): Promise<LiveContext> {
+  return buildLiveContext(actor, null);
+}
+
 export async function createLiveContext(actor: Actor, projectId: string): Promise<LiveContext> {
+  return buildLiveContext(actor, projectId);
+}
+
+async function buildLiveContext(actor: Actor, projectId: string | null): Promise<LiveContext> {
   if (!liveWorkspaceConfigured()) throw new Error("The local Gmail live workspace is not configured for this database.");
   const config = localLiveConfig()!;
   if (config.orgId !== actor.orgId) throw new Error("The Gmail binding belongs to another tenant.");
-  const clientId = read("PIER_GMAIL_CLIENT_ID");
-  const clientSecret = read("PIER_GMAIL_CLIENT_SECRET");
-  const encodedKey = read("PIER_GMAIL_TOKEN_ENCRYPTION_KEY");
-  const encryptionKey = encodedKey ? Buffer.from(encodedKey, "base64") : Buffer.alloc(0);
-  if (!clientId || !clientSecret || encryptionKey.length !== 32 || encryptionKey.toString("base64") !== encodedKey) {
-    throw new Error("Live Gmail credentials are not configured.");
-  }
   const db = getPool();
   const operator = { userId: actor.userId, sessionId: randomUUID() };
   const binding = { orgId: config.orgId, bindingId: config.bindingId, email: config.mailboxAddress };
@@ -171,11 +209,25 @@ export async function createLiveContext(actor: Actor, projectId: string): Promis
     mailboxAddress: config.mailboxAddress, excludedLabels: ["SPAM", "TRASH", "DRAFT", "SENT"], knownThreads: [],
     projects: signals.projects,
   };
-  const pilot = new GmailReadOnlyPilot(db, {
-    operator, binding, clientId, clientSecret, encryptionKey, testSendGrant: true as const,
-  }, policy, googleGmailLiveTestTransport(globalThis.fetch, ready));
+  const pilot = pilotOfflineEnabled() ? await offlineMailbox(db) : new GmailReadOnlyPilot(db,
+    { operator, binding, ...gmailCredentials(), testSendGrant: true as const }, policy,
+    googleGmailLiveTestTransport(globalThis.fetch, ready));
   const { directory, error } = await liveDirectory();
+  const gates = liveActionPolicy();
   return { db, pilot, operator, binding, policy, ready, directory, directoryError: error, store: getObjectStore(),
+    attachments: gates.attachments, documents: gates.documents,
     policyError: signals.error,
     actor: { orgId: actor.orgId, userId: actor.userId, role: actor.role, displayName: actor.displayName, orgName: actor.orgName } };
+}
+
+/** The connected mailbox's own credentials; only the provider transport needs them. */
+function gmailCredentials() {
+  const clientId = read("PIER_GMAIL_CLIENT_ID");
+  const clientSecret = read("PIER_GMAIL_CLIENT_SECRET");
+  const encodedKey = read("PIER_GMAIL_TOKEN_ENCRYPTION_KEY");
+  const encryptionKey = encodedKey ? Buffer.from(encodedKey, "base64") : Buffer.alloc(0);
+  if (!clientId || !clientSecret || encryptionKey.length !== 32 || encryptionKey.toString("base64") !== encodedKey) {
+    throw new Error("Live Gmail credentials are not configured.");
+  }
+  return { clientId, clientSecret, encryptionKey };
 }

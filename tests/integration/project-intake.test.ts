@@ -191,8 +191,10 @@ it("opens a project from the short form and reads its documents into a cited reg
   expect(steel.needBy.state === "supported" ? steel.needBy.evidence.map((item) => item.document) : [])
     .toContain("summit-preliminary-schedule.csv");
   expect(steel.scope.state).toBe("conflicting");
+  // Both scopes are kept and the disagreement is flagged; the package list speaks first because it is
+  // the document that states what is bought, and the narrative's design intent follows.
   expect(steel.scope.state === "conflicting" ? steel.scope.alternatives.map((item) => item.value.text) : [])
-    .toEqual(["ordinary moment frames", "Hot-rolled structural frame for six storeys"]);
+    .toEqual(["Hot-rolled structural frame for six storeys", "ordinary moment frames"]);
   expect(steel.readiness.state === "supported" ? steel.readiness.value : null).toBe("schematic");
   expect(steel.ambiguities).toContain("Documents disagree about the scope.");
 

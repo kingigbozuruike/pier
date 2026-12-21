@@ -72,7 +72,14 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
             workspace={actor?.orgName}
             synthetic={local}
             intakeReview={intakeReview}
-            railFooter={railFooter}
+            pilot={pilot}
+            railFooter={pilot ? (
+              actor ? (
+                <form action={signOutOfPilot}>
+                  <button type="submit" className="btn btn-ghost btn-sm">Sign out</button>
+                </form>
+              ) : null
+            ) : railFooter}
           >
             {actor ? (
               children

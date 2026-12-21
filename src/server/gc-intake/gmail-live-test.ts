@@ -12,15 +12,28 @@ import { canonicalHash } from "../sourcing/canonical";
 import { readBodyPackageTable } from "./body-packages";
 import { admissionHeaders, type AdmissionPolicy } from "./gmail-admission";
 import { openGmailCandidateTextReview, type GmailCandidateTextSource } from "./gmail-candidate-text";
+import type { GmailReadOnlyConnector } from "../mail/gmail-readonly";
 import type { GmailReadOnlyPilot } from "./gmail-readonly-pilot";
 import { interpretationDiagnostic, interpretGmailText, type AnthropicMessages } from "./model-interpretation";
 import { isPackageCode } from "./proposal";
 import { returnByDate } from "./reply-clock";
 import { approvedRecipient, contactForPackage, replySenderMatches, type TradeDirectoryContact } from "./trade-directory";
 
+/**
+ * The parts of the mailbox a live step uses. The connected pilot is one implementation; the offline
+ * fixture transport the browser run and the tests use is another, so a screen can be exercised
+ * end to end without a provider call.
+ */
+export type LiveConnector = Pick<GmailReadOnlyConnector,
+  "inspectTestMessage" | "readTestText" | "listTestAttachments" | "readTestAttachment" | "sendTestMime">;
+export type LiveMailbox = {
+  pollRetained: GmailReadOnlyPilot["pollRetained"];
+  liveTest<T>(run: (connector: LiveConnector) => Promise<T>): Promise<T>;
+};
+
 export type LiveContext = {
   db: pg.Pool;
-  pilot: GmailReadOnlyPilot;
+  pilot: LiveMailbox;
   operator: GmailOperator;
   binding: GmailBinding;
   actor: Actor;
@@ -37,6 +50,8 @@ export type LiveContext = {
   policyError?: string | null;
   /** Reading the message's attachment parts needs its own gate, on top of the read and model gates. */
   attachments?: boolean;
+  /** Reading those attachments as documents is a further gate of its own. */
+  documents?: boolean;
   /** Originating file storage, needed only when an approved inquiry carries authorized documents. */
   store?: ObjectStore;
 };

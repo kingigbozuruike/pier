@@ -4,7 +4,6 @@ import { getSessionProvider } from "@/server/auth/session";
 import { getConfig } from "@/server/config";
 import { AppError } from "@/server/errors";
 import { canViewGcWorkspace } from "@/server/gc-intake/workspace-access";
-import { liveWorkspaceConfigured } from "@/server/gc-intake/live-local";
 import { loadGcWorkspace } from "@/server/gc-intake/workspace-read-model";
 import { needsAttention } from "@/server/gc-intake/workspace-summary";
 import { nativeNotFound } from "@/server/not-found";
@@ -31,7 +30,6 @@ export default async function GcWorkspacePage({ params, searchParams }: {
     ? { ...workspace, packages: workspace.packages.filter((pkg) => needsAttention({
       status: pkg.status, decision: pkg.decision?.status ?? null, followup: pkg.followup?.state ?? null })) }
     : workspace;
-  const liveHref = liveWorkspaceConfigured() ? `/projects/${projectId}/gc/live` : undefined;
   // Reading the documents is what proposes packages; when the register is still empty the page says
   // so and points at the cited list instead of asking for a demo.
   const proposedFromDocuments = workspace.packages.length ? null : await (async () => {
@@ -48,7 +46,7 @@ export default async function GcWorkspacePage({ params, searchParams }: {
     try { return await remainingInterpretationMicros(client); } catch { return null; } finally { client.release(); }
   };
   const notes = gate.enabled ? await listResearchNotes(getPool(), actor!.orgId, projectId).catch(() => []) : [];
-  return <GcWorkspaceView workspace={{ ...filtered, proposedFromDocuments }} attentionOnly={attentionOnly} liveHref={liveHref}
+  return <GcWorkspaceView workspace={{ ...filtered, proposedFromDocuments }} attentionOnly={attentionOnly}
     research={{ notes, enabled: gate.enabled, reason: gate.reason, canAct: gate.enabled, projectId,
       costMicros: await ledgerMicros(),
       run: runResearch.bind(null, projectId, "canonical"), review: reviewResearch.bind(null, projectId, "canonical") }} />;

@@ -34,7 +34,9 @@
     "pretest:integration": "npm run predev",
     "test:integration": "vitest run tests/integration",
     "test:e2e": "playwright test",
-    "demo:summit-documents": "tsx scripts/summit-demo-documents.ts"
+    "demo:summit-documents": "tsx scripts/summit-demo-documents.ts",
+    "pilot:fixture": "tsx scripts/pilot-fixture.ts",
+    "test:e2e:pilot": "playwright test --config=playwright.pilot.config.ts"
   },
   "dependencies": {
     "decimal.js": "^10.6.0",
