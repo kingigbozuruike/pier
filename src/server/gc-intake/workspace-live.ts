@@ -15,6 +15,7 @@ import {
 } from "./workspace-read-model";
 import { comparePackage } from "./live-comparison";
 import { listRejectedLiveIntakes, listLiveIntakes } from "./gmail-live-intake";
+import { listLiveInbox } from "./live-inbox";
 import { documentTypeLabels, storedReadingSchema } from "../project-intake/reading";
 import { releaseReadiness } from "./release-readiness";
 import { replyClock, type ReplyClock } from "./reply-clock";
@@ -60,7 +61,10 @@ interface InquiryRow {
   id: string;
   status: "draft" | "approved" | "sending" | "provider_accepted" | "uncertain";
   envelope: { from: string; to: string; subject: string; bodyText: string; projectId: string; returnBy?: string | null;
-    package?: { code: string; scope: string; needByWeek: number | null }; counterparty?: LiveCounterparty };
+    package?: { code: string; scope: string; needByWeek: number | null }; counterparty?: LiveCounterparty;
+    attachments?: { documentId: string; artifactId: string; filename: string; contentType: string; sha256: string;
+      byteSize: number }[];
+    readiness?: string | null };
   /** The pinned package and directory contact; null only on a row drafted before a contact was required. */
   package_code: string | null;
   contact_id: string | null;
@@ -450,7 +454,7 @@ export interface LiveWorkspaceSource {
 
 export function createLiveWorkspaceAdapter(ctx: LiveWorkspaceSource): GcWorkspaceAdapter {
   return {
-    label: "Live Gmail test pilot (expires ≤168h)",
+    label: "Live Gmail test pilot (expires in 7 days)",
     transport: "live",
     async load(actor, projectId) {
       if (actor.orgId !== ctx.binding.orgId) throw new Error("The Gmail binding belongs to another tenant.");
@@ -643,14 +647,19 @@ export function createLiveWorkspaceAdapter(ctx: LiveWorkspaceSource): GcWorkspac
       const rejectedIntakes = leaseHealthy
         ? (await listRejectedLiveIntakes(intakeCtx)).map((row) => toLiveIntakeView(row, attachments.get(row.id) ?? []))
         : [];
-      const label = leaseHealthy ? "Live Gmail test pilot (expires ≤168h)"
-        : "Live Gmail test pilot (content withheld: retention lease unavailable)";
+      // The inbox rows stay under the same lease as everything else here, so an unhealthy lease
+      // withholds them rather than showing a queue the page could not then act on. The inbox is this
+      // mailbox owner's own correspondence: the read is scoped to the signed-in operator, exactly as
+      // the pilot store scopes a mailbox to the user who connected it.
+      const liveInbox = await listLiveInbox({ db: ctx.db, binding: ctx.binding, ownerUserId: actor.userId }, projectId);
+      const label = leaseHealthy ? "Live Gmail test pilot (expires in 7 days)"
+        : "Live Gmail test pilot (message text not kept: mail retention is not running)";
       return {
         label, transport: "live",
         project,
         packages: sortPackages(packages), audit: packages.flatMap((pkg) => pkg.audit)
           .sort((a, b) => b.occurredAt.getTime() - a.occurredAt.getTime()).slice(0, 100),
-        liveIntakes, rejectedIntakes,
+        liveIntakes, rejectedIntakes, liveInbox,
         expiresAt: inquiries.rows.reduce<Date | null>((earliest, row) =>
           !earliest || row.expires_at < earliest ? row.expires_at : earliest, null), asOf: now,
       };

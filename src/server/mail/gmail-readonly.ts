@@ -5,9 +5,15 @@ export const gmailRedirectUri = "http://localhost:3210/oauth/gmail/callback";
 const readScope = "https://www.googleapis.com/auth/gmail.readonly";
 const sendScope = "https://www.googleapis.com/auth/gmail.send";
 const emailScope = "https://www.googleapis.com/auth/userinfo.email";
+/**
+ * The largest raw message the pilot will submit. A text inquiry is a few kilobytes; an inquiry that
+ * carries the documents its package cites stays far under this, and the transport refuses anything
+ * larger rather than streaming an unbounded body into the account.
+ */
+export const maxOutboundRawChars = 12 * 1024 * 1024;
 const tokenUrl = "https://oauth2.googleapis.com/token";
 const api = "https://gmail.googleapis.com/gmail/v1/users/me";
-const headers = ["From", "To", "Subject", "Message-ID", "In-Reply-To", "References"];
+const headers = ["From", "To", "Subject", "Date", "Message-ID", "In-Reply-To", "References", "Authentication-Results"];
 const providerId = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 const historyId = z.string().regex(/^\d{1,32}$/);
 const pageToken = z.string().min(1).max(2048);
@@ -82,6 +88,8 @@ const history = z.object({
 });
 const metadata = listing.extend({
   labelIds: z.array(z.string().max(128)).max(100).optional(),
+  /** Gmail's own arrival time in milliseconds since the epoch, when the field is asked for. */
+  internalDate: z.string().regex(/^\d{1,20}$/).optional(),
   payload: z.object({ headers: z.array(z.object({
     name: z.string().max(64), value: z.string().max(4096),
   })).max(32).optional() }).optional(),
@@ -217,6 +225,8 @@ export type GmailHeaderPage = Array<{
   threadId: string;
   labelIds: string[];
   headers: { name: string; value: string }[];
+  /** Gmail's arrival time for the message, when the provider states one. */
+  receivedAt?: Date | null;
 }>;
 
 export class GmailReadOnlyConnector {
@@ -353,16 +363,19 @@ export class GmailReadOnlyConnector {
   private async readHeaders(messageId: string, auth: RequestInit) {
     const message = new URL(`${api}/messages/${providerId.parse(messageId)}`);
     message.searchParams.set("format", "metadata");
-    message.searchParams.set("fields", "id,threadId,labelIds,payload(headers)");
+    message.searchParams.set("fields", "id,threadId,labelIds,internalDate,payload(headers)");
     for (const header of headers) message.searchParams.append("metadataHeaders", header);
     const response = await this.call(message, auth);
     if (response.status === 404) return null;
     const selected = await this.decode(response, metadata);
     if (selected.id !== messageId) throw new Error("Gmail message identity mismatch");
+    const millis = selected.internalDate === undefined ? Number.NaN : Number(selected.internalDate);
+    const receivedAt = Number.isSafeInteger(millis) && millis > 0 ? new Date(millis) : null;
     return {
       messageId, threadId: selected.threadId, labelIds: selected.labelIds ?? [],
       headers: (selected.payload?.headers ?? []).filter((header) =>
         headers.some((wanted) => wanted.toLowerCase() === header.name.toLowerCase())),
+      ...(receivedAt ? { receivedAt } : {}),
     };
   }
 
@@ -456,7 +469,9 @@ export class GmailReadOnlyConnector {
   }
 
   async sendTestMime(operator: GmailOperator, raw: string, ready: () => Promise<void>, dispatchable: () => Promise<void>, threadId?: string) {
-    if (!this.config.testSendGrant || !/^[A-Za-z0-9_-]{1,8192}$/.test(raw) ||
+    // A message may carry authorized documents, so the bound is the send size rather than a text-only
+    // message: the pilot's own attachment policy keeps a real inquiry far below it.
+    if (!this.config.testSendGrant || !new RegExp(`^[A-Za-z0-9_-]{1,${maxOutboundRawChars}}$`).test(raw) ||
         (threadId !== undefined && !/^[A-Za-z0-9_-]{1,128}$/.test(threadId))) throw new Error("Gmail send not submitted");
     let auth: RequestInit;
     try {

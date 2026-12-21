@@ -150,7 +150,7 @@ it("maps the pilot store into the workspace, approves exact drafts, and marks ex
 
   await getPool().query("delete from gc_gmail_retention_health");
   const withheld = await loadGcWorkspace(avery, projectId, createLiveWorkspaceAdapter({ db: getPool(), binding }));
-  expect(withheld.label).toContain("retention lease unavailable");
+  expect(withheld.label).toContain("mail retention is not running");
   for (const item of withheld.packages) {
     expect(item).toMatchObject({ baseline: null, current: null, decision: null, followup: null });
     expect(item.revisions).toEqual([]);

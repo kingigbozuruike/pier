@@ -291,6 +291,10 @@ for (const width of [1280, 390]) {
     const live = await context.request.get(`/projects/${projectId}/gc/live`, { maxRedirects: 0 });
     expect(live.status()).toBe(307);
     expect(live.headers()["location"]).toBe("/not-found");
+    // The screen that drafts trade inquiries sits behind the same gate, so it is not reachable here either.
+    const prepare = await context.request.get(`/projects/${projectId}/gc/live/inquiries`, { maxRedirects: 0 });
+    expect(prepare.status()).toBe(307);
+    expect(prepare.headers()["location"]).toBe("/not-found");
     await page.goto(`/projects/${projectId}/gc/live`);
     await expect(page.getByRole("heading", { name: "Not found", exact: true })).toBeVisible();
     await expect(page.getByText(/does not exist, or you do not have access/)).toBeVisible();

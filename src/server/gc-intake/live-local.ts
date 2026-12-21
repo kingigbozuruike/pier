@@ -4,7 +4,9 @@ import { getConfig } from "../config";
 import { getPool } from "../db/pool";
 import { requireGmailRetentionHealthy } from "../mail/gmail-pilot-retention";
 import { googleGmailLiveTestTransport } from "../mail/gmail-google-transport";
+import { getObjectStore } from "../storage/object-store";
 import type { LiveContext } from "./gmail-live-test";
+import type { ProjectSignal } from "./gmail-admission";
 import { GmailReadOnlyPilot } from "./gmail-readonly-pilot";
 import { anthropicPricing } from "./model-interpretation";
 import { readingEnabled } from "../project-intake/reading";
@@ -109,6 +111,46 @@ async function liveDirectory(path = read("PIER_GMAIL_POLICY_FILE")): Promise<{ d
   }
 }
 
+/**
+ * One sentence for the page when the inbox has no project rule it can trust, or null when it has one.
+ * A missing or unreadable protected policy leaves admission with no job id and no subject phrase, so
+ * project mail is excluded before it can be listed — the page has to say that out loud.
+ */
+export async function liveProjectRuleNote(env: Record<string, string | undefined> = process.env) {
+  const policyPath = env.PIER_GMAIL_POLICY_FILE?.trim() ?? "";
+  if (!policyPath) return "The protected pilot policy is not configured.";
+  try {
+    await readPilotPolicy(policyPath);
+    return null;
+  } catch {
+    return "The protected pilot policy could not be read.";
+  }
+}
+
+/**
+ * The project signals the protected policy names — its job ids and subject phrases — so the inbox can
+ * tell project mail from everything else. Without them the mailbox has no project rule and admission
+ * excludes a new project's email before the operator ever sees it; the page says so rather than
+ * showing an empty inbox as if nothing had arrived.
+ */
+async function liveProjectSignals(projectId: string, path = read("PIER_GMAIL_POLICY_FILE")):
+  Promise<{ projects: ProjectSignal[]; error: string | null }> {
+  const fallback = [{ projectId, jobIds: [], expectedSenders: [], subjectPhrases: [] }];
+  if (!path) {
+    return { projects: fallback, error: "No protected policy file is configured, so Pier has no project rule "
+      + "to recognise project mail by." };
+  }
+  try {
+    const policy = await readPilotPolicy(path);
+    const projects = policy.projects.map((entry) => ({ projectId: entry.projectId, jobIds: entry.jobIds,
+      expectedSenders: [], subjectPhrases: entry.subjectPhrases }));
+    return { projects: projects.length ? projects : fallback, error: null };
+  } catch {
+    return { projects: fallback, error: "The protected policy file could not be read, so Pier has no project rule "
+      + "to recognise project mail by." };
+  }
+}
+
 export async function createLiveContext(actor: Actor, projectId: string): Promise<LiveContext> {
   if (!liveWorkspaceConfigured()) throw new Error("The local Gmail live workspace is not configured for this database.");
   const config = localLiveConfig()!;
@@ -124,14 +166,16 @@ export async function createLiveContext(actor: Actor, projectId: string): Promis
   const operator = { userId: actor.userId, sessionId: randomUUID() };
   const binding = { orgId: config.orgId, bindingId: config.bindingId, email: config.mailboxAddress };
   const ready = async () => { await requireGmailRetentionHealthy(db); };
+  const signals = await liveProjectSignals(projectId);
   const policy = {
     mailboxAddress: config.mailboxAddress, excludedLabels: ["SPAM", "TRASH", "DRAFT", "SENT"], knownThreads: [],
-    projects: [{ projectId, jobIds: [], expectedSenders: [], subjectPhrases: [] }],
+    projects: signals.projects,
   };
   const pilot = new GmailReadOnlyPilot(db, {
     operator, binding, clientId, clientSecret, encryptionKey, testSendGrant: true as const,
   }, policy, googleGmailLiveTestTransport(globalThis.fetch, ready));
   const { directory, error } = await liveDirectory();
-  return { db, pilot, operator, binding, policy, ready, directory, directoryError: error,
+  return { db, pilot, operator, binding, policy, ready, directory, directoryError: error, store: getObjectStore(),
+    policyError: signals.error,
     actor: { orgId: actor.orgId, userId: actor.userId, role: actor.role, displayName: actor.displayName, orgName: actor.orgName } };
 }

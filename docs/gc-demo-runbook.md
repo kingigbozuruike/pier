@@ -46,7 +46,7 @@ Not built, and therefore not in this run: any comparison across packages (the co
 | `PIER_GMAIL_SEND_ENABLE=1` **and** `PIER_GMAIL_POLICY_FILE` naming the approved directory | any send, and only to an approved directory contact's address | 5, 10 |
 | `PIER_GMAIL_RETENTION_ENABLE=1` | the expiry sweep | the whole run |
 
-**Ledger.** One durable $6.00 cap (`interpretationCapMicros`) covers every interpretation in this run: the intake, one charge per proposed inquiry (the steel package's two trades are two proposals), the reply, and the follow-up reply. Each call reserves its worst case before the provider call and refuses rather than overspending, so check the remaining balance in the intake card's ledger line before starting and expect six charges: the intake, two inquiry proposals, two replies and the follow-up reply.
+**Ledger.** One durable $6.00 cap (`interpretationCapMicros`) covers every metered call in this run: the intake, one drafting call per prepared inquiry (the steel package's two trades are two drafts), the reply, and the follow-up reply. Each call reserves its worst case before the provider call and refuses rather than overspending, so check the remaining balance in the intake card's ledger line before starting and expect eight charges: the intake, two inquiry drafts, two replies, the follow-up reply and the follow-up drafting call.
 
 **The approved directory.** Before the run, the operator's protected policy file names the projects and the directory artifact — `{"projects": [...], "directoryFile": "docs/demo/summit/trade-directory.csv"}`. The [directory](demo/summit/trade-directory.csv) is the one the GC imported: seven firms keyed by `trade_code`, six `approved` and one `pending`, each on a plus-addressed alias of the founder-controlled inbox, so two approved steel firms (`steel-a` Kestrel Iron Works, `steel-b` Ridgeline Steel) can answer the same package from one real mailbox. `status` is the eligibility rule and the approved addresses are the whole send allowlist. Because Gmail cannot send from a `+` alias, a reply from `kingparamount101@gmail.com` on the thread of an inquiry sent to `kingparamount101+steel-a@gmail.com` is that contact's reply — the thread, the references and the attested Sent-copy Message-ID still decide, and a reply from any other tag, mailbox or domain is quarantined. Both the CLI and the browser read that one policy and artifact; see [the live test doc](gc-gmail-live-test.md#counterparties-and-the-approved-trade-directory).
 
@@ -68,7 +68,7 @@ Each step names where it happens, what it needs, what a correct result looks lik
 ### 2. Live intake — one interpretation, one decision
 
 - **Where:** `/projects/<projectId>/gc/live`, the **Live intake** card.
-- **Do:** paste the Gmail message ID, **Inspect a message** (reads the retained body behind the read gate and shows From, Subject, Message-ID, thread and body digest), **Attest this exact body**, then **Record intake**.
+- **Do:** in the **Project inbox**, press **Check mail** (Pier checks the mailbox itself on the button, when the page opens and once a minute while it stays open) and press **Review this message** on the message card. The review reads the retained body behind the read gate and shows From, Subject, the exact body and its digest; tick the confirmation and press **Record intake**. No message id is shown, copied or typed anywhere on this path.
 - **Gates:** live-test, read, model.
 - **Expected:** the card shows the ledger line with the remaining balance before recording; after recording, the interpreted facts (project name, job reference) with their quotes and `artifact · location`, the packages read from the body table (or from a readable attachment, located `Attachment <name> · line N`), any attachments with their type, size, digest and the text read from them, and the three digests under "Show full digests". The decision then offers **Create a project** (name and job reference prefilled from the interpretation and editable), **Link an existing project** (a project picker by name and job reference) and **Reject**; each needs a reason and the exact-digest attestation.
 - **Abort if:** the digest shown is not the digest attested, the ledger refuses the call, or the model returns facts the body does not carry — stop and keep the row undecided rather than approving a guess.
@@ -82,22 +82,39 @@ Each step names where it happens, what it needs, what a correct result looks lik
 - **Abort if:** a package appears that the body table does not contain.
 - **Live data, deterministic read.** Spends nothing.
 
-### 4. Inquiry proposal and exact approval
+### 4. Prepare the inquiries, then approve them exactly
 
-- **Where:** CLI `propose`, then the workspace.
+- **Where:** **Prepare trade inquiries** on `/gc/live` — the button beside **Live pilot** — then the workspace.
 
-```sh
-npm run gc-gmail:local -- propose <messageId> <projectId> steel steel-a <bodySha256>
-npm run gc-gmail:local -- propose <messageId> <projectId> steel steel-b <bodySha256>
-```
+The screen reads the project's own register, which its documents built: one row per cited package with the scope
+line, the document line it came from, the required-on-site date, the design maturity and what the documents leave
+open. Beside each package are the approved directory contacts that may be invited on it, preferred first, with
+the recommended one already ticked. On steel both approved firms are offered — `steel-a` preferred and `steel-b`
+the alternate — because two independent answers are what makes a like-for-like comparison possible; `rebar` is
+`pending` and never appears as a choice. Ticking contacts and pressing **Prepare inquiries** drafts one inquiry
+per contact: a model-written opening grounded in the cited scope, need-by and maturity, the facts it rests on,
+the five one-line questions and the return-by date. Nothing is sent, and each draft still needs its own approval.
 
-One command per package per approved contact: the steel package asks both approved steel firms (`steel-a` preferred, `steel-b` the alternate, invited deliberately), which is what makes a like-for-like comparison possible; no other package needs a second. `rebar` is `pending` in the directory and cannot be invited at all.
+- **Gates:** live-test, model (one drafting call per inquiry), the protected directory.
+- **Expected:** one draft per ticked contact, each naming its package, its contact and the documents it carries,
+  with a subject like `Summit Office Development (SUM-104) - Structural steel framing: preliminary lead time and
+  budget`. The workspace then shows each draft with **Review exact inquiry**.
+- **Then:** **Review exact inquiry** → read the recipient, subject, body and attachments → tick the attestation →
+  **Approve exact inquiry**. Nothing is sent; approval writes the digest.
+- **Abort if:** a package appears that the documents do not cite, a contact appears that the directory does not
+  approve for that package, the draft invented a figure, or the page shows a stale digest — approving a stale
+  digest is refused by design and is a stop signal, not a retry.
+- **Live.** One metered drafting call per inquiry against the same $6 cap.
 
-- **Gates:** live-test, read, model; the protected directory.
-- **Expected:** the proposed envelope names the package (with the scope and need-by week copied from the message's own body table), the approved contact's trade code, company, trade and allowlisted address, the subject, body and no attachments, and the live transport mode. The register shows each request with "No return-by date: nothing sent". The return-by date is five working days after the draft instant and is frozen in the approved body and digest. A second proposal for the same package and the same contact is refused; a different contact is a separate inquiry with its own approval and digest.
-- **Then approve in the UI:** **Review exact inquiry** → **Approve** (nothing is sent) → the digest is written to the row.
-- **Abort if:** the recipient is not an approved directory address, the envelope names no package or contact, the body carries an attachment, or the page shows a stale digest — approving a stale digest is refused by design and is a stop signal, not a retry.
-- **Live.** One charge against the $6 cap.
+- **Recovery path:** the CLI writes the same draft from the message's own body table instead of the register —
+  `npm run gc-gmail:local -- propose <messageId> <projectId> <packageCode> <contactId> <bodySha256>` — for a run
+  whose documents were not read.
+
+### 4a. Earlier projects: an inquiry from the message's body table
+
+A project whose intake ran without the document reader has no cited scope, so the prepare screen falls back to
+the package table in the message body. Everything after the draft is identical: the same approval, the same send,
+the same digest. This is the only path that needs the CLI, and only when the screen has no cited package to offer.
 
 ### 5. Live send
 
@@ -110,7 +127,7 @@ One command per package per approved contact: the steel package asks both approv
 ### 6. The reply is recorded and reviewed
 
 - **Where:** the workspace reply form.
-- **Do:** the counterpart replies in the same thread; the operator enters the reply's Gmail message ID, inspects the retained body, attests the counterpart's Sent-Copy Message-ID against that body digest, and records. Gmail will not send from a `+` alias without a verified Send-mail-as, so the pilot trades answer from the plain base mailbox; the reply is attributed to the directory contact whose inquiry thread it answers, never by sender alone. Reviewing is a separate step that attests the recorded digest.
+- **Do:** the counterpart replies in the same thread; **Check mail** in the **Project inbox** detects the reply and lists it under that inquiry, and **Review reply** shows the sender header, the Message-ID read from the reply itself and Gmail's authentication result for the sender beside the exact body and its digest. The operator confirms once and records. Gmail will not send from a `+` alias without a verified Send-mail-as, so the pilot trades answer from the plain base mailbox; the reply is attributed to the directory contact whose inquiry thread it answers, never by sender alone. Reviewing is a separate step that attests the recorded digest.
 - **Gates:** live-test, read, model.
 - **Expected:** the correlated reply keeps the cited lead, basis, certainty and exclusions with their quotes, and stays unreviewed — feeding no forecast — until the review step is accepted.
 - **Abort if:** the reply is quarantined (wrong thread, a sender that is neither the contact's address nor its base mailbox, or wrong references), the reply cites no lead figure, or the attestation digest does not match. An uncited acknowledgement cannot consume the reply slot.
@@ -152,13 +169,12 @@ npm run gc-gmail:local -- followup-assess <inquiryId>
 - **Abort if:** an option implies a comparison across counterparties or a price — neither is recorded, so it cannot be shown honestly.
 - **Deterministic.** Spends nothing.
 
-### 10. Follow-up approval and send
+### 10. Follow-up drafting, approval and send
 
-- **Where:** the workspace follow-up card.
-
-```sh
-npm run gc-gmail:local -- followup-draft <inquiryId> <forecastRevisionId> "<objective>" "<selection>" body.txt
-```
+- **Where:** the workspace follow-up card → **Draft the follow-up** (objective, next question and an editable
+  body), then **Review exact follow-up** → **Approve exact follow-up** → **Send live now**. The CLI still writes
+  the same draft from a file for recovery:
+  `npm run gc-gmail:local -- followup-draft <inquiryId> <forecastRevisionId> "<objective>" "<selection>" body.txt`.
 
 - **Gates:** live-test for the draft, then approve (nothing sent) and **Approve and send live** for the one threaded send with `PIER_GMAIL_SEND_ENABLE=1`.
 - **Expected:** the draft pins the prior revision and the current accepted revision; approval writes the exact digest; the send goes once into the existing thread and the receipt is stored. The clock reads "Follow-up: nothing sent" until that send is accepted. **One inquiry holds one open follow-up at a time**: once this one is sent, a second, narrower question can be drafted on the same inquiry (the alternate-mill challenge), and the screen shows the newest; two unsent drafts can never exist together.
@@ -194,12 +210,9 @@ npm run gc-gmail:local -- followup-close <followupId> <forecastRevisionId> <asse
 
 ### 13. Register CSV and audit history
 
-- **Where:** the live screen's **Export CSV** button, or the CLI for one inquiry at a time.
-
-```sh
-npm run gc-gmail:local -- forecast-export <inquiryId> > register.csv
-npm run gc-gmail:local -- followup-export <followupId> > followup-register.csv
-```
+- **Where:** **Export CSV** on `/gc/live` for the project's register, and **Export this follow-up evidence CSV**
+  on the package card for one follow-up's reply, revision, assessment and closure. Both are one click; the CLI
+  (`forecast-export <inquiryId>`, `followup-export <followupId>`) writes the same tables for recovery.
 
 - **Expected:** **Export CSV** on `/gc/live` downloads `/projects/<projectId>/gc/live/register`, built from the same read model the screen renders, so every row and column matches what was on screen — `package_code`, `baseline_lead_weeks`, `need_by_week`, `current_forecast_week`, `variance_to_need`, `reply_clock`, `transport` and the rest. The CLI exports carry the same values for one inquiry and include `reply_received_at` only when a reply actually answered the request the clock reads, and `days_before_return_by` as a signed number. On the live pilot screen, **Audit history** lists the recorded actions with actor and time, across every follow-up attempt.
 - **Honest limit:** the CSV is a file, not a pilot row: it does not expire with the store, so protecting and deleting it is the operator's job. The canonical `/gc/register` still exports only canonical rows.

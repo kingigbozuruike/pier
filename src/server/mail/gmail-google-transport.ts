@@ -1,4 +1,4 @@
-import { gmailAttachmentFields, gmailTextFields, type GmailProviderRequest } from "./gmail-readonly";
+import { gmailAttachmentFields, gmailTextFields, maxOutboundRawChars, type GmailProviderRequest } from "./gmail-readonly";
 
 function allowed(url: URL, method: string) {
   if (url.username || url.password || url.hash || url.search) return false;
@@ -8,9 +8,9 @@ function allowed(url: URL, method: string) {
     (origin === "https://gmail.googleapis.com" && method === "GET" && pathname === "/gmail/v1/users/me/profile");
 }
 
-const headerFields = ["From", "To", "Subject", "Message-ID", "In-Reply-To", "References"];
+const headerFields = ["From", "To", "Subject", "Date", "Message-ID", "In-Reply-To", "References", "Authentication-Results"];
 const historyFields = "history(messagesAdded(message(id,threadId)),id),nextPageToken,historyId";
-const messageFields = "id,threadId,labelIds,payload(headers)";
+const messageFields = "id,threadId,labelIds,internalDate,payload(headers)";
 
 function metadataLimit(url: URL, method: string) {
   if (method !== "GET" || url.origin !== "https://gmail.googleapis.com" || url.username || url.password || url.hash) return 0;
@@ -110,8 +110,9 @@ export function googleGmailLiveTestTransport(
       [...params.keys()].length === 1 && params.getAll("fields").length === 1 && params.get("fields") === "data,size";
     const attachment = attachmentParts || attachmentBytes;
     const outbound = method === "POST" && url.href === "https://gmail.googleapis.com/gmail/v1/users/me/messages/send" &&
-      typeof init.body === "string" && init.body.length <= 9000 &&
-      /^\{"raw":"[A-Za-z0-9_-]{1,8192}"(?:,"threadId":"[A-Za-z0-9_-]{1,128}")?\}$/.test(init.body);
+      typeof init.body === "string" && init.body.length <= maxOutboundRawChars + 256 &&
+      new RegExp(`^\\{"raw":"[A-Za-z0-9_-]{1,${maxOutboundRawChars}}"` + `(?:,"threadId":"[A-Za-z0-9_-]{1,128}")?\\}$`)
+        .test(init.body);
     if (!text && !attachment && !outbound) return metadata(url, init);
     await ready();
     if (text || attachment) {
