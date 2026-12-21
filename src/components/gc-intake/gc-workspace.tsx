@@ -110,10 +110,11 @@ function draftStatus(raw: string): LiveDraft["status"] {
   return known.includes(raw as LiveDraft["status"]) ? raw as LiveDraft["status"] : "uncertain";
 }
 
-function LivePilotCard({ pkg, actions, detected, expiresAt, asOf }: { pkg: GcPackageView; actions: GcLiveActionSet;
+function LivePilotCard({ pkg, actions, detected, expiresAt, asOf, projectId }: {
+  pkg: GcPackageView; actions: GcLiveActionSet;
   /** Replies Pier found on this package's inquiry thread. */
   detected: LiveInboxItemView[];
-  expiresAt: Date | null; asOf: Date }) {
+  expiresAt: Date | null; asOf: Date; projectId: string }) {
   const inquiry = pkg.inquiry;
   const followup = pkg.followup;
   const decision = pkg.decision;
@@ -138,6 +139,7 @@ function LivePilotCard({ pkg, actions, detected, expiresAt, asOf }: { pkg: GcPac
           body: inquiry.envelope?.bodyText ?? "",
           pinned: inquiry.registerReviewed ? "Reviewed Gmail register" : "Gmail proposal (unreviewed)",
           receipt: inquiry.sent?.messageId ?? null,
+          attachments: inquiry.envelope?.attachments?.map((item) => `${item.filename} · ${item.contentType}`) ?? [],
         }} policy={actions.policy} approve={actions.approve} send={actions.send} /></div>
       </section> : null}
       {!decision && !expired ? <p className="text-xs text-muted">
@@ -154,6 +156,9 @@ function LivePilotCard({ pkg, actions, detected, expiresAt, asOf }: { pkg: GcPac
           pinned: `Forecast revision ${(followup.pinnedForecastRevisionId ?? followup.forecastRevisionId)?.slice(0, 8) ?? "not recorded"}`,
           receipt: followup.providerMessageId,
         }} policy={actions.policy} approve={actions.approve} send={actions.send} /></div>
+        {followup.status === "provider_accepted" ? <a className="mt-2 inline-flex items-center gap-1.5 text-xs text-link hover:underline"
+          download href={`/projects/${projectId}/gc/live/followups/${followup.attemptId}/export`}>
+          <Download aria-hidden="true" className="size-3.5" /> Export this follow&#39;up evidence CSV</a> : null}
       </section> : null}
       {pkg.comparison ? <section>
         <h3 className="font-semibold">Prices across counterparties</h3>
@@ -249,10 +254,12 @@ export interface ResearchPanelView {
   review: (state: ActionState, form: FormData) => Promise<ActionState>;
 }
 
-export function GcWorkspaceView({ workspace, attentionOnly, liveActions, liveHref, registerHref, research }: {
+export function GcWorkspaceView({ workspace, attentionOnly, liveActions, liveHref, registerHref, prepareHref, research }: {
   workspace: GcWorkspace; attentionOnly: boolean; liveActions?: GcLiveActionSet; liveHref?: string;
   /** Where this adapters own register CSV lives; the canonical route is the default. */
   registerHref?: string;
+  /** The screen that drafts trade inquiries from this project's cited packages. */
+  prepareHref?: string;
   research?: ResearchPanelView;
 }) {
   const base = `/projects/${workspace.project.id}/gc`;
@@ -275,6 +282,7 @@ export function GcWorkspaceView({ workspace, attentionOnly, liveActions, liveHre
         description={<>{workspace.project.name}{workspace.project.jobReference ? <> · Job <span className="font-mono break-all">{workspace.project.jobReference}</span></> : null}</>}
         actions={(workspace.packages.length || liveHref) ? <div className="flex flex-wrap items-center gap-2">
           {liveHref ? <Link href={liveHref} className="btn btn-secondary">Live pilot</Link> : null}
+          {prepareHref ? <Link href={prepareHref} className="btn btn-primary">Prepare trade inquiries</Link> : null}
           {workspace.packages.length && (workspace.transport !== "live" || registerHref) ? <a className="btn btn-secondary" download
             href={registerHref ?? `${base}/register`}>
             <Download aria-hidden="true" className="size-4" /> Export CSV
@@ -302,6 +310,11 @@ export function GcWorkspaceView({ workspace, attentionOnly, liveActions, liveHre
             evidence: it carries these rows, and its retention is yours to manage.</p>
         </details>
       </Callout> : null}
+      {liveActions?.inbox && workspace.liveInbox ? <ProjectInbox inbox={workspace.liveInbox} asOf={workspace.asOf}
+        canCheck={liveActions.readEnabled} checkReason={liveActions.policy.reason}
+        canRecord={liveActions.policy.interpret && liveActions.readEnabled} ruleNote={liveActions.inboxRuleNote}
+        recordReason={liveActions.model.reason} ledgerMicros={liveActions.model.ledgerMicros}
+        action={liveActions.inbox.check} inspect={liveActions.inbox.inspect} record={liveActions.inbox.record} /> : null}
       <section id="register" aria-labelledby="register-heading" className="space-y-3 scroll-mt-24">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -319,7 +332,9 @@ export function GcWorkspaceView({ workspace, attentionOnly, liveActions, liveHre
           <PackageCards packages={workspace.packages} />
         </> : <Card><EmptyState title="No packages in the register">
           {attentionOnly ? "No package needs attention right now."
-            : workspace.proposedFromDocuments
+            : workspace.transport === "live" && prepareHref
+              ? "Packages appear here once you prepare their trade inquiries. Use Prepare trade inquiries above."
+              : workspace.proposedFromDocuments
               ? `${workspace.proposedFromDocuments.count} package${workspace.proposedFromDocuments.count === 1 ? " is" : "s are"} proposed from this project's documents and cited line by line. Open the documents to review them, then read the documents once more to put them in this register.`
               : "Read this project's documents to propose packages, or add a material package from the project page."}
         </EmptyState>
@@ -330,11 +345,6 @@ export function GcWorkspaceView({ workspace, attentionOnly, liveActions, liveHre
         </div> : null}</Card>}
       </section>
       {decisionPackages.map((pkg) => <DecisionDetail key={pkg.id} pkg={pkg} transport={workspace.transport} />)}
-      {liveActions?.inbox && workspace.liveInbox ? <ProjectInbox inbox={workspace.liveInbox} asOf={workspace.asOf}
-        canCheck={liveActions.readEnabled} checkReason={liveActions.policy.reason}
-        canRecord={liveActions.policy.interpret && liveActions.readEnabled} ruleNote={liveActions.inboxRuleNote}
-        recordReason={liveActions.model.reason} ledgerMicros={liveActions.model.ledgerMicros}
-        action={liveActions.inbox.check} inspect={liveActions.inbox.inspect} record={liveActions.inbox.record} /> : null}
       {liveActions?.intake ? <LiveIntakes intakes={workspace.liveIntakes ?? []}
         rejected={workspace.rejectedIntakes ?? []} attachmentsEnabled={liveActions.policy.attachments}
         documentsEnabled={liveActions.policy.documents}
@@ -345,7 +355,7 @@ export function GcWorkspaceView({ workspace, attentionOnly, liveActions, liveHre
       {liveActions ? workspace.packages.filter((pkg) => pkg.inquiry || pkg.decision).map((pkg) =>
         <LivePilotCard key={`live-${pkg.id}`} pkg={pkg} actions={liveActions}
           detected={repliesByInquiry.get(pkg.inquiry?.id ?? "") ?? []}
-          expiresAt={workspace.expiresAt} asOf={workspace.asOf} />) : null}
+          expiresAt={workspace.expiresAt} asOf={workspace.asOf} projectId={workspace.project.id} />) : null}
       {research ? <ResearchNotes notes={research.notes} enabled={research.enabled} reason={research.reason}
         canAct={research.canAct} projectId={research.projectId} run={research.run} review={research.review}
         costMicros={research.costMicros} /> : null}

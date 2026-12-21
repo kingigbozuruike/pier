@@ -15,6 +15,8 @@ export interface LiveDraft {
   body: string;
   pinned: string;
   receipt?: string | null;
+  /** The exact documents the approved message carries; empty when it is text only. */
+  attachments?: string[];
 }
 
 export interface LiveActionPolicyView {
@@ -104,7 +106,10 @@ function LiveDialog({ mode, draft, action, close }: {
         <div><dt className="text-xs text-muted">Subject</dt><dd className="wrap-anywhere font-medium">{draft.subject}</dd></div>
         <div><dt className="text-xs text-muted">Body</dt>
           <dd className="mt-1 whitespace-pre-wrap wrap-anywhere rounded bg-rail p-3 text-xs">{draft.body}</dd></div>
-        <div><dt className="text-xs text-muted">Attachments</dt><dd>None</dd></div>
+        <div><dt className="text-xs text-muted">Attachments</dt>
+          <dd>{draft.attachments?.length ? <ul className="space-y-0.5 text-xs">
+            {draft.attachments.map((name) => <li key={name} className="wrap-anywhere">{name}</li>)}
+          </ul> : "None"}</dd></div>
         <div><dt className="text-xs text-muted">Pinned basis</dt><dd className="wrap-anywhere">{draft.pinned}</dd></div>
         <div><dt className="text-xs text-muted">Transport mode</dt><dd><Badge tone="warning">Live — real email</Badge></dd></div>
       </dl>

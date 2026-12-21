@@ -43,6 +43,7 @@ export default async function LiveGcWorkspacePage({ params }: { params: Promise<
     ? await listResearchNotes(getPool(), actor.orgId, projectId).catch(() => []) : [];
   return <GcWorkspaceView workspace={workspace} attentionOnly={false}
     liveHref={`/projects/${projectId}/gc`} registerHref={`/projects/${projectId}/gc/live/register`}
+    prepareHref={`/projects/${projectId}/gc/live/inquiries`}
     liveActions={{ inboxRuleNote: ruleNote, approve: approveLiveDraft.bind(null, projectId),
       send: submitLiveDraft.bind(null, projectId),
       step: submitLiveStep.bind(null, projectId), inspect: inspectLiveReply.bind(null, projectId),

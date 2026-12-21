@@ -5,6 +5,9 @@ import type { Actor } from "../actor";
 import { requireGmailRetentionHealthy } from "../mail/gmail-pilot-retention";
 import { gmailPilotMessageKey } from "../mail/gmail-pilot-store";
 import type { GmailBinding, GmailHeaderPage, GmailOperator } from "../mail/gmail-readonly";
+import { readArtifactOriginal } from "../artifacts/service";
+import type { ObjectStore } from "../storage/object-store";
+import { buildMessage, type OutboundAttachment } from "./inquiry-mime";
 import { canonicalHash } from "../sourcing/canonical";
 import { readBodyPackageTable } from "./body-packages";
 import { admissionHeaders, type AdmissionPolicy } from "./gmail-admission";
@@ -34,6 +37,8 @@ export type LiveContext = {
   policyError?: string | null;
   /** Reading the message's attachment parts needs its own gate, on top of the read and model gates. */
   attachments?: boolean;
+  /** Originating file storage, needed only when an approved inquiry carries authorized documents. */
+  store?: ObjectStore;
 };
 type ModelOptions = { enabled: true; provider: AnthropicMessages };
 type Proposal = Awaited<ReturnType<typeof interpretGmailText>>;
@@ -54,6 +59,24 @@ export interface LiveCounterparty {
   address: string;
 }
 
+/**
+ * Where an inquiry's package and scope came from. The message path reads the body's package table; the
+ * document path reads the project's own register, with the cited lines and the documents it may attach.
+ */
+export type LiveInquirySource =
+  | { kind: "message"; messageId: string; proposalSha256: string }
+  | { kind: "documents"; projectId: string; packageCode: string; planSha256: string; documents: string[] };
+
+/** One authorized document an approved inquiry carries; its bytes are verified against this pin. */
+export interface LiveInquiryAttachment {
+  documentId: string;
+  artifactId: string;
+  filename: string;
+  contentType: string;
+  sha256: string;
+  byteSize: number;
+}
+
 export interface LiveInquiryEnvelope {
   purpose: "pier_gmail_test_inquiry";
   from: string;
@@ -67,7 +90,11 @@ export interface LiveInquiryEnvelope {
   /** The one package this inquiry asks about, with the scope line the message states for it. */
   package: { code: string; scope: string; needByWeek: number | null };
   counterparty: LiveCounterparty;
-  source: { messageId: string; proposalSha256: string };
+  source: LiveInquirySource;
+  /** The exact documents this inquiry carries; absent means a text-only inquiry. */
+  attachments?: LiveInquiryAttachment[];
+  /** How far the design had developed when the inquiry was drafted, for the review. */
+  readiness?: string | null;
 }
 
 interface InquiryRow {
@@ -192,7 +219,7 @@ function draftEnvelope(ctx: LiveContext, proposal: Proposal, target: { projectId
     projectId: target.projectId,
     package: { code: row.code, scope: row.scope, needByWeek: row.needByWeek },
     counterparty: { id: contact.id, trade: contact.trade, company: contact.company, address: to },
-    source: { messageId: target.messageId, proposalSha256: canonicalHash(proposal) },
+    source: { kind: "message", messageId: target.messageId, proposalSha256: canonicalHash(proposal) },
   } satisfies LiveInquiryEnvelope;
 }
 
@@ -285,12 +312,26 @@ export async function approveLiveInquiry(ctx: LiveContext, id: string, sha256: s
   if (rowCount !== 1) throw new Error("Inquiry draft is not approvable with that exact digest");
 }
 
-function mime(envelope: LiveInquiryEnvelope) {
-  const headers = [`From: ${envelope.from}`, `To: ${envelope.to}`, `Subject: ${envelope.subject}`,
-    `Message-ID: ${envelope.rfcMessageId}`, "MIME-Version: 1.0", "Content-Type: text/plain; charset=UTF-8",
-    "Content-Transfer-Encoding: 8bit"];
-  if (headers.some((line) => !ascii.test(line))) throw new Error("Inquiry headers are not sendable");
-  return Buffer.from(`${headers.join("\r\n")}\r\n\r\n${envelope.bodyText}\r\n`, "utf8").toString("base64url");
+/**
+ * The approved message, with the authorized documents it pins. A document whose stored bytes no longer
+ * match its approved digest is refused rather than sent: the counterpart would otherwise receive a
+ * file the operator never reviewed.
+ */
+async function buildInquiryMime(ctx: LiveContext, envelope: LiveInquiryEnvelope) {
+  const pinned = envelope.attachments ?? [];
+  const attachments: OutboundAttachment[] = [];
+  for (const attachment of pinned) {
+    if (!ctx.store) throw new Error("The attached documents cannot be read, so nothing was sent");
+    const { meta, bytes } = await readArtifactOriginal(ctx.store, ctx.actor, attachment.artifactId);
+    if (meta.sha256 !== attachment.sha256 || meta.originalFilename !== attachment.filename
+      || bytes.length !== attachment.byteSize) {
+      throw new Error("An attached document changed after approval, so nothing was sent");
+    }
+    attachments.push({ filename: attachment.filename, contentType: attachment.contentType,
+      sha256: attachment.sha256, bytes });
+  }
+  return buildMessage({ from: envelope.from, to: envelope.to, subject: envelope.subject,
+    rfcMessageId: envelope.rfcMessageId, bodyText: envelope.bodyText, attachments });
 }
 
 async function readBack(ctx: LiveContext, row: Pick<InquiryRow, "id" | "attempt_id" | "provider_message_id" | "provider_thread_id">) {
@@ -324,6 +365,17 @@ export async function sendLiveInquiry(ctx: LiveContext, id: string, allowlist: r
     const rfcMessageId = await readBack(ctx, current);
     return { providerMessageId: current.provider_message_id, threadId: current.provider_thread_id, rfcMessageId };
   }
+  // The message is built before the attempt is claimed: a document that no longer matches its
+  // approved digest stops here, where nothing has been marked as sending yet.
+  const raw = await buildInquiryMime(ctx, current.envelope);
+  // The one thing the send submits is that already-built message, and only while the envelope it was
+  // built from is still the approved one.
+  const mime = (envelope: LiveInquiryEnvelope) => {
+    if (canonicalHash(envelope) !== canonicalHash(current.envelope)) {
+      throw new Error("The inquiry changed after its message was built");
+    }
+    return raw;
+  };
   const attempt = randomUUID();
   const client = await ctx.db.connect();
   let row: InquiryRow;

@@ -4,6 +4,7 @@ import { getConfig } from "../config";
 import { getPool } from "../db/pool";
 import { requireGmailRetentionHealthy } from "../mail/gmail-pilot-retention";
 import { googleGmailLiveTestTransport } from "../mail/gmail-google-transport";
+import { getObjectStore } from "../storage/object-store";
 import type { LiveContext } from "./gmail-live-test";
 import type { ProjectSignal } from "./gmail-admission";
 import { GmailReadOnlyPilot } from "./gmail-readonly-pilot";
@@ -174,7 +175,7 @@ export async function createLiveContext(actor: Actor, projectId: string): Promis
     operator, binding, clientId, clientSecret, encryptionKey, testSendGrant: true as const,
   }, policy, googleGmailLiveTestTransport(globalThis.fetch, ready));
   const { directory, error } = await liveDirectory();
-  return { db, pilot, operator, binding, policy, ready, directory, directoryError: error,
+  return { db, pilot, operator, binding, policy, ready, directory, directoryError: error, store: getObjectStore(),
     policyError: signals.error,
     actor: { orgId: actor.orgId, userId: actor.userId, role: actor.role, displayName: actor.displayName, orgName: actor.orgName } };
 }

@@ -5,6 +5,12 @@ export const gmailRedirectUri = "http://localhost:3210/oauth/gmail/callback";
 const readScope = "https://www.googleapis.com/auth/gmail.readonly";
 const sendScope = "https://www.googleapis.com/auth/gmail.send";
 const emailScope = "https://www.googleapis.com/auth/userinfo.email";
+/**
+ * The largest raw message the pilot will submit. A text inquiry is a few kilobytes; an inquiry that
+ * carries the documents its package cites stays far under this, and the transport refuses anything
+ * larger rather than streaming an unbounded body into the account.
+ */
+export const maxOutboundRawChars = 12 * 1024 * 1024;
 const tokenUrl = "https://oauth2.googleapis.com/token";
 const api = "https://gmail.googleapis.com/gmail/v1/users/me";
 const headers = ["From", "To", "Subject", "Date", "Message-ID", "In-Reply-To", "References", "Authentication-Results"];
@@ -463,7 +469,9 @@ export class GmailReadOnlyConnector {
   }
 
   async sendTestMime(operator: GmailOperator, raw: string, ready: () => Promise<void>, dispatchable: () => Promise<void>, threadId?: string) {
-    if (!this.config.testSendGrant || !/^[A-Za-z0-9_-]{1,8192}$/.test(raw) ||
+    // A message may carry authorized documents, so the bound is the send size rather than a text-only
+    // message: the pilot's own attachment policy keeps a real inquiry far below it.
+    if (!this.config.testSendGrant || !new RegExp(`^[A-Za-z0-9_-]{1,${maxOutboundRawChars}}$`).test(raw) ||
         (threadId !== undefined && !/^[A-Za-z0-9_-]{1,128}$/.test(threadId))) throw new Error("Gmail send not submitted");
     let auth: RequestInit;
     try {

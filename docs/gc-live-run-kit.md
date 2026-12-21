@@ -1,9 +1,11 @@
 # Summit live run kit: the exact operator run
 
 One authorised live run of the GC procurement loop against the dedicated Gmail pilot mailbox, from the
-architect's project email to a register CSV, a closure and the audit history. It is written from the code at
-`b4789b29`, not from the older prose, and it is **a script, not authorisation**: every live step below needs the
-specific approval named in [§2](#2-approvals-king-must-give-before-any-live-step).
+architect's project email to a register CSV, a closure and the audit history. Every stage is a control on
+`/projects/<id>/gc/live` (or the prepare screen it links to); the CLI still exists for recovery and for the steps
+that write a file, but no stage needs it. It is written from the code as merged after pier#93 and pier#95, not
+from the older prose, and it is **a script, not authorisation**: every live step below needs the specific
+approval named in [§2](#2-approvals-king-must-give-before-any-live-step).
 
 Companion documents: [the presenter's script](demo/summit/demo-script.md) (the same run as clicks, for an
 audience), [participant playbook](demo/summit/participant-playbook.md) (what the humans send),
@@ -15,13 +17,13 @@ audience), [participant playbook](demo/summit/participant-playbook.md) (what the
 | Stage | Real path | Spend | Final state |
 |---|---|---|---|
 | Architect's project email → live intake → provisional packages | Gmail text read, one metered interpretation, deterministic body-table scan | 1 interpretation | One `projects` row (the only canonical write) |
-| Inquiry proposal → exact approval → live send, twice | Gmail transport, allowlist from the approved directory | 2 interpretations | Two `gc_gmail_test_inquiries` rows with Sent-copy Message-IDs |
+| Prepare inquiries → exact approval → live send, twice | One metered drafting call per inquiry, then Gmail transport, allowlist from the approved directory | 2 drafting calls | Two `gc_gmail_test_inquiries` rows, each pinning its documents, with Sent-copy Message-IDs |
 | Two steel replies recorded and reviewed | Gmail text read, one interpretation each | 2 interpretations | Two reviewed registers |
 | Comparison of the two steel offers | Deterministic over reviewed facts | — | An honest `incomparable` or `comparable` result |
 | Baseline → revision 1 → follow-up → reply → revision 2 | Deterministic forecast; one threaded send; one interpretation | 1 interpretation | Week 50 then week 56, or a named unknown |
-| Assessment, closure, CSV export, audit | Read model and CLI export | — | Closure row, two CSVs |
+| Assessment, closure, CSV export, audit | Read model and one-click exports | — | Closure row, two CSVs |
 
-Six interpretations maximum, all inside one $6.00 ledger.
+Six interpretations and two drafting calls maximum, all inside one $6.00 ledger.
 
 ## 2. Approvals King must give before any live step
 
@@ -71,7 +73,8 @@ Per-stage gates, as the code enforces them:
 |---|---|---|---|---|---|---|
 | 1 **Check mail** (or `poll`) | | ✓ | | | ✓ (attachment names) | ✓ |
 | 2 **Review this message** → **Record intake** (UI) | ✓ | ✓ | ✓ | | ✓ (for attachment text) | ✓ |
-| 4 `propose` | ✓ | ✓ | ✓ | | | ✓ |
+| 4 **Prepare trade inquiries** (drafts) | ✓ | | ✓ | | | ✓ |
+| 4 `propose` (CLI recovery) | ✓ | ✓ | ✓ | | | ✓ |
 | 5 approve (UI) | ✓ | | | | | ✓ |
 | 5 `send` / `Send live now` | ✓ | ✓ | | ✓ | | ✓ |
 | 6 reply record | ✓ | ✓ | ✓ | | | ✓ |
@@ -211,30 +214,37 @@ spent, and when to stop.
   provisional caveat the card shows. Nothing on this row is verified against a drawing or a vendor document.
 - **Spend:** none. **Abort if** a row is missing or invented.
 
-### Stage 4 — propose the two steel inquiries
+### Stage 4 — prepare the two steel inquiries in the UI
 
-```sh
-npm run gc-gmail:local -- propose <messageId> <summitProjectId> steel steel-a <bodySha256>
-npm run gc-gmail:local -- propose <messageId> <summitProjectId> steel steel-b <bodySha256>
-```
-
-- `<bodySha256>` is the **Body digest** from stage 2 (full value under **Show full digests**).
-- **Gates:** live-test, read, model, and the policy directory.
-- **Expected per proposal:** the envelope names package `steel` with scope `Structural steel framing and steel
-  deck`, need-by week 48, contact `steel-a` / Kestrel Iron Works LLC (`kingparamount101+steel-a@gmail.com`), a
-  subject of the form `Pier test inquiry SUM-104 steel: lead time and indicative price`, no attachments, and a
-  `returnBy` five working days after the draft instant. Two rows, two digests.
-- **Spend:** one interpretation per proposal.
-- **Abort if:** the recipient is not an approved directory address; the body names no `steel` row; a second
-  proposal for the same package and contact is attempted; the page shows a digest that does not match the row.
-- **Note:** `rebar` is `pending` in the directory and cannot be invited. Two firms on steel are deliberate —
-  they are the only like-for-like pair the run needs.
+- **Where:** `/projects/<summitProjectId>/gc/live` → **Prepare trade inquiries**.
+- **What the screen reads:** the project's own register, built from the documents the intake read — one row per
+  cited package with the scope line and the document line it came from, the required-on-site date, the design
+  maturity and what the documents leave open — and the approved trade directory, preferred contacts first.
+- **Do:** on the steel card, leave **Kestrel Iron Works LLC** (`steel-a`, preferred) ticked, tick **Ridgeline
+  Steel Fabricators** (`steel-b`, approved alternate) so the run has a like-for-like pair, and tick
+  "I reviewed the packages, the recipients and the documents each inquiry carries" → **Prepare 2 inquiries**.
+- **Gates:** live-test, model (one drafting call per inquiry), and the protected directory. No read gate, no
+  send gate: preparing writes drafts only.
+- **Expected:** `2 inquiries drafted and waiting for exact approval. Nothing was sent.` Two
+  `gc_gmail_test_inquiries` rows, each naming its package, its approved contact and the documents it carries.
+  The card for each draft reads the exact subject
+  (`Summit Office Development (SUM-104) - Structural steel framing: preliminary lead time and budget`), the body
+  it will send, and `Attached: <document names>`.
+- **What the draft says:** a model-written opening grounded in the cited scope, need-by and maturity, then the
+  facts and the five one-line questions (lead weeks, what the lead time runs from, estimate or commitment,
+  exclusions, indicative price) and the return-by date that the reply reader expects. The opening is refused
+  whole if it invents a figure the documents do not carry, carries a link, or never names the cited scope.
+- **Spend:** one drafting call per inquiry, metered against the same $6 ledger as the interpretations.
+- **Abort if:** a package appears that the documents do not cite; a contact appears that the directory does not
+  approve for that package; the recipient is not an approved address; a second inquiry for the same package and
+  contact is offered (`rebar` is `pending` and must never appear as a choice).
 
 ### Stage 5 — approve, then send, one firm at a time
 
 - **Where:** the live workspace, the inquiry card for each package.
-- **Do:** **Review exact inquiry** → read recipient, subject, body, "Attachments: None", pinned basis, "Live —
-  real email", tick the attestation → **Approve exact inquiry**. Nothing is sent.
+- **Do:** **Review exact inquiry** → read recipient, subject, body, the attachments list (the documents the
+  draft pinned, or "None" for a text-only inquiry), pinned basis, "Live — real email", tick the attestation →
+  **Approve exact inquiry**. Nothing is sent.
 - **Then:** the card offers **Send live now** and, without the send gate, a neutral `Approved — not sent`
   badge. Tick the attestation → **Send live now**.
 - **Expected:** badge `Sent and recorded` and `Receipt <provider id>`; the reply clock changes from "No
@@ -311,20 +321,15 @@ npm run gc-gmail:local -- forecast-accept  <steelAInquiryId> <steelARegisterSha2
 - **Abort if:** the digest is not the reviewed one; the baseline is refused ("Reviewed register has no single
   lead-time basis to copy" means the reply's basis was not a single cited value).
 
-### Stage 9 — the follow-up, approved and sent into the thread
+### Stage 9 — the follow-up, drafted, approved and sent from the UI
 
-```sh
-npm run gc-gmail:local -- followup-draft <steelAInquiryId> <latestRevisionId> \
-  "Establish whether the 40-week mill position can be replaced by the alternate mill route, and on what terms" \
-  "Ask Kestrel to confirm the alternate mill's rolling position, its ex-works conditions and the added cost" \
-  followup-body.txt
-```
-
-`followup-body.txt` is plain prose; the code appends "Please reply by <return-by date>…". The subject becomes
-`Re: <inquiry subject>`.
-
-- **Do:** in the UI, the card offers **Draft the follow-up** (same effect, operator-authored text) and, once a
-  draft exists, **Review exact follow-up** → **Approve exact follow-up** → **Send live now**.
+- **Where:** the steel-a package card on `/gc/live` → **Draft the follow-up**.
+- **Do:** the draft step opens with the objective, the next question and an editable body. Write the objective
+  (`Establish whether the 40-week mill position can be replaced by the alternate mill route, and on what terms`)
+  and the question (`Ask Kestrel to confirm the alternate mill's rolling position, its ex-works conditions and
+  the added cost`), then **Record the exact draft**. The code appends "Please reply by <return-by date>…" and
+  the subject becomes `Re: <inquiry subject>`.
+- **Then:** **Review exact follow-up** → **Approve exact follow-up** → **Send live now**, each a separate step.
 - **Expected:** receipt on the inquiry thread; the clock reads `Follow-up: awaiting reply · return by <date>`.
 - **Spend:** none for the draft; one real email for the send.
 - **Abort if:** the thread or recipient differs, the forecast revision moved after approval, or the outcome is
@@ -335,6 +340,8 @@ npm run gc-gmail:local -- followup-draft <steelAInquiryId> <latestRevisionId> \
   question — the alternate-mill challenge in §6 — and the card then shows the newest attempt while the audit
   keeps both. Two unsent drafts can never coexist, and an `uncertain` send keeps the slot shut rather than
   allowing a second draft behind a message whose delivery is unknown.
+- **The CLI remains for recovery:** `npm run gc-gmail:local -- followup-draft <inquiryId> <revisionId>
+  "<objective>" "<question>" body.txt` writes the same draft from a file.
 
 ### Stage 10 — the revised lead comes back
 
@@ -354,12 +361,11 @@ reviewed follow-up reply as a forecast revision**).
 - **Expected:** the package's **What changed** card reads `week 50 → week 56 · 8 weeks past need · +6 weeks
   later than before`, and the earlier revision stays in the record (its week is what the left-hand side of that
   line, and the CSV's `prior_forecast_week`, come from).
-- **Basis string:** the forecast refuses to project when the revised reply's `lead_basis` does not equal the
-  baseline's basis string. The playbook's revision now restates the first reply's basis word for word ("from
-  release of approved shop drawings and mill order placement"), so the arithmetic holds without anyone
-  restating it on the day. If a participant edits the message and the basis no longer matches, the honest
-  outcome is **Unknown** with "Lead-time basis is missing or does not match the baseline trigger": show that
-  and the missing fact rather than editing Pier's rows to force a number.
+- **Basis rule:** a revised lead applies when the reply's trigger matches the baseline's by its **leading
+  clause** — lowercased, whitespace collapsed, everything before the first comma. The playbook's revision
+  restates the first reply's basis, so the arithmetic holds on the day: **week 56, eight weeks past the
+  week-48 need**. A genuinely different trigger (for example "from contract execution") leaves the forecast
+  **Unknown** with both clauses named; show that and the missing fact rather than editing Pier's rows.
 - **Spend:** one interpretation.
 - **Abort if:** the reply cannot be correlated (quarantine reasons above), the revision is refused as stale, or
   the assessment would need a fact the reply does not carry.
@@ -396,17 +402,18 @@ The UI equivalent is **Close the follow-up** with the resolution the screen offe
 
 ### Stage 13 — export and audit
 
-```sh
-npm run gc-gmail:local -- forecast-export   <steelAInquiryId> > register-steel-a.csv
-npm run gc-gmail:local -- followup-export   <followupId>       > followup-steel-a.csv
-```
-
+- **Where:** `/projects/<summitProjectId>/gc/live` → **Export CSV** downloads the live register for this project
+  (`gc-live-register-<projectId>.csv`); the package card's **Export this follow-up evidence CSV** downloads that
+  follow-up's reply, revision, assessment and closure
+  (`gc-live-followup-<followupId>.csv`). Both are ordinary links: no CLI, no file argument.
 - **Expected:** the CSV values match the screen for the same facts: `forecast_week`, `exposure`,
   `weeks_beyond_need`, `change_from_previous_weeks`, `unknowns`, the reply `accepted_at`, and `expires_at`.
   **Audit history** on the screen lists each recorded action with actor and time.
-- **Honest limit:** the screen's **Export CSV** button is hidden on the live workspace and `/gc/register` reads
-  the canonical tables, which hold no pilot rows. On the live path the CSV is these two CLI exports.
+- **Honest limit:** the files are the operator's evidence, not a durable store — the pilot rows still expire
+  under the 168-hour retention, and the export is what survives them. Protect the files accordingly.
 - **Abort if:** the CSV disagrees with the screen — that is a defect, not a demo.
+- **The CLI remains for recovery:** `npm run gc-gmail:local -- forecast-export <inquiryId>` and
+  `followup-export <followupId>` write the same two tables to stdout.
 
 ### Stage 14 — restart proof
 
