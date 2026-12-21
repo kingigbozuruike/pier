@@ -50,7 +50,7 @@ export async function acceptRevisionFromWorkspace(ctx: LiveContext, projectId: s
 
 const basisText = z.string().trim().min(1).max(1000);
 const basisWeek = z.number().int().min(1).max(10_000);
-const overlapWeek = z.number().int().min(0).max(10_000);
+const overlapWeek = z.number().int().min(1).max(10_000);
 
 /**
  * Record the first forecast baseline from the reviewed reply. The package is read from the inquiry

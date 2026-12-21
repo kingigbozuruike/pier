@@ -245,6 +245,9 @@ it("records the first forecast baseline from the reviewed reply, in the workspac
     .rejects.toThrow();
   await expect(withLease(() => createBaselineFromWorkspace(ctx, projectId, inquiryId,
     { ...input, dependency: { kind: "overlap", weeks: -1, rationale: "Overlap only" } }))).rejects.toThrow();
+  // An overlap of nothing is sequential wearing an overlap label, so the server refuses it too.
+  await expect(withLease(() => createBaselineFromWorkspace(ctx, projectId, inquiryId,
+    { ...input, dependency: { kind: "overlap", weeks: 0, rationale: "Overlap only" } }))).rejects.toThrow();
 
   const recorded = await withLease(() => createBaselineFromWorkspace(ctx, projectId, inquiryId, input));
   expect(recorded.sha256).toMatch(/^[0-9a-f]{64}$/);

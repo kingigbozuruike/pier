@@ -101,12 +101,17 @@ export async function submitLiveStep(projectId: string, _state: ActionState, for
         throw new Error("Choose how this package releases against its lead time.");
       }
       const weeks = (form.get("dependencyWeeks") ?? "").toString().trim();
+      // An overlap of zero weeks is sequential under another name, so a blank or zero overlap is
+      // refused here rather than recorded as a label the forecast does not mean.
+      if (dependency === "overlap" && !/^\d+$/.test(weeks)) {
+        throw new Error("Give the overlap as a whole number of weeks, or choose Sequential.");
+      }
       const recorded = await createBaselineFromWorkspace(ctx, projectId, refId, {
         sha256: text(form, "sha256"), origin: text(form, "origin"),
         startWeek: Number(text(form, "startWeek")), startRationale: text(form, "startRationale"),
         requiredWeek: Number(text(form, "requiredWeek")), requiredRationale: text(form, "requiredRationale"),
         originalLeadWeeks: Number(text(form, "originalLeadWeeks")), leadRationale: text(form, "leadRationale"),
-        dependency: { kind: dependency, ...(dependency === "overlap" ? { weeks: Number(weeks || "0") } : {}),
+        dependency: { kind: dependency, ...(dependency === "overlap" ? { weeks: Number(weeks) } : {}),
           rationale: text(form, "dependencyRationale") },
         reason: text(form, "reason"),
       });

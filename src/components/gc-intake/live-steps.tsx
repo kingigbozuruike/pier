@@ -18,6 +18,8 @@ interface StepField {
   hint?: string;
   /** Where the value came from, shown beside the label: a record the operator is copying or a default. */
   source?: "record" | "default";
+  /** The smallest whole number this field accepts. */
+  min?: number;
   /** A unit shown inside the field, so it survives a label that wraps on a phone. */
   prefix?: string;
   suffix?: string;
@@ -105,8 +107,9 @@ function stepsFor(steps: GcLiveStepsView, refId: string, members: { id: string; 
           value: "Project week 1, the owner's notice to proceed" },
         { name: "dependencyRationale", label: "Why that release-to-lead relationship", source: "default",
           value: "Package dependency only: one lead after one release" },
-        { name: "dependencyWeeks", label: "Overlap weeks", type: "number", suffix: "weeks",
-          showWhen: { name: "dependency", value: "overlap" }, hint: "Required for an overlap: weeks the lead starts into the release" },
+        { name: "dependencyWeeks", label: "Overlap weeks", type: "number", suffix: "weeks", min: 1,
+          showWhen: { name: "dependency", value: "overlap" },
+          hint: "Required for an overlap: weeks the lead starts into the release" },
         { name: "startRationale", label: "Why that release week", source: "default",
           value: "Assumed release at the foundations milestone" },
         { name: "requiredRationale", label: "Where the need-by week comes from", source: "default",
@@ -283,7 +286,7 @@ function NumberedField({ field, form }: { field: StepField; form: "number" }) {
     </span>
     <span className="mt-1 flex w-full items-center gap-2 rounded border border-divider bg-panel px-2">
       {field.prefix ? <span aria-hidden="true" className="text-sm text-muted">{field.prefix}</span> : null}
-      <input name={field.name} type="number" inputMode="numeric" min={0} step={1} required={field.required !== false}
+      <input name={field.name} type="number" inputMode="numeric" min={field.min ?? 0} step={1} required={field.required !== false}
         value={value} onChange={(event) => { setValue(event.target.value); setDirty(event.target.value !== (field.value ?? "")); }}
         className="w-full appearance-none bg-transparent p-2 outline-none [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
         onBlur={() => setEdited(true)} data-edited={edited} />
