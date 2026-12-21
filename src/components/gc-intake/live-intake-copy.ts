@@ -68,6 +68,20 @@ export const inboxCopy = {
   replyWarning: "Gmail's authentication of this sender did not pass or was not reported. Recording is still possible, "
     + "but the reply is attributed to this thread's counterpart on thread, sender and reference match alone.",
   noReplyYet: "Pier has not detected a reply on this thread yet. Check the project inbox for new mail.",
+  /** A read that failed says what happened and what the operator can do next, in their words. */
+  failureConnection: "Pier couldn't open the Gmail connection, so nothing was read. Try again, or check the "
+    + "connection under Live pilot.",
+  failureNotStored: "This message is no longer stored in Pier, so it can't be reviewed. Check the mailbox and "
+    + "press Check mail again.",
+  /** A sender Pier cannot vouch for is badged before the operator reads the reason. */
+  badgeUnauthenticated: "Sender not authenticated",
+  badgeUnapproved: "Sender not approved",
+  unverifiedNotice: "Anyone can send to this mailbox. Pier shows this message because it may concern this project, "
+    + "and it will only be stored if you record it.",
+  /** The by-hand path is a recovery step, named in the operator's words. */
+  recoveryLabel: "Link a reply to this inquiry by its Gmail message ID",
+  answersInquiry: "the inquiry",
+  answersFollowup: "the follow-up Pier sent into this thread",
 } as const;
 
 /** The metered-call sentence, with the ledger balance when it is known and what this run reads. */

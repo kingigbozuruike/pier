@@ -17,6 +17,26 @@ it("pins the inbox's own words: it checks the mailbox and never asks for a messa
   expect([inboxCopy.checkNote, inboxCopy.reviewNote, inboxCopy.confirmSentence].join(" ")).not.toMatch(/paste|message id/i);
 });
 
+it("names every state a person cannot see rendered: the failures, the risk badges and the answers line", () => {
+  // A failed read has to say what happened and what to do, not which internal call refused.
+  expect(inboxCopy.failureConnection)
+    .toBe("Pier couldn't open the Gmail connection, so nothing was read. Try again, or check the connection "
+      + "under Live pilot.");
+  expect(inboxCopy.failureNotStored)
+    .toBe("This message is no longer stored in Pier, so it can't be reviewed. Check the mailbox and "
+      + "press Check mail again.");
+  expect(inboxCopy.badgeUnauthenticated).toBe("Sender not authenticated");
+  expect(inboxCopy.badgeUnapproved).toBe("Sender not approved");
+  expect(inboxCopy.unverifiedNotice).toMatch(/^Anyone can send to this mailbox\./);
+  expect(inboxCopy.recoveryLabel).toBe("Link a reply to this inquiry by its Gmail message ID");
+  expect(inboxCopy.answersInquiry).toBe("the inquiry");
+  expect(inboxCopy.answersFollowup).toBe("the follow-up Pier sent into this thread");
+  // None of these may read as an internal diagnostic or an unqualified approval.
+  for (const value of [inboxCopy.failureConnection, inboxCopy.failureNotStored, inboxCopy.recoveryLabel]) {
+    expect(value).not.toMatch(/credential|retained|provider|168h/i);
+  }
+});
+
 it("pins the intake's review copy, its cost line and that nothing is sent", () => {
   expect(inboxCopy.confirmSentence)
     .toBe("I read this exact body and these attachments, and I am recording this message once.");
@@ -93,4 +113,21 @@ it("reads fact keys and digests the way the card shows them", () => {
   expect(factLabel("project_name")).toBe("Project name");
   expect(factLabel("job_reference")).toBe("Job reference");
   expect(shortDigest("c".repeat(64))).toBe("cccccccc…cccccccc");
+});
+
+it("turns a failed read into the operator's next step, and leaves a real refusal alone", async () => {
+  const { inboxFailure } = await import("../../src/server/gc-intake/operator-failure");
+  const copy = await import("../../src/components/gc-intake/live-intake-copy");
+  expect(inboxFailure(new Error("Gmail credential could not be opened")).message)
+    .toBe(copy.inboxCopy.failureConnection);
+  expect(inboxFailure(new Error("Gmail provider unavailable")).message).toBe(copy.inboxCopy.failureConnection);
+  expect(inboxFailure(new Error("Gmail message is not retained for review")).message)
+    .toBe(copy.inboxCopy.failureNotStored);
+  expect(inboxFailure(new Error("That inbox row has expired. Check the mailbox again…")).message)
+    .toBe(copy.inboxCopy.failureNotStored);
+  // A refusal that is the operator's own error keeps its own words, and stays a conflict.
+  const refusal = inboxFailure(new Error("The exact body does not match the retained message"));
+  expect(refusal.message).toBe("The exact body does not match the retained message");
+  expect(refusal.conflict).toBe(false);
+  expect(inboxFailure(new Error("This message is already recorded as a live intake")).conflict).toBe(true);
 });

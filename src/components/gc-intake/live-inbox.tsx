@@ -1,6 +1,7 @@
 "use client";
 
 import { useActionState, useEffect, useRef, useState } from "react";
+import { ReviewDialog } from "@/components/sourcing/review-dialog";
 import { Badge, Callout, Card, CardHeader, EmptyState, formatDateTime } from "@/components/ui";
 import { INITIAL_ACTION_STATE, type ActionState } from "@/server/action-state";
 import { inboxCopy } from "@/components/gc-intake/live-intake-copy";
@@ -96,6 +97,7 @@ function InboxCard({ item, asOf, canRecord, recordReason, ledgerMicros, inspect,
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const badge = status(item);
+  const unauthenticated = item.reason === "unverified_sender";
   const close = () => { setOpen(false); requestAnimationFrame(() => trigger.current?.focus()); };
   return <li className="space-y-3 rounded-lg border border-divider p-3">
     <div className="flex flex-wrap items-start justify-between gap-2">
@@ -105,8 +107,13 @@ function InboxCard({ item, asOf, canRecord, recordReason, ledgerMicros, inspect,
           From {item.sender}{item.receivedAt ? ` · received ${formatDateTime(item.receivedAt)}` : ""}
         </p>
       </div>
-      <Badge tone={badge.tone}>{badge.label}</Badge>
+      <div className="flex flex-wrap items-center gap-2">
+        {unauthenticated ? <Badge tone="danger">{inboxCopy.badgeUnauthenticated}</Badge>
+          : item.reason === "insufficient_signals" ? <Badge tone="warning">{inboxCopy.badgeUnapproved}</Badge> : null}
+        <Badge tone={badge.tone}>{badge.label}</Badge>
+      </div>
     </div>
+    {unauthenticated ? <Callout tone="warning">{inboxCopy.unverifiedNotice}</Callout> : null}
     <p className="text-xs text-muted">
       {!item.partsListed ? "The attachments this message declares were not listed on this check."
         : item.attachmentDeclared
@@ -121,29 +128,33 @@ function InboxCard({ item, asOf, canRecord, recordReason, ledgerMicros, inspect,
       {item.intake.decision ? "" : " Decide it in the intake list below, where its cited readings are."}
     </p> : null}
     {!item.intake ? <>
-      <button ref={trigger} type="button" className="btn btn-primary" aria-haspopup="dialog" disabled={!canRecord}
+      <button ref={trigger} type="button" aria-haspopup="dialog" disabled={!canRecord}
+        className={unauthenticated ? "btn btn-secondary" : "btn btn-primary"}
         onClick={() => setOpen(true)}>{inboxCopy.reviewButton}</button>
       {!canRecord ? <p className="text-xs text-muted">{recordReason}</p> : null}
     </> : null}
-    {open ? <ReviewPanel item={item} ledgerMicros={ledgerMicros} inspect={inspect} record={record} close={close} /> : null}
+    {open ? <ReviewDialog title={inboxCopy.reviewButton} locked={false} onClose={close}>
+      <ReviewPanel item={item} ledgerMicros={ledgerMicros} inspect={inspect} record={record} />
+    </ReviewDialog> : null}
   </li>;
 }
 
-function ReviewPanel({ item, ledgerMicros, inspect, record, close }: {
-  item: LiveInboxItemView; ledgerMicros: number | null; inspect: Action; record: Action; close: () => void;
+function ReviewPanel({ item, ledgerMicros, inspect, record }: {
+  item: LiveInboxItemView; ledgerMicros: number | null; inspect: Action; record: Action;
 }) {
   const [inspected, inspectAction, inspecting] = useActionState(inspect, INITIAL_ACTION_STATE);
   const [state, submit, pending] = useActionState(record, INITIAL_ACTION_STATE);
   const details = inspected.ok ? inspected.data as { from?: string; subject?: string; sha256?: string; text?: string;
     attachments?: string } | undefined : undefined;
-  return <div className="space-y-3 rounded-lg bg-rail p-3">
+  return <div className="space-y-4 p-5">
     <form action={inspectAction} className="space-y-2">
       <input type="hidden" name="ref" value={item.ref} />
       <p className="text-sm font-medium">{inboxCopy.reviewButton}</p>
       <p className="text-xs text-muted">{inboxCopy.reviewNote}</p>
       <button className="btn btn-secondary" disabled={inspecting}>
         {inspecting ? inboxCopy.reading : inboxCopy.readButton}</button>
-      {inspected.message && !inspected.ok ? <Callout role="alert" tone="warning">{inspected.message}</Callout> : null}
+      {inspected.message && !inspected.ok ? <Callout role="alert" tone="warning" title="Nothing was read">
+        {inspected.message}</Callout> : null}
     </form>
     {details ? <>
       <dl className="space-y-2 text-xs">
@@ -169,6 +180,5 @@ function ReviewPanel({ item, ledgerMicros, inspect, record, close }: {
         {state.message ? <p className="text-xs text-warning" role="status">{state.message}</p> : null}
       </form>}
     </> : null}
-    <button type="button" className="btn btn-secondary" onClick={close}>Close</button>
   </div>;
 }

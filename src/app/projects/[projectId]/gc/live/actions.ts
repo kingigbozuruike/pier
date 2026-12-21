@@ -14,6 +14,7 @@ import { inspectReplyFromWorkspace, recordReplyFromWorkspace, reviewReplyFromWor
 import { checkLiveInbox } from "@/server/gc-intake/live-inbox";
 import { inspectInboxMessageFromWorkspace, inspectInboxReplyFromWorkspace, recordInboxIntakeFromWorkspace,
   recordInboxReplyFromWorkspace } from "@/server/gc-intake/live-workspace-inbox";
+import { inboxFailure } from "@/server/gc-intake/operator-failure";
 import { canViewGcWorkspace } from "@/server/gc-intake/workspace-access";
 import { getObjectStore } from "@/server/storage/object-store";
 
@@ -243,7 +244,7 @@ export async function checkLiveMailbox(projectId: string, _state: ActionState, f
   } catch (error) {
     // A check the page ran by itself stays silent when it fails, so a mailbox Pier cannot open does not
     // shout across the screen on every page load; pressing Check mail always says what happened.
-    const state = failure(error);
+    const state = inboxFailure(error);
     return form.get("source") === "auto" ? { ...state, message: "" } : state;
   }
 }
@@ -262,7 +263,7 @@ export async function inspectInboxMessage(projectId: string, _state: ActionState
       attachments: inspected.attachments.map((file) =>
         `${file.filename} · ${file.mimeType} · ${Math.ceil(file.sizeBytes / 1024)} KB`).join("\n") } };
   } catch (error) {
-    return failure(error);
+    return inboxFailure(error);
   }
 }
 
@@ -286,7 +287,7 @@ export async function recordInboxIntake(projectId: string, _state: ActionState, 
       + (readDocuments ? ` ${readDocuments} attachment${readDocuments === 1 ? "" : "s"} classified with cited packages.` : "")
       + " Nothing was sent." };
   } catch (error) {
-    return failure(error);
+    return inboxFailure(error);
   }
 }
 
@@ -302,7 +303,7 @@ export async function inspectInboxReply(projectId: string, _state: ActionState, 
       authenticated: inspected.authenticationPassed ? "passed" : "not_verified",
       inquiryId: inspected.inquiryId, text: inspected.text } };
   } catch (error) {
-    return failure(error);
+    return inboxFailure(error);
   }
 }
 
@@ -320,6 +321,6 @@ export async function recordInboxReply(projectId: string, _state: ActionState, f
     return { ok: true, message: `Reply recorded ${recorded.sha256.slice(0, 8)}. `
       + "Review it against that digest before it feeds a forecast. Nothing was sent." };
   } catch (error) {
-    return failure(error);
+    return inboxFailure(error);
   }
 }

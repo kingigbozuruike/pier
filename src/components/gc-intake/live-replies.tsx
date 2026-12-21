@@ -119,7 +119,7 @@ function DetectedReplyPanel({ item, canRecord, recordReason, ledgerMicros, inspe
             <div><dt className="text-xs text-muted">Message-ID</dt>
               <dd><code className="break-all text-xs">{evidence.rfcMessageId}</code></dd></div>
             <div><dt className="text-xs text-muted">Answers</dt>
-              <dd>{evidence.target === "followup" ? "the follow-up Pier sent into this thread" : "the inquiry"}</dd></div>
+              <dd>{evidence.target === "followup" ? inboxCopy.answersFollowup : inboxCopy.answersInquiry}</dd></div>
             <div><dt className="text-xs text-muted">Gmail authentication</dt>
               <dd><Badge tone={passed ? "success" : "warning"}>
                 {passed ? "Passed" : "Not verified"}</Badge>{" "}
@@ -185,7 +185,7 @@ function ReplyRow({ step, enabled, reason, ledgerMicros, action, inspect, collap
   </>;
   return collapsed
     ? <details className="rounded-lg border border-divider p-3 text-xs">
-      <summary className="cursor-pointer text-link">Recovery: name a {label} by its message id instead</summary>
+      <summary className="cursor-pointer text-link">{inboxCopy.recoveryLabel}</summary>
       <div className="mt-2 space-y-2">{body}</div>
     </details>
     : <div className="rounded-lg border border-divider p-3">{body}</div>;

@@ -451,7 +451,7 @@ export interface LiveWorkspaceSource {
 
 export function createLiveWorkspaceAdapter(ctx: LiveWorkspaceSource): GcWorkspaceAdapter {
   return {
-    label: "Live Gmail test pilot (expires ≤168h)",
+    label: "Live Gmail test pilot (expires in 7 days)",
     transport: "live",
     async load(actor, projectId) {
       if (actor.orgId !== ctx.binding.orgId) throw new Error("The Gmail binding belongs to another tenant.");
@@ -649,7 +649,7 @@ export function createLiveWorkspaceAdapter(ctx: LiveWorkspaceSource): GcWorkspac
       // The inbox is this mailbox owner's own correspondence: the read is scoped to the signed-in
       // operator, exactly as the pilot store scopes a mailbox to the user who connected it.
       const liveInbox = await listLiveInbox({ db: ctx.db, binding: ctx.binding, ownerUserId: actor.userId }, projectId);
-      const label = leaseHealthy ? "Live Gmail test pilot (expires ≤168h)"
+      const label = leaseHealthy ? "Live Gmail test pilot (expires in 7 days)"
         : "Live Gmail test pilot (content withheld: retention lease unavailable)";
       return {
         label, transport: "live",

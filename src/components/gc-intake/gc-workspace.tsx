@@ -295,9 +295,12 @@ export function GcWorkspaceView({ workspace, attentionOnly, liveActions, liveHre
         {workspace.packages.length && workspace.packages.every((pkg) => pkg.cited) ? " Source: this project's documents." : workspace.label ? ` Source: ${workspace.label}.` : null}
       </Callout>
       {workspace.transport === "live" && workspace.expiresAt ? <Callout tone="warning" title="Live pilot rows expire">
-        These records live in the dedicated Gmail pilot store and are deleted after {formatDateTime(workspace.expiresAt)}.
-        After that the register shows <strong>Expired</strong> and no forecast. Nothing is copied into the product tables,
-        so the CSV you export is the evidence: it carries these rows and its retention is yours to manage.
+        These records are deleted after {formatDateTime(workspace.expiresAt)}; nothing is copied into the product tables.
+        {" "}<details className="mt-1">
+          <summary className="cursor-pointer text-link">What happens after that</summary>
+          <p className="mt-1">The register shows <strong>Expired</strong> and no forecast. The CSV you export is the
+            evidence: it carries these rows, and its retention is yours to manage.</p>
+        </details>
       </Callout> : null}
       <section id="register" aria-labelledby="register-heading" className="space-y-3 scroll-mt-24">
         <div className="flex flex-wrap items-center justify-between gap-3">
