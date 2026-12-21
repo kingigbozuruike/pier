@@ -35,7 +35,8 @@ export default async function PilotHistoryPage({ params }: { params: Promise<{ p
     ...(inquiry.status === "answered"
       ? [{ id: `${inquiry.id}-answered`, when: inquiry.answeredOn,
         line: pilotCopy.history.answered(inquiry.company) }] : []),
-  ]).concat(work.items.map((item) => ({ id: item.id, when: item.answeredOn,
+  ]).concat(work.items.map((item) => ({ id: item.id,
+    when: item.state === "answered" ? item.answeredOn ?? item.askedOn : item.askedOn,
     line: item.state === "answered" ? pilotCopy.history.questionAnswered(item.text) : pilotCopy.history.questionOpen(item.text) })));
   return (
     <div className="mx-auto w-full max-w-3xl space-y-6">

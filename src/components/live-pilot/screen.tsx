@@ -130,11 +130,12 @@ function Project({ project, research, work }: { project: PilotProject; research:
       </div>
 
       {work ? <NeedsYou change={work.change} questions={work.questions.filter((question) =>
-        question.id !== work.change?.followupId)} drafts={drafts} /> : null}
+        question.id !== work.change?.followupId)} drafts={drafts} ask={work.preparedAsk} /> : null}
       {work && work.schedule.length ? <Schedule lines={work.schedule} /> : null}
       {work && work.answers.length ? <Answers packages={work.answers} /> : null}
       {work && work.inquiries.length ? <InquiryLog inquiries={work.inquiries} drafts={drafts.length} /> : null}
-      {work && work.items.length ? <OpenItems items={work.items} /> : null}
+      {work && work.items.some((item) => item.state === "open")
+        ? <OpenItems items={work.items.filter((item) => item.state === "open")} /> : null}
       {work ? <Records projectId={project.id} /> : null}
 
       {/* The schedule is the register once a trade has answered; before that the packages are the list. */}
@@ -213,8 +214,8 @@ function Project({ project, research, work }: { project: PilotProject; research:
  * question that settles it, or else the inquiries Pier prepared and nothing else. When neither is
  * waiting, the screen says so in one line rather than leaving a gap.
  */
-function NeedsYou({ change, questions, drafts }: { change: PilotChange | null; questions: PilotQuestion[];
-  drafts: PilotInquiryCard[] }) {
+function NeedsYou({ change, questions, drafts, ask }: { change: PilotChange | null; questions: PilotQuestion[];
+  drafts: PilotInquiryCard[]; ask: PilotAsk | null }) {
   if (!change && !questions.length && !drafts.length) {
     return <p className="text-sm text-muted">{pilotCopy.work.nothingNeedsYou}</p>;
   }
@@ -250,7 +251,8 @@ function NeedsYou({ change, questions, drafts }: { change: PilotChange | null; q
       </h3>
       <div className="space-y-3">
         {questions.map((question) => <PreparedQuestion key={question.id} question={question} />)}
-        {drafts.map((inquiry) => <PreparedInquiry key={inquiry.id} inquiry={inquiry} />)}
+        {ask ? <SharedAsk ask={ask} count={drafts.length} /> : null}
+        {drafts.map((inquiry) => <PreparedInquiry key={inquiry.id} inquiry={inquiry} shared={ask} />)}
       </div>
     </section>
   );
@@ -275,8 +277,39 @@ function PreparedQuestion({ question }: { question: PilotQuestion }) {
   );
 }
 
+/**
+ * The ask every prepared inquiry makes, said once. A person approving four cards reads the questions and
+ * the documents once instead of four times, and a card that departs from them says so on its own face.
+ */
+function SharedAsk({ ask, count }: { ask: PilotAsk; count: number }) {
+  return (
+    <Card className="overflow-hidden">
+      <div className="space-y-1 px-5 py-4 sm:px-6">
+        <p className="text-sm text-fg">{pilotCopy.work.eachInquiryAsks(ask.asks)}</p>
+        <p className="text-sm text-muted">
+          {[`${count} ${count === 1 ? "inquiry" : "inquiries"}`,
+            ask.returnBy ? pilotCopy.work.returnBy(ask.returnBy) : null,
+            ask.attachments.length ? pilotCopy.work.withDocuments(ask.attachments) : null]
+            .filter(Boolean).join(" · ")}
+        </p>
+      </div>
+    </Card>
+  );
+}
+
+const sameList = (left: string[], right: string[]) =>
+  left.length === right.length && left.every((item, index) => item === right[index]);
+
 /** One prepared inquiry: who it is for, what it asks, when it asks for an answer, and the three actions. */
-function PreparedInquiry({ inquiry }: { inquiry: PilotInquiryCard }) {
+function PreparedInquiry({ inquiry, shared }: { inquiry: PilotInquiryCard; shared: PilotAsk | null }) {
+  // Only the parts that differ from the shared ask are repeated on the card.
+  const asks = shared && sameList(shared.asks, inquiry.asked) ? [] : [pilotCopy.work.asks(inquiry.asked)];
+  const own = [
+    ...asks,
+    ...(shared?.returnBy === inquiry.returnBy || !inquiry.returnBy ? [] : [pilotCopy.work.returnBy(inquiry.returnBy)]),
+    ...(shared && sameList(shared.attachments, inquiry.attachments)
+      ? [] : inquiry.attachments.length ? [pilotCopy.work.withDocuments(inquiry.attachments)] : []),
+  ];
   return (
     <Card className="overflow-hidden">
       <div className="space-y-3 px-5 py-4 sm:px-6">
@@ -284,12 +317,7 @@ function PreparedInquiry({ inquiry }: { inquiry: PilotInquiryCard }) {
           <h4 className="font-semibold text-fg">{inquiry.company}</h4>
           <span className="text-sm text-muted">{inquiry.label}</span>
         </div>
-        <p className="text-sm text-fg">{pilotCopy.work.asks(inquiry.asked)}</p>
-        <p className="text-sm text-muted">
-          {[inquiry.returnBy ? pilotCopy.work.returnBy(inquiry.returnBy) : null,
-            inquiry.attachments.length ? pilotCopy.work.withDocuments(inquiry.attachments) : null]
-            .filter(Boolean).join(" · ")}
-        </p>
+        {own.length ? <p className="text-sm text-fg">{own.join(" · ")}</p> : null}
         <InquiryActions inquiryId={inquiry.id} bodyText={inquiry.bodyText} />
       </div>
     </Card>
@@ -348,7 +376,7 @@ function Answers({ packages }: { packages: PilotPackageAnswers[] }) {
               <ul className="space-y-2">
                 {pkg.offers.map((offer) => (
                   <li key={offer.inquiryId} className="text-sm">
-                    <p className="text-fg">{pilotCopy.work.offer(offer.company, offer.leadWeeks)}</p>
+                    <p className="text-fg">{pilotCopy.work.offer(offer.company, offer.leadWeeks, offer.previousWeeks)}</p>
                     {offer.price ? (
                       <p className="text-muted">{pilotCopy.work.price(offer.price.amount, offer.price.currency, offer.price.basis)}</p>
                     ) : null}
@@ -379,7 +407,7 @@ function InquiryLog({ inquiries, drafts }: { inquiries: PilotInquiryCard[]; draf
         {pilotCopy.work.inquiries}
       </h3>
       <ul className="space-y-1 text-sm">
-        {inquiries.map((inquiry) => (
+        {sent.map((inquiry) => (
           <li key={inquiry.id} className="flex flex-wrap justify-between gap-2 text-muted">
             <span className="text-fg">{inquiry.company}</span>
             <span>

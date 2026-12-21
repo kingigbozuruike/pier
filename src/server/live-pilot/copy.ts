@@ -72,11 +72,12 @@ export const pilotCopy = {
     askExclusions: "what the work leaves out",
     askPrice: "an indicative price and what it is quoted per",
     asks: (items: string[]) => `Asks for ${list(items)}.`,
+    eachInquiryAsks: (items: string[]) => `Every request asks for ${list(items)}.`,
     returnBy: (date: string) => `Reply asked by ${formatCalendarDate(date)}`,
     prepared: "Prepared, not sent",
     sent: "Sent",
     answered: "Answered",
-    unclear: "Did not go through",
+    unclear: "Not confirmed — check Sent mail",
     gapLead: "no lead time",
     gapBasis: "no point the lead time runs from",
     gapCertainty: "not stated as an estimate or a commitment",
@@ -90,8 +91,10 @@ export const pilotCopy = {
       not_like_for_like: "The firms quoted on different bases or left out different work, so their prices "
         + "are not compared. Each is shown as it was stated.",
     },
-    offer: (company: string, weeks: number | null) =>
-      weeks === null ? `${company} gave no lead time.` : `${company} quoted ${weeks} weeks.`,
+    offer: (company: string, weeks: number | null, previousWeeks: number | null) =>
+      weeks === null ? `${company} gave no lead time.`
+        : previousWeeks === null ? `${company} quoted ${weeks} weeks.`
+          : `${company} quoted ${weeks} weeks, ${weeks > previousWeeks ? "up" : "down"} from ${previousWeeks}.`,
     price: (amount: string, currency: string, basis: string) => `${currency} ${amount} ${basis}`,
     basis: (basis: string | null) => basis ? `Counted from ${basis.replace(/^from\s+/i, "")}` : "",
     certainty: (value: string | null) =>

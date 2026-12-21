@@ -61,6 +61,7 @@ export interface InquiryRow {
   package_code: string | null;
   contact_id: string | null;
   status: "draft" | "approved" | "sending" | "provider_accepted" | "uncertain" | "rejected";
+  attempt_id: string | null;
   envelope: {
     to: string; from: string; subject: string; bodyText: string; returnBy?: string | null;
     package?: { code: string; scope: string; needByWeek: number | null };
@@ -103,7 +104,7 @@ export type PilotReplyFact<T> =
 
 export async function inquiryRows(ctx: LiveContext, projectId: string, db: pg.Pool | pg.PoolClient = ctx.db) {
   const { rows } = await db.query<InquiryRow>(
-    `select id, project_id, package_code, contact_id, status, envelope, envelope_sha256, approved_at,
+    `select id, project_id, package_code, contact_id, status, attempt_id, envelope, envelope_sha256, approved_at,
             provider_thread_id, rfc_message_id, register, register_sha256, register_reviewed_by,
             forecast_baseline, forecast_revisions, baseline_version, created_at, expires_at
        from gc_gmail_test_inquiries
@@ -225,14 +226,15 @@ export async function ensureBaseline(ctx: LiveContext, inquiry: InquiryRow, pack
 }
 
 interface FollowupRow {
-  id: string; inquiry_id: string; status: string; forecast_revision_id: string;
+  id: string; inquiry_id: string; status: string; attempt_id: string | null; forecast_revision_id: string;
   envelope: { subject: string; bodyText: string; to: string; objective: string; selection: string };
   rfc_message_id: string | null; created_at: Date; approved_at: Date | null;
 }
 
 export async function followupRows(ctx: LiveContext, projectId: string) {
   const { rows } = await ctx.db.query<FollowupRow>(
-    `select f.id, f.inquiry_id, f.status, f.forecast_revision_id, f.envelope, f.rfc_message_id, f.created_at, f.approved_at
+    `select f.id, f.inquiry_id, f.status, f.attempt_id, f.forecast_revision_id, f.envelope, f.rfc_message_id,
+            f.created_at, f.approved_at
        from gc_gmail_test_followups f join gc_gmail_test_inquiries i on i.id = f.inquiry_id
       where (f.org_id,f.binding_id) = ($1,$2) and i.project_id = $3 and i.status <> 'rejected'
         and i.expires_at > clock_timestamp()
@@ -384,6 +386,11 @@ export async function readReplies(ctx: LiveContext, projectId: string, model: Pi
   return pass;
 }
 
+/** A question that is out or may be out. An approval that never reached the provider is not in flight. */
+const inFlight = (followup: { status: string; attempt_id?: string | null }) =>
+  followup.status === "draft" || followup.status === "sending" || followup.status === "uncertain"
+  || (followup.status === "approved" && !!followup.attempt_id);
+
 /**
  * The one question worth asking next, prepared and not sent: after a package is forecast past the
  * week it is needed and the trade's answer is still an estimate, or after a reply states a capacity it
@@ -399,7 +406,7 @@ export async function prepareQuestions(ctx: LiveContext, projectId: string) {
   for (const inquiry of inquiries) {
     if (inquiry.status !== "provider_accepted" || !inquiry.register_reviewed_by) continue;
     const mine = followups.filter((item) => item.inquiry_id === inquiry.id);
-    if (mine.length >= 2 || mine.some((item) => ["draft", "approved", "sending", "uncertain"].includes(item.status))) continue;
+    if (mine.length >= 2 || mine.some((item) => inFlight(item))) continue;
     // One question at a time: while the last one is out and unanswered, another is not drafted, because
     // the answer is what the next question has to be written against.
     if (mine.length && !answers.some((answer) => answer.followup_id === mine.at(-1)!.id)) continue;
@@ -502,26 +509,57 @@ export type InquiryAction =
   | { kind: "rejected"; inquiryId: string };
 
 async function requireDraft(ctx: LiveContext, projectId: string, inquiryId: string) {
-  const { rows } = await ctx.db.query<{ id: string; status: string; envelope: InquiryRow["envelope"] }>(
-    `select id, status, envelope from gc_gmail_test_inquiries
-      where id = $1 and project_id = $2 and (org_id,binding_id) = ($3,$4)`,
-    [inquiryId, projectId, ...scope(ctx)]);
-  const row = rows[0];
-  if (!row) throw new Error("That inquiry is not on this project.");
+  const row = await requireInquiry(ctx, projectId, inquiryId);
   if (row.status !== "draft") throw new Error("That inquiry was already dealt with. Reload the page.");
   return row;
 }
 
+async function requireInquiry(ctx: LiveContext, projectId: string, inquiryId: string) {
+  const { rows } = await ctx.db.query<{ id: string; status: string; attempt_id: string | null;
+    envelope: InquiryRow["envelope"] }>(
+    `select id, status, attempt_id, envelope from gc_gmail_test_inquiries
+      where id = $1 and project_id = $2 and (org_id,binding_id) = ($3,$4)`,
+    [inquiryId, projectId, ...scope(ctx)]);
+  const row = rows[0];
+  if (!row) throw new Error("That inquiry is not on this project.");
+  return row;
+}
+
+/**
+ * An approval that never became a send goes back to the draft it was. The row was approved against its
+ * own digest and nothing was dispatched, so it is still the message a person can read in front of them:
+ * leaving it approved would show a message as sent that no provider was ever asked to send, and would
+ * leave nothing on the screen to press.
+ */
+async function releaseUnsentApproval(ctx: LiveContext, inquiryId: string) {
+  await ctx.db.query(
+    `update gc_gmail_test_inquiries set status = 'draft', approved_by = null, approved_at = null
+      where id = $1 and (org_id,binding_id) = ($2,$3) and status = 'approved' and attempt_id is null`,
+    [inquiryId, ...scope(ctx)]);
+}
+
 /** Approve one exact inquiry and send it, in that order and to nothing but its approved recipient. */
 export async function sendInquiry(ctx: LiveContext, projectId: string, inquiryId: string) {
-  const row = await requireDraft(ctx, projectId, inquiryId);
-  const { rows } = await ctx.db.query<{ envelope_sha256: string }>(
-    `select envelope_sha256 from gc_gmail_test_inquiries where id = $1`, [row.id]);
-  const sha256 = rows[0]?.envelope_sha256 ?? "";
-  if (!digest.test(sha256)) throw new Error("That inquiry cannot be approved. Reload the page.");
-  await approveLiveInquiry(ctx, row.id, sha256);
+  // Everything that can refuse the send without trying it is settled before the approval is recorded.
   if (!ctx.directory.length) throw new Error(ctx.directoryError ?? "No approved trade directory contact is configured.");
-  return sendLiveInquiry(ctx, row.id, approvedAddresses(ctx.directory));
+  const row = await requireInquiry(ctx, projectId, inquiryId);
+  // A row left approved by an interrupted run is the same message, so the send resumes from it rather
+  // than asking the person to approve what they already approved.
+  const prepared = row.status === "draft" || (row.status === "approved" && row.attempt_id === null);
+  if (!prepared) throw new Error("That inquiry was already dealt with. Reload the page.");
+  if (row.status === "draft") {
+    const { rows } = await ctx.db.query<{ envelope_sha256: string }>(
+      `select envelope_sha256 from gc_gmail_test_inquiries where id = $1`, [row.id]);
+    const sha256 = rows[0]?.envelope_sha256 ?? "";
+    if (!digest.test(sha256)) throw new Error("That inquiry cannot be approved. Reload the page.");
+    await approveLiveInquiry(ctx, row.id, sha256);
+  }
+  try {
+    return await sendLiveInquiry(ctx, row.id, approvedAddresses(ctx.directory));
+  } catch (error) {
+    await releaseUnsentApproval(ctx, row.id);
+    throw error;
+  }
 }
 
 /**
@@ -555,15 +593,26 @@ export async function rejectInquiry(ctx: LiveContext, projectId: string, inquiry
 
 /** Approve the exact prepared question and send it into the thread it belongs to. */
 export async function sendQuestion(ctx: LiveContext, projectId: string, followupId: string) {
-  const { rows } = await ctx.db.query<{ id: string; status: string; envelope_sha256: string }>(
-    `select f.id, f.status, f.envelope_sha256 from gc_gmail_test_followups f
+  const { rows } = await ctx.db.query<{ id: string; status: string; attempt_id: string | null;
+    envelope_sha256: string }>(
+    `select f.id, f.status, f.attempt_id, f.envelope_sha256 from gc_gmail_test_followups f
        join gc_gmail_test_inquiries i on i.id = f.inquiry_id
       where f.id = $1 and i.project_id = $2 and (f.org_id,f.binding_id) = ($3,$4)`,
     [followupId, projectId, ...scope(ctx)]);
   const row = rows[0];
   if (!row) throw new Error("That question is not on this project.");
-  if (row.status !== "draft") throw new Error("That question was already dealt with. Reload the page.");
-  await approveLiveFollowup(ctx, row.id, row.envelope_sha256);
   if (!ctx.directory.length) throw new Error(ctx.directoryError ?? "No approved trade directory contact is configured.");
-  return sendLiveFollowup(ctx, row.id, approvedAddresses(ctx.directory));
+  const prepared = row.status === "draft" || (row.status === "approved" && row.attempt_id === null);
+  if (!prepared) throw new Error("That question was already dealt with. Reload the page.");
+  if (row.status === "draft") await approveLiveFollowup(ctx, row.id, row.envelope_sha256);
+  try {
+    return await sendLiveFollowup(ctx, row.id, approvedAddresses(ctx.directory));
+  } catch (error) {
+    // The same rule as an inquiry: an approval that never reached the provider is a draft again.
+    await ctx.db.query(
+      `update gc_gmail_test_followups set status = 'draft', approved_by = null, approved_at = null
+        where id = $1 and (org_id,binding_id) = ($2,$3) and status = 'approved' and attempt_id is null`,
+      [row.id, ...scope(ctx)]);
+    throw error;
+  }
 }

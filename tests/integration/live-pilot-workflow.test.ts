@@ -141,6 +141,14 @@ it("carries one job from the prepared inquiries to the exported register", async
 
   // Approve and send the two steel requests and the switchgear one, exactly as the screen offers them.
   const elec = prepared.inquiries.find((inquiry) => inquiry.packageCode === "switchgear")!;
+  // A send that refuses before it is tried leaves the message a draft on the screen, not a phantom "sent":
+  // nothing left the building, so it is still the person's to approve and send.
+  const banned = { ...ctx, directory: ctx.directory.map((contact) => ({ ...contact, address: "nobody@example.invalid" })) };
+  await expect(sendInquiry(banned, projectId, elec.id)).rejects.toThrow(/not an approved exact send/);
+  const refused = await loadPilotWork(ctx, projectId);
+  expect(refused.inquiries.find((inquiry) => inquiry.id === elec.id)!.status).toBe("prepared");
+  expect(refused.inquiries.filter((inquiry) => inquiry.packageCode === "switchgear"))
+    .toHaveLength(1);
   await sendInquiry(ctx, projectId, steel[0]!.id);
   await sendInquiry(ctx, projectId, steel[1]!.id);
   await sendInquiry(ctx, projectId, elec.id);

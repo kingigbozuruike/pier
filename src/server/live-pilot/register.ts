@@ -33,6 +33,8 @@ export interface PilotOffer {
   company: string;
   receivedOn: Date | null;
   leadWeeks: number | null;
+  /** The lead time this firm gave before its latest answer, when it has revised it. */
+  previousWeeks: number | null;
   basis: string | null;
   certainty: string | null;
   price: { amount: string; currency: string; basis: string } | null;
@@ -87,11 +89,21 @@ export interface PilotItem {
   text: string;
   who: string;
   state: "open" | "answered";
+  askedOn: Date | null;
   answeredOn: Date | null;
+}
+
+/** What every prepared inquiry asks, when they ask the same thing; a card states its own when it differs. */
+export interface PilotAsk {
+  asks: string[];
+  returnBy: string | null;
+  attachments: string[];
 }
 
 export interface PilotWork {
   inquiries: PilotInquiryCard[];
+  /** The shared ask of the prepared inquiries, rendered once above their cards. */
+  preparedAsk: PilotAsk | null;
   questions: PilotQuestion[];
   answers: PilotPackageAnswers[];
   schedule: PilotScheduleLine[];
@@ -121,10 +133,15 @@ function tipOf(inquiry: InquiryRow) {
     ((item as { baselineVersion?: number }).baselineVersion ?? 1) === version).at(-1) ?? null;
 }
 
+/**
+ * An inquiry is on the screen as prepared until it is actually dispatched: a draft, and an approval that
+ * never reached a provider, are both the message in front of the person and are both still theirs to send.
+ * Once an attempt is claimed the outcome may be unknown, which the screen says rather than claiming a send.
+ */
 const statusOf = (inquiry: InquiryRow): PilotInquiryCard["status"] =>
-  inquiry.status === "draft" ? "prepared"
+  inquiry.status === "draft" || (inquiry.status === "approved" && inquiry.attempt_id === null) ? "prepared"
     : inquiry.status === "provider_accepted" && inquiry.register ? "answered"
-      : inquiry.status === "uncertain" ? "unclear" : "sent";
+      : inquiry.status === "uncertain" || inquiry.status === "sending" ? "unclear" : "sent";
 
 /** The questions a prepared inquiry asks, said the way the reply reader reads them back. */
 function askedOf(bodyText: string) {
@@ -169,18 +186,25 @@ function offerOf(inquiry: InquiryRow): PilotOffer {
   const amount = provisional(facts, "unit_price");
   const currency = provisional(facts, "price_currency");
   const priceBasis = provisional(facts, "price_basis");
+  const tip = tipOf(inquiry);
+  const previous = inquiry.forecast_revisions.find((item) => item.id === tip?.priorRevisionId) ?? null;
+  const previousLead = previous ? found(previous.evidence.leadWeeks) : null;
+  // The figure the trade stands behind now is the one the accepted revision carries, not the first answer
+  // the register was written from: otherwise this line states one lead time and the schedule another.
+  const leadWeeks = (tip ? found(tip.evidence.leadWeeks) : null) ?? weeks(lead);
   return {
     inquiryId: inquiry.id,
     company: inquiry.envelope.counterparty?.company ?? inquiry.envelope.to,
     receivedOn: inquiry.approved_at,
-    leadWeeks: weeks(lead),
+    leadWeeks,
+    previousWeeks: previousLead !== null && previousLead !== leadWeeks ? previousLead : null,
     basis,
     certainty,
     price: amount !== null && currency !== null && priceBasis !== null
       ? { amount, currency, basis: priceBasis } : null,
     exclusions,
     gaps: [
-      ...(weeks(lead) === null ? [pilotCopy.work.gapLead] : []),
+      ...(leadWeeks === null ? [pilotCopy.work.gapLead] : []),
       ...(basis === null ? [pilotCopy.work.gapBasis] : []),
       ...(certainty === null ? [pilotCopy.work.gapCertainty] : []),
       ...(exclusions === null ? [pilotCopy.work.gapExclusions] : []),
@@ -341,11 +365,15 @@ export async function loadPilotWork(ctx: LiveContext, projectId: string): Promis
         .filter(Boolean).join(" · "),
       who: inquiry?.envelope.counterparty?.company ?? "",
       state: answer ? "answered" : "open",
+      askedOn: followup.approved_at ?? followup.created_at,
       answeredOn: answer?.created_at ?? null,
     };
   });
+  const preparedCards = cards.filter((card) => card.status === "prepared");
+  const first = preparedCards[0] ?? null;
   return {
     inquiries: cards,
+    preparedAsk: first ? { asks: first.asked, returnBy: first.returnBy, attachments: first.attachments } : null,
     questions: liveDrafts.map((followup) => {
       const inquiry = inquiries.find((row) => row.id === followup.inquiry_id);
       return { id: followup.id, who: inquiry?.envelope.counterparty?.company ?? "",

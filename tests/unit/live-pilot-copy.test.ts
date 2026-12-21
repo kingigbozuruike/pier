@@ -71,8 +71,13 @@ it("writes a date the way a job sheet does", () => {
 it("states an answer's lead time once and counts it from the trade's own words", () => {
   // The week belongs to the schedule, which states it against the need date; an answer that repeated
   // it went stale the moment the trade revised the lead time.
-  expect(pilotCopy.work.offer("Kestrel Iron Works LLC", 34)).toBe("Kestrel Iron Works LLC quoted 34 weeks.");
-  expect(pilotCopy.work.offer("Kestrel Iron Works LLC", null)).toBe("Kestrel Iron Works LLC gave no lead time.");
+  expect(pilotCopy.work.offer("Kestrel Iron Works LLC", 34, null)).toBe("Kestrel Iron Works LLC quoted 34 weeks.");
+  expect(pilotCopy.work.offer("Kestrel Iron Works LLC", null, null)).toBe("Kestrel Iron Works LLC gave no lead time.");
+  // An answer that moved says where it moved from, so the screen and the register cannot read as two figures.
+  expect(pilotCopy.work.offer("Kestrel Iron Works LLC", 40, 34))
+    .toBe("Kestrel Iron Works LLC quoted 40 weeks, up from 34.");
+  expect(pilotCopy.work.offer("Kestrel Iron Works LLC", 32, 40))
+    .toBe("Kestrel Iron Works LLC quoted 32 weeks, down from 40.");
   expect(pilotCopy.work.basis("from release of approved shop drawings"))
     .toBe("Counted from release of approved shop drawings");
   expect(pilotCopy.work.basis("contract execution")).toBe("Counted from contract execution");

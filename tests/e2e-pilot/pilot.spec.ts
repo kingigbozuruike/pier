@@ -128,9 +128,13 @@ test("prepares an inquiry for every approved firm, with what it asks and when it
     "Loomis Electric and Switchgear", "Northpeak Roofing and Envelope", "Vireo Glazing Systems"]) {
     await expect(needsYou(page).getByText(company, { exact: true })).toBeVisible();
   }
-  // What it asks and when it wants an answer, in the words a job sheet uses.
-  await expect(needsYou(page).getByText(/lead time in weeks/).first()).toBeVisible();
-  await expect(needsYou(page).getByText(/Reply asked by \d{1,2} [A-Z][a-z]+ \d{4}/).first()).toBeVisible();
+  // What it asks and when it wants an answer, in the words a job sheet uses — stated once above the
+  // cards, because six inquiries asking the same five things do not need to say so six times.
+  await expect(needsYou(page).getByText(/^Every request asks for lead time in weeks/)).toBeVisible();
+  await expect(needsYou(page).getByText(/Reply asked by \d{1,2} [A-Z][a-z]+ \d{4}/)).toBeVisible();
+  await expect(needsYou(page).getByText(/^Asks for /)).toHaveCount(0);
+  // Nothing has left the building, so the log of trade inquiries is not on the screen yet.
+  await expect(page.getByRole("region", { name: "Trade inquiries" })).toHaveCount(0);
   await expect(needsYou(page).getByRole("button", { name: "Approve and send" }).first()).toBeVisible();
   await expect(needsYou(page).getByRole("button", { name: "Edit" }).first()).toBeVisible();
   await expect(needsYou(page).getByRole("button", { name: "Reject" }).first()).toBeVisible();
@@ -194,11 +198,13 @@ test("one card says what changed, what it means, what is unknown and what Pier r
     .getByText("Lands in project week 52, 4 weeks past project week 48.")).toBeVisible({ timeout: 120_000 });
   // The change card is gone once the question that settled it has been answered.
   await expect(page.getByRole("heading", { name: /project week 56/ })).toHaveCount(0);
-  // An item closes because the trade answered it, not because the question went out.
-  const openItems = page.getByRole("region", { name: "Still open" });
-  await expect(openItems.getByText(/^Answered 21 December 2026$/).first()).toBeVisible({ timeout: 120_000 });
-  await expect(openItems.getByText("Structural steel framing and steel deck · the capacity the trade stated"))
-    .toBeVisible();
+  // The answer now states the figure it moved from, and it cannot disagree with the schedule above it.
+  await expect(page.getByRole("region", { name: "Answers" })
+    .getByText("Kestrel Iron Works LLC quoted 36 weeks, down from 40.")).toBeVisible({ timeout: 120_000 });
+  // An item closes because the trade answered it, not because the question went out: both questions have
+  // now been answered, so nothing is left waiting and the section is not on the screen at all.
+  await expect(page.getByText("Structural steel framing and steel deck · the capacity the trade stated"))
+    .toHaveCount(0);
   await expectPlainLanguage(page);
 });
 
