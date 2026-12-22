@@ -14,6 +14,7 @@ export const pilotRegisterHeader = ["Package", "Firm", "Status", "Need-by week",
 export const pilotRowStatus = {
   declined: "Declined", late: "Late", onTime: "On time", waitsOnAnother: "Waiting on another package",
   noWeekYet: "No week yet", noLead: "No lead time given", waitingForAnswer: "Waiting for an answer", unclear: "Send not confirmed",
+  replyUnread: "Reply arrived, not read yet",
 } as const;
 
 const day = (value: string | Date | null | undefined) =>
@@ -29,6 +30,7 @@ function statusOf(offer: PilotOffer) {
 
 function nextAction(offer: PilotOffer, company: string) {
   if (offer.declined) return "Nothing to chase: the firm declined";
+  if (offer.question === "unread") return "Open the reply in the mailbox";
   if (offer.question === "asked") return `Wait for ${company}'s answer to our question`;
   if (offer.question === "prepared") return `Approve and send the question to ${company}`;
   if (offer.week === null) {
@@ -49,6 +51,10 @@ export function pilotRegisterRows(work: PilotWork) {
     .map((card) => {
       const offer = offers.get(card.id) ?? null;
       const need = needBy.get(card.packageCode) ?? null;
+      if (!offer && card.replyArrivedOn) {
+        return [card.label, card.company, pilotRowStatus.replyUnread, need ?? "", "", "", "", "", pilotCopy.work.replyArrivedNote,
+          day(card.returnBy), day(card.replyArrivedOn), "Open the reply in the mailbox"];
+      }
       if (!offer) {
         const unclear = card.status === "unclear";
         return [card.label, card.company, unclear ? pilotRowStatus.unclear : pilotRowStatus.waitingForAnswer, need ?? "", "", "",
@@ -58,7 +64,8 @@ export function pilotRegisterRows(work: PilotWork) {
       return [card.label, card.company, statusOf(offer), need ?? "", offer.leadWeeks ?? "", offer.week ?? "",
         offer.scheduleNote,
         offer.declined ? "" : offer.certainty === "commitment" ? "Commitment" : offer.certainty === "estimate" ? "Estimate" : "", offer.declined ? "" : offer.condition ?? "",
-        day(card.returnBy), day(card.answeredOn), nextAction(offer, card.company)];
+        day(card.returnBy), day(card.answeredOn),
+        card.replyArrivedOn && !offer.declined ? "Open the reply in the mailbox" : nextAction(offer, card.company)];
     });
 }
 

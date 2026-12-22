@@ -106,6 +106,8 @@ export interface PilotView {
   failure: { message: string; canRetry: boolean; ref: string | null } | null;
   held: { sender: string } | null;
   unavailable: string | null;
+  /** The mailbox needs a person or has been out of reach for several minutes: one line says so. */
+  mailboxTrouble: boolean;
   research: PilotResearch;
 }
 

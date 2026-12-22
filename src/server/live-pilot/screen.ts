@@ -50,11 +50,12 @@ export async function pilotContext(actor: Actor): Promise<LiveContext> {
 export async function loadPilotView(ctx: LiveContext): Promise<PilotView> {
   const base: PilotView = { kind: "waiting", line: null, work: null, checkedAt: null, notice: null,
     project: null,
-    failure: null, held: null, unavailable: null, research: { state: "idle", notes: [] } };
+    failure: null, held: null, unavailable: null, mailboxTrouble: false, research: { state: "idle", notes: [] } };
   if (ctx.policyError) return { ...base, kind: "unavailable", unavailable: ctx.policyError };
   const policy = await livePagePolicy();
   if (!policy.approve) return { ...base, kind: "unavailable", unavailable: policy.reason };
   const mailbox = await listPilotMailbox(ctx);
+  base.mailboxTrouble = mailbox.trouble;
   if (mailbox.withheldReason) return { ...base, kind: "unavailable", unavailable: mailbox.withheldReason,
     checkedAt: mailbox.checkedAt };
 
@@ -155,3 +156,10 @@ export async function tickPilot(actor: Actor, options: { retry?: string | null }
 }
 
 export const pilotScreenCopy = pilotCopy;
+
+/** Whether the screen should be saying the mailbox cannot be reached, so an open page can tell when that changes. */
+export async function mailboxTrouble(actor: Actor): Promise<boolean> {
+  const ctx = await pilotContext(actor);
+  if (ctx.policyError || !(await livePagePolicy()).approve) return false;
+  return (await listPilotMailbox(ctx)).trouble;
+}

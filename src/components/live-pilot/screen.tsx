@@ -23,17 +23,20 @@ export default async function LivePilotScreen() {
     const ctx = await pilotContext(actor);
     return loadPilotView(ctx);
   })();
-  const line = view.kind === "waiting" ? pilotCopy.watching
+  const line = view.kind === "waiting" ? (view.mailboxTrouble ? pilotCopy.mailboxUnreachable : pilotCopy.watching)
     : view.kind === "reading" ? pilotCopy.reading
       : view.kind === "unavailable" ? view.unavailable
         : null;
   return (
     <div className="mx-auto w-full max-w-3xl">
-      <PilotWatcher />
+      <PilotWatcher trouble={view.mailboxTrouble} />
       <header className="mb-8">
         <h1 className="text-xl font-semibold text-fg">{pilotCopy.title}</h1>
         {line ? <p className="mt-3 text-lg text-fg">{line}</p> : null}
       </header>
+      {view.mailboxTrouble && view.kind !== "waiting" && view.kind !== "unavailable" ? (
+        <p className="mb-6 text-sm text-fg">{pilotCopy.mailboxUnreachable}</p>
+      ) : null}
       {view.kind === "notice" && view.notice ? <Notice notice={view.notice} /> : null}
       {view.kind === "project" && view.line ? (
         <PendingMessage line={view.line} view={view} />
@@ -87,7 +90,7 @@ function Notice({ notice }: { notice: PilotNotice }) {
         </p>
         {notice.facts.length ? (
           <ul className="space-y-1 text-sm text-fg">
-            {notice.facts.map((fact) => <li key={fact}>{fact}</li>)}
+            {notice.facts.map((fact, index) => <li key={`${index}:${fact}`}>{fact}</li>)}
           </ul>
         ) : null}
         <div className="pt-1"><NoticeActions intakeId={notice.intakeId} /></div>
@@ -113,14 +116,14 @@ function Project({ project, research, work }: { project: PilotProject; research:
         </p>
         {project.people.length || project.dates.length ? (
           <dl className="mt-4 grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2">
-            {project.people.map((person) => (
-              <div key={person.role} className="flex gap-2">
+            {project.people.map((person, index) => (
+              <div key={`${index}:${person.role}`} className="flex gap-2">
                 <dt className="text-muted">{person.role}</dt>
                 <dd className="text-fg">{person.name}</dd>
               </div>
             ))}
-            {project.dates.map((date) => (
-              <div key={date.label} className="flex gap-2">
+            {project.dates.map((date, index) => (
+              <div key={`${index}:${date.label}`} className="flex gap-2">
                 <dt className="text-muted">{date.label}</dt>
                 <dd className="text-fg">{date.value}</dd>
               </div>
@@ -145,8 +148,8 @@ function Project({ project, research, work }: { project: PilotProject; research:
             {pilotCopy.project.packages}
           </h3>
           <Card className="divide-y divide-divider">
-            {project.packages.map((pkg) => (
-              <div key={pkg.code} className="grid gap-2 px-5 py-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start">
+            {project.packages.map((pkg, index) => (
+              <div key={`${index}:${pkg.code}`} className="grid gap-2 px-5 py-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start">
                 <div className="min-w-0">
                   <p className="font-medium text-fg">{pkg.label}</p>
                   {pkg.scope && pkg.scope.toLowerCase() !== pkg.label.toLowerCase() ? (
@@ -173,8 +176,8 @@ function Project({ project, research, work }: { project: PilotProject; research:
             {pilotCopy.project.missing}
           </h3>
           <ul className="space-y-2 text-sm text-fg">
-            {project.missing.map((item) => (
-              <li key={item.text}>
+            {project.missing.map((item, index) => (
+              <li key={`${index}:${item.text}`}>
                 {item.text}
                 {item.owedBy && item.due ? (
                   <span className="text-muted"> — {pilotCopy.project.owed(item.owedBy, item.due)}</span>
@@ -194,8 +197,8 @@ function Project({ project, research, work }: { project: PilotProject; research:
             {pilotCopy.project.documents}
           </h3>
           <ul className="space-y-1 text-sm text-muted">
-            {project.documents.map((document) => (
-              <li key={document.filename} className="break-words">
+            {project.documents.map((document, index) => (
+              <li key={`${index}:${document.filename}`} className="break-words">
                 <a href={`/artifacts/${document.artifactId}`} className="rounded-sm text-link hover:underline">
                   {document.filename}
                 </a>
@@ -424,10 +427,13 @@ function InquiryLog({ inquiries, drafts }: { inquiries: PilotInquiryCard[]; draf
           <li key={inquiry.id} className="flex flex-wrap justify-between gap-2 text-muted">
             <span className="text-fg">{inquiry.company}</span>
             <span>
-              {[inquiry.label, inquiry.status === "answered" ? pilotCopy.work.answered
-                : inquiry.status === "sent" ? pilotCopy.work.sent
-                  : inquiry.status === "unclear" ? pilotCopy.work.unclear : pilotCopy.work.prepared,
-                inquiry.sentOn ? pilotCopy.work.sentOn(inquiry.sentOn) : null].filter(Boolean).join(" · ")}
+              {[inquiry.label,
+                inquiry.status === "answered" ? pilotCopy.work.answered
+                  : inquiry.status === "unclear" ? pilotCopy.work.unclear
+                    : inquiry.status === "sent" ? null : pilotCopy.work.prepared,
+                inquiry.replyArrivedOn ? pilotCopy.work.replyArrived : null,
+                inquiry.sentOn ? pilotCopy.work.sentOn(inquiry.sentOn)
+                  : inquiry.status === "sent" ? pilotCopy.work.sent : null].filter(Boolean).join(" · ")}
             </span>
           </li>
         ))}
@@ -448,7 +454,8 @@ function OpenItems({ items }: { items: PilotItem[] }) {
           <li key={item.id} className="flex flex-wrap justify-between gap-2">
             <span className="text-fg">{item.text}</span>
             <span className="text-muted">
-              {item.state === "answered" ? pilotCopy.work.itemAnswered(item.answeredOn) : pilotCopy.work.itemOpen}
+              {item.state === "answered" ? pilotCopy.work.itemAnswered(item.answeredOn)
+                : item.replyArrivedOn ? pilotCopy.work.replyArrived : pilotCopy.work.itemOpen}
             </span>
           </li>
         ))}
@@ -483,11 +490,11 @@ function Research({ research }: { research: PilotResearch }) {
         <p className="text-sm text-muted">{pilotCopy.project.researchNone}</p>
       ) : (
         <ul className="space-y-3 text-sm">
-          {research.notes.map((note) => (
-            <li key={`${note.packageCode ?? ""}:${note.finding}`}>
+          {research.notes.map((note, index) => (
+            <li key={`${index}:${note.packageCode ?? ""}:${note.finding}`}>
               <p className="text-fg">{note.finding}</p>
               <p className="mt-1 flex flex-wrap gap-x-3 text-muted">
-                {note.citations.map((citation) => (
+                {[...new Map(note.citations.map((citation) => [citation.url, citation])).values()].map((citation) => (
                   <a key={citation.url} href={citation.url} target="_blank" rel="noreferrer noopener"
                     className="rounded-sm text-link hover:underline">
                     {citation.title}

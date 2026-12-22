@@ -13,8 +13,9 @@ import { loadInquiryPlan, prepareLiveInquiries, refreshDraftInquiries, signOffLi
 import { returnByDate } from "../gc-intake/reply-clock";
 import { plainCondition } from "../gc-intake/sentences";
 import { inboxScope, replyTargetFor, resolveInboxItem, singleMessageId } from "../gc-intake/live-inbox";
-import type { PilotModel } from "./model";
-import { pilotFailure } from "./failure";
+import { countModelCalls, type PilotModel } from "./model";
+import { isTransientFailure, pilotFailure } from "./failure";
+import { recordMailboxTrouble } from "./mailbox";
 
 /**
  * What Pier does by itself once a project exists, and the four things a person approves.
@@ -356,6 +357,9 @@ async function alreadyRecorded(ctx: LiveContext, messageKey: string) {
   return rows[0]?.recorded === true;
 }
 
+/** How many paid readings one reply gets before Pier stops reading it by itself. */
+const replyReadTries = 2;
+
 export interface ReplyPass {
   recorded: number;
   failed: number;
@@ -370,31 +374,57 @@ export interface ReplyPass {
 export async function readReplies(ctx: LiveContext, projectId: string, model: PilotModel,
   mailbox: { items: { ref: string; kind: string; disposition: string; recorded: boolean }[] }): Promise<ReplyPass> {
   const pass: ReplyPass = { recorded: 0, failed: 0 };
-  const pending = mailbox.items.filter((item) => item.kind === "inquiry_reply" && item.disposition === "known" && !item.recorded);
+  // Without the model nothing can be read, and a reply must not spend its tries on that.
+  if (!model.enabled) return pass;
+  const waiting = mailbox.items.filter((item) => item.kind === "inquiry_reply" && item.disposition === "known" && !item.recorded);
+  // A reply that has used up its tries is set aside before the pass picks its three, so it cannot crowd out
+  // the replies behind it.
+  const spentRows = waiting.length ? (await ctx.db.query<{ message_key: string }>(
+    `select message_key from gc_live_pilot_attempts where (org_id,binding_id) = ($1,$2) and message_key = any($3::text[])
+        and outcome = 'failed' and attempts >= $4`,
+    [...scope(ctx), waiting.map((item) => item.ref), replyReadTries])).rows : [];
+  const spent = new Set(spentRows.map((row) => row.message_key));
+  const pending = waiting.filter((item) => !spent.has(item.ref));
   for (const item of pending.slice(0, 3)) {
-    // The list a tab holds can be a second old, so the record decides: a reply already answered is
-    // never read, or counted as a failure, a second time.
-    if (await alreadyRecorded(ctx, item.ref)) continue;
-    const { rows } = await ctx.db.query<{ outcome: string }>(
-      `select outcome from gc_live_pilot_attempts where (org_id,binding_id,message_key) = ($1,$2,$3)`,
-      [...scope(ctx), item.ref]);
-    if (rows[0]?.outcome === "failed") continue;
     const client = await ctx.db.connect();
     let locked = false;
+    const counted = countModelCalls(model);
+    let tried = 0;
     try {
       const { rows: lock } = await client.query<{ locked: boolean }>(
         "select pg_try_advisory_lock(hashtextextended($1, 0)) as locked", [`pilot-reply:${item.ref}`]);
       locked = lock[0]?.locked === true;
       if (!locked) continue;
-      await readReply(ctx, item, model);
+      // The list a tab holds can be a second old, so the record decides, and it decides while the reply is
+      // held: a reply already answered is never read, or paid for, a second time.
+      if (await alreadyRecorded(ctx, item.ref)) continue;
+      // Another pass can have spent the reply's last try after this one picked it, so the count is read while it is held.
+      const { rows } = await ctx.db.query<{ outcome: string; attempts: number }>(
+        `select outcome, attempts from gc_live_pilot_attempts where (org_id,binding_id,message_key) = ($1,$2,$3)`,
+        [...scope(ctx), item.ref]);
+      if (rows[0]?.outcome === "failed" && rows[0].attempts >= replyReadTries) continue;
+      tried = rows[0]?.attempts ?? 0;
+      await readReply(ctx, item, counted.model);
       pass.recorded += 1;
     } catch (error) {
+      // A busy mailbox, or any trouble reaching it before the model was called, is nothing the reply did:
+      // no attempt is recorded and it is read on a later pass. The pass ends here, so a firm's older reply is
+      // never recorded ahead of a newer one that could not be reached.
+      if (!counted.called() && isTransientFailure(error)) {
+        console.error("Live Pilot reply not read yet:", error instanceof Error ? error.message : error);
+        await recordMailboxTrouble(ctx, error);
+        return pass;
+      }
       pass.failed += 1;
+      // After a paid call the reply has used one of its tries; a refusal before the model (a reply that is
+      // not an answer to a request Pier sent) would fail the same way again, so it is not tried again.
+      const attempts = counted.called() ? tried + 1 : replyReadTries;
       await ctx.db.query(
         `insert into gc_live_pilot_attempts (org_id, binding_id, message_key, attempts, outcome, last_error, updated_at, expires_at)
-         values ($1,$2,$3,1,'failed',$4,now(), now() + interval '24 hours')
-         on conflict (org_id,binding_id,message_key) do update set last_error = excluded.last_error, updated_at = now()`,
-        [...scope(ctx), item.ref, pilotFailure(error).slice(0, 300)]).catch(() => undefined);
+         values ($1,$2,$3,$4,'failed',$5,now(), now() + interval '24 hours')
+         on conflict (org_id,binding_id,message_key) do update
+           set attempts = excluded.attempts, last_error = excluded.last_error, updated_at = now()`,
+        [...scope(ctx), item.ref, Math.max(attempts, 1), pilotFailure(error).slice(0, 300)]).catch(() => undefined);
       console.error("Live Pilot reply read failed:", pilotFailure(error));
     } finally {
       if (locked) {

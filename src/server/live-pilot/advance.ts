@@ -5,9 +5,9 @@ import type { LiveContext } from "../gc-intake/gmail-live-test";
 import { recordLiveIntake } from "../gc-intake/gmail-live-intake";
 import { inboxScope, resolveInboxItem } from "../gc-intake/live-inbox";
 import { pendingIntake } from "./brief";
-import { pilotFailure } from "./failure";
-import { checkPilotMailbox, listPilotMailbox, type PilotMailboxItem } from "./mailbox";
-import type { PilotModel } from "./model";
+import { isTransientFailure, pilotFailure } from "./failure";
+import { checkPilotMailbox, listPilotMailbox, recordMailboxTrouble, type PilotMailboxItem } from "./mailbox";
+import { countModelCalls, type PilotModel } from "./model";
 import { isProviderRejection } from "../model/provider-error";
 
 /**
@@ -176,8 +176,9 @@ export async function advancePilot(ctx: LiveContext, model: PilotModel, options:
     // the same body again with nothing recorded anywhere.
     const attempts = Math.min((attempt?.attempts ?? 0) + 1, 2);
     await recordAttempt(ctx, item.ref, "failed", readingInFlight, attempts);
+    const counted = countModelCalls(model);
     try {
-      const result = await interpret(ctx, item, model);
+      const result = await interpret(ctx, item, counted.model);
       if (result.held) {
         await recordAttempt(ctx, item.ref, "unverified",
           "Gmail reported no usable authentication result for this sender.", attempts);
@@ -189,6 +190,20 @@ export async function advancePilot(ctx: LiveContext, model: PilotModel, options:
       ).catch(() => undefined);
       return { state: "read", ref: item.ref };
     } catch (error) {
+      // A busy mailbox, or trouble reaching it before the model was called, cost nothing and read nothing:
+      // the attempt this pass wrote is taken back and the message is read on a later pass.
+      if (!counted.called() && isTransientFailure(error)) {
+        console.error("Live Pilot message not read yet:", error instanceof Error ? error.message : error);
+        await recordMailboxTrouble(ctx, error);
+        if (attempt) await recordAttempt(ctx, item.ref, attempt.outcome === "unverified" ? "unverified" : "failed",
+          attempt.last_error ?? "", attempt.attempts);
+        else {
+          await ctx.db.query(
+            `delete from gc_live_pilot_attempts where (org_id,binding_id,message_key) = ($1,$2,$3)`,
+            [...scope(ctx), item.ref]).catch(() => undefined);
+        }
+        return { state: "quiet" };
+      }
       const message = pilotFailure(error);
       // A response the provider refused cost nothing and read nothing, so it does not spend the
       // message's attempt: the person's retry is still there once the cause is fixed.

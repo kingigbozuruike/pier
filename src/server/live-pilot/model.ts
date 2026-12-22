@@ -27,3 +27,19 @@ export function pilotModel(options: { offline: boolean; allowed: boolean; reason
   if (!key) return { enabled: false, reason: "Pier has no model key configured." };
   return { enabled: true, reason: "", provider: anthropicMessages(key) };
 }
+
+/**
+ * The same model, and a way to ask afterwards whether it was called. A step that failed before the model
+ * was reached cost nothing and can simply be tried again; one that failed after it has been paid for, and
+ * only that kind counts against a message's small fixed number of tries.
+ */
+export function countModelCalls(model: PilotModel) {
+  let calls = 0;
+  const provider = model.provider
+    ? { ...model.provider, messages: (request: Parameters<AnthropicMessages["messages"]>[0]) => {
+      calls += 1;
+      return model.provider!.messages(request);
+    } } as AnthropicMessages
+    : undefined;
+  return { model: { ...model, provider } as PilotModel, called: () => calls > 0 };
+}

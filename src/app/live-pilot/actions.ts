@@ -9,7 +9,7 @@ import { noticeFor, pendingIntake } from "@/server/live-pilot/brief";
 import { approveNotice, rejectNotice } from "@/server/live-pilot/steps";
 import { pilotProjectId } from "@/server/live-pilot/steps";
 import { pilotCopy } from "@/server/live-pilot/copy";
-import { pilotContext, pilotOperatorAllowed, tickPilot } from "@/server/live-pilot/screen";
+import { mailboxTrouble, pilotContext, pilotOperatorAllowed, tickPilot } from "@/server/live-pilot/screen";
 import { editInquiry, rejectInquiry, sendInquiry, sendQuestion } from "@/server/live-pilot/work";
 import { livePagePolicy } from "@/server/gc-intake/live-local";
 
@@ -154,15 +154,15 @@ export async function retryReading(_state: ActionState, form: FormData): Promise
  * One pass of the automatic work, called by the screen's own watcher. It returns whether anything
  * changed so the page can redraw; it never returns anything a person reads.
  */
-export async function pilotTick(): Promise<{ changed: boolean }> {
+export async function pilotTick(): Promise<{ changed: boolean; trouble: boolean | null }> {
   try {
     const actor = await requireActor();
     if (!pilotOperatorAllowed(actor)) throw new Error("This screen is not open to your account.");
     const result = await tickPilot(actor);
     if (result.changed) revalidatePath("/");
-    return { changed: result.changed };
+    return { changed: result.changed, trouble: await mailboxTrouble(actor) };
   } catch (error) {
     console.error("Live Pilot tick failed:", error instanceof Error ? error.message : error);
-    return { changed: false };
+    return { changed: false, trouble: null };
   }
 }

@@ -10,6 +10,21 @@ import { expectPlainLanguage, holdMail, releaseMail, signInScreen } from "./run"
  */
 test.describe.configure({ mode: "serial" });
 
+/**
+ * Nothing the browser logs as an error is allowed on any screen: the framework's own red "Issues" badge in
+ * front of a contractor is made of exactly these (a duplicate list key, a hydration mismatch, a failed script).
+ */
+const logged = new WeakMap<object, string[]>();
+test.beforeEach(({ page }) => {
+  const errors: string[] = [];
+  logged.set(page, errors);
+  page.on("console", (message) => { if (message.type() === "error") errors.push(message.text().slice(0, 300)); });
+  page.on("pageerror", (error) => errors.push(error.message.slice(0, 300)));
+});
+test.afterEach(({ page }) => {
+  expect(logged.get(page) ?? [], "the browser logged errors").toEqual([]);
+});
+
 test.describe("signing in", () => {
   // Sign-in is the one screen a person meets before the pilot, and it is held to the same copy test:
   // a title, the code field, the button and one short line, and a plain sentence when it fails.
@@ -148,6 +163,7 @@ test("approving sends the two steel requests, and the answers arrive without any
   await expect(cardFor(page, "Kestrel Iron Works LLC")).toBeVisible({ timeout: 120_000 });
   await cardFor(page, "Kestrel Iron Works LLC").getByRole("button", { name: "Approve and send" }).click();
   await expect(cardFor(page, "Kestrel Iron Works LLC")).toHaveCount(0);
+  await expect(page.getByText(/Sent · Sent/)).toHaveCount(0);
   await cardFor(page, "Ridgeline Steel Fabricators").getByRole("button", { name: "Approve and send" }).click();
   await page.reload();
 
@@ -165,6 +181,7 @@ test("approving sends the two steel requests, and the answers arrive without any
   await expect(schedule.getByText("Structural steel framing and steel deck")).toBeVisible();
   await expect(schedule.getByText("Lands in project week 50, 2 weeks past project week 48.")).toBeVisible();
   await expect(page.getByText("Project week 48 and need")).toHaveCount(0);
+  await expect(page.getByText(/Sent · Sent/)).toHaveCount(0);
   await expectPlainLanguage(page);
 });
 

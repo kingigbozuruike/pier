@@ -10,6 +10,9 @@ import { defineConfig } from "@playwright/test";
  */
 const databaseUrl = process.env.PILOT_DATABASE_URL
   ?? "postgres://pier:pier_local_only@127.0.0.1:54329/pier_gmail_local";
+// PILOT_SERVE=start runs the same suite against `next build` output (run `npm run build` first), which is
+// how the pilot is shown to a contractor: no framework developer badge, no dev-only behaviour.
+const serve = process.env.PILOT_SERVE === "start" ? "start" : "dev";
 const env = {
   PIER_MODE: "local",
   DATABASE_URL: databaseUrl,
@@ -39,7 +42,7 @@ export default defineConfig({
     // app is then started against, whatever the shell that runs the suite exports.
     command: `PIER_MODE=local DATABASE_URL=${databaseUrl} `
       + `PIER_GMAIL_POLICY_FILE=${env.PIER_GMAIL_POLICY_FILE} npx tsx scripts/pilot-fixture.ts`
-      + " && npm run dev -- --hostname 127.0.0.1 --port 3105",
+      + ` && npm run ${serve} -- --hostname 127.0.0.1 --port 3105`,
     url: "http://127.0.0.1:3105/",
     timeout: 180_000,
     reuseExistingServer: !process.env.CI,
