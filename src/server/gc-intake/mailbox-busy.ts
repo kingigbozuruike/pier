@@ -11,4 +11,5 @@ export class MailboxBusyError extends Error {
   }
 }
 
-export const isMailboxBusy = (error: unknown): error is MailboxBusyError => error instanceof MailboxBusyError;
+export const isMailboxBusy = (error: unknown): error is MailboxBusyError =>
+  error instanceof MailboxBusyError || (error instanceof Error && error.name === "MailboxBusyError");

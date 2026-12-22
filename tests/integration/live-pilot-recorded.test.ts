@@ -266,7 +266,24 @@ it.each(rounds)("carries the real answers of %s from the project email to the st
   expect(await prepareQuestions(ctx, projectId)).toBe(0);
   const sent = await ctx.db.query<{ bodyText: string }>("select envelope->>'bodyText' as \"bodyText\" from gc_gmail_test_followups where id = $1", [question.id]);
   expect(sent.rows[0]!.bodyText).toBe(firstQuestion);
-  await readReplies(ctx, projectId, model(), await lookAtMailbox(ctx));
+  // A reply that arrived before the question was asked answers the request, so it does not mark the question as
+  // arrived; the question's own reply, which arrives after it, does.
+  const asked = await ctx.db.query<{ inquiry_id: string; approved_at: Date }>(
+    "select inquiry_id, approved_at from gc_gmail_test_followups where id = $1", [question.id]);
+  await ctx.db.query(
+    `insert into gc_gmail_live_inbox_items (org_id, binding_id, message_key, provider_message_id, thread_id, kind, disposition,
+        reason, sender, subject, received_at, inquiry_id, expires_at)
+     select org_id, binding_id, repeat('cd', 32), 'earlier-reply', thread_id, kind, disposition, reason, sender, subject,
+        $3::timestamptz - interval '1 hour', inquiry_id, expires_at
+       from gc_gmail_live_inbox_items where binding_id = $1 and inquiry_id = $2 limit 1`,
+    [bindingId, asked.rows[0]!.inquiry_id, asked.rows[0]!.approved_at]);
+  const early = await loadPilotWork(ctx, projectId);
+  expect(early.items.find((item) => item.id === question.id)!.replyArrivedOn).toBeNull();
+  await ctx.db.query("delete from gc_gmail_live_inbox_items where binding_id = $1 and message_key = repeat('cd', 32)", [bindingId]);
+  const view = await lookAtMailbox(ctx);
+  const arrived = await loadPilotWork(ctx, projectId);
+  expect(arrived.items.find((item) => item.id === question.id)!.replyArrivedOn).not.toBeNull();
+  await readReplies(ctx, projectId, model(), view);
   const moved = await loadPilotWork(ctx, projectId);
   // A reply that repeats the price and changes only the lead time and the exclusions leaves the price as it was.
   expect(moved.answers.find((pkg) => pkg.packageCode === "steel")!.offers[0]!.price).toMatchObject({ amount: "1240", previous: null });
@@ -439,7 +456,7 @@ it("a busy mailbox is not an attempt: no reply is lost, no send is repeated", as
   expect(rows).toHaveLength(6);
   for (const cells of rows) {
     expect(cells[2]).toBe("Reply arrived, not read yet");
-    expect(cells[6]).toBe(pilotCopy.work.replyArrivedNote);
+    expect(cells[8]).toBe(pilotCopy.work.replyArrivedNote);
   }
   expect(pilotHistory(waiting).filter((entry) => /reply arrived and Pier could not read it yet/.test(entry.line))).toHaveLength(6);
   expect(pilotHistory(waiting).map((entry) => entry.line).join("\n")).not.toMatch(/answered\./);
@@ -460,6 +477,21 @@ it("a busy mailbox is not an attempt: no reply is lost, no send is repeated", as
   expect(await attemptRows()).toEqual([]);
   const answered = await loadPilotWork(ctx, projectId);
   expect(answered.inquiries.every((card) => card.status === "answered" && card.replyArrivedOn === null)).toBe(true);
+
+  // A further reply on a thread that already has an answer, which Pier has not read, is still said to have arrived.
+  const target = answered.inquiries[0]!;
+  await getPool().query(
+    `insert into gc_gmail_live_inbox_items (org_id, binding_id, message_key, provider_message_id, thread_id, kind, disposition,
+        reason, sender, subject, received_at, inquiry_id, expires_at)
+     select org_id, binding_id, repeat('ab', 32), 'later-reply', thread_id, kind, disposition, reason, sender, subject,
+        now(), inquiry_id, expires_at
+       from gc_gmail_live_inbox_items where binding_id = $1 and inquiry_id = $2 limit 1`, [bindingId, target.id]);
+  const later = await loadPilotWork(ctx, projectId);
+  expect(later.inquiries.find((card) => card.id === target.id)).toMatchObject({ status: "answered" });
+  expect(later.inquiries.find((card) => card.id === target.id)!.replyArrivedOn).not.toBeNull();
+  expect(pilotHistory(later).map((entry) => entry.line)).toContain(pilotCopy.history.replyUnread(target.company));
+  expect(pilotRegisterRows(later).find((cells) => cells[1] === target.company)![11]).toBe("Open the reply in the mailbox");
+  await getPool().query("delete from gc_gmail_live_inbox_items where binding_id = $1 and message_key = repeat('ab', 32)", [bindingId]);
   await cleanup();
   await rm(store, { recursive: true, force: true });
 });
@@ -474,6 +506,31 @@ it("a failure before the model is called is tried again by itself; a failure aft
   const unreachable = { ...ctx, pilot: { ...ctx.pilot, liveTest: async () => { throw new Error("Gmail provider unavailable"); } } } as LiveContext;
   expect(await readReplies(unreachable, projectId, model(), view)).toEqual({ recorded: 0, failed: 0 });
   expect(await attemptRows()).toEqual([]);
+
+  // Without the model key nothing is read and no reply spends a try.
+  expect(await readReplies(ctx, projectId, { enabled: false, reason: "needs the key" }, view)).toEqual({ recorded: 0, failed: 0 });
+  expect(await attemptRows()).toEqual([]);
+
+  // The mailbox's own trouble: a busy mailbox and a brief outage say nothing; one that needs a person says so at
+  // once, a long outage says so after several minutes, and the next good check clears it.
+  const failingWith = (message: string) => ({ ...ctx, pilot: { ...ctx.pilot,
+    pollRetained: async () => { throw new Error(message); } } }) as LiveContext;
+  const age = () => getPool().query(`update gc_live_pilot_mailbox_checks set checked_at = now() - interval '2 minutes'
+    where binding_id = $1`, [bindingId]);
+  const troubled = async () => (await listPilotMailbox(ctx)).trouble;
+  await age();
+  await expect(checkPilotMailbox(failingWith("Gmail mailbox operation in progress"))).rejects.toThrow();
+  await expect(checkPilotMailbox(failingWith("Gmail provider unavailable"))).rejects.toThrow();
+  expect(await troubled()).toBe(false);
+  await getPool().query(`update gc_live_pilot_mailbox_checks set trouble_since = now() - interval '6 minutes' where binding_id = $1`, [bindingId]);
+  expect(await troubled()).toBe(true);
+  await lookAtMailbox(ctx);
+  expect(await troubled()).toBe(false);
+  await age();
+  await expect(checkPilotMailbox(failingWith("The Gmail credential could not be opened"))).rejects.toThrow();
+  expect(await troubled()).toBe(true);
+  await lookAtMailbox(ctx);
+  expect(await troubled()).toBe(false);
 
   // The model fails after it was called each time: every reply gets two paid tries and then is left alone.
   let calls = 0;

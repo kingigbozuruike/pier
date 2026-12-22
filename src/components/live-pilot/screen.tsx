@@ -23,7 +23,7 @@ export default async function LivePilotScreen() {
     const ctx = await pilotContext(actor);
     return loadPilotView(ctx);
   })();
-  const line = view.kind === "waiting" ? pilotCopy.watching
+  const line = view.kind === "waiting" ? (view.mailboxTrouble ? pilotCopy.mailboxUnreachable : pilotCopy.watching)
     : view.kind === "reading" ? pilotCopy.reading
       : view.kind === "unavailable" ? view.unavailable
         : null;
@@ -34,6 +34,9 @@ export default async function LivePilotScreen() {
         <h1 className="text-xl font-semibold text-fg">{pilotCopy.title}</h1>
         {line ? <p className="mt-3 text-lg text-fg">{line}</p> : null}
       </header>
+      {view.mailboxTrouble && view.kind !== "waiting" && view.kind !== "unavailable" ? (
+        <p className="mb-6 text-sm text-fg">{pilotCopy.mailboxUnreachable}</p>
+      ) : null}
       {view.kind === "notice" && view.notice ? <Notice notice={view.notice} /> : null}
       {view.kind === "project" && view.line ? (
         <PendingMessage line={view.line} view={view} />
@@ -424,12 +427,13 @@ function InquiryLog({ inquiries, drafts }: { inquiries: PilotInquiryCard[]; draf
           <li key={inquiry.id} className="flex flex-wrap justify-between gap-2 text-muted">
             <span className="text-fg">{inquiry.company}</span>
             <span>
-              {[inquiry.label, inquiry.replyArrivedOn ? pilotCopy.work.replyArrived
-                : inquiry.status === "answered" ? pilotCopy.work.answered
-                  : inquiry.status === "sent" ? null
-                    : inquiry.status === "unclear" ? pilotCopy.work.unclear : pilotCopy.work.prepared,
-              inquiry.sentOn ? pilotCopy.work.sentOn(inquiry.sentOn)
-                : inquiry.status === "sent" ? pilotCopy.work.sent : null].filter(Boolean).join(" · ")}
+              {[inquiry.label,
+                inquiry.status === "answered" ? pilotCopy.work.answered
+                  : inquiry.status === "unclear" ? pilotCopy.work.unclear
+                    : inquiry.status === "sent" ? null : pilotCopy.work.prepared,
+                inquiry.replyArrivedOn ? pilotCopy.work.replyArrived : null,
+                inquiry.sentOn ? pilotCopy.work.sentOn(inquiry.sentOn)
+                  : inquiry.status === "sent" ? pilotCopy.work.sent : null].filter(Boolean).join(" · ")}
             </span>
           </li>
         ))}

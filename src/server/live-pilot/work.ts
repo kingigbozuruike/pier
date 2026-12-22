@@ -15,6 +15,7 @@ import { plainCondition } from "../gc-intake/sentences";
 import { inboxScope, replyTargetFor, resolveInboxItem, singleMessageId } from "../gc-intake/live-inbox";
 import { countModelCalls, type PilotModel } from "./model";
 import { isTransientFailure, pilotFailure } from "./failure";
+import { recordMailboxTrouble } from "./mailbox";
 
 /**
  * What Pier does by itself once a project exists, and the four things a person approves.
@@ -373,6 +374,8 @@ export interface ReplyPass {
 export async function readReplies(ctx: LiveContext, projectId: string, model: PilotModel,
   mailbox: { items: { ref: string; kind: string; disposition: string; recorded: boolean }[] }): Promise<ReplyPass> {
   const pass: ReplyPass = { recorded: 0, failed: 0 };
+  // Without the model nothing can be read, and a reply must not spend its tries on that.
+  if (!model.enabled) return pass;
   const waiting = mailbox.items.filter((item) => item.kind === "inquiry_reply" && item.disposition === "known" && !item.recorded);
   // A reply that has used up its tries is set aside before the pass picks its three, so it cannot crowd out
   // the replies behind it.
@@ -405,6 +408,7 @@ export async function readReplies(ctx: LiveContext, projectId: string, model: Pi
       // so this pass ends here.
       if (!counted.called() && isTransientFailure(error)) {
         console.error("Live Pilot reply not read yet:", error instanceof Error ? error.message : error);
+        await recordMailboxTrouble(ctx, error);
         return pass;
       }
       pass.failed += 1;

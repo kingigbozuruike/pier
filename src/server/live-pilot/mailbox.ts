@@ -1,6 +1,8 @@
 import { requireGmailRetentionHealthy } from "../mail/gmail-pilot-retention";
 import type { LiveContext } from "../gc-intake/gmail-live-test";
 import { inboxScope, recordInboxPage, type InboxScope } from "../gc-intake/live-inbox";
+import { isMailboxBusy } from "../gc-intake/mailbox-busy";
+import { mailboxNeedsAPerson } from "./failure";
 import { liveKnownThreads } from "../gc-intake/gmail-live-followup";
 import type { AdmissionPolicy } from "../gc-intake/gmail-admission";
 
@@ -16,6 +18,8 @@ import type { AdmissionPolicy } from "../gc-intake/gmail-admission";
  */
 const minimumCheckSeconds = 20;
 export const pilotInboxWindowHours = 168;
+/** A mailbox that cannot be reached is not said to be down until it has been failing this long. */
+export const pilotTroubleAfterMinutes = 5;
 
 export interface PilotMailboxItem {
   /** The handle the screen carries: a digest of the provider id, never the id itself. */
@@ -41,6 +45,8 @@ export interface PilotMailboxView {
   nextCheckInSeconds: number;
   /** Set when the pilot store withholds its rows; the screen says so instead of showing an empty inbox. */
   withheldReason: string | null;
+  /** The mailbox needs a person, or could not be reached for several minutes: the screen says so. */
+  trouble: boolean;
 }
 
 interface ItemRow {
@@ -81,23 +87,52 @@ export async function checkPilotMailbox(ctx: LiveContext): Promise<{ checked: bo
   if (checkedAt && (Date.now() - checkedAt.getTime()) / 1000 < minimumCheckSeconds) return { checked: false, added: 0 };
   const before = (await listPilotMailbox(ctx)).items.length;
   const policy = await pilotAdmissionPolicy(ctx);
-  await ctx.pilot.pollRetained(ctx.operator, {
-    record: (db, page, parts) => recordInboxPage(db, { binding: ctx.binding, ownerUserId: ctx.operator.userId },
-      page, ctx.attachments ? parts : new Map([...parts.keys()].map((key) => [key, { listed: false, files: [] }])),
-      policy),
-  });
+  try {
+    await ctx.pilot.pollRetained(ctx.operator, {
+      record: (db, page, parts) => recordInboxPage(db, { binding: ctx.binding, ownerUserId: ctx.operator.userId },
+        page, ctx.attachments ? parts : new Map([...parts.keys()].map((key) => [key, { listed: false, files: [] }])),
+        policy),
+    });
+  } catch (error) {
+    await recordMailboxTrouble(ctx, error);
+    throw error;
+  }
   await ctx.db.query(
     `insert into gc_live_pilot_mailbox_checks (org_id, binding_id, checked_at) values ($1,$2,now())
-     on conflict (org_id,binding_id) do update set checked_at = excluded.checked_at`,
+     on conflict (org_id,binding_id) do update
+       set checked_at = excluded.checked_at, trouble_since = null, trouble_needs_person = false`,
     [...scope(ctx)],
   );
   const after = (await listPilotMailbox(ctx)).items.length;
   return { checked: true, added: Math.max(after - before, 0) };
 }
 
+/**
+ * Remember that the mailbox could not be used, so the screen can say so. A busy mailbox and a lapse in the
+ * retention lease are not the mailbox failing and are not recorded; a mailbox only a person can fix is
+ * recorded as such, and any other failure counts toward the minutes it has been failing.
+ */
+export async function recordMailboxTrouble(ctx: LiveContext, error: unknown): Promise<void> {
+  const message = error instanceof Error ? error.message : "";
+  if (isMailboxBusy(error) || /retention is not healthy|retention sweep/i.test(message)) return;
+  await ctx.db.query(
+    `insert into gc_live_pilot_mailbox_checks (org_id, binding_id, trouble_since, trouble_needs_person)
+     values ($1,$2,now(),$3)
+     on conflict (org_id,binding_id) do update
+       set trouble_since = coalesce(gc_live_pilot_mailbox_checks.trouble_since, now()),
+           trouble_needs_person = excluded.trouble_needs_person`,
+    [...scope(ctx), mailboxNeedsAPerson(error)]).catch(() => undefined);
+}
+
 /** What the screen lists, newest first, from the rows the checks wrote. */
 export async function listPilotMailbox(ctx: LiveContext): Promise<PilotMailboxView> {
-  const checkedAt = await pilotCheckTime(ctx);
+  const { rows: clock } = await ctx.db.query<{ checked_at: Date; needs_person: boolean; failing_minutes: number | null }>(
+    `select checked_at, trouble_needs_person as needs_person,
+            extract(epoch from (clock_timestamp() - trouble_since)) / 60 as failing_minutes
+       from gc_live_pilot_mailbox_checks where (org_id,binding_id) = ($1,$2)`, [...scope(ctx)]);
+  const checkedAt = clock[0]?.checked_at ?? null;
+  const trouble = clock[0] !== undefined && (clock[0].needs_person
+    || (clock[0].failing_minutes !== null && Number(clock[0].failing_minutes) >= pilotTroubleAfterMinutes));
   const nextCheckInSeconds = checkedAt
     ? Math.max(0, Math.ceil(minimumCheckSeconds - (Date.now() - checkedAt.getTime()) / 1000)) : 0;
   const scopeRows: InboxScope = inboxScope(ctx);
@@ -106,7 +141,7 @@ export async function listPilotMailbox(ctx: LiveContext): Promise<PilotMailboxVi
   const healthy = await requireGmailRetentionHealthy(ctx.db).then(() => true).catch(() => false);
   if (!healthy) {
     return { items: [], checkedAt, nextCheckInSeconds, withheldReason:
-      "The mailbox rows are withheld until the pilot retention lease is healthy again." };
+      "The mailbox rows are withheld until the pilot retention lease is healthy again.", trouble };
   }
   const { rows } = await ctx.db.query<ItemRow>(
     `select i.message_key, i.kind, i.disposition, i.sender, i.subject, i.received_at,
@@ -127,7 +162,7 @@ export async function listPilotMailbox(ctx: LiveContext): Promise<PilotMailboxVi
       limit 50`,
     [...scope(ctx), scopeRows.ownerUserId],
   );
-  return { checkedAt, nextCheckInSeconds, withheldReason: null, items: rows.map((row) => ({
+  return { checkedAt, nextCheckInSeconds, withheldReason: null, trouble, items: rows.map((row) => ({
     ref: row.message_key, kind: row.kind, disposition: row.disposition, sender: row.sender,
     subject: row.subject, receivedAt: row.received_at, attachmentCount: row.attachment_count,
     partsListed: row.parts_listed, decision: row.decision ?? null, inquiryId: row.inquiry_id,

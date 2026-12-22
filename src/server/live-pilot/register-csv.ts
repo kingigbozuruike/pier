@@ -52,7 +52,7 @@ export function pilotRegisterRows(work: PilotWork) {
       const offer = offers.get(card.id) ?? null;
       const need = needBy.get(card.packageCode) ?? null;
       if (!offer && card.replyArrivedOn) {
-        return [card.label, card.company, pilotRowStatus.replyUnread, need ?? "", "", "", pilotCopy.work.replyArrivedNote, "", "",
+        return [card.label, card.company, pilotRowStatus.replyUnread, need ?? "", "", "", "", "", pilotCopy.work.replyArrivedNote,
           day(card.returnBy), day(card.replyArrivedOn), "Open the reply in the mailbox"];
       }
       if (!offer) {
@@ -64,7 +64,8 @@ export function pilotRegisterRows(work: PilotWork) {
       return [card.label, card.company, statusOf(offer), need ?? "", offer.leadWeeks ?? "", offer.week ?? "",
         offer.scheduleNote,
         offer.declined ? "" : offer.certainty === "commitment" ? "Commitment" : offer.certainty === "estimate" ? "Estimate" : "", offer.declined ? "" : offer.condition ?? "",
-        day(card.returnBy), day(card.answeredOn), nextAction(offer, card.company)];
+        day(card.returnBy), day(card.answeredOn),
+        card.replyArrivedOn && !offer.declined ? "Open the reply in the mailbox" : nextAction(offer, card.company)];
     });
 }
 

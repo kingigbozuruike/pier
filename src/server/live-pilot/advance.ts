@@ -6,7 +6,7 @@ import { recordLiveIntake } from "../gc-intake/gmail-live-intake";
 import { inboxScope, resolveInboxItem } from "../gc-intake/live-inbox";
 import { pendingIntake } from "./brief";
 import { isTransientFailure, pilotFailure } from "./failure";
-import { checkPilotMailbox, listPilotMailbox, type PilotMailboxItem } from "./mailbox";
+import { checkPilotMailbox, listPilotMailbox, recordMailboxTrouble, type PilotMailboxItem } from "./mailbox";
 import { countModelCalls, type PilotModel } from "./model";
 import { isProviderRejection } from "../model/provider-error";
 
@@ -194,6 +194,7 @@ export async function advancePilot(ctx: LiveContext, model: PilotModel, options:
       // the attempt this pass wrote is taken back and the message is read on a later pass.
       if (!counted.called() && isTransientFailure(error)) {
         console.error("Live Pilot message not read yet:", error instanceof Error ? error.message : error);
+        await recordMailboxTrouble(ctx, error);
         if (attempt) await recordAttempt(ctx, item.ref, attempt.outcome === "unverified" ? "unverified" : "failed",
           attempt.last_error ?? "", attempt.attempts);
         else {

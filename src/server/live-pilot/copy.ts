@@ -8,6 +8,7 @@
 export const pilotCopy = {
   title: "Live Pilot",
   watching: "Pier is watching the inbox.",
+  mailboxUnreachable: "Pier could not reach the mailbox.",
   reading: "Reading the project email.",
   approve: "Approve",
   reject: "Not a project",

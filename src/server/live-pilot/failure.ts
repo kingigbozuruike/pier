@@ -1,4 +1,5 @@
 import { isMailboxBusy } from "../gc-intake/mailbox-busy";
+import { pilotCopy } from "./copy";
 
 /**
  * What a person sees when a step could not finish: one plain sentence and no diagnostic. The provider's
@@ -10,7 +11,7 @@ export function pilotFailure(error: unknown): string {
   if (isMailboxBusy(error)) return "Pier is busy with the mailbox right now. Nothing was lost; try again in a moment.";
   console.error("Live Pilot step failed:", message, (error as { diagnostic?: unknown })?.diagnostic ?? "");
   if (/credential could not be opened|mailbox is not connected|provider unavailable|not configured|unavailable/i
-    .test(message)) return "Pier could not reach the mailbox.";
+    .test(message)) return pilotCopy.mailboxUnreachable;
   if (/^Attachment unreadable: /i.test(message)) return "Pier could not read one of the documents, so it has not used them yet.";
   if (/no verified proposal|no source-backed project identity|could not find/i.test(message)) {
     return "Pier could not find the project in that message.";
@@ -22,14 +23,22 @@ export function pilotFailure(error: unknown): string {
   return "Pier could not finish reading that message.";
 }
 
+/** The mailbox cannot be used until a person reconnects or configures it: waiting does not help. */
+export function mailboxNeedsAPerson(error: unknown) {
+  const message = error instanceof Error ? error.message : "";
+  return /credential could not be opened|mailbox is not connected|not configured/i.test(message);
+}
+
 /**
  * A failure that says nothing about the message itself: the mailbox is busy, the mailbox or the store was
- * unavailable for a moment, the retention lease was not healthy. Before the model has been called it costs
- * nothing, so the step is tried again on a later pass instead of being counted as an attempt.
+ * unavailable for a moment, the retention lease was not healthy. Before the
+ * model has been called it costs nothing, so the step is tried again on a later pass instead of being
+ * counted as an attempt. A mailbox that needs a person is the same for the message, and the screen says so
+ * separately (`recordMailboxTrouble`).
  */
 export function isTransientFailure(error: unknown) {
-  if (isMailboxBusy(error)) return true;
+  if (isMailboxBusy(error) || mailboxNeedsAPerson(error)) return true;
   const message = error instanceof Error ? error.message : "";
-  return /retention is not healthy|retention sweep|credential could not be opened|mailbox is not connected|provider unavailable|unavailable|timed out|timeout|ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|fetch failed|socket hang up|rate limit|too many requests|temporar/i
+  return /retention is not healthy|retention sweep|provider unavailable|unavailable|timed out|timeout|ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|fetch failed|socket hang up|rate limit|too many requests|temporar/i
     .test(message);
 }
