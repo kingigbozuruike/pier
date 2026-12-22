@@ -1,6 +1,7 @@
 import { csvCell } from "../gc-intake/register-export";
 import { releaseReadinessLine } from "../gc-intake/release-readiness";
 import type { GcPackageView, GcWorkspace } from "../gc-intake/workspace-read-model";
+import type { PilotScheduleLine } from "./register";
 import type { GcPackageStatus } from "../gc-intake/workspace-summary";
 import type { ReplyClock } from "../gc-intake/reply-clock";
 
@@ -17,6 +18,14 @@ export const pilotStatusText = {
   exposed: "Late", unknown: "Unknown", conditional: "Conditional", on_time: "On time",
   not_interpreted: "Not read", expired: "Expired",
 } as const;
+
+/**
+ * The week column and the exposure beside it come from the pilot's own schedule when it has a line for the
+ * package, so the file states the week the screen states. The workspace view is the fallback, because it is
+ * also what the operator's own screens read.
+ */
+const scheduleCell = (pkg: GcPackageView, schedule: Map<string, PilotScheduleLine> | undefined) =>
+  schedule?.get(pkg.code ?? "") ?? null;
 
 const againstTheNeed = (pkg: GcPackageView) => {
   const forecast = pkg.current?.result.forecast;
@@ -79,14 +88,19 @@ const day = (value: string | Date | null | undefined) =>
   value ? new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" })
     .format(new Date(value)) : "";
 
-function row(pkg: GcPackageView, labels: Map<string, string>) {
+function row(pkg: GcPackageView, labels: Map<string, string>,
+  schedule: Map<string, PilotScheduleLine> | undefined) {
+  const line = scheduleCell(pkg, schedule);
   return [
     labels.get(pkg.code ?? "") ?? pkg.name,
     pilotStatusText[pkg.status],
     pkg.needByWeek ?? "",
-    pkg.baseline?.baseline.originalLeadWeeks.value ?? "",
-    pkg.current?.result.forecast?.week ?? "",
-    againstTheNeed(pkg),
+    // The lead the week beside it was computed from: the accepted answer, and the baseline only when
+    // nothing has been accepted yet. A baseline figure printed next to a revised week cannot be reconciled.
+    line?.leadWeeks ?? (pkg.current?.evidence.leadWeeks?.state === "found" ? pkg.current.evidence.leadWeeks.value
+      : pkg.baseline?.baseline.originalLeadWeeks.value ?? ""),
+    line ? line.week ?? "" : pkg.current?.result.forecast?.week ?? "",
+    line ? line.note : againstTheNeed(pkg),
     day(pkg.clock.returnBy),
     day(pkg.clock.replyReceivedAt),
     plainNextAction({ status: pkg.status, decision: pkg.decision?.status ?? null,
@@ -104,6 +118,8 @@ function row(pkg: GcPackageView, labels: Map<string, string>) {
  * named the way the screen names it. The labels come from the pilot's own read, because the operator's
  * workspace still calls a package by its code.
  */
-export function exportPilotRegisterCsv(workspace: GcWorkspace, labels: Map<string, string> = new Map()) {
-  return [pilotRegisterHeader.join(","), ...workspace.packages.map((pkg) => row(pkg, labels))].join("\r\n") + "\r\n";
+export function exportPilotRegisterCsv(workspace: GcWorkspace, labels: Map<string, string> = new Map(),
+  schedule?: Map<string, PilotScheduleLine>) {
+  return [pilotRegisterHeader.join(","), ...workspace.packages.map((pkg) => row(pkg, labels, schedule))]
+    .join("\r\n") + "\r\n";
 }

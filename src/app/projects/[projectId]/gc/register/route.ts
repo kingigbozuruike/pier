@@ -18,12 +18,18 @@ import { createLiveWorkspaceAdapter } from "@/server/gc-intake/workspace-live";
  * register a person exports is the one their screen showed — the same weeks, the same evidence — and its
  * headings are the words on that screen. The operator's own export keeps its technical columns.
  */
-/** The words the screen uses for each package, so the download and the screen name the same thing. */
-async function packageLabels(actor: Awaited<ReturnType<ReturnType<typeof getSessionProvider>["getActor"]>>,
+/**
+ * What the screen says about each package — the words it uses and the week it states — so the download a
+ * person keeps cannot disagree with the screen they read it from.
+ */
+async function pilotPackageView(actor: Awaited<ReturnType<ReturnType<typeof getSessionProvider>["getActor"]>>,
   projectId: string) {
   const work = await loadPilotWork(await pilotContext(actor!), projectId);
-  return new Map([...work.schedule.map((line) => [line.packageCode, line.label] as const),
-    ...work.inquiries.map((card) => [card.packageCode, card.label] as const)]);
+  return {
+    labels: new Map([...work.schedule.map((line) => [line.packageCode, line.label] as const),
+      ...work.inquiries.map((card) => [card.packageCode, card.label] as const)]),
+    schedule: new Map(work.schedule.map((line) => [line.packageCode, line] as const)),
+  };
 }
 
 export async function GET(_request: Request, { params }: { params: Promise<{ projectId: string }> }) {
@@ -37,7 +43,8 @@ export async function GET(_request: Request, { params }: { params: Promise<{ pro
       ? await loadGcWorkspace(actor, projectId, createLiveWorkspaceAdapter({ db: getPool(), binding: live }))
       : await loadGcWorkspace(actor, projectId);
     const csv = live
-      ? exportPilotRegisterCsv(workspace, await packageLabels(actor, projectId))
+      ? await pilotPackageView(actor, projectId).then(({ labels, schedule }) =>
+        exportPilotRegisterCsv(workspace, labels, schedule))
       : exportWorkspaceRegisterCsv(workspace);
     return new Response(csv, {
       headers: {
