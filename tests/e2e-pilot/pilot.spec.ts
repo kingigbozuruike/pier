@@ -209,7 +209,22 @@ test("one card says what changed, what it means, what is unknown and what Pier r
 });
 
 test("the register exports as a file and the history is one page", async ({ page }) => {
+  // The other four firms are approved and answer too, so the file and the history cover the whole job.
   await page.goto("/");
+  for (const company of ["Coldwater Mechanical Systems", "Loomis Electric and Switchgear",
+    "Northpeak Roofing and Envelope", "Vireo Glazing Systems"]) {
+    await expect(cardFor(page, company)).toBeVisible({ timeout: 120_000 });
+    await cardFor(page, company).getByRole("button", { name: "Approve and send" }).click();
+    await expect(cardFor(page, company)).toHaveCount(0);
+  }
+  await page.reload();
+  const answers = page.getByRole("region", { name: "Answers" });
+  await expect(answers.getByText("Vireo Glazing Systems declined to quote.")).toBeVisible({ timeout: 180_000 });
+  await expect(answers.getByText("Loomis Electric and Switchgear quoted 30 weeks.")).toBeVisible({ timeout: 120_000 });
+  await expect(answers.getByText("Coldwater Mechanical Systems quoted 30 weeks.")).toBeVisible({ timeout: 120_000 });
+  await expect(answers.getByText("Northpeak Roofing and Envelope quoted 22 weeks.")).toBeVisible({ timeout: 120_000 });
+  await expectPlainLanguage(page);
+
   const download = page.waitForEvent("download");
   await page.getByRole("link", { name: "Export register (CSV)" }).click();
   const file = await download;
@@ -218,9 +233,17 @@ test("the register exports as a file and the history is one page", async ({ page
   const chunks: Buffer[] = [];
   for await (const chunk of stream) chunks.push(Buffer.from(chunk));
   const csv = Buffer.concat(chunks).toString("utf8");
-  expect(csv.split("\r\n")[0]).toBe("Package,Status,Need-by week,Lead time (weeks),Forecast week,"
-    + "Against the need,Reply asked by,Reply received,Next action,Owner,Decision,Release readiness");
-  expect(csv).toContain("Structural steel framing and steel deck");
+  const lines = csv.split("\r\n").filter(Boolean);
+  expect(lines[0]).toBe("Package,Firm,Status,Need-by week,Lead time (weeks),Forecast week,Against the need,Stated as,"
+    + "Not confirmed,Reply asked by,Reply received,Next action");
+  // One row for each of the six firms asked, each with its own answer, and none unread.
+  expect(lines).toHaveLength(7);
+  expect(csv).not.toMatch(/not yet interpreted|Not read|approval|baseline|package relationship/i);
+  const row = (firm: string) => lines.find((line) => line.includes(`,${firm},`))!;
+  expect(row("Kestrel Iron Works LLC")).toMatch(/,Late,48,36,52,"Lands in project week 52, 4 weeks past project week 48\.",/);
+  expect(row("Ridgeline Steel Fabricators")).toMatch(/,On time,48,32,48,"Lands in project week 48, in time\.",/);
+  expect(row("Loomis Electric and Switchgear")).toMatch(/,Waiting on another package,56,30,,/);
+  expect(row("Vireo Glazing Systems")).toMatch(/,Declined,58,,,/);
 
   await page.goto("/");
   await page.getByRole("link", { name: "History" }).click();
@@ -228,10 +251,16 @@ test("the register exports as a file and the history is one page", async ({ page
   await expect(page.getByText("Job SUM-104")).toBeVisible();
   await expect(page.getByText(/Asked Kestrel Iron Works LLC about the/).first()).toBeVisible();
   await expect(page.getByText(/Kestrel Iron Works LLC answered\./).first()).toBeVisible();
+  await expect(page.getByText("Vireo Glazing Systems declined to quote.")).toBeVisible();
   // What was asked and answered carries its day: a line without a date is a line nobody can place.
   const entries = page.locator("main li");
   const dates = page.getByText(/^\d{1,2} [A-Z][a-z]+ \d{4}$/);
   expect(await entries.count()).toBeGreaterThan(3);
   expect(await dates.count()).toBe(await entries.count());
   await expectPlainLanguage(page);
+  if (process.env.PILOT_RENDER_DIR) {
+    await page.screenshot({ path: `${process.env.PILOT_RENDER_DIR}/history.png`, fullPage: true });
+    await page.goto("/");
+    await page.screenshot({ path: `${process.env.PILOT_RENDER_DIR}/screen.png`, fullPage: true });
+  }
 });

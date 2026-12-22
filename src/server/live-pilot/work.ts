@@ -1,14 +1,17 @@
 import type pg from "pg";
+import { recordAudit } from "../audit";
 import { canonicalHash } from "../sourcing/canonical";
 import { approvedAddresses } from "../gc-intake/trade-directory";
 import { acceptLiveFollowupForecast, acceptLiveForecastRevision, createLiveForecastBaseline }
   from "../gc-intake/gmail-live-forecast";
-import { approveLiveFollowup, draftLiveFollowup, sendLiveFollowup } from "../gc-intake/gmail-live-followup";
+import { approveLiveFollowup, draftLiveFollowup, followupBodyText, sendLiveFollowup } from "../gc-intake/gmail-live-followup";
 import {
   approveLiveInquiry, inspectLiveMessage, recordLiveFollowupReply, recordLiveReply, reviewLiveFollowupReply,
   reviewLiveRegister, sendLiveInquiry, type LiveContext,
 } from "../gc-intake/gmail-live-test";
-import { loadInquiryPlan, prepareLiveInquiries, refreshDraftInquiries } from "../gc-intake/inquiry-plan";
+import { loadInquiryPlan, prepareLiveInquiries, refreshDraftInquiries, signOffLines } from "../gc-intake/inquiry-plan";
+import { returnByDate } from "../gc-intake/reply-clock";
+import { plainCondition } from "../gc-intake/sentences";
 import { inboxScope, replyTargetFor, resolveInboxItem, singleMessageId } from "../gc-intake/live-inbox";
 import type { PilotModel } from "./model";
 import { pilotFailure } from "./failure";
@@ -183,10 +186,15 @@ export async function packageSchedule(ctx: LiveContext, projectId: string): Prom
 const found = <T>(fact: PilotReplyFact<T> | undefined): T | null =>
   fact && fact.state === "found" ? fact.value : null;
 
-const provisional = (facts: PilotFact[], field: string) => {
+/**
+ * The one value a reviewed fact states. A reply that gives a figure on its labelled line and again in the
+ * prose cites both places, so the same value twice is one value; two different values are not one.
+ */
+export const provisional = (facts: PilotFact[], field: string) => {
   const fact = facts.find((item) => item.field === field);
-  if (!fact || fact.state !== "provisional" || fact.evidence.length !== 1) return null;
-  const value = fact.evidence[0]?.value;
+  if (!fact || fact.state !== "provisional" || !fact.evidence.length) return null;
+  const values = new Set(fact.evidence.map((item) => item.value));
+  const value = values.size === 1 ? fact.evidence[0]?.value : undefined;
   return value === undefined ? null : value;
 };
 
@@ -405,16 +413,36 @@ const inFlight = (followup: { status: string; attempt_id?: string | null }) =>
   || (followup.status === "approved" && !!followup.attempt_id);
 
 /**
+ * An answer read before the schedule could place it is placed on a later pass, from the same reviewed
+ * reply: the baseline and the first forecast are written once, so a reply already on the record gets them
+ * and one that has them is left alone.
+ */
+async function placeAnsweredInquiries(ctx: LiveContext, projectId: string) {
+  const rows = await inquiryRows(ctx, projectId);
+  const waiting = rows.filter((row) => !row.forecast_baseline && row.register_reviewed_by);
+  if (!waiting.length) return;
+  const packages = await packageSchedule(ctx, projectId);
+  for (const row of waiting) {
+    await ensureBaseline(ctx, row, packages).catch((error: unknown) => {
+      console.error("Live Pilot could not place an answer on the schedule:", error instanceof Error ? error.message : error);
+    });
+  }
+}
+
+/**
  * The one question worth asking next, prepared and not sent: after a package is forecast past the
  * week it is needed and the trade's answer is still an estimate, or after a reply states a capacity it
  * cannot yet stand behind. One open question per inquiry, at most two per request, so nobody is
  * chased twice for the same fact.
  */
 export async function prepareQuestions(ctx: LiveContext, projectId: string) {
+  await placeAnsweredInquiries(ctx, projectId);
   const inquiries = await inquiryRows(ctx, projectId);
   await withdrawStaleQuestions(ctx, projectId);
+  await refreshDraftQuestions(ctx, projectId);
   const followups = await followupRows(ctx, projectId);
   const answers = await answerRows(ctx, projectId);
+  const signOff = await signOffLines(ctx);
   let prepared = 0;
   for (const inquiry of inquiries) {
     if (inquiry.status !== "provider_accepted" || !inquiry.register_reviewed_by) continue;
@@ -427,16 +455,11 @@ export async function prepareQuestions(ctx: LiveContext, projectId: string) {
     const forecast = tip?.result.forecast ?? null;
     if (!tip || !forecast || forecast.weeksBeyondNeed === 0) continue;
     // The claim a question is built from is the newest thing the trade actually said about it.
-    const latest = await ctx.db.query<{ facts: PilotFact[] | null }>(
-      `select v.reviewed_register->'proposal'->'facts' as facts
-         from gc_gmail_followup_replies r join gc_gmail_test_followups f on f.id = r.followup_id
-         left join gc_gmail_followup_reviews v on v.reply_id = r.id
-        where f.inquiry_id = $1 order by r.created_at desc, r.id limit 1`, [inquiry.id]);
-    const facts = latest.rows[0]?.facts ?? inquiry.register?.proposal.facts ?? [];
+    const facts = await latestFacts(ctx, inquiry);
     const question = buildQuestion(inquiry, tip, facts);
     if (!question) continue;
     const draft = await draftLiveFollowup(ctx, inquiry.id, { forecastRevisionId: tip.id,
-      objective: question.objective, selection: question.selection, bodyText: question.bodyText })
+      objective: question.objective, selection: question.selection, bodyText: question.bodyText, signOff })
       .catch((error: unknown) => {
         if (error instanceof Error && /still unresolved/.test(error.message)) return null;
         throw error;
@@ -444,6 +467,15 @@ export async function prepareQuestions(ctx: LiveContext, projectId: string) {
     if (draft) prepared += 1;
   }
   return prepared;
+}
+
+async function latestFacts(ctx: LiveContext, inquiry: InquiryRow) {
+  const latest = await ctx.db.query<{ facts: PilotFact[] | null }>(
+    `select v.reviewed_register->'proposal'->'facts' as facts
+       from gc_gmail_followup_replies r join gc_gmail_test_followups f on f.id = r.followup_id
+       left join gc_gmail_followup_reviews v on v.reply_id = r.id
+      where f.inquiry_id = $1 order by r.created_at desc, r.id limit 1`, [inquiry.id]);
+  return latest.rows[0]?.facts ?? inquiry.register?.proposal.facts ?? [];
 }
 
 /**
@@ -465,9 +497,10 @@ export async function withdrawStaleQuestions(ctx: LiveContext, projectId: string
 }
 
 /**
- * The question and why it is asked, written from the record: the week the package now lands in, the
- * fact the answer left open, and — when the trade stated a capacity it made conditional — the trade's
- * own words for what would make it real. Nothing here is written for one project.
+ * The question and why it is asked, written the way a general contractor writes to a trade: a greeting by
+ * first name, where the package now lands against the week it is needed, what the trade said that the
+ * question rests on, and what is being asked. The trade's own stated condition is quoted whole, never
+ * cut off, and nothing here is written for one project.
  */
 export function buildQuestion(inquiry: InquiryRow, tip: InquiryRow["forecast_revisions"][number], facts: PilotFact[]) {
   const pkg = inquiry.envelope.package;
@@ -477,43 +510,79 @@ export function buildQuestion(inquiry: InquiryRow, tip: InquiryRow["forecast_rev
   const basis = found(tip.evidence.basis);
   const certainty = found(tip.evidence.certainty);
   const supplier = inquiry.envelope.counterparty?.company ?? "the trade";
-  const label = pkg.scope ? pkg.scope.split(/[.;]/)[0]!.trim() : pkg.code;
+  const label = pkg.scope ? pkg.scope.split(/[.;]/)[0]!.trim().replace(/,\s*[A-Z]{1,4}-\d{1,4}$/, "") : pkg.code;
+  const named = /^[A-Z][a-z]+(\s|$)/.test(label) ? `${label.charAt(0).toLowerCase()}${label.slice(1)}` : label;
+  const greeting = /^Hello ([^,\r\n]+),/.exec(inquiry.envelope.bodyText)?.[1];
   // A stated capacity is what a question can settle; a stated schedule problem is what it explains.
   const claims = facts.filter((fact) =>
     ["supplier_capacity_assertion", "supplier_schedule_assertion"].includes(fact.field) &&
     fact.state !== "unknown" && fact.evidence.length > 0);
   const claim = claims.find((fact) => fact.field === "supplier_capacity_assertion") ?? claims.at(-1);
-  const questions: string[] = [];
-  if (claim) {
-    const words = String(claim.evidence[0]?.value ?? claim.evidence[0]?.quote ?? "").replace(/\s+/g, " ").trim();
-    if (words) {
-      questions.push(`1. You told us that ${words.replace(/^we\s+/i, "you ").replace(/^our\s+/i, "your ")}. `
-        + "Can you confirm that in writing, and say what you need from us before it holds?");
-    }
-  }
-  if (certainty === "estimate" || certainty === null) {
-    questions.push(`${questions.length + 1}. What would move this from an estimate to a commitment, and what would `
-      + "make you withdraw it?");
-  }
-  if (!questions.length) {
-    questions.push("1. Has anything changed since your last message that would move this figure?");
-  }
-  const bodyText = [
-    `Following your last message, the ${label} is forecast in project week ${forecast.week} against a need in `
-      + `project week ${pkg.needByWeek ?? "not recorded"}, so we are ${forecast.weeksBeyondNeed} `
-      + `${forecast.weeksBeyondNeed === 1 ? "week" : "weeks"} past when we need it.`,
-    "",
-    `The record has ${lead ?? "no"} week${lead === 1 ? "" : "s"}`
-      + `${basis ? `, counted ${basis.replace(/^from\s+/i, "from ")}` : ""}, recorded as ${certainty ?? "unstated"}.`,
-    "",
-    ...questions,
-  ].join("\r\n");
+  const stated = claim ? statedClaim(String(claim.evidence[0]?.value ?? claim.evidence[0]?.quote ?? "")) : "";
+  const weeks = forecast.weeksBeyondNeed;
+  const landing = pkg.needByWeek === null
+    ? `On what you have told us, the ${named} would arrive in project week ${forecast.week}.`
+    : `On what you have told us, the ${named} would arrive in project week ${forecast.week}, and we need it in `
+      + `project week ${pkg.needByWeek}, so it would be ${weeks} ${weeks === 1 ? "week" : "weeks"} later than we need it.`;
+  const asEstimate = certainty === "estimate" || certainty === null;
+  const given = lead === null ? null
+    : `You gave ${lead} ${lead === 1 ? "week" : "weeks"}${basis ? `, counted ${basis.replace(/^from\s+/i, "from ")},` : ""}`
+      + ` as ${certainty === "commitment" ? "a commitment" : certainty === "estimate" ? "an estimate" : "a figure"}.`;
+  const paragraphs = [
+    greeting ? `Hello ${greeting},` : "Hello,",
+    `Thank you for your last message. ${landing}`,
+    ...(stated ? [`You said: ${stated}`, "Can you confirm that in writing, and tell us what you need from us before it holds?"]
+      : []),
+    ...(asEstimate ? [`${given ? `${given} ` : ""}What would turn that into a commitment, and what would make you withdraw it?`]
+      : []),
+    ...(!stated && !asEstimate ? ["Has anything changed since your last message that would move this date?"] : []),
+  ];
   return {
     objective: `Confirm the ${label.toLowerCase()} lead time with ${supplier}`,
     selection: claim ? "The capacity the trade stated" : "What would make the lead time a commitment",
-    bodyText,
+    bodyText: paragraphs.join("\r\n\r\n"),
     basis: `The package is forecast in project week ${forecast.week} against a need in week ${pkg.needByWeek}.`,
   };
+}
+
+/** The trade's stated condition as one full sentence: whole, without a note appended after a semicolon. */
+function statedClaim(text: string) {
+  const one = plainCondition(text.replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"')
+    .replace(/[\u2013\u2014]/g, "-").replace(/[^\x20-\x7e]/g, " "));
+  const head = one.split(";")[0]!.trim();
+  const whole = head.length >= 25 ? head : one;
+  return whole ? `${whole.charAt(0).toUpperCase()}${whole.slice(1)}.` : "";
+}
+
+/**
+ * A question drafted earlier is written again in today's wording while nobody has approved it. An approved
+ * or sent question is never touched: the draft is replaced only while it is a draft, with no approval and
+ * no send attempt, and the next pass prepares the same question again from the record.
+ */
+export async function refreshDraftQuestions(ctx: LiveContext, projectId: string) {
+  const inquiries = await inquiryRows(ctx, projectId);
+  const followups = await followupRows(ctx, projectId);
+  const signOff = await signOffLines(ctx);
+  let replaced = 0;
+  for (const followup of followups.filter((item) => item.status === "draft" && !item.approved_at && !item.attempt_id)) {
+    const inquiry = inquiries.find((row) => row.id === followup.inquiry_id);
+    const tip = inquiry ? tipRevision(inquiry) : null;
+    if (!inquiry || !tip || tip.id !== followup.forecast_revision_id) continue;
+    const question = buildQuestion(inquiry, tip, await latestFacts(ctx, inquiry));
+    if (!question) continue;
+    const bodyText = followupBodyText(question.bodyText, returnByDate(new Date()), signOff);
+    const current = followup.envelope.bodyText.replace(/\r?\n/g, "\n");
+    const wording = (text: string) => text.replace(/\r?\n/g, "\n").replace(/Please reply by [^\n]*/, "");
+    if (wording(bodyText) === wording(current)) continue;
+    const { rowCount } = await ctx.db.query(
+      `delete from gc_gmail_test_followups f where f.id = $1 and f.status = 'draft' and f.attempt_id is null
+        and f.approved_at is null and (f.org_id,f.binding_id) = ($2,$3)`, [followup.id, ...scope(ctx)]);
+    if (rowCount !== 1) continue;
+    await recordAudit(ctx.db, ctx.actor, { eventType: "followup_draft_prepared_again", entityType: "gc_gmail_test_followup",
+      entityId: followup.id, projectId, metadata: { inquiryId: inquiry.id, forecastRevisionId: tip.id } });
+    replaced += 1;
+  }
+  return replaced;
 }
 
 export type InquiryAction =

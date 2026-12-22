@@ -124,6 +124,16 @@ pilot's own pass (`refreshDraftInquiries`): its recipient, return-by date and me
 change is an `inquiry_draft_prepared_again` audit event naming the replaced and the new digest, and
 nothing is deleted or touched once an inquiry is approved.
 
+## What a follow-up question says
+
+A follow-up is composed by code from the record and greets the contact by the first name the inquiry used. It
+says where the package now lands against the week it is needed, quotes the trade's own stated condition whole
+(no gap codes, no trailing dots), asks the trade to confirm it in writing, asks what would turn an estimate
+into a commitment, and ends with `Please reply by 29 December 2026, or say if you cannot respond by then.`
+and, when the sender is a real user, the same sign-off the inquiries carry. A draft nobody has approved is
+withdrawn and prepared again when its wording is out of date (`followup_draft_prepared_again` audit event);
+an approved or sent follow-up is never changed.
+
 ## Gates and spend
 
 Reading is off unless all three hold in the environment:

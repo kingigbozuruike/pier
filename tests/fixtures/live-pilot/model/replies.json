@@ -444,5 +444,31 @@
         ]
       }
     ]
+  },
+  {
+    "match": "We are declining the glazing package",
+    "facts": [
+      {
+        "field": "unit_price",
+        "state": "unknown",
+        "citations": []
+      },
+      {
+        "field": "lead_weeks",
+        "state": "unknown",
+        "citations": []
+      },
+      {
+        "field": "certainty",
+        "state": "uncertain",
+        "qualification": "Supplier will not commit to a lead time until mock-up requirement and test standard are named",
+        "citations": [
+          {
+            "line": 10,
+            "endLine": 11
+          }
+        ]
+      }
+    ]
   }
 ]

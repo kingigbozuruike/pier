@@ -124,10 +124,11 @@ describe("trade replies", () => {
     for (const fact of [...first.facts, ...followup.facts]) expect(fact.state).not.toBe("provisional");
   });
 
-  it("trims a long qualification and drops nothing else for it", () => {
+  it("shortens a long qualification to whole sentences, never cut off with dots, and drops nothing else for it", () => {
     const { fact, dropped } = run("steel-a-alternate-confirmed");
     expect(fact("certainty")?.qualification?.length).toBeLessThanOrEqual(240);
-    expect(fact("certainty")?.qualification).toMatch(/\.\.\.$/);
+    expect(fact("certainty")?.qualification).not.toMatch(/\.\.\.$|\u2026$/);
+    expect(fact("certainty")?.qualification).toMatch(/\.$/);
     expect(dropped).toEqual([]);
   });
 });

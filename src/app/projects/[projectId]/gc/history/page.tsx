@@ -7,6 +7,7 @@ import { canViewGcWorkspace } from "@/server/gc-intake/workspace-access";
 import { pilotContext } from "@/server/live-pilot/screen";
 import { loadPilotWork } from "@/server/live-pilot/register";
 import { pilotCopy } from "@/server/live-pilot/copy";
+import { pilotHistory } from "@/server/live-pilot/history";
 import { nativeNotFound } from "@/server/not-found";
 import { AppError } from "@/server/errors";
 
@@ -29,15 +30,7 @@ export default async function PilotHistoryPage({ params }: { params: Promise<{ p
   const ctx = await pilotContext(actor!);
   const work = await loadPilotWork(ctx, projectId);
   const day = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
-  const entries = work.inquiries.flatMap((inquiry) => [
-    ...(inquiry.sentOn ? [{ id: `${inquiry.id}-sent`, when: inquiry.sentOn,
-      line: pilotCopy.history.sent(inquiry.company, inquiry.label) }] : []),
-    ...(inquiry.status === "answered"
-      ? [{ id: `${inquiry.id}-answered`, when: inquiry.answeredOn,
-        line: pilotCopy.history.answered(inquiry.company) }] : []),
-  ]).concat(work.items.map((item) => ({ id: item.id,
-    when: item.state === "answered" ? item.answeredOn ?? item.askedOn : item.askedOn,
-    line: item.state === "answered" ? pilotCopy.history.questionAnswered(item.text) : pilotCopy.history.questionOpen(item.text) })));
+  const entries = pilotHistory(work);
   return (
     <div className="mx-auto w-full max-w-3xl space-y-6">
       <header>

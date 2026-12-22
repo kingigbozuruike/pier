@@ -66,6 +66,8 @@ export const pilotCopy = {
       `${company ? `${company} gave` : "the trade gave"} ${weeks} ${weeks === 1 ? "week" : "weeks"}`,
     waitsOnAPackage: "Waits on another package",
     waitingForLead: "Waiting for a lead time",
+    noWeekYet: "No week yet: nothing places the trade's lead time on the schedule.",
+    noWeekYetBadge: "No week yet",
     askLead: "lead time in weeks",
     askBasis: "what the lead time runs from",
     askCertainty: "whether it is an estimate or a commitment",
@@ -86,11 +88,20 @@ export const pilotCopy = {
     gaps: (items: string[]) => `Not given: ${list(items)}.`,
     comparison: {
       none: "Nobody has answered this package yet.",
+      unpriced: "No price was given, so there is nothing to compare.",
+      declined: "The firm declined to quote this package.",
       one: "One firm has answered. A comparison needs a second firm on the same work.",
       comparable: "Both firms quoted the same way, so the prices sit side by side.",
       not_like_for_like: "The firms quoted on different bases or left out different work, so their prices "
         + "are not compared. Each is shown as it was stated.",
     },
+    allDeclined: (firms: number) =>
+      firms === 1 ? "The firm declined to quote this package." : "Every firm asked declined to quote this package.",
+    declined: (company: string) => `${company} declined to quote.`,
+    declinedReason: (reason: string) => `Reason given: ${reason.replace(/[.\s]+$/, "")}.`,
+    declinedNote: (company: string | null) =>
+      company ? `${company} declined to quote this package.` : "Every firm asked declined to quote this package.",
+    declinedBadge: "Declined",
     offer: (company: string, weeks: number | null, previousWeeks: number | null) =>
       weeks === null ? `${company} gave no lead time.`
         : previousWeeks === null ? `${company} quoted ${weeks} weeks.`
@@ -110,6 +121,7 @@ export const pilotCopy = {
     certainty: (value: string | null) =>
       value === "commitment" ? "Stated as a commitment" : value === "estimate" ? "Stated as an estimate" : "Not stated",
     exclusions: (value: string | null) => value ? `Leaves out: ${value}` : "",
+    laterExclusions: (value: string) => `In their later answer it also leaves out: ${value}`,
     notConfirmed: "not confirmed",
     priceCondition: (text: string) => `Price not confirmed: ${text.replace(/[.\s]+$/, "")}.`,
     condition: (text: string) => `Not confirmed: ${text.replace(/[.\s]+$/, "")}.`,
@@ -152,8 +164,10 @@ export const pilotCopy = {
   history: {
     sent: (company: string, label: string) => `Asked ${company} about the ${label.toLowerCase()}.`,
     answered: (company: string) => `${company} answered.`,
-    questionAnswered: (subject: string) => `Answered: ${subject}.`,
-    questionOpen: (subject: string) => `Still open: ${subject}.`,
+    declined: (company: string) => `${company} declined to quote.`,
+    questionAsked: (company: string, label: string, subject: string) =>
+      `Asked ${company} a follow-up on the ${label.toLowerCase()}${subject ? `: ${subject}` : ""}.`,
+    questionAnswered: (company: string, label: string) => `${company} answered the follow-up on the ${label.toLowerCase()}.`,
     empty: "Nothing has been asked on this job yet.",
     back: "Back to the job",
   },

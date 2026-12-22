@@ -1,0 +1,30 @@
+{
+  "model": "claude-sonnet-4-6",
+  "id": "msg_011CiG8bpeHc35GgshHGdK5A",
+  "type": "message",
+  "role": "assistant",
+  "content": [
+    {
+      "type": "text",
+      "text": "```json\n{\n  \"facts\": [\n    {\n      \"field\": \"lead_weeks\",\n      \"state\": \"uncertain\",\n      \"value\": 30,\n      \"qualification\": \"Conditional on receipt of approved equipment submittals and the released cooling load calculation; additionally, final selections are not released until four weeks after the owner accepts glazing solar heat gain and U values and the load is re-run\",\n      \"citations\": [\n        {\"line\": 3, \"endLine\": 3},\n        {\"line\": 4, \"endLine\": 4},\n        {\"line\": 13, \"endLine\": 16}\n      ]\n    },\n    {\n      \"field\": \"lead_basis\",\n      \"state\": \"proposed\",\n      \"value\": \"from receipt of approved equipment submittals and the released cooling load calculation\",\n      \"citations\": [\n        {\"line\": 4, \"endLine\": 4}\n      ]\n    },\n    {\n      \"field\": \"certainty\",\n      \"state\": \"proposed\",\n      \"value\": \"estimate\",\n      \"citations\": [\n        {\"line\": 5, \"endLine\": 5}\n      ]\n    },\n    {\n      \"field\": \"exclusions\",\n      \"state\": \"proposed\",\n      \"value\": \"rigging and crane; final piping and duct connections; controls integration by the BAS vendor; electrical power wiring; roof curbs and dunnage\",\n      \"citations\": [\n        {\"line\": 6, \"endLine\": 6}\n      ]\n    },\n    {\n      \"field\": \"scope\",\n      \"state\": \"proposed\",\n      \"value\": \"520 tons of cooling: four packaged rooftop units at 90 tons each for Levels 3–9, and a 160-ton air-cooled chiller with two 40-ton modules for Levels 1–2, electrical rooms, and telecom rooms\",\n      \"qualification\": \"RTU selections (90-ton unit) are assumptions not final selections pending owner acceptance of glazing solar heat gain and U values (gap EN-06) and re-run of cooling load\",\n      \"citations\": [\n        {\"line\": 8, \"endLine\": 11},\n        {\"line\": 13, \"endLine\": 16}\n      ]\n    },\n    {\n      \"field\": \"supplier_capacity_assertion\",\n      \"state\": \"proposed\",\n      \"value\": \"Supplier states it can hold four roof units in the schedule window; the chiller module is the constraint, not the rooftops; supplier can also supply the panel schedule for the switchgear trade once selections are frozen\",\n      \"citations\": [\n        {\"line\": 18, \"endLine\": 20}\n      ]\n    }\n  ]\n}\n```"
+    }
+  ],
+  "container": null,
+  "stop_reason": "end_turn",
+  "stop_sequence": null,
+  "stop_details": null,
+  "usage": {
+    "input_tokens": 1048,
+    "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 0,
+    "cache_creation": {
+      "ephemeral_5m_input_tokens": 0,
+      "ephemeral_1h_input_tokens": 0
+    },
+    "output_tokens": 647,
+    "service_tier": "standard",
+    "inference_geo": "global",
+    "speed": "standard"
+  },
+  "diagnostics": null
+}

@@ -1,0 +1,30 @@
+{
+  "model": "claude-sonnet-4-6",
+  "id": "msg_011CiG8cRznnLHFFpQPUKo5e",
+  "type": "message",
+  "role": "assistant",
+  "content": [
+    {
+      "type": "text",
+      "text": "```json\n{\n  \"facts\": [\n    {\n      \"field\": \"scope\",\n      \"state\": \"proposed\",\n      \"value\": \"60-mil TPO over polyiso with tapered crickets at the podium and terrace roofs, 30-year system warranty\",\n      \"citations\": [{\"line\": 11}]\n    },\n    {\n      \"field\": \"lead_weeks\",\n      \"state\": \"uncertain\",\n      \"value\": 22,\n      \"qualification\": \"Lead weeks only holds from approved shop drawings and receipt of the curb and dunnage details\",\n      \"citations\": [{\"line\": 3}, {\"line\": 4}]\n    },\n    {\n      \"field\": \"lead_basis\",\n      \"state\": \"proposed\",\n      \"value\": \"from approved shop drawings and receipt of the curb and dunnage details\",\n      \"citations\": [{\"line\": 4}]\n    },\n    {\n      \"field\": \"certainty\",\n      \"state\": \"proposed\",\n      \"value\": \"estimate\",\n      \"citations\": [{\"line\": 5}]\n    },\n    {\n      \"field\": \"unit_price\",\n      \"state\": \"uncertain\",\n      \"value\": \"14\",\n      \"qualification\": \"Price assumes rooftop curb details are issued with shop drawings; curb flashing and screen supports are carried as an allowance without them, and that allowance portion is explicitly flagged as unreliable\",\n      \"citations\": [{\"line\": 6}, {\"line\": 12, \"endLine\": 14}]\n    },\n    {\n      \"field\": \"price_currency\",\n      \"state\": \"proposed\",\n      \"value\": \"USD\",\n      \"citations\": [{\"line\": 7}]\n    },\n    {\n      \"field\": \"price_basis\",\n      \"state\": \"proposed\",\n      \"value\": \"per square foot\",\n      \"citations\": [{\"line\": 8}]\n    },\n    {\n      \"field\": \"exclusions\",\n      \"state\": \"proposed\",\n      \"value\": \"structural steel and deck; roof curbs and dunnage; roof screen; lightning protection; terrace pavers\",\n      \"citations\": [{\"line\": 9}]\n    }\n  ]\n}\n```"
+    }
+  ],
+  "container": null,
+  "stop_reason": "end_turn",
+  "stop_sequence": null,
+  "stop_details": null,
+  "usage": {
+    "input_tokens": 780,
+    "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 0,
+    "cache_creation": {
+      "ephemeral_5m_input_tokens": 0,
+      "ephemeral_1h_input_tokens": 0
+    },
+    "output_tokens": 537,
+    "service_tier": "standard",
+    "inference_geo": "global",
+    "speed": "standard"
+  },
+  "diagnostics": null
+}

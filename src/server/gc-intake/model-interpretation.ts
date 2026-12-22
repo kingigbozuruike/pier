@@ -8,6 +8,7 @@ import { isProviderRejection, isUnbilledRejection } from "../model/provider-erro
 import { haltInterpretationBudget, recordInterpretationUsage, releaseInterpretationBudget, releaseRefusedReservation,
   reserveInterpretationBudget } from "./interpretation-budget";
 import type { SourcePointer } from "./proposal";
+import { clipSentences } from "./sentences";
 import { parseProposalJson } from "./proposal-json";
 import { getIntakeReview } from "./service";
 import { getTradeReply } from "./trade-replies";
@@ -188,7 +189,7 @@ export function interpretationDiagnostic(error: unknown) {
 export interface Anchored<T> { facts: T[]; dropped: string[] }
 
 const stateOf = (state: string) => (["proposed", "uncertain", "conflicting", "unknown"] as const).find((item) => item === state);
-const short = (text: string, limit: number) => (text.length > limit ? `${text.slice(0, limit - 3).trimEnd()}...` : text);
+const short = clipSentences;
 
 function validateProposals(raw: unknown, lines: (string | undefined)[], allowed: Field[], source: Omit<SourcePointer, "location">, liveReply: boolean, lenient = false) {
   const envelope = replyEnvelope.parse(raw);
