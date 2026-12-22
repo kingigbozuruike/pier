@@ -58,6 +58,22 @@ export async function attemptRow(ctx: LiveContext, messageKey: string) {
   return rows[0] ?? null;
 }
 
+/**
+ * A message that carries documents cannot be read while Pier is not set up to read them: the paid
+ * interpretation would record a project with documents and no packages, which is worse than waiting.
+ * This is a state of the workspace, not a failure of the message, so it spends no attempt and clears by
+ * itself as soon as the reader is enabled.
+ */
+export function documentReadingBlocked(ctx: LiveContext,
+  item: { attachmentCount: number; partsListed: boolean }) {
+  // A message that declared no parts and whose parts were never listed may still carry documents, and
+  // one whose listing failed looks the same: unknown counts as carrying documents, because the cost of
+  // being wrong the other way is a project with documents and no packages.
+  return (item.attachmentCount > 0 || !item.partsListed) && ctx.documents !== true;
+}
+
+const blockedLogged = new Set<string>();
+
 /** True while the attempt in hand is the read currently running, rather than one that died. */
 export function readInFlight(attempt: { last_error: string | null; updated_at: Date } | null) {
   return attempt !== null && attempt.last_error === readingInFlight
@@ -115,6 +131,14 @@ export async function advancePilot(ctx: LiveContext, model: PilotModel, options:
   }
   const item = await pendingProjectMessage(ctx);
   if (!item) return { state: "quiet" };
+  if (documentReadingBlocked(ctx, item)) {
+    if (!blockedLogged.has(item.ref)) {
+      blockedLogged.add(item.ref);
+      console.error("Live Pilot: not reading a message with attachments because document reading is off.",
+        ctx.documentsReason ?? "");
+    }
+    return { state: "quiet" };
+  }
   const attempt = await attemptRow(ctx, item.ref);
   const retrying = options.retry === item.ref;
   // The sentence a refusal left is stored, so a reload shows the same line without a second attempt.

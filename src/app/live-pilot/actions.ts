@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
 import type { ActionState } from "@/server/action-state";
 import { requireActor } from "@/server/auth/session";
 import { pilotFailure } from "@/server/live-pilot/failure";
-import { noticeFor, latestIntake } from "@/server/live-pilot/brief";
+import { noticeFor, pendingIntake } from "@/server/live-pilot/brief";
 import { approveNotice, rejectNotice } from "@/server/live-pilot/steps";
 import { pilotContext, pilotOperatorAllowed, tickPilot } from "@/server/live-pilot/screen";
 
@@ -25,7 +25,7 @@ async function currentNotice(intakeId: string) {
   const actor = await requireActor();
   if (!pilotOperatorAllowed(actor)) throw new Error("This screen is not open to your account.");
   const ctx = await pilotContext(actor);
-  const intake = await latestIntake(ctx);
+  const intake = await pendingIntake(ctx);
   if (!intake || intake.id !== intakeId) throw new Error("That message has changed. Reload the page.");
   if (intake.decision) throw new Error("That message was already decided. Reload the page.");
   return { ctx, notice: noticeFor(intake) };
