@@ -3,8 +3,10 @@ import { z } from "zod";
 import type { Actor } from "../actor";
 import type { Db } from "../db/pool";
 import { withTx } from "../db/pool";
-import { recordInterpretationUsage, releaseInterpretationBudget, reserveInterpretationBudget }
-  from "./interpretation-budget";
+import { modelParameters } from "../model/parameters";
+import { isProviderRejection } from "../model/provider-error";
+import { recordInterpretationUsage, releaseInterpretationBudget, releaseRefusedReservation,
+  reserveInterpretationBudget } from "./interpretation-budget";
 import { anthropicPricing, type AnthropicMessages, type AnthropicMessagesRequest } from "./model-interpretation";
 
 /**
@@ -18,7 +20,8 @@ import { anthropicPricing, type AnthropicMessages, type AnthropicMessagesRequest
  * source text is in hand. That difference is why a note is never more than an unverified note.
  */
 export const researchModel = "claude-sonnet-4-6";
-const maxOutputTokens = 1024;
+/** A search answer carries the model's narration as well as the JSON, so it needs far more room than the JSON alone. */
+const maxOutputTokens = 4096;
 const maxSearches = 3;
 const maxQuestions = 3;
 const maxNoteChars = 240;
@@ -88,7 +91,7 @@ const envelope = z.object({
     z.object({ type: z.literal("text"), text: z.string().max(16_384) }),
     z.object({ type: z.literal("server_tool_use") }).passthrough(),
     z.object({ type: z.literal("web_search_tool_result") }).passthrough(),
-  ])).min(1).max(20),
+  ])).min(1).max(120),
   usage: z.object({
     input_tokens: z.int().min(0).max(1_000_000), output_tokens: z.int().min(0).max(maxOutputTokens),
     server_tool_use: z.object({ web_search_requests: z.int().min(0).max(maxSearches) }).nullish(),
@@ -192,6 +195,48 @@ export function validateResearch(raw: unknown, allowedUrls: Set<string>, sources
   return { notes, gaps: shape.gaps, dropped };
 }
 
+/**
+ * What a research answer yields: the sources the run actually saw, the text the provider says it cited,
+ * and the notes that survive validation against them. Pure, so a supervised check can run it on a raw
+ * answer without a ledger.
+ */
+export function researchFindings(raw: unknown, sources: PastedSource[]) {
+  const parsedEnvelope = envelope.parse(raw);
+  const text = parsedEnvelope.content.flatMap((block) => block.type === "text" ? [block.text] : []).join("\n");
+  const seen = new Set<string>();
+  const citedText = new Map<string, string>();
+  if (!sources.length) {
+    for (const block of parsedEnvelope.content) {
+      if (block.type !== "web_search_tool_result") continue;
+      const results = (block as { content?: { url?: unknown }[] }).content ?? [];
+      if (Array.isArray(results)) for (const result of results) if (typeof result.url === "string") seen.add(result.url);
+    }
+    // A search result the model quoted carries its own cited text, which lets Pier check the quote
+    // even in tool mode. Where the provider sends none, the URL check is all there is.
+    for (const block of parsedEnvelope.content) {
+      if (block.type !== "text") continue;
+      const citations = (block as { citations?: { url?: unknown; cited_text?: unknown }[] | null }).citations ?? [];
+      for (const citation of citations ?? []) {
+        if (typeof citation.url === "string" && typeof citation.cited_text === "string") {
+          citedText.set(citation.url, `${citedText.get(citation.url) ?? ""} ${citation.cited_text}`.trim());
+        }
+      }
+    }
+  }
+  for (const source of sources) seen.add(source.url);
+  if (!seen.size) throw new Error("Research returned no sources");
+  return validateResearch(parseJson(text), seen, sources, citedText);
+}
+
+/** The request a research run sends, and the tool it carries when no sources were pasted. */
+export function researchRequest(input: ResearchContext, sources: PastedSource[]): AnthropicMessagesRequest {
+  const content = researchPrompt(input, sources);
+  const tool = sources.length ? {} : { tools: [{ type: "web_search_20250305" as const, name: "web_search" as const,
+    max_uses: maxSearches }] as const };
+  return { model: researchModel, max_tokens: maxOutputTokens, system: researchSystem,
+    messages: [{ role: "user", content }], ...modelParameters(researchModel), ...tool };
+}
+
 export async function researchPublicSources(
   actor: Actor, input: ResearchContext, options: { provider: AnthropicMessages; sources?: PastedSource[] },
   recheck: () => Promise<void>,
@@ -212,9 +257,11 @@ export async function researchPublicSources(
     await recheck();
     raw = await options.provider.messages({
       model: researchModel, max_tokens: maxOutputTokens, system: researchSystem,
-      messages: [{ role: "user", content }], service_tier: "standard_only", inference_geo: "global",
+      messages: [{ role: "user", content }], ...modelParameters(researchModel),
       ...(tool.length ? { tools: tool as NonNullable<AnthropicMessagesRequest["tools"]> } : {}),
     });
+    const stopped = (raw as { stop_reason?: unknown } | null)?.stop_reason;
+    if (stopped !== undefined && stopped !== "end_turn") throw new Error(`Research answer was incomplete (${String(stopped)})`);
     const parsed = envelope.parse(raw);
     if (parsed.usage.input_tokens > inputBound) throw new Error("Research usage mismatch");
     const searches = parsed.usage.server_tool_use?.web_search_requests ?? 0;
@@ -227,35 +274,12 @@ export async function researchPublicSources(
       cacheReadInputTokens: 0 });
     await releaseInterpretationBudget(actor, reservationId, usage.actualMicros).catch(() => undefined);
   } catch (error) {
-    // The reservation stays when the outcome is unknown, exactly as the other interpretations behave.
-    if (error instanceof Error && error.message.startsWith("Research ")) throw error;
+    // A refused call was never billed. The reservation stays when the outcome is unknown, exactly as
+    // the other interpretations behave.
+    if (isProviderRejection(error)) await releaseRefusedReservation(actor, reservationId);
     throw error;
   }
-  const text = envelope.parse(raw).content.flatMap((block) => block.type === "text" ? [block.text] : []).join("\n");
-  const seen = new Set<string>();
-  const citedText = new Map<string, string>();
-  if (!sources.length) {
-    const parsed = envelope.parse(raw);
-    for (const block of parsed.content) {
-      if (block.type !== "web_search_tool_result") continue;
-      const results = (block as { content?: { url?: unknown }[] }).content ?? [];
-      for (const result of results) if (typeof result.url === "string") seen.add(result.url);
-    }
-    // A search result the model quoted carries its own cited text, which lets Pier check the quote
-    // even in tool mode. Where the provider sends none, the URL check is all there is.
-    for (const block of parsed.content) {
-      if (block.type !== "text") continue;
-      const citations = (block as { citations?: { url?: unknown; cited_text?: unknown }[] }).citations ?? [];
-      for (const citation of citations) {
-        if (typeof citation.url === "string" && typeof citation.cited_text === "string") {
-          citedText.set(citation.url, `${citedText.get(citation.url) ?? ""} ${citation.cited_text}`.trim());
-        }
-      }
-    }
-  }
-  for (const source of sources) seen.add(source.url);
-  if (!seen.size) throw new Error("Research returned no sources");
-  const validated = validateResearch(parseJson(text), seen, sources, citedText);
+  const validated = researchFindings(raw, sources);
   await recheck();
   return { ...validated, mode: sources.length ? "pasted_sources" : "tool",
     promptSha256: createHash("sha256").update(Buffer.from(researchSystem + content, "utf8")).digest("hex"),

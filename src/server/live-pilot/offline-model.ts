@@ -69,7 +69,7 @@ export function fixtureModel(dir: string, options: FixtureModelOptions = {}): An
       const content = request.messages[0].content;
       const inputBound = Buffer.byteLength(request.system) + Buffer.byteLength(content) + 256;
       const answer = async (name: string) => JSON.stringify(await transcript(dir, name));
-      if (request.system.includes("Classify one numbered project document")) {
+      if (request.system.includes("Read one numbered project document")) {
         const file = documentName(content).replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").toLowerCase();
         // The schedule arrives twice, as the GC's CSV and as the architect's PDF, and the two cite the
         // same packages in different words: the transcript is named for the file it answers, extension

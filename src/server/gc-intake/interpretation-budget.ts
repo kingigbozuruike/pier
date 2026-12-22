@@ -125,6 +125,11 @@ export async function releaseInterpretationBudget(actor: Actor, reservationId: s
   });
 }
 
+/** A call the provider refused produced no completion and no charge, so its whole reservation is returned. */
+export async function releaseRefusedReservation(actor: Actor, reservationId: string | null | undefined) {
+  await releaseInterpretationBudget(actor, reservationId, 0).catch(() => undefined);
+}
+
 export interface InterpretationUsage {
   responseId: string;
   model: string;

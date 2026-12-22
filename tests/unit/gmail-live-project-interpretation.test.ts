@@ -71,3 +71,28 @@ it("says one plain sentence and logs only the stage and rule when nothing verifi
   expect(JSON.stringify(logged.mock.calls)).toContain("output_validation: ");
   expect(JSON.stringify(logged.mock.calls)).not.toContain("Summit");
 });
+
+const replyText = readFileSync("docs/demo/summit/replies/steel-a-initial.txt", "utf8").replaceAll("\r\n", "\n");
+const replyLines = replyText.split("\n");
+const at = (start: string) => replyLines.findIndex((line) => line.startsWith(start)) + 1;
+
+it("reads a reply the way a model really writes one: numbers for amounts, nulls for gaps, prose around the JSON", async () => {
+  const facts = [
+    { field: "lead_weeks", state: "proposed", value: 34, qualification: null, citations: [{ line: at("Lead weeks:"), endLine: null }], confidence: "high" },
+    { field: "lead_basis", state: "proposed", value: "from release of approved shop drawings and mill order placement", citations: [{ line: at("Lead basis:") }] },
+    { field: "certainty", state: "proposed", value: "estimate", citations: [{ line: at("Certainty:") }] },
+    { field: "unit_price", state: "proposed", value: 1240, citations: [{ line: at("Unit price:") }] },
+    { field: "price_currency", state: "proposed", value: "USD", citations: [{ line: at("Price currency:") }] },
+    { field: "price_basis", state: "proposed", value: "per ton", citations: [{ line: at("Price basis:") }] },
+    { field: "exclusions", state: "proposed", value: "erection labor and crane", citations: [{ line: at("Exclusions:") }] },
+    { field: "scope", state: "unknown", value: null, citations: null },
+  ];
+  const written = `Here is the structured result:\n\`\`\`json\n${JSON.stringify({ facts })}\n\`\`\`\nLet me know if you need more.`;
+  const read = await interpretGmailText(actor, "reply", { messageId: "r1", text: replyText },
+    { enabled: true, provider: { kind: "anthropic-messages", messages: async () => ({ ...answer([]), content: [{ type: "text", text: written }] }) } },
+    async () => undefined);
+  expect(read.facts.map((fact) => [fact.field, fact.state])).toEqual([
+    ["lead_weeks", "unresolved"], ["lead_basis", "unresolved"], ["certainty", "unresolved"], ["unit_price", "unresolved"],
+    ["price_currency", "unresolved"], ["price_basis", "unresolved"], ["exclusions", "unresolved"], ["scope", "unknown"]]);
+  expect(read.facts.find((fact) => fact.field === "unit_price")!.evidence[0]).toMatchObject({ value: "1240" });
+});

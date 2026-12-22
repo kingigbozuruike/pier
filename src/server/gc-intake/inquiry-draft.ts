@@ -1,7 +1,10 @@
 import { z } from "zod";
 import type { Actor } from "../actor";
+import { modelParameters } from "../model/parameters";
+import { isProviderRejection } from "../model/provider-error";
 import {
-  haltInterpretationBudget, recordInterpretationUsage, releaseInterpretationBudget, reserveInterpretationBudget,
+  haltInterpretationBudget, recordInterpretationUsage, releaseInterpretationBudget, releaseRefusedReservation,
+  reserveInterpretationBudget,
 } from "./interpretation-budget";
 import type { AnthropicMessages } from "./model-interpretation";
 
@@ -83,6 +86,23 @@ export function inquiryDraftPrompt(grounding: InquiryGrounding) {
   });
 }
 
+/**
+ * A model writes typographic punctuation however it is asked not to. Quotes, dashes, the ellipsis and
+ * non-breaking spaces have a plain ASCII form that means the same thing, so they are converted rather
+ * than refusing an otherwise grounded opening; any other character still refuses it.
+ */
+export function asciiPunctuation(text: string) {
+  return text.replace(/[\u2018\u2019\u201a\u2032]/g, "'").replace(/[\u201c\u201d\u201e\u2033]/g, '"')
+    .replace(/[\u2010-\u2012\u2212]/g, "-").replace(/[\u2013\u2014]/g, " - ").replace(/\u2026/g, "...")
+    .replace(/[\u00a0\u2009\u202f]/g, " ");
+}
+
+/** The request one inquiry draft sends, for a supervised check that has no ledger. */
+export function inquiryDraftRequest(grounding: InquiryGrounding) {
+  return { model, max_tokens: maxOutputTokens, system, messages: [{ role: "user" as const, content: inquiryDraftPrompt(grounding) }] as const,
+    ...modelParameters(model) };
+}
+
 /** Every number the draft may use is one the supplied facts already carry. */
 function numbers(text: string) {
   return [...text.matchAll(/(?<![\d.])(\d+(?:\.\d+)?)(?![\d.])/g)].map((match) => match[1]!);
@@ -104,7 +124,7 @@ export function validateInquiryOpening(raw: unknown, grounding: InquiryGrounding
     throw new Error("Inquiry draft was not valid JSON");
   }
   const { opening } = z.strictObject({ opening: z.string() }).parse(parsed);
-  const clean = opening.replace(/\r\n/g, "\n").replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim();
+  const clean = asciiPunctuation(opening).replace(/\r\n/g, "\n").replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim();
   if (clean.length < minOpeningChars || clean.length > maxOpeningChars) throw new Error("Inquiry draft was outside the reviewable length");
   if (!printable.test(clean)) throw new Error("Inquiry draft carried characters that cannot be sent");
   if (/https?:\/\/|www\./i.test(clean)) throw new Error("Inquiry draft carried a link");
@@ -150,10 +170,13 @@ export async function draftInquiryOpening(actor: Actor, grounding: InquiryGround
   try {
     raw = await provider.messages({
       model, max_tokens: maxOutputTokens, system, messages: [{ role: "user", content }],
-      service_tier: "standard_only", inference_geo: "global",
+      ...modelParameters(model),
     });
   } catch (error) {
-    if (error instanceof Error && error.message === "Anthropic request rejected") throw error;
+    if (isProviderRejection(error)) {
+      await releaseRefusedReservation(actor, reservationId);
+      throw error;
+    }
     await haltInterpretationBudget(actor);
     throw new Error("Inquiry drafting budget halted: usage unknown");
   }

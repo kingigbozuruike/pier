@@ -1,6 +1,6 @@
 import { isCalendarDate } from "../dates";
-import { projectWeek } from "./schedule";
-import type { DocumentReading } from "./reading";
+import { projectWeek, releaseNotBefore } from "./schedule";
+import type { DocumentReading, OpenItem } from "./reading";
 
 /**
  * The provisional register a project's documents support. Everything here is derived from stored
@@ -48,6 +48,8 @@ export interface ProjectDocumentation {
   };
   packages: MergedPackage[];
   informationNeeded: { text: string; document?: string }[];
+  /** The open design items the documents list, with who owes each and by which project week. */
+  openItems: (OpenItem & { document: string })[];
   ambiguities: string[];
 }
 
@@ -80,6 +82,19 @@ function gather<T>(documents: ReadDocument[], pick: (reading: DocumentReading) =
 }
 
 const textKey = (value: TextValue) => value.text.trim().toLowerCase();
+
+/** Collapse scope wordings that contain one another onto the longest, keeping every document's evidence. */
+function containedScopes(supports: Support<TextValue>[]): Support<TextValue>[] {
+  const longest = [...supports].sort((left, right) => right.value.text.length - left.value.text.length);
+  const canonical: TextValue[] = [];
+  return supports.map((support) => {
+    const mine = textKey(support.value);
+    const target = longest.find((other) => textKey(other.value).includes(mine))!.value;
+    const known = canonical.find((value) => textKey(value) === textKey(target));
+    if (!known) canonical.push(target);
+    return { value: known ?? target, evidence: support.evidence };
+  });
+}
 const quoted = (cited: { line: number; quote: string; text: string | null } | null | undefined) =>
   cited ? { value: { text: cited.text ?? cited.quote, extracted: cited.text !== null }, line: cited.line, quote: cited.quote } : null;
 
@@ -127,7 +142,14 @@ export function mergeReadings(documents: ReadDocument[], unreadable: UnreadableD
         return picked === null ? [] : [{ value: picked.value,
           evidence: [{ documentId: document.id, document: document.filename, line: picked.line, quote: picked.quote }] }];
       }), key);
-    const scope = field((item) => quoted(item.scope), textKey);
+    // Documents word a scope at different lengths ("Roof assembly" in a schedule, "Roof assembly and roof
+    // accessories" in the program). A wording that is contained in another is the same scope said
+    // shorter, so the longer one stands; only wordings that do not contain each other disagree.
+    const scope = merge<TextValue>(containedScopes(members.flatMap(({ document, item }) => {
+      const picked = quoted(item.scope);
+      return picked === null ? [] : [{ value: picked.value,
+        evidence: [{ documentId: document.id, document: document.filename, line: picked.line, quote: picked.quote }] }];
+    })), textKey);
     const quantity = field((item) => item.quantity && { value: { value: item.quantity.value, unit: item.quantity.unit },
       line: item.quantity.line, quote: item.quantity.quote });
     const needBy = field((item) => item.needBy && {
@@ -135,11 +157,15 @@ export function mergeReadings(documents: ReadDocument[], unreadable: UnreadableD
         week: item.needBy.week ?? (start && item.needBy.date ? projectWeek(start, item.needBy.date) : null) },
       line: item.needBy.line, quote: item.needBy.quote,
     });
-    const releaseStart = field((item) => item.releaseStart ? {
+    const releaseField = field((item) => item.releaseStart ? {
       value: { date: item.releaseStart.date,
         week: item.releaseStart.week ?? (start && item.releaseStart.date ? projectWeek(start, item.releaseStart.date) : null) },
       line: item.releaseStart.line, quote: item.releaseStart.quote,
     } : null);
+    // A release at or after the required-on-site week is that week read twice; the project's own start
+    // makes a date and a week comparable here even when the two came from different documents.
+    const releaseStart: typeof releaseField = releaseField.state === "supported" && needBy.state === "supported"
+      && releaseNotBefore(releaseField.value, needBy.value, start) ? { state: "missing" } : releaseField;
     const dependsOn = field((item) => item.dependsOn && {
       value: item.dependsOn.code, line: item.dependsOn.line, quote: item.dependsOn.quote,
     });
@@ -195,6 +221,13 @@ export function mergeReadings(documents: ReadDocument[], unreadable: UnreadableD
     }
   }
 
+  const seen = new Set<string>();
+  const openItems = documents.flatMap((document) => (document.reading.openItems ?? []).map((item) => ({ ...item,
+    document: document.filename }))).filter((item) => {
+    const key = (item.reference ?? item.text).toLowerCase();
+    return seen.has(key) ? false : (seen.add(key), true);
+  }).slice(0, 24);
+
   const ambiguities: string[] = [];
   if (startDate.state === "missing" && packages.some((pkg) => pkg.needBy.state !== "missing")) {
     ambiguities.push("No project start date is cited, so need-by dates stay calendar dates and no project week is calculated.");
@@ -208,7 +241,7 @@ export function mergeReadings(documents: ReadDocument[], unreadable: UnreadableD
 
   return {
     startDate, projectFields, packages,
-    informationNeeded: informationNeeded.slice(0, 20),
+    informationNeeded: informationNeeded.slice(0, 20), openItems,
     ambiguities: [...new Set(ambiguities)].slice(0, 20),
   };
 }

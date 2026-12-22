@@ -221,41 +221,25 @@ export function sentenceStart(value: string) {
 }
 
 /**
- * An open item worth showing is a concrete deliverable with an owner and a time: "Column and beam
- * sizing and the mill order list are owed by the structural engineer in week 12". A line that reports
- * on the documents — that a schedule states no supplier, that a narrative carries the open items — is
- * commentary, and the rule for it is the missing owner or the missing time, not the words used.
+ * The open items worth a line on the screen, without the same one said twice. An item is worth a line
+ * when the document gave it both an owner and a week: "Column and beam sizing and the mill order list,
+ * owed by the structural engineer in project week 12". The reader returns those as fields, so nothing
+ * here matches a sentence. Two documents may list the same item, so a line whose words are mostly
+ * already there is dropped and the first stands.
  */
-export function owedItem(line: string): PilotMissing | null {
-  const text = oneLine(line);
-  const owner = /\bowed by (?:the )?([a-z][a-z ]{2,40}?)\s+(?:in|by)\s+(?:project )?(week \d{1,3}|\d{1,2} [A-Z][a-z]+ \d{4})/i.exec(text);
-  if (!owner) return null;
-  const owedBy = owner[1]!.trim();
-  const due = owner[2]!.trim();
-  const statement = text.slice(0, owner.index).replace(/[\s,;:]+$/, "")
-    .replace(/\s+(?:is|are|was|were)\s+owed$/, "").replace(/\s+(?:is|are|was|were)$/, "");
-  if (!statement) return null;
-  // The packages count in project weeks, so the date an item is owed by does too.
-  return { text: sentenceStart(statement), owedBy,
-    due: /^week \d/i.test(due) ? sentenceStart(due.replace(/^week /i, "project week ")) : due };
-}
-
-/**
- * The open items worth a line on the screen, without the same one said twice. Two documents often
- * state the same owed item — a program says the narrative carries the open items, the schedule names
- * the same two things — so a line whose words are mostly already there is dropped and the first stands.
- */
-export function owedLines(lines: string[], limit = 5): PilotMissing[] {
+export function owedLines(items: { text: string; owner: string | null; week: number | null }[], limit = 5): PilotMissing[] {
   const words = (text: string) => new Set(text.toLowerCase().match(/[a-z]{4,}/g) ?? []);
   const kept: PilotMissing[] = [];
-  for (const item of lines.map(owedItem).filter((line): line is PilotMissing => line !== null)) {
-    const mine = words(item.text);
+  for (const item of items) {
+    if (!item.owner || !item.week) continue;
+    const text = sentenceStart(item.text);
+    const mine = words(text);
     const repeated = kept.some((other) => {
       const theirs = words(other.text);
       const shared = [...mine].filter((word) => theirs.has(word)).length;
       return mine.size > 0 && shared / Math.min(mine.size, theirs.size) >= 0.6;
     });
-    if (!repeated) kept.push(item);
+    if (!repeated) kept.push({ text, owedBy: oneLine(item.owner), due: `Project week ${item.week}` });
     if (kept.length >= limit) break;
   }
   return kept;
@@ -318,7 +302,7 @@ export async function projectView(actor: Actor, ctx: LiveContext, projectId: str
     packages,
     // What is still owed before these packages can be released, in the documents' own words, followed
     // by anything the documents disagree about — both are open items for the same person.
-    missing: owedLines(documentation.register.informationNeeded.map((item) => oneLine(item.text))),
+    missing: owedLines(documentation.register.openItems),
   };
 }
 

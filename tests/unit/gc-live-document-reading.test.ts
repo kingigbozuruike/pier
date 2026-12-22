@@ -49,15 +49,24 @@ it("reads each readable attachment once and keeps the citation the model gave", 
   expect(readingsDigest(readings)).toMatch(/^[0-9a-f]{64}$/);
 });
 
-it("keeps a refused reading as its reason instead of storing half of it", async () => {
+it("drops the fact whose quote is not in the document and keeps the rest of the reading", async () => {
   const readings = await readLiveDocuments(avery, [textAttachment("schedule.csv", schedule)],
     { enabled: true, provider: provider({ document_type: "schedule", project: {},
       packages: [{ label: "Main switchgear", code: "switchgear",
         need_by: { line: 1, quote: "Not a line of this document", date: "2027-09-20" } }] }) });
   expect(readings).toHaveLength(1);
-  expect(readings[0]).toMatchObject({ state: "unreadable", filename: "schedule.csv" });
-  expect(readings[0]!.state === "unreadable" ? readings[0]!.reason : "").toMatch(/quote/i);
+  expect(readings[0]).toMatchObject({ state: "read", filename: "schedule.csv",
+    reading: { packages: [{ code: "switchgear", needBy: null }] } });
+  expect(readings[0]!.state === "read" ? readings[0]!.reading.dropped?.join(" ") : "").toMatch(/quote/i);
   expect(readingsDigest(readings)).toMatch(/^[0-9a-f]{64}$/);
+});
+
+it("keeps a reading that nothing in it could be checked for as its reason, not as half a project", async () => {
+  const readings = await readLiveDocuments(avery, [textAttachment("schedule.csv", schedule)],
+    { enabled: true, provider: provider({ document_type: "schedule",
+      project: { name: { line: 1, quote: "A project that is not in this file" } }, packages: [] }) });
+  expect(readings[0]).toMatchObject({ state: "unreadable", filename: "schedule.csv" });
+  expect(readings[0]!.state === "unreadable" ? readings[0]!.reason : "").toMatch(/checked against the document/i);
 });
 
 it("pins nothing when the reader is off, and changes the digest when a reading changes", async () => {

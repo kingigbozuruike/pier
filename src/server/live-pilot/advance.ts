@@ -8,6 +8,7 @@ import { pendingIntake } from "./brief";
 import { pilotFailure } from "./failure";
 import { checkPilotMailbox, listPilotMailbox, type PilotMailboxItem } from "./mailbox";
 import type { PilotModel } from "./model";
+import { isProviderRejection } from "../model/provider-error";
 
 /**
  * The work the screen does on its own, and the only place it does it.
@@ -185,7 +186,9 @@ export async function advancePilot(ctx: LiveContext, model: PilotModel, options:
       return { state: "read", ref: item.ref };
     } catch (error) {
       const message = pilotFailure(error);
-      await recordAttempt(ctx, item.ref, "failed", message, attempts);
+      // A response the provider refused cost nothing and read nothing, so it does not spend the
+      // message's attempt: the person's retry is still there once the cause is fixed.
+      await recordAttempt(ctx, item.ref, "failed", message, isProviderRejection(error) ? (attempt?.attempts ?? 0) : attempts);
       return { state: "failed", ref: item.ref, message };
     }
   } finally {

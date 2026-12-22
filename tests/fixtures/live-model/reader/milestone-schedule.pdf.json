@@ -1,0 +1,30 @@
+{
+ "model": "claude-haiku-4-5-20251001",
+ "id": "msg_011CiFzZkmsxhnJSxKFQ9sPg",
+ "type": "message",
+ "role": "assistant",
+ "content": [
+  {
+   "type": "text",
+   "text": "```json\n{\n  \"document_type\": \"schedule\",\n  \"project\": {\n    \"name\": {\n      \"line\": 5,\n      \"quote\": \"Summit Office Development: Base Building Shell and Core\",\n      \"value\": \"Summit Office Development\"\n    },\n    \"job_reference\": {\n      \"line\": 1,\n      \"quote\": \"SRD-2614-SCH-001\",\n      \"value\": \"SRD-2614-SCH-001\"\n    },\n    \"location\": null,\n    \"owner\": null,\n    \"architect\": null,\n    \"start_date\": {\n      \"line\": 11,\n      \"quote\": \"Project week 1 is the week of Monday 4 January 2027\",\n      \"date\": \"2027-01-04\"\n    }\n  },\n  \"packages\": [\n    {\n      \"label\": \"Structural steel\",\n      \"code\": \"steel\",\n      \"scope\": {\n        \"line\": 49,\n        \"quote\": \"mill order and fabrication after approved shop drawings\",\n        \"value\": \"mill order and fabrication\"\n      },\n      \"quantity\": null,\n      \"need_by\": {\n        \"line\": 41,\n        \"quote\": \"2027-11-29\",\n        \"date\": \"2027-11-29\"\n      },\n      \"release_start\": {\n        \"line\": 41,\n        \"quote\": \"16\",\n        \"week\": 16\n      },\n      \"depends_on\": null,\n      \"readiness\": null\n    },\n    {\n      \"label\": \"Roofing\",\n      \"code\": \"roofing\",\n      \"scope\": {\n        \"line\": 51,\n        \"quote\": \"podium and terrace roofs. The main roof follows topping out\",\n        \"value\": \"podium, terrace, and main roofs\"\n      },\n      \"quantity\": null,\n      \"need_by\": {\n        \"line\": 42,\n        \"quote\": \"2027-12-27\",\n        \"date\": \"2027-12-27\"\n      },\n      \"release_start\": {\n        \"line\": 42,\n        \"quote\": \"30\",\n        \"week\": 30\n      },\n      \"depends_on\": {\n        \"line\": 42,\n        \"quote\": \"steel\",\n        \"code\": \"steel\"\n      },\n      \"readiness\": null\n    },\n    {\n      \"label\": \"Cooling equipment\",\n      \"code\": \"cooling\",\n      \"scope\": {\n        \"line\": 53,\n        \"quote\": \"equipment is selected after the cooling load is released\",\n        \"value\": \"rooftop units\"\n      },\n      \"quantity\": null,\n      \"need_by\": {\n        \"line\": 43,\n        \"quote\": \"2028-01-10\",\n        \"date\": \"2028-01-10\"\n      },\n      \"release_start\": {\n        \"line\": 43,\n        \"quote\": \"24\",\n        \"week\": 24\n      },\n      \"depends_on\": null,\n      \"readiness\": null\n    },\n    {\n      \"label\": \"Switchgear\",\n      \"code\": \"switchgear\",\n      \"scope\": {\n        \"line\": 54,\n        \"quote\": \"continuous bus rating follows the confirmed mechanical loads\",\n        \"value\": \"continuous bus electrical switchgear\"\n      },\n      \"quantity\": null,\n      \"need_by\": {\n        \"line\": 44,\n        \"quote\": \"2028-01-24\",\n        \"date\": \"2028-01-24\"\n      },\n      \"release_start\": {\n        \"line\": 44,\n        \"quote\": \"26\",\n        \"week\": 26\n      },\n      \"depends_on\": {\n        \"line\": 44,\n        \"quote\": \"cooling\",\n        \"code\": \"cooling\"\n      },\n      \"readiness\": null\n    },\n    {\n      \"label\": \"Glazing and curtain wall\",\n      \"code\": \"glazing\",\n      \"scope\": {\n        \"line\": 60,\n        \"quote\": \"curtain wall performance values\",\n        \"value\": \"curtain wall and storefront\"\n      },\n      \"quantity\": null,\n      \"need_by\": {\n        \"line\": 45,\n        \"quote\": \"2028-02-07\",\n        \"date\": \"2028-02-07\"\n      },\n      \"release_start\": {\n        \"line\": 45,\n        \"quote\": \"30\",\n        \"week\": 30\n      },\n      \"depends_on\": {\n        \"line\": 45,\n        \"quote\": \"steel\",\n        \"code\": \"steel\"\n      },\n      \"readiness\": null\n    }\n  ],\n  \"information_needed\": [\n    \"project location\",\n    \"owner name\",\n    \"architect name\",\n    \"structural steel quantity and unit\",\n    \"roofing material type and quantity\",\n    \"cooling equipment quantity and specification\",\n    \"switchgear capacity and quantity\",\n    \"glazing area and specification\",\n    \"design readiness state for each package\"\n  ]\n}\n```"
+  }
+ ],
+ "container": null,
+ "stop_reason": "end_turn",
+ "stop_sequence": null,
+ "stop_details": null,
+ "usage": {
+  "input_tokens": 1782,
+  "cache_creation_input_tokens": 0,
+  "cache_read_input_tokens": 0,
+  "cache_creation": {
+   "ephemeral_5m_input_tokens": 0,
+   "ephemeral_1h_input_tokens": 0
+  },
+  "output_tokens": 1253,
+  "service_tier": "standard",
+  "inference_geo": "not_available",
+  "speed": "standard"
+ },
+ "diagnostics": null
+}
