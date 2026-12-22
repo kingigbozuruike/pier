@@ -131,7 +131,7 @@ async function scenario(options: { authentication?: string; hold?: boolean; seco
   const ctx: LiveContext = {
     db, actor: avery, operator: { userId: avery.userId, sessionId: "pilot" },
     binding: { orgId: ORG_A, bindingId, email: mailbox },
-    pilot: offlinePilot(db, { dir: store, fixture, mailboxAddress: mailbox }),
+    pilot: offlinePilot(db, { dir: store, fixture, mailboxAddress: mailbox, binding: { orgId: ORG_A, bindingId } }),
     policy: { mailboxAddress: mailbox, knownThreads: [], excludedLabels: ["SPAM", "TRASH", "DRAFT", "SENT"],
       projects: [{ projectId: "00000000-0000-4000-8000-000000000001", jobIds: ["SUM-104"], expectedSenders: [],
         subjectPhrases: ["Summit Office Development"] }] },

@@ -1,12 +1,12 @@
 # Summit Office Development: presenter's script
 
 A click-by-click run of the Summit job for an audience, from the architect's email to the exported register.
-Every step is a click, and the only things typed are the words a person would type in a message.
+The whole run happens on one screen, `/`, and the only things typed are the words a person would type in a
+message.
 
-Every button named below was checked against the build at `315c5aba`, which carries the project inbox
-(pier#99), the inquiry preparation flow (pier#100) and the forecast baseline step (pier#102). Every step in
-the run is a click: no message id is pasted, nothing is typed except the words a person would say, and no
-terminal appears on screen.
+Every button named below was checked against the one-screen pilot at `pilot/one-screen-b` (stage 1–3 on
+main in pier#106, stages 4–7 in PR B). Every step is a click: no message id is pasted, no terminal appears
+on screen, and the screen checks the mailbox by itself, so nobody presses anything to make mail arrive.
 
 Say nothing on screen that describes the project as a simulation. The company and the job are fictional; the
 product, the mailbox, the sends and the readings are not. If someone asks, the answer is: "the project is a
@@ -16,9 +16,9 @@ made-up job that a real architect would recognise; everything Pier does with it 
 
 | Do once | Where | Why |
 | --- | --- | --- |
-| Sign in as the workspace owner | `/` | The live pages are gated to one admin identity |
-| Confirm the mailbox is connected and the retention worker is running | your terminal, once | A stale lease makes every live screen refuse to read |
-| Check the ledger line reads `$6 cap, $X left` | `/projects/<id>/gc/live` | The readings are metered; a nearly empty ledger stops the run |
+| Sign in with the pairing code handed to you | `/` | The pilot is gated to one handed-out code, not a password |
+| Confirm the screen says **Pier is watching the inbox.** | `/` | If it says the mailbox cannot be read, the run cannot start |
+| Confirm the budget line still has room | the operator's own record, not the screen | The readings are metered, and a nearly empty budget stops the run |
 | Confirm six trades are approved and `rebar` is pending | the directory | One deliberate refusal to show, if it comes up |
 | Keep [the playbook](participant-playbook.md) open on the sending side | another screen or a phone | The counterparties are played by you or a colleague |
 
@@ -35,208 +35,175 @@ what routes the message to this job; leave it in.
 the owner's program, the schematic narrative and a preliminary schedule. This is the email a general
 contractor actually gets — no takeoff, no spreadsheet of packages, just a design package and two questions."
 
-**Click:** **Check mail** in the **Project inbox** — the page also checks by itself when it opens — then
-**Review this message** on the new card. No message id is typed any way, and no terminal appears on
-screen.
+**Watch:** the screen, which is already on `/`, changes from **Pier is watching the inbox.** to a reading and
+then to a notice by itself — a tab left visible checks the mailbox every fifteen seconds. Nothing is clicked
+to fetch it.
 
-**Appears:** the message with its sender, subject, thread, the five attachments with their type and size, and
-the body as received.
+**Appears:** one notice with the project name, the job reference, who sent it and when, how many documents
+came with it, and the location and design line the documents themselves state — plus **Approve** and **Not a
+project**.
 
 ## Act 2 — Pier reads it (3 minutes)
 
 **Say:** "Pier reads the email and then reads each attached document, and it has to show me the line it read
 every value from. If a document does not state something, it stays empty rather than being filled in."
 
-**Click:** **Read this message** to see the sender, subject, the five attachments with their type and size and
-the exact body, tick "I read this exact body and these attachments, and I am recording this message once.",
-then **Record intake**. The five documents are classified in that one metered step, so nothing else is clicked
-to read them.
+**Click:** **Approve**. That is the only click in this act: the reading is already done, and approving it is
+what creates the project from what the documents said.
 
-**Appears:** a reading per document with a quote and a line for every value it proposes: the project name, the
-job reference, the location, the phase, and the candidate packages — steel, roofing, cooling, switchgear and
-glazing — each with the required-on-site week, the date and the dependency the program or the schedule states.
+**Appears:** the job, with its name, job number, address and design line, owner, architect and job start; then
+**Needs you**, **Schedule**, **Trade inquiries**, **Still open**, **Export register (CSV)** and **History**,
+then **Still needed**, **Market research** and **Documents**.
 
-**Say, pointing at the packages:** "Those came out of the documents, not out of the email, and not out of
-anything I typed. Steel is needed on site in week 48, which is Monday 29 November 2027. Switchgear waits on
-cooling, and roofing and glazing wait on steel."
+**Say, pointing at the documents:** "Those are the files as they arrived, and each name opens the stored
+original. The packages, the weeks and the dependencies came out of them, not out of the email, and not out of
+anything I typed."
 
-**If asked why a value is empty:** that is the honest answer — the document did not state it.
+## Act 3 — the design is not finished, and Pier says so (1 minute)
 
-## Act 3 — the project exists (1 minute)
+**Point at Still needed.** Column and beam sizing and the mill order list from the structural engineer in
+week 12; connection design criteria in week 16; the utility fault current and service letter from the owner
+in week 18; the cooling load calculation and selections from the MEP engineer in week 20; curb, drainage and
+screen criteria in week 22.
 
-**Click:** the **Create a project** option, confirm the name and job reference the reading prefilled, give the
-reason, tick the decision sentence, then **Record decision**.
+**Say:** "Schematic design, about sixty percent. Each line names the one input that holds a package and who
+owes it, so nobody has to interpret a narrative to find out what is missing."
 
-**Appears:** the project page, with the documents kept as received and a link to the cited packages.
+**Point at Market research**, two lines with their dates and sources: what the public record says about
+rooftop equipment, mill order books and switchgear delivery.
 
-**Say:** "That is the only record Pier writes from the email. Everything else it read stays a proposal until
-I approve it."
+**Say:** "That is research, not a forecast. It says what it read and when, and it never becomes a lead time on
+its own."
 
-## Act 4 — the design is not finished, and Pier says so (2 minutes)
+## Act 4 — Pier prepares the inquiries (2 minutes)
 
-**Click:** **Project documents** → the candidate package cards, then open the narrative's gaps.
+**Point at Needs you:** one card per package, each with the firm, the package and what the inquiry asks for —
+lead time in weeks, what the lead time runs from, whether it is an estimate or a commitment, what the work
+leaves out, and an indicative price and what it is quoted per. The reply is asked for by 28 December 2026,
+with the documents the inquiry carries named on the card.
 
-**Say:** "Schematic design, about sixty percent. The architect tells us what is frozen and what is not: the
-steel grid is fixed but the member sizes are not; the cooling equipment is sized on an assumed 520-ton load;
-the switchgear bus rating waits on a utility letter and on the mechanical loads. Nine numbered gaps, each
-with the week it is needed and the packages it blocks."
+**Say:** "It prepared the questions from the scope, the required-on-site week and the maturity the documents
+state, and it picked the firm from our own approved directory. It has not sent anything, and it will not
+until I approve that exact message."
 
-**Appears:** the gaps with their reference numbers, and the package cards naming the gap that holds each one.
+## Act 5 — send the two on steel (4 minutes)
 
-## Act 5 — prepare the inquiries, send the two on steel (6 minutes)
+**Click:** **Approve and send** on **Kestrel Iron Works LLC**'s card. The card goes, and the trade appears
+under **Trade inquiries** as sent.
 
-**Say:** "The owner wants to know what the schedule exposure is. Pier has the scope, the required-on-site week
-and the design maturity from the documents, so it can prepare the questions itself. What it will not do is
-choose who to ask without me, or send anything."
+**Then:** **Approve and send** on **Ridgeline Steel Fabricators**' card.
 
-**Click:** **Prepare trade inquiries** in the workspace header. The screen of that name lists every package
-with, top to bottom: **Scope the documents cite** and the line it came from, **Required on site**, **Design
-maturity** and **Depends on**; **Still open from the documents**; **Documents the inquiry carries** (or "None
-— this inquiry is text only"); and **Approved contacts to invite, preferred first**.
+**Say:** "Two firms on steel is deliberate. The comparison is only independent if two firms answer the same
+question, and nothing has left the building until I press that button on that card."
 
-**Point at the steel card:** two rows. **Kestrel Iron Works LLC** carries a `Recommended` badge and its box is
-already ticked. **Ridgeline Steel Fabricators** sits under it with an empty box.
+**If someone asks why only one firm on the others:** "One approved contact per package is what the directory
+gives on those, and Pier does not invent a second name to make a comparison look fuller."
 
-**Click:** tick Ridgeline. The button at the foot of the screen changes from **Prepare 5 inquiries** to
-**Prepare 6 inquiries**. Tick "I reviewed the packages, the recipients and the documents each inquiry
-carries.", then **Prepare 6 inquiries**.
+## Act 6 — the replies come back (4 minutes)
 
-**Appears:** `6 inquiries drafted and waiting for exact approval. Nothing was sent.` and **Review the drafts**,
-which goes back to the workspace.
+**Send:** Dale's and Priya's first replies from [the replies folder](replies/), as the playbook says.
 
-**Say, before moving on:** "Two invitations on steel is deliberate. The badge says recommended, not only, and
-the second firm is there so the comparison is independent rather than a negotiation. Nothing has left the
-building — those are drafts."
+**Watch:** the screen, which records and reviews each answer by itself. Nothing is pasted, and no mail is
+attached by hand.
 
-**Then, one draft at a time:** **Review exact inquiry** → read the recipient, subject, body, attachments,
-pinned basis and return-by date → tick → **Approve exact inquiry** → **Send live now**.
-
-**Appears per draft:** `Sent and recorded` with the receipt, and that package's reply clock moving to
-`awaiting reply · return by <date>`.
-
-**Say:** "The recipients are the directory's own addresses, and I approved the exact words, one firm at a time.
-Pier will not send any of this twice."
-
-Finish both steel drafts before moving on: the comparison needs both.
-
-## Act 6 — the replies come back (5 minutes)
-
-**Send:** Dale's and Priya's first replies from [the replies folder](replies/).
-
-**Click:** press **Check mail** in the **Project inbox**; the reply appears under the inquiry's own package
-card in **Replies to this inquiry**, so no id is looked up. **Review reply** → **Read this reply** shows
-the sender header, the Message-ID read from the reply itself and Gmail's authentication result beside the
-body; tick and press **Record and interpret this reply**, then **Review this reply** → **Mark this reply
-reviewed**.
-
-**Appears:** cited `Lead weeks` 34 and 32, each basis, `estimate` certainty, exclusions and an indicative
-price — every one with its quote. The reply feeds nothing until the review step.
+**Appears under Answers:** each firm's own line — `Kestrel Iron Works LLC quoted 34 weeks.` with its price
+and price basis, `Counted from release of approved shop drawings and mill order placement`, `Stated as an
+estimate`, and what the work leaves out; then Ridgeline's, from contract execution, on the rolling slot.
 
 **Say:** "34 weeks from release of shop drawings, which puts a week-16 release at week 50 against a week-48
 need. Two weeks late, before anyone has done anything wrong."
 
 ## Act 7 — the comparison refuses to flatter (2 minutes)
 
-**Click:** the package's **Prices across counterparties**.
+**Point at the line above the two offers.** "The firms quoted on different bases or left out different work,
+so their prices are not compared. Each is shown as it was stated."
 
-**Appears:** `incomparable`, with the reason: one firm's price excludes erection and connection design, the
-other includes them, and their lead bases differ. Both figures are shown untouched.
+**Say:** "The honest answer here is that these two numbers are not the same thing. One excludes erection and
+connection design, the other includes them, and their lead bases differ. Pier will not turn two different
+scopes into one comparison, and it will not convert a currency or average a range to look clever."
 
-**Say:** "The honest answer here is that these two numbers are not the same thing. Pier will not turn two
-different scopes into one comparison, and it will not convert a currency or average a range to look clever."
+## Act 8 — the schedule states the exposure (2 minutes)
 
-## Act 8 — the forecast (3 minutes)
+**Point at Schedule.** Structural steel framing and steel deck: needed project week 48, Kestrel Iron Works LLC
+gave 34 weeks, and the line says `Lands in project week 50, 2 weeks past project week 48.`
 
-**Click:** **Record the forecast baseline** on the steel-a package card. The dialog shows two fieldsets. **From
-the record** carries the need-by week (48) and the cited lead (34) as the reviewed reply and the schedule state
-them. **Assumptions you are signing for** carries the release week (16), the week-1 origin and a rationale line,
-which the presenter may edit. Pick **Sequential** under **Release against lead time**. Tick "I reviewed the
-need-by week, the cited lead time and the assumptions above.", then **Record the baseline**.
-
-**Say:** "The two numbers that came from the record are marked as such, and the three I am signing for are
-mine, in my words. Nobody can record a baseline for a package or a basis the reply does not carry."
-
-**Then click:** **Accept the reviewed reply as a forecast revision** — a separate click, and the only one that
-puts anything into the forecast.
-
-**If the button is not offered at all:** the reviewed reply does not state one single lead basis. Say so, and say
-why the inquiry asked for one line of basis; do not click into a refusal and do not edit a row.
-
-**Appears:** **week 50, two weeks past the need**, with the baseline and the current forecast kept separate.
-
-**Say:** "Two weeks of exposure on steel. That is a material-level number, not a claim that the building
-opens two weeks late."
+**Say:** "Two weeks of exposure on steel, in the same words the schedule uses, with the date beside the week.
+That is a material-level number, not a claim that the building opens two weeks late."
 
 ## Act 9 — the mill moves (6 minutes)
 
 **Send:** Dale's revision, 40 weeks, with the mill position and the alternate route.
 
-**Click:** **Check mail**, then the same three steps as act 6 — **Review reply** → **Read this reply** → tick →
-**Record and interpret this reply** → **Review this reply** → **Mark this reply reviewed** — and then **Accept
-this revision** to make it the current forecast.
+**Watch:** the screen by itself, then **Needs you** changes into a change card headed **Structural steel
+framing and steel deck: project week 56**.
 
-**Appears:** **week 50 → week 56, eight weeks past the need, six weeks later than before**, with week 50 kept
-as the previous forecast.
+**Read it out:** **What changed** — "Kestrel Iron Works LLC moved from 34 to 40 weeks: project week 50 becomes
+project week 56." **What it means** — eight weeks after it is needed in project week 48. **What is unknown** —
+the date is an estimate, and the answer's own condition is unconfirmed: the alternate mill holds a 36-week
+position if the mill order is placed within 10 business days. **What Pier recommends** — ask Kestrel to
+confirm that in writing before the window closes, and to say what it needs from us.
 
-**Say:** "Same package, same supplier, worse news: eight weeks of exposure. The alternate mill is a 36-week
-position with its own conditions — ex-works, no shop priming, a premium, and no galvanising. Pier will not
-quietly swap the two: it shows the conditions and asks for a decision."
+**Say:** "Same package, same supplier, worse news: eight weeks of exposure, and the condition it comes with is
+the supplier's own. The alternate mill is a 36-week position with its own terms — ex-works, no shop priming, a
+premium, no galvanising. Pier will not quietly swap the two."
 
-## Act 10 — the mechanical side answers (2 minutes)
+**Point at the question under it**, then **Approve and send**. It asks the two things that settle it, in the
+thread Pier already owns, and asks for a reply by 28 December 2026.
+
+## Act 10 — the answer to that question (2 minutes)
+
+**Send:** Dale's alternate-mill reply.
+
+**Watch:** the screen. **Schedule** changes to `Lands in project week 52, 4 weeks past project week 48.`, the
+change card is gone because what it asked has been answered, and **Still open** now reads
+`Structural steel framing and steel deck · the capacity the trade stated — Answered <the day it arrived>`.
+
+**Say:** "It closed the question because the trade answered it, not because the email went out. That is the
+difference between sending mail and getting an answer."
+
+## Act 11 — the mechanical side answers (2 minutes)
 
 **Send:** Tomas's design-readiness reply.
 
-**Click:** **Check mail** → **Review reply** → **Read this reply** → tick → **Record and interpret this reply**
-→ **Review this reply** → **Mark this reply reviewed**. Nothing is accepted as a forecast: this reply answers a
-design question, not a lead time.
-
-**Appears:** the cooling package's claimed load, unit sizes and weights, the frozen and unfrozen items, and
-the gap (`EN-06`, the glazing values) still open.
+**Watch:** **Answers** gains the cooling package: the claimed load, unit sizes and weights, the frozen and
+unfrozen items — and **Still needed** keeps `EN-06`, the glazing values, open.
 
 **Say:** "This is what 'the design is not ready' looks like as evidence: I can see exactly which input holds
 the selection and who owes it."
 
-## Act 11 — the decision and the follow-through (4 minutes)
-
-**Click:** open the package's decision card and read what it proposes and why, then **Draft the follow-up** on
-the same card → **Record the exact draft** → read the recipient, body and return-by date → tick → approve →
-**Send live now** →
-**Check mail** when the reply lands → **Review reply** → **Record and interpret this reply** → **Review this
-reply** → **Mark this reply reviewed** → **Record the closure**.
-
-**Appears:** the decision pinned to the forecast revision it was written against, the follow-up receipt in the
-existing thread, the matched reply, and a closure that says resolved or unresolved in its own words.
-
-**Say:** "Pier asks one specific question with a date on it, in the thread it already owns. The objective stays
-open until the answer actually changes something; sending an email is not finishing the work."
-
-If the closure is unresolved, say so: "It is still open, and the clock is still on it."
+**If a package shows no week:** "It waits on another package the plan names, so it has no week yet. Pier does
+not invent an overlap to fill the column."
 
 ## Act 12 — export and restart (2 minutes)
 
-**Click:** **Export CSV** in the workspace header, then **Export this follow-up evidence CSV** on the package
-card, then **Audit history**.
+**Click:** **Export register (CSV)** — the file downloads — then **History**.
 
-**Say:** "What the screen shows is what the CSV carries, including which packages are exposed and which are
-unknown. Every approval, send, reading and closure is in the history with who and when."
+**Appears:** one plain page: what was asked of whom and when, what came back, and which questions are still
+open, each on its own line with its date.
 
-**Then:** reload the page. Everything returns as it was.
+**Say:** "What the screen shows is what the file carries. Every approval, send, reading and answer is on the
+history page with the day it happened, and nothing there is an email body."
+
+**Then:** reload the page. Everything returns as it was: the job, the week the steel lands, the two answers
+and the question still open.
 
 ## If something goes wrong
 
 | What you see | What to say | What not to do |
 | --- | --- | --- |
-| A reading refuses a document | "It kept the file and refused the reading rather than guess. Here is the reason it gave." | Do not re-upload a doctored file |
-| A send returns `uncertain` | "We do not know whether that left. Pier will not resend it; I check the Sent copy." | Do not click send again |
-| The ledger refuses a reading | "The workspace budget is the limit. That is a spend decision, not a bug." | Do not raise it mid-run |
-| The forecast reads `Unknown` | "It is missing one fact, and it names it. That is more useful than a number I could not defend." | Do not edit a row to force a date |
-| A package shows a directory warning and no checkboxes | "The directory has no approved contact for that one. That is our record to fix, not a bug to talk around." | Do not select a pending firm by hand |
+| A reading refuses a message | "It kept the message and refused the reading rather than guess. Here is the reason it gave." | Do not resend the message with different words |
+| A message is held because the sender could not be confirmed | "It will not read mail it cannot verify the sender of. That is the whole point of a mailbox like this." | Do not approve it by hand |
+| A send returns uncertain | "We do not know whether that left. Pier will not resend it; I check the Sent copy." | Do not press send again |
+| The budget refuses a reading | "The workspace budget is the limit. That is a spend decision, not a bug." | Do not raise it mid-run |
+| A package shows no week | "It waits on another package the plan names. Pier does not invent an overlap." | Do not edit a row to force a date |
 | A package appears without a source | "That would be a defect: every package has to quote a line." | Do not carry on as if it were right |
 
 ## What the audience should take away
 
 - The job came in as an ordinary email with ordinary attachments, and no one retyped it.
 - The packages, the weeks and the dependencies were read from the documents and cited.
+- One screen showed what needed a person — and only that — and everything else happened without a click.
 - Pier compared two real offers and refused to pretend they were comparable.
-- The forecast is arithmetic anyone can check, and it moves when the supplier's own numbers move.
+- The week moved when the supplier's own numbers moved, and the screen said what that meant and what was
+  still unknown.
 - Every outbound word was approved first, and nothing was awarded, ordered or promised.

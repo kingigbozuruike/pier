@@ -4,6 +4,7 @@ import { getProjectDocumentation } from "../project-intake/service";
 import { formatCalendarDate } from "./copy";
 import { listResearchNotes, type StoredResearchNote } from "../gc-intake/web-research";
 import type { MergedPackage } from "../project-intake/register";
+import type { PilotWork } from "./register";
 
 /**
  * What the screen knows, read once per render.
@@ -96,6 +97,8 @@ export interface PilotView {
   kind: PilotKind;
   /** A message on screen beside a project: one line above it, and its retry when one is left. */
   line: "reading" | "failed" | "held" | null;
+  /** Everything the project's own rows say once it exists; null before there is a project. */
+  work: PilotWork | null;
   /** When Pier last looked at the mailbox, so the screen can say it is watching. */
   checkedAt: Date | null;
   notice: PilotNotice | null;

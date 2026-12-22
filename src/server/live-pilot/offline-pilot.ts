@@ -5,6 +5,7 @@ import type { Db } from "../db/pool";
 import type { GmailAttachmentPart, GmailHeaderPage } from "../mail/gmail-readonly";
 import type { ListedParts } from "../gc-intake/gmail-readonly-pilot";
 import type { LiveConnector, LiveMailbox } from "../gc-intake/gmail-live-test";
+import { gmailPilotMessageKey } from "../mail/gmail-pilot-store";
 
 /**
  * A mailbox that never leaves this machine.
@@ -152,12 +153,16 @@ export class OfflineStore {
    */
   async send(fixture: OfflineFixture, raw: string, threadId?: string) {
     const state = await this.read();
-    const header = (name: string) => new RegExp(`^${name}:\\s*(.+)$`, "im").exec(raw)?.[1]?.trim() ?? "";
+    // The transport hands the send over as base64url MIME, exactly as the connected one does.
+    const decoded = Buffer.from(raw, "base64url").toString("utf8");
+    const header = (name: string) => new RegExp(`^${name}:\\s*(.+)$`, "im").exec(decoded)?.[1]?.trim() ?? "";
     const to = header("To").toLowerCase();
     const subject = header("Subject");
-    const rfcMessageId = header("Message-ID");
     const sequence = state.sent.length + 1;
     const messageId = `msg_offline_sent_${String(sequence).padStart(4, "0")}`;
+    // The Sent copy carries this mailbox's own Message-ID for the send, so the id a reply references and
+    // the id the inquiry reads back are the same one.
+    const rfcMessageId = `<${messageId}@pier.invalid>`;
     const sentThread = threadId ?? `thr_offline_${String(sequence).padStart(4, "0")}`;
     state.sent.push({ messageId, threadId: sentThread, rfcMessageId, to, subject, at: Date.now() });
     const script = fixture.replies.find((reply) => reply.to.toLowerCase() === to &&
@@ -187,9 +192,11 @@ const headersOf = (message: OfflineMessage, mailboxAddress: string) => [
 
 /** The mailbox a run reads: a fixture directory and its own delivered/received state. */
 export function offlinePilot(db: pg.Pool,
-  options: { dir: string; fixture: OfflineFixture; mailboxAddress: string }): LiveMailbox {
+  options: { dir: string; fixture: OfflineFixture; mailboxAddress: string;
+    binding: { orgId: string; bindingId: string } }): LiveMailbox {
   const store = new OfflineStore(options.dir);
   const { fixture } = options;
+  const binding = options.binding;
   const mailboxAddress = () => options.mailboxAddress.trim().toLowerCase();
 
   const exclusive = async <T>(run: () => Promise<T>): Promise<T> => {
@@ -213,26 +220,35 @@ export function offlinePilot(db: pg.Pool,
     headers: headersOf(message, mailboxAddress()), receivedAt: new Date(message.receivedAt),
   }));
 
+  /**
+   * A message this run has looked at, from the mailbox's own history or from its Sent mail. A send is
+   * readable back exactly as Gmail's Sent copy is, which is how an inquiry records the Message-ID its
+   * thread answers on, and how the reply that follows is correlated to it.
+   */
   const find = async (messageId: string) => {
     const message = (await store.history(fixture)).find((item) => item.messageId === messageId);
-    if (!message) throw new OfflinePilotError("The fixture mailbox has no such message.");
-    return message;
+    if (message) return { message, sent: false };
+    const sent = (await store.read()).sent.find((item) => item.messageId === messageId);
+    if (!sent) throw new OfflinePilotError("The fixture mailbox has no such message.");
+    return { message: { messageId: sent.messageId, threadId: sent.threadId, from: mailboxAddress(),
+      subject: sent.subject, authentication: "", receivedAt: new Date(sent.at).toISOString(), body: "" },
+      sent: true };
   };
 
   const connector: LiveConnector = {
     inspectTestMessage: async (_operator, messageId) => {
-      const message = await find(messageId);
-      return { messageId: message.messageId, threadId: message.threadId, labelIds: ["INBOX"],
+      const { message, sent } = await find(messageId);
+      return { messageId: message.messageId, threadId: message.threadId, labelIds: [sent ? "SENT" : "INBOX"],
         headers: headersOf(message, mailboxAddress()), receivedAt: new Date(message.receivedAt) };
     },
     readTestText: async (_operator, selected) => {
-      const message = await find(selected.messageId);
+      const { message } = await find(selected.messageId);
       const text = await store.bodyText(message);
       if (Buffer.byteLength(text) > 4096) throw new OfflinePilotError("The fixture message body is over the pilot bound.");
       return text;
     },
     listTestAttachments: async (_operator, selected): Promise<GmailAttachmentPart[]> => {
-      const message = await find(selected.messageId);
+      const { message } = await find(selected.messageId);
       const parts: GmailAttachmentPart[] = [];
       for (const part of message.attachments ?? []) {
         const bytes = await store.attachmentBytes(part.path);
@@ -259,6 +275,16 @@ export function offlinePilot(db: pg.Pool,
             filename: part.filename, mimeType: part.mimeType,
             size: (await store.attachmentBytes(part.path)).length,
           })))) });
+        }
+        // The connected store retains every admitted message as its own row, and a reply can only be
+        // read back while that row and the retention lease are healthy. The fixture keeps the same
+        // rows, so the reply path is exercised exactly as it runs live.
+        for (const message of await page()) {
+          await db.query(
+            `insert into gc_gmail_pilot_items
+               (org_id,binding_id,message_key,disposition,review_message_id,recorded_at,expires_at)
+             values ($1,$2,$3,'ambiguous',$4,now(), now() + interval '24 hours') on conflict do nothing`,
+            [binding.orgId, binding.bindingId, gmailPilotMessageKey(message.messageId), message.messageId]);
         }
         if (options.record) {
           const client = await db.connect();

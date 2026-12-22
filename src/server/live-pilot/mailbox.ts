@@ -27,8 +27,10 @@ export interface PilotMailboxItem {
   receivedAt: Date | null;
   attachmentCount: number;
   partsListed: boolean;
-  /** Whether Pier already recorded what is in this message. */
+  /** Whether Pier already recorded what is in this message: a project message as an intake, a reply as an answer. */
   recorded: boolean;
+  /** The request this reply answers, when the check matched it to one. */
+  inquiryId: string | null;
   /** The decision already recorded for this message, when there is one. */
   decision: "create" | "link" | "reject" | null;
 }
@@ -52,6 +54,9 @@ interface ItemRow {
   parts_listed: boolean;
   intake_id: string | null;
   decision: PilotMailboxItem["decision"];
+  inquiry_id: string | null;
+  reply_recorded: boolean;
+  answer_recorded: boolean;
 }
 
 const scope = (ctx: LiveContext) => [ctx.binding.orgId, ctx.binding.bindingId] as const;
@@ -105,7 +110,14 @@ export async function listPilotMailbox(ctx: LiveContext): Promise<PilotMailboxVi
   }
   const { rows } = await ctx.db.query<ItemRow>(
     `select i.message_key, i.kind, i.disposition, i.sender, i.subject, i.received_at,
-            i.attachment_declared as attachment_count, i.parts_listed, x.id as intake_id, x.decision
+            i.attachment_declared as attachment_count, i.parts_listed, i.inquiry_id, x.id as intake_id, x.decision,
+            exists (select 1 from gc_gmail_test_inquiries q
+                     where (q.org_id,q.binding_id) = (i.org_id,i.binding_id) and q.reply_message_key = i.message_key)
+              as reply_recorded,
+            exists (select 1 from gc_gmail_followup_replies fr
+                      join gc_gmail_test_followups f on f.id = fr.followup_id
+                     where (f.org_id,f.binding_id) = (i.org_id,i.binding_id) and fr.message_key = i.message_key)
+              as answer_recorded
        from gc_gmail_live_inbox_items i
        join gc_gmail_readonly_accounts a on (a.org_id,a.binding_id) = (i.org_id,i.binding_id) and a.user_id = $3
        left join gc_gmail_live_intakes x
@@ -118,6 +130,8 @@ export async function listPilotMailbox(ctx: LiveContext): Promise<PilotMailboxVi
   return { checkedAt, nextCheckInSeconds, withheldReason: null, items: rows.map((row) => ({
     ref: row.message_key, kind: row.kind, disposition: row.disposition, sender: row.sender,
     subject: row.subject, receivedAt: row.received_at, attachmentCount: row.attachment_count,
-    partsListed: row.parts_listed, recorded: row.intake_id !== null, decision: row.decision ?? null,
+    partsListed: row.parts_listed, decision: row.decision ?? null, inquiryId: row.inquiry_id,
+    recorded: row.kind === "inquiry_reply"
+      ? row.reply_recorded || row.answer_recorded : row.intake_id !== null,
   })) };
 }

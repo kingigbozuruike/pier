@@ -337,6 +337,28 @@ describe("no live send, order or award capability", () => {
           expect(text, file).toContain("connector.sendTestMime(ctx.operator, mime(envelope), ctx.ready, dispatchable, inquiryThreadId)");
           continue;
         }
+        // The Live Pilot's two sends are the same gated path the operator screens use: an approval bound
+        // to the stored digest, then a dispatch whose only recipients are the approved directory
+        // addresses. The screen's actions can do nothing else, so they are checked the same way.
+        if (file === path.join("src", "server", "live-pilot", "work.ts") && name === "sendInquiry") {
+          expect(text, file).toContain("await approveLiveInquiry(ctx, row.id, sha256)");
+          expect(text, file).toContain("approvedAddresses(ctx.directory)");
+          expect(text, file).toContain("sendLiveInquiry(ctx, row.id,");
+          continue;
+        }
+        if (file === path.join("src", "server", "live-pilot", "work.ts") && name === "sendQuestion") {
+          expect(text, file).toContain("await approveLiveFollowup(ctx, row.id, row.envelope_sha256)");
+          expect(text, file).toContain("approvedAddresses(ctx.directory)");
+          expect(text, file).toContain("sendLiveFollowup(ctx, row.id,");
+          continue;
+        }
+        if (file === path.join("src", "app", "live-pilot", "actions.ts") &&
+            (name === "sendInquiryAction" || name === "sendQuestionAction")) {
+          expect(text, file).toContain("if (!policy.send) throw new Error(");
+          expect(text, file).toContain(name === "sendInquiryAction" ? "await sendInquiry(ctx, projectId, inquiryId)"
+            : "await sendQuestion(ctx, projectId, followupId)");
+          continue;
+        }
         if (file === path.join("src", "server", "gc-intake", "gmail-live-test.ts") && name === "sendLiveInquiry") {
           expect(text, file).toContain('row.status !== "approved"');
           expect(text, file).toContain("canonicalHash(row.envelope) !== row.envelope_sha256");

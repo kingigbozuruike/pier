@@ -105,6 +105,133 @@ test("the same screen keeps one project when the page is reloaded and two tabs a
   await second.getByRole("heading", { name: "Summit Office Development" }).waitFor();
   // A second tab repeats nothing: the same one project, the same one notice, no second approval.
   await expect(page.getByRole("heading", { name: "Summit Office Development" })).toHaveCount(1);
-  await expect(second.getByRole("button", { name: "Approve" })).toHaveCount(0);
+  // The notice's own Approve is gone for good; the inquiry buttons that carry the same word are a
+  // different action on a different card.
+  await expect(second.getByRole("button", { name: "Approve", exact: true })).toHaveCount(0);
   await second.close();
+});
+
+/**
+ * Stage 4 to 7 of the same run: the inquiries Pier prepared, the answers it read by itself, the
+ * schedule that moved, and the two records a person keeps. Nothing here opens the mail; every action
+ * is one click on the one thing the screen says needs a person.
+ */
+const needsYou = (page: import("@playwright/test").Page) => page.getByRole("region", { name: "Needs you" });
+const cardFor = (page: import("@playwright/test").Page, company: string) =>
+  needsYou(page).locator("section", { hasText: company });
+
+test("prepares an inquiry for every approved firm, with what it asks and when it wants an answer", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Summit Office Development" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Needs you" })).toBeVisible({ timeout: 120_000 });
+  for (const company of ["Kestrel Iron Works LLC", "Ridgeline Steel Fabricators", "Coldwater Mechanical Systems",
+    "Loomis Electric and Switchgear", "Northpeak Roofing and Envelope", "Vireo Glazing Systems"]) {
+    await expect(needsYou(page).getByText(company, { exact: true })).toBeVisible();
+  }
+  // What it asks and when it wants an answer, in the words a job sheet uses — stated once above the
+  // cards, because six inquiries asking the same five things do not need to say so six times.
+  await expect(needsYou(page).getByText(/^Every request asks for lead time in weeks/)).toBeVisible();
+  await expect(needsYou(page).getByText(/Reply asked by \d{1,2} [A-Z][a-z]+ \d{4}/)).toBeVisible();
+  await expect(needsYou(page).getByText(/^Asks for /)).toHaveCount(0);
+  // Nothing has left the building, so the log of trade inquiries is not on the screen yet.
+  await expect(page.getByRole("region", { name: "Trade inquiries" })).toHaveCount(0);
+  await expect(needsYou(page).getByRole("button", { name: "Approve and send" }).first()).toBeVisible();
+  await expect(needsYou(page).getByRole("button", { name: "Edit" }).first()).toBeVisible();
+  await expect(needsYou(page).getByRole("button", { name: "Reject" }).first()).toBeVisible();
+  // The email body is never on this screen, and neither is anything about the machinery behind it.
+  await expect(page.getByText("Cordelia asked us to get it to you")).toHaveCount(0);
+  await expectPlainLanguage(page);
+});
+
+test("approving sends the two steel requests, and the answers arrive without anyone reading them", async ({ page }) => {
+  await page.goto("/");
+  await expect(cardFor(page, "Kestrel Iron Works LLC")).toBeVisible({ timeout: 120_000 });
+  await cardFor(page, "Kestrel Iron Works LLC").getByRole("button", { name: "Approve and send" }).click();
+  await expect(cardFor(page, "Kestrel Iron Works LLC")).toHaveCount(0);
+  await cardFor(page, "Ridgeline Steel Fabricators").getByRole("button", { name: "Approve and send" }).click();
+  await page.reload();
+
+  // The answers are read, recorded and compared by Pier: lead time, price with its basis, exclusions.
+  await expect(page.getByRole("region", { name: "Answers" })).toBeVisible({ timeout: 120_000 });
+  const answers = page.getByRole("region", { name: "Answers" });
+  await expect(answers.getByText("Kestrel Iron Works LLC quoted 34 weeks.")).toBeVisible({ timeout: 120_000 });
+  await expect(answers.getByText("Ridgeline Steel Fabricators quoted 32 weeks.")).toBeVisible();
+  await expect(answers.getByText("Counted from release of approved shop drawings and mill order placement"))
+    .toBeVisible();
+  await expect(answers.getByText("USD 1240 per ton")).toBeVisible();
+  await expect(answers.getByText(/The firms quoted on different bases or left out different work/)).toBeVisible();
+  // The schedule states the week the plan puts each package on site, and the exposure against the need.
+  const schedule = page.getByRole("region", { name: "Schedule" });
+  await expect(schedule.getByText("Structural steel framing and steel deck")).toBeVisible();
+  await expect(schedule.getByText("Lands in project week 50, 2 weeks past project week 48.")).toBeVisible();
+  await expect(page.getByText("Project week 48 and need")).toHaveCount(0);
+  await expectPlainLanguage(page);
+});
+
+test("one card says what changed, what it means, what is unknown and what Pier recommends", async ({ page }) => {
+  // The first question Pier prepares is the one thing the screen asks for: it is sent, and the trade's
+  // answer moves the steel from 34 to 40 weeks.
+  await page.goto("/");
+  const prepared = needsYou(page).locator("section", { hasText: "The question Pier would send" }).first();
+  await expect(prepared.getByText("The question Pier would send")).toBeVisible({ timeout: 120_000 });
+  await expect(prepared.getByText(/project week 50/)).toBeVisible();
+  await prepared.getByRole("button", { name: "Approve and send" }).click();
+
+  const card = needsYou(page);
+  await expect(card.getByRole("heading", { name: "Structural steel framing and steel deck: project week 56" }))
+    .toBeVisible({ timeout: 120_000 });
+  await expect(card.getByText("What changed")).toBeVisible();
+  await expect(card.getByText("Kestrel Iron Works LLC moved from 34 to 40 weeks: project week 50 becomes project week 56."))
+    .toBeVisible();
+  await expect(card.getByText("What it means")).toBeVisible();
+  await expect(card.getByText(/8 weeks after it is needed in project week 48/).first()).toBeVisible();
+  await expect(card.getByText("What is unknown")).toBeVisible();
+  await expect(card.getByText(/The date is an estimate/).first()).toBeVisible();
+  await expect(card.getByText("What Pier recommends")).toBeVisible();
+  await expect(card.getByText(/confirm that in writing/).first()).toBeVisible();
+  await expect(card.getByRole("button", { name: "Approve and send" })).toBeVisible();
+  await expectPlainLanguage(page);
+
+  // Approving that question brings the alternate mill answer, and the week moves once more.
+  await card.getByRole("button", { name: "Approve and send" }).click();
+  await expect(page.getByRole("region", { name: "Schedule" })
+    .getByText("Lands in project week 52, 4 weeks past project week 48.")).toBeVisible({ timeout: 120_000 });
+  // The change card is gone once the question that settled it has been answered.
+  await expect(page.getByRole("heading", { name: /project week 56/ })).toHaveCount(0);
+  // The answer now states the figure it moved from, and it cannot disagree with the schedule above it.
+  await expect(page.getByRole("region", { name: "Answers" })
+    .getByText("Kestrel Iron Works LLC quoted 36 weeks, down from 40.")).toBeVisible({ timeout: 120_000 });
+  // An item closes because the trade answered it, not because the question went out: both questions have
+  // now been answered, so nothing is left waiting and the section is not on the screen at all.
+  await expect(page.getByText("Structural steel framing and steel deck · the capacity the trade stated"))
+    .toHaveCount(0);
+  await expectPlainLanguage(page);
+});
+
+test("the register exports as a file and the history is one page", async ({ page }) => {
+  await page.goto("/");
+  const download = page.waitForEvent("download");
+  await page.getByRole("link", { name: "Export register (CSV)" }).click();
+  const file = await download;
+  expect(file.suggestedFilename()).toMatch(/^gc-register-.*\.csv$/);
+  const stream = await file.createReadStream();
+  const chunks: Buffer[] = [];
+  for await (const chunk of stream) chunks.push(Buffer.from(chunk));
+  const csv = Buffer.concat(chunks).toString("utf8");
+  expect(csv.split("\r\n")[0]).toBe("Package,Status,Need-by week,Lead time (weeks),Forecast week,"
+    + "Against the need,Reply asked by,Reply received,Next action,Owner,Decision,Release readiness");
+  expect(csv).toContain("Structural steel framing and steel deck");
+
+  await page.goto("/");
+  await page.getByRole("link", { name: "History" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "History" })).toBeVisible();
+  await expect(page.getByText("Job SUM-104")).toBeVisible();
+  await expect(page.getByText(/Asked Kestrel Iron Works LLC about the/).first()).toBeVisible();
+  await expect(page.getByText(/Kestrel Iron Works LLC answered\./).first()).toBeVisible();
+  // What was asked and answered carries its day: a line without a date is a line nobody can place.
+  const entries = page.locator("main li");
+  const dates = page.getByText(/^\d{1,2} [A-Z][a-z]+ \d{4}$/);
+  expect(await entries.count()).toBeGreaterThan(3);
+  expect(await dates.count()).toBe(await entries.count());
+  await expectPlainLanguage(page);
 });
