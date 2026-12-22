@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { Actor } from "../actor";
-import { ReadingRefused, readDocumentWithModel, type DocumentReading } from "../project-intake/reading";
+import { ReadingRefused, readDocumentWithModel, readingOrder, type DocumentReading } from "../project-intake/reading";
 import { canonicalHash } from "../sourcing/canonical";
 import type { AnthropicMessages } from "./model-interpretation";
 import type { LiveAttachment } from "./live-attachments";
@@ -34,21 +34,27 @@ export function readingsDigest(readings: LiveDocumentReading[]) {
  */
 export async function readLiveDocuments(actor: Actor, attachments: LiveAttachment[],
   options?: { enabled?: boolean; provider?: AnthropicMessages }): Promise<LiveDocumentReading[]> {
-  const readings: LiveDocumentReading[] = [];
-  for (const item of attachments) {
+  const readable = attachments.flatMap((item, index) => item.state === "text_read" ? [{ item, index }] : []);
+  // The documents that list the packages go first, so the ones that only describe them use the same codes.
+  const order = [...readable].sort((left, right) =>
+    readingOrder(left.item.filename) - readingOrder(right.item.filename) || left.index - right.index);
+  const results = new Map<number, LiveDocumentReading>();
+  const known: string[] = [];
+  for (const { item, index } of order) {
     if (item.state !== "text_read") continue;
     try {
-      const { reading } = await readDocumentWithModel(actor, item.filename, item.text, options);
-      readings.push({ state: "read", filename: item.filename, sha256: item.sha256, model: reading.model,
+      const { reading } = await readDocumentWithModel(actor, item.filename, item.text, { ...options, knownCodes: known });
+      for (const pkg of reading.packages) if (!known.includes(pkg.code)) known.push(pkg.code);
+      results.set(index, { state: "read", filename: item.filename, sha256: item.sha256, model: reading.model,
         reading, readingSha256: canonicalHash(reading) });
     } catch (error) {
       if (error instanceof ReadingRefused || error instanceof z.ZodError) {
-        readings.push({ state: "unreadable", filename: item.filename, sha256: item.sha256,
+        results.set(index, { state: "unreadable", filename: item.filename, sha256: item.sha256,
           reason: error.message.slice(0, 300) });
         continue;
       }
       throw error;
     }
   }
-  return readings;
+  return readable.map(({ index }) => results.get(index)!);
 }

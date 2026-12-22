@@ -1,0 +1,30 @@
+{
+  "model": "claude-sonnet-4-6",
+  "id": "msg_011CiG2Gjms3cPebSuoKjw8Z",
+  "type": "message",
+  "role": "assistant",
+  "content": [
+    {
+      "type": "text",
+      "text": "```json\n{\"facts\":[{\"field\":\"scope\",\"state\":\"uncertain\",\"value\":\"Glazing package on SUM-104 at schematic design\",\"citations\":[{\"line\":3}],\"qualification\":\"Supplier is declining to quote at this stage due to missing elevations and performance specification\"},{\"field\":\"unit_price\",\"state\":\"unknown\",\"citations\":[],\"qualification\":\"Supplier explicitly declined to provide a number, stating any figure would be a guess and not a price\"},{\"field\":\"lead_weeks\",\"state\":\"unknown\",\"citations\":[],\"qualification\":\"Supplier will not commit to a lead time until mock-up requirement and test standard are named\"},{\"field\":\"certainty\",\"state\":\"unknown\",\"citations\":[],\"qualification\":\"No commitment possible; supplier declined to quote\"}]}\n```"
+    }
+  ],
+  "container": null,
+  "stop_reason": "end_turn",
+  "stop_sequence": null,
+  "stop_details": null,
+  "usage": {
+    "input_tokens": 730,
+    "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 0,
+    "cache_creation": {
+      "ephemeral_5m_input_tokens": 0,
+      "ephemeral_1h_input_tokens": 0
+    },
+    "output_tokens": 169,
+    "service_tier": "standard",
+    "inference_geo": "global",
+    "speed": "standard"
+  },
+  "diagnostics": null
+}

@@ -8,6 +8,7 @@ import { pendingIntake } from "./brief";
 import { pilotFailure } from "./failure";
 import { checkPilotMailbox, listPilotMailbox, type PilotMailboxItem } from "./mailbox";
 import type { PilotModel } from "./model";
+import { isProviderRejection } from "../model/provider-error";
 
 /**
  * The work the screen does on its own, and the only place it does it.
@@ -36,7 +37,11 @@ const scope = (ctx: LiveContext) => [ctx.binding.orgId, ctx.binding.bindingId] a
  * failure, with its one retry.
  */
 export const readingInFlight = "Pier has not finished reading this message.";
-export const readingInFlightMs = 90_000;
+/**
+ * One read is up to five calls in turn (four documents and the email), each allowed 90 seconds by the
+ * transport, so a read that is merely slow must not be shown as lost before the last of them can finish.
+ */
+export const readingInFlightMs = 5 * 90_000 + 30_000;
 /** What a read that died with its process says, when its attempt has outlived the call it started. */
 export const readLostCopy = "Pier could not finish reading that message.";
 
@@ -185,7 +190,9 @@ export async function advancePilot(ctx: LiveContext, model: PilotModel, options:
       return { state: "read", ref: item.ref };
     } catch (error) {
       const message = pilotFailure(error);
-      await recordAttempt(ctx, item.ref, "failed", message, attempts);
+      // A response the provider refused cost nothing and read nothing, so it does not spend the
+      // message's attempt: the person's retry is still there once the cause is fixed.
+      await recordAttempt(ctx, item.ref, "failed", message, isProviderRejection(error) ? (attempt?.attempts ?? 0) : attempts);
       return { state: "failed", ref: item.ref, message };
     }
   } finally {

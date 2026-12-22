@@ -74,13 +74,25 @@ The reader is the same deterministic reader the live attachment intake uses
   "Summit Ridge Development LLC" but never add words the document does not contain. The screen shows the
   text as the value with the quote beneath it, and shows only the quote — labelled as the document's
   words — when there is no text.
-- Deterministic validation refuses the whole reading when any quote is not on the line it cites, a
-  quantity is not the number in its quote, a date is not in its quote or is not a real calendar date, a
-  package code repeats, or the output is malformed. A refused reading is stored as unreadable with the
-  reason and contributes no package.
+- Deterministic validation holds every fact to its document, fact by fact. A quote that is not on the line it
+  cites (or the two lines after it, for a wrapped paragraph), a quantity that is not the number in its quote,
+  a date that is not in its quote or not a real calendar date, a repeated package code, a document's own
+  control number offered as the job reference, and a release week that is not before the required week each
+  drop **that one fact**; the rest of the reading stands and the reading records what it dropped. A reading
+  is refused whole only when it is cut off at its output limit, is not JSON, or nothing in it could be
+  checked, and is then stored as unreadable with the reason.
+- The reader answers in one JSON shape (`text` for an extracted fact, `open_items` for the design items a
+  document lists as open). An open item carries its reference, description, owner, project week and the
+  package codes it affects, each read from its own row, so the project screen and the inquiries use the
+  fields and never match a sentence. Documents that list packages (schedule, program, package list) are read
+  first, and the codes they settle are passed to the narratives, which describe known packages and do not add
+  their own components as packages. When two documents name the same open item, the entry that states
+  who owes it and by which week is the one kept, whichever document was read first.
 - Column names are the GC's own: a workbook with `Package, Description, Estimated quantity, Unit,
   Required on site, Depends on` and a schedule with `row_type, id, name, …, required_on_site_week,
   required_on_site_date, depends_on` both reach the same register.
+
+A bare number beside a required-on-site date is read as that package's week only when the document says its required-on-site figures are weeks (a column such as `required_on_site_week`, or a sentence calling the figure a week); a release week and the same week with its date, stated by two documents, are one fact.
 
 Dates are read from the quote, not from the model's formatting: `2028-09-01`, `1 September 2028`,
 `Sept 1, 2028` and a stated `week 48` all parse, and a model value that contradicts its own quote is
@@ -104,8 +116,10 @@ Reading is off unless all three hold in the environment:
 | `ANTHROPIC_API_KEY` | the workspace key |
 
 ```
-claude-haiku-4-5 input=1 output=5 cache_write_5m=1.25 cache_write_1h=2 cache_read=0.10 USD/MTok inference_geo=global service_tier=standard_only
+claude-haiku-4-5 input=1 output=5 cache_write_5m=1.25 cache_write_1h=2 cache_read=0.10 USD/MTok service_tier=standard_only
 ```
+
+Haiku 4.5 does not accept an inference geography, so the request no longer sends one and the line no longer claims one. The line confirmed before this change (the same prices with `inference_geo=global`) is still accepted, so a workspace that already set it needs no new value; set the line above for a new one. The reader's output limit is 6 000 tokens, and a provider response with an error status is never billed: its reservation is returned and the message's attempt is not spent.
 
 One reservation per document is taken on the existing aggregate interpretation ledger before the call and
 settled to its actual cost afterwards, with headroom for cache writes so settlement cannot exceed the

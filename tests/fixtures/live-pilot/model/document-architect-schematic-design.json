@@ -73,14 +73,107 @@
       }
     }
   ],
-  "information_needed": [
-    "ST-02 Column and beam sizing and mill order list, owed by the structural engineer in week 12.",
-    "ST-03 Connection design criteria, owed by the structural engineer in week 16.",
-    "EL-05 Utility fault current and service letter, owed by the owner in week 18.",
-    "ME-04 Cooling load calculation and selections, owed by the MEP engineer in week 20.",
-    "EN-06 Owner acceptance of glazing solar heat gain and U values, in week 22.",
-    "RO-07 Curb, dunnage and screen criteria, owed by the structural engineer in week 22.",
-    "GL-08 Curtain wall performance specification and mock-up, owed by the architect in week 24.",
-    "ME-09 Condenser water and remote cooling routing, owed by the MEP engineer in week 24."
+  "open_items": [
+    {
+      "reference": "GI-01",
+      "item": "Final geotechnical report",
+      "owner": "Owner (geotech)",
+      "week": 8,
+      "affects": [],
+      "line": 148,
+      "quote": "GI-01 Final geotechnical report 8 Owner (geotech) Foundations"
+    },
+    {
+      "reference": "ST-02",
+      "item": "Column and beam sizing and mill order list",
+      "owner": "Structural engineer",
+      "week": 12,
+      "affects": [
+        "steel"
+      ],
+      "line": 149,
+      "quote": "ST-02 Column and beam sizing and mill order list 12 Structural engineer Steel"
+    },
+    {
+      "reference": "ST-03",
+      "item": "Connection design criteria",
+      "owner": "Structural engineer",
+      "week": 16,
+      "affects": [
+        "steel",
+        "roofing"
+      ],
+      "line": 150,
+      "quote": "ST-03 Connection design criteria 16 Structural engineer Steel, roofing"
+    },
+    {
+      "reference": "EL-05",
+      "item": "Utility fault current and service letter",
+      "owner": "Owner (utility)",
+      "week": 18,
+      "affects": [
+        "switchgear"
+      ],
+      "line": 151,
+      "quote": "EL-05 Utility fault current and service letter 18 Owner (utility) Switchgear"
+    },
+    {
+      "reference": "ME-04",
+      "item": "Cooling load calculation and selections",
+      "owner": "MEP engineer",
+      "week": 20,
+      "affects": [
+        "cooling",
+        "switchgear"
+      ],
+      "line": 152,
+      "quote": "ME-04 Cooling load calculation and selections 20 MEP engineer Cooling, switchgear"
+    },
+    {
+      "reference": "EN-06",
+      "item": "Owner acceptance of glazing SHGC and U",
+      "owner": "Owner",
+      "week": 22,
+      "affects": [
+        "glazing",
+        "cooling"
+      ],
+      "line": 153,
+      "quote": "EN-06 Owner acceptance of glazing SHGC and U 22 Owner Glazing, cooling"
+    },
+    {
+      "reference": "RO-07",
+      "item": "Curb, dunnage and screen criteria",
+      "owner": "Structural engineer",
+      "week": 22,
+      "affects": [
+        "roofing",
+        "cooling"
+      ],
+      "line": 154,
+      "quote": "RO-07 Curb, dunnage and screen criteria 22 Structural engineer Roofing, cooling"
+    },
+    {
+      "reference": "GL-08",
+      "item": "Curtain wall performance spec and mock-up",
+      "owner": "Architect",
+      "week": 24,
+      "affects": [
+        "glazing"
+      ],
+      "line": 155,
+      "quote": "GL-08 Curtain wall performance spec and mock-up 24 Architect Glazing"
+    },
+    {
+      "reference": "ME-09",
+      "item": "Condenser water and remote cooling routing",
+      "owner": "MEP engineer",
+      "week": 24,
+      "affects": [
+        "cooling"
+      ],
+      "line": 156,
+      "quote": "ME-09 Condenser water and remote cooling routing 24 MEP engineer Cooling"
+    }
   ]
 }

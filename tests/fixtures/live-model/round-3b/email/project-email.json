@@ -1,0 +1,30 @@
+{
+  "model": "claude-sonnet-4-6",
+  "id": "msg_011CiG3y6Fthh5cchozQza2y",
+  "type": "message",
+  "role": "assistant",
+  "content": [
+    {
+      "type": "text",
+      "text": "```json\n{\n  \"facts\": [\n    {\n      \"field\": \"project_name\",\n      \"citations\": [\n        {\"line\": 6, \"quote\": \"Summit Ridge Development has released the schematic design package for the Summit Office Development,\"},\n        {\"line\": 11, \"quote\": \"Project name: Summit Office Development\"}\n      ]\n    },\n    {\n      \"field\": \"job_reference\",\n      \"citations\": [\n        {\"line\": 12, \"quote\": \"Job reference: SUM-104\"}\n      ]\n    },\n    {\n      \"field\": \"location\",\n      \"citations\": [\n        {\"line\": 13, \"quote\": \"Location: 1180 Kestrel Parkway, Summit Ridge, Colorado\"}\n      ]\n    },\n    {\n      \"field\": \"project_stage\",\n      \"citations\": [\n        {\"line\": 14, \"quote\": \"Project phase: Schematic design, about 60 percent complete\"}\n      ]\n    },\n    {\n      \"field\": \"scope\",\n      \"citations\": [\n        {\"line\": 16, \"quote\": \"It is a nine-storey office building over two levels of below-grade parking: 239,600 square feet above\"},\n        {\"line\": 17, \"quote\": \"grade and 93,600 below, with a cast-in-place parking structure and a structural steel tower above Level 1.\"},\n        {\"line\": 18, \"quote\": \"Phase 1 is Levels 1 to 5 and the podium, and Phase 2 is Levels 6 to 9 and the penthouse.\"}\n      ]\n    }\n  ]\n}\n```"
+    }
+  ],
+  "container": null,
+  "stop_reason": "end_turn",
+  "stop_sequence": null,
+  "stop_details": null,
+  "usage": {
+    "input_tokens": 1261,
+    "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 0,
+    "cache_creation": {
+      "ephemeral_5m_input_tokens": 0,
+      "ephemeral_1h_input_tokens": 0
+    },
+    "output_tokens": 399,
+    "service_tier": "standard",
+    "inference_geo": "global",
+    "speed": "standard"
+  },
+  "diagnostics": null
+}

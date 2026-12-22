@@ -43,10 +43,17 @@ describe("the inquiry draft is held to the facts it was given", () => {
   it("refuses a link, non-ASCII text, an over-long opening and a short one", () => {
     expect(() => validateInquiryOpening(answer(`${grounded} See https://example.invalid for the drawings.`), grounding))
       .toThrow("carried a link");
-    expect(() => validateInquiryOpening(answer(`${grounded} — Dale`), grounding)).toThrow("cannot be sent");
+    expect(() => validateInquiryOpening(answer(`${grounded} \u2192 Dale`), grounding)).toThrow("cannot be sent");
     expect(() => validateInquiryOpening(answer(`${grounded} ${"steel ".repeat(300)}`), grounding))
       .toThrow("outside the reviewable length");
     expect(() => validateInquiryOpening(answer("Structural steel framing?"), grounding)).toThrow("outside the reviewable length");
+  });
+
+  it("writes typographic punctuation as the plain characters it stands for instead of refusing the opening", () => {
+    const typographic = grounded.replace(/\.$/, "") + " \u2014 as the \u201cscope\u201d states\u2026 it\u2019s open\u00a0still.";
+    const clean = validateInquiryOpening(answer(typographic), grounding);
+    expect(clean).toContain(' - as the "scope" states... it\'s open still.');
+    expect(clean).toMatch(/^[\x20-\x7e\n]+$/);
   });
 
   it("composes the exact body with the cited facts and the questions the reply reader can read back", () => {

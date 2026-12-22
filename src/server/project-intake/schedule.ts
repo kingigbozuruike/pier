@@ -18,3 +18,18 @@ export function projectWeek(startDate: string, date: string): number | null {
   const days = daysBetween(startDate, date);
   return days === null || days < 0 ? null : Math.floor(days / 7) + 1;
 }
+
+/**
+ * A procurement start is earlier than the week the package is needed on site. One that equals it, or
+ * follows it, is the required week read twice, not a start. The week of a date comes from the project's
+ * own start, so the comparison works when one is a date and the other a week.
+ */
+export function releaseNotBefore(release: { week: number | null; date: string | null },
+  need: { week: number | null; date: string | null }, start: string | null) {
+  const weekOf = (value: { week: number | null; date: string | null }) =>
+    value.week ?? (start && value.date ? projectWeek(start, value.date) : null);
+  const left = weekOf(release);
+  const right = weekOf(need);
+  if (left !== null && right !== null) return left >= right;
+  return release.date !== null && need.date !== null && release.date >= need.date;
+}

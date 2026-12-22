@@ -1,0 +1,13 @@
+{
+  "model": "claude-sonnet-4-6",
+  "max_tokens": 600,
+  "system": "Write the opening of a preliminary trade inquiry for a general contractor's preconstruction lead to one approved subcontractor or supplier. Return only {\"opening\":\"...\"}. Use two short paragraphs of plain ASCII text, no more than 1000 characters in all, no greeting line, no sign-off, no lists, no headings, no placeholders, no URLs, no phone numbers, no prices, no dates and no quantities beyond the facts supplied. Ground every statement in the facts: quote the package scope the documents give, name the project, say where the design currently stands, and ask for a preliminary lead time and an indicative budget appropriate to that design maturity. Never state or imply a final quantity, a commitment, a schedule you are not given, or that the design is approved. The message is not an RFQ, an invitation to bid or an authorization to proceed. Do not mention tests, simulations or drafts.",
+  "messages": [
+    {
+      "role": "user",
+      "content": "{\"project\":{\"name\":\"Summit Office Development\",\"jobReference\":\"SUM-104\"},\"package\":{\"code\":\"steel\",\"label\":\"Structural steel\",\"scope\":\"Structural steel framing and steel deck\",\"scopeSource\":null,\"requiredOnSite\":\"week 48 (2027-11-29)\",\"designReadiness\":\"schematic\",\"dependsOn\":null},\"stillOpenInTheDocuments\":[\"ST-02 Column and beam sizing and mill order list, owed by Structural engineer in project week 12\",\"ST-03 Connection design criteria, owed by Structural engineer in project week 16\"],\"documentsNamedInTheInquiry\":[\"owner-program.pdf\",\"milestone-schedule.pdf\"],\"counterpart\":{\"company\":\"Kestrel Iron Works LLC\",\"contactName\":\"Dale Brannigan\",\"trade\":\"Structural steel - mill and fabrication\"},\"askedToReplyBy\":\"2026-12-30\"}"
+    }
+  ],
+  "service_tier": "standard_only",
+  "inference_geo": "global"
+}

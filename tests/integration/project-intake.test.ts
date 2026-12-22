@@ -301,7 +301,7 @@ it("refuses a usage report whose cache tokens outrun the reserved input", async 
     .rejects.toThrow(/usage mismatch/);
 });
 
-it("records a reading it cannot verify as unreadable instead of keeping half a package", async () => {
+it("keeps what a reading verified, drops the fact it cannot, and records a reading with nothing left as unreadable", async () => {
   const store = await tempStore();
   const { project } = await openGcProject(store, avery, {
     profile: { name: `Document refusal ${randomUUID().slice(0, 8)}` },
@@ -316,14 +316,28 @@ it("records a reading it cannot verify as unreadable instead of keeping half a p
     },
   });
   expect(await readProjectDocuments(avery, project.id, store, { enabled: true, provider }))
-    .toMatchObject({ read: 0, unreadable: 1, pending: 0 });
+    .toMatchObject({ read: 1, unreadable: 0, pending: 0 });
   const view = await getProjectDocumentation(avery, project.id);
-  expect(view.documents[0]!.reading).toMatchObject({ state: "unreadable" });
-  expect(view.documents[0]!.reading.state === "unreadable" ? view.documents[0]!.reading.reason : "")
-    .toMatch(/not in the document/);
-  expect(view.register.packages).toEqual([]);
-  expect(view.register.informationNeeded.map((item) => item.text))
-    .toContain("No text could be read, so nothing was extracted: The reading's quote for Structural steel scope is not in the document.");
+  expect(view.documents[0]!.reading).toMatchObject({ state: "read",
+    reading: { dropped: [expect.stringMatching(/quote for Structural steel scope is not in the document/)] } });
+  expect(view.register.packages.map((pkg) => [pkg.code, pkg.scope.state])).toEqual([["steel", "missing"]]);
+
+  const second = await openGcProject(store, avery, {
+    profile: { name: `Document nothing left ${randomUUID().slice(0, 8)}` },
+    documents: [{ filename: "summit-schematic-narrative.md", bytes: Buffer.from(narrative, "utf8") }],
+  });
+  const empty = stubProvider({
+    "summit-schematic-narrative.md": {
+      document_type: "schematic",
+      project: { ...emptyProject, name: { line: 1, quote: "A project that is not in this file" } },
+      packages: [], information_needed: [],
+    },
+  });
+  expect(await readProjectDocuments(avery, second.project.id, store, { enabled: true, provider: empty.provider }))
+    .toMatchObject({ read: 0, unreadable: 1, pending: 0 });
+  const nothing = await getProjectDocumentation(avery, second.project.id);
+  expect(nothing.documents[0]!.reading).toMatchObject({ state: "unreadable" });
+  expect(nothing.register.packages).toEqual([]);
 });
 
 it("refuses a document set it cannot read, and only the project operator may open one", async () => {

@@ -3,6 +3,7 @@ import type pg from "pg";
 import { requireProject } from "../access";
 import { canonicalHash } from "../sourcing/canonical";
 import { getProjectDocumentation } from "../project-intake/service";
+import { describeOpenItem } from "../project-intake/reading";
 import { returnByDate } from "./reply-clock";
 import { composeInquiryBody, draftInquiryOpening, readinessLabel, type InquiryGrounding } from "./inquiry-draft";
 import { contactsForPackage, type TradeDirectoryContact } from "./trade-directory";
@@ -106,6 +107,7 @@ async function planPackages(ctx: LiveContext, projectId: string) {
   const cited: { code: string; label: string; scope: string | null; scopeSource: string | null;
     needBy: string | null; needByWeek: number | null; readiness: string | null; dependsOn: string | null;
     informationNeeded: string[]; documents: InquiryPlanDocument[]; source: "documents" }[] = [];
+  const allOwed = new Set(documentation.register.openItems.map(describeOpenItem));
   for (const pkg of documentation.register.packages) {
     // Two documents may describe one package's scope differently. The one that lists the packages
     // speaks first — the same choice the project screen makes — and the disagreement travels with the
@@ -118,15 +120,19 @@ async function planPackages(ctx: LiveContext, projectId: string) {
     const readiness = pkg.readiness.state === "supported" ? pkg.readiness.value : null;
     const dependsOn = pkg.dependsOn.state === "supported" ? pkg.dependsOn.value : null;
     const label = pkg.label;
+    // An open item belongs to the packages its own row names, not to whichever label shares a word with it.
+    const owedForPackage = documentation.register.openItems.filter((item) => item.affects.includes(pkg.code))
+      .map(describeOpenItem);
     cited.push({
       code: pkg.code, label, scope: scope ? oneLine(scope) : null,
       scopeSource: evidence ? `${evidence.document} · line ${evidence.line}` : null,
       needBy: needByText(needBy), needByWeek: needBy?.week ?? null, readiness, dependsOn,
       // What the documents leave open for this package: their own missing-input lines plus any
       // disagreement the register flagged, named with the package so the screen reads plainly.
-      informationNeeded: [...documentation.register.informationNeeded
-        .filter((item) => item.text.toLowerCase().includes(label.toLowerCase().split(" ")[0] ?? ""))
-        .map((item) => item.text), ...pkg.ambiguities.map((text) => `${label}: ${text}`)].slice(0, 4),
+      informationNeeded: [...owedForPackage,
+        ...documentation.register.informationNeeded
+          .filter((item) => !allOwed.has(item.text) && item.text.toLowerCase().includes(label.toLowerCase().split(" ")[0] ?? ""))
+          .map((item) => item.text), ...pkg.ambiguities.map((text) => `${label}: ${text}`)].slice(0, 4),
       documents: documents.filter((item) => pkg.documents.includes(item.id)),
       source: "documents",
     });

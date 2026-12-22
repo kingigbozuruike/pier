@@ -88,7 +88,9 @@ it("takes a prose or week-only need-by from its quote and refuses a contradictin
       depends_on: null, readiness: null }],
     information_needed: [],
   }), text.split("\n"));
-  expect(conflicting).toThrow(/not the date in its quote/);
+  // A date the quote contradicts is never stored, but the package it sits on still is.
+  expect(conflicting().packages[0]).toMatchObject({ code: "steel", needBy: null });
+  expect(conflicting().dropped?.join(" ")).toMatch(/not the date in its quote/);
 
   const wrongWeek = () => validateReading(envelope({
     document_type: "schedule",
@@ -98,27 +100,40 @@ it("takes a prose or week-only need-by from its quote and refuses a contradictin
       depends_on: null, readiness: null }],
     information_needed: [],
   }), text.split("\n"));
-  expect(wrongWeek).toThrow(/week in its quote/);
+  expect(wrongWeek().packages[0]).toMatchObject({ code: "switchgear", needBy: null });
+  expect(wrongWeek().dropped?.join(" ")).toMatch(/week in its quote/);
 });
 
 it("accepts the date the model means when its quoted row carries more than one date", () => {
   const row = "package,steel,Structural steel framing,Phase 1-2,,,16,2027-04-19,48,2027-11-29,62,,After approved shop drawings";
-  const text = [row].join("\n");
+  const header = "row_type,id,name,phase,project_week,date,procurement_start_week,procurement_start_date,required_on_site_week,required_on_site_date,install_complete_week,depends_on,lead_basis";
+  const text = [header, row].join("\n");
   const read = validateReading(envelope({
+    document_type: "schedule",
+    project: { name: null, job_reference: null, location: null, owner: null, architect: null, start_date: null },
+    packages: [{ label: "Structural steel", code: "steel", scope: null, quantity: null,
+      need_by: { line: 2, quote: row, date: "2027-11-29", week: 48 }, depends_on: null, readiness: null }],
+    information_needed: [],
+  }), text.split("\n"));
+  expect(read.packages[0]!.needBy).toMatchObject({ date: "2027-11-29", week: 48 });
+  const wrongDate = validateReading(envelope({
+    document_type: "schedule",
+    project: { name: null, job_reference: null, location: null, owner: null, architect: null, start_date: null },
+    packages: [{ label: "Structural steel", code: "steel", scope: null, quantity: null,
+      need_by: { line: 2, quote: row, date: "2027-12-01", week: 48 }, depends_on: null, readiness: null }],
+    information_needed: [],
+  }), text.split("\n"));
+  expect(wrongDate.packages[0]!.needBy).toBeNull();
+  expect(wrongDate.dropped?.join(" ")).toMatch(/not the date in its quote/);
+  // Without a header or a sentence that calls the required-on-site figure a week, a bare 48 is only a number.
+  const bare = validateReading(envelope({
     document_type: "schedule",
     project: { name: null, job_reference: null, location: null, owner: null, architect: null, start_date: null },
     packages: [{ label: "Structural steel", code: "steel", scope: null, quantity: null,
       need_by: { line: 1, quote: row, date: "2027-11-29", week: 48 }, depends_on: null, readiness: null }],
     information_needed: [],
-  }), text.split("\n"));
-  expect(read.packages[0]!.needBy).toMatchObject({ date: "2027-11-29", week: 48 });
-  expect(() => validateReading(envelope({
-    document_type: "schedule",
-    project: { name: null, job_reference: null, location: null, owner: null, architect: null, start_date: null },
-    packages: [{ label: "Structural steel", code: "steel", scope: null, quantity: null,
-      need_by: { line: 1, quote: row, date: "2027-12-01", week: 48 }, depends_on: null, readiness: null }],
-    information_needed: [],
-  }), text.split("\n"))).toThrow(/not the date in its quote/);
+  }), [row]);
+  expect(bare.packages[0]!.needBy).toMatchObject({ date: "2027-11-29", week: null });
 });
 
 it("resolves several dates by what the words say, and flags what it cannot resolve", () => {
@@ -213,34 +228,44 @@ it("keeps an extracted value only when the quote contains it", () => {
   }), text.split("\n"));
   expect(read("ordinary moment frames").packages[0]!.scope).toMatchObject({ text: "ordinary moment frames" });
   expect(read("moment frames").packages[0]!.scope!.text).toBe("moment frames");
-  expect(() => read("post-tensioned slab")).toThrow(/text for Structural steel scope is not in its quote/);
+  const invented = read("post-tensioned slab");
+  expect(invented.packages[0]).toMatchObject({ code: "steel", scope: null });
+  expect(invented.dropped?.join(" ")).toMatch(/text for Structural steel scope is not in its quote/);
 });
 
-it("refuses a reading that cites text the document does not contain", () => {
+it("drops a fact that cites text the document does not contain and refuses a reading with nothing left", () => {
   const text = schematicNarrative();
   const scope = cited(text, "The gravity frame is ordinary moment frames");
-  expect(() => validateReading(envelope({
-    document_type: "schematic",
-    project: { name: null, job_reference: null, location: null, owner: null, architect: null, start_date: null },
+  const none = { name: null, job_reference: null, location: null, owner: null, architect: null, start_date: null };
+  const invented = validateReading(envelope({
+    document_type: "schematic", project: none,
     packages: [{ label: "Structural steel", code: "steel", scope: { line: scope.line, quote: "48-week mill lead time" },
       quantity: null, need_by: null, depends_on: null, readiness: null }],
     information_needed: [],
+  }), text.split("\n"));
+  expect(invented.packages[0]).toMatchObject({ code: "steel", scope: null });
+  expect(invented.dropped?.join(" ")).toMatch(/quote for Structural steel scope is not in the document/);
+  expect(() => validateReading(envelope({
+    document_type: "schematic", project: { ...none, name: { line: scope.line, quote: "A project that is not here" } },
+    packages: [], information_needed: [],
   }), text.split("\n"))).toThrow(ReadingRefused);
 });
 
-it("refuses a quantity or date that is not the number or date in its quote", () => {
+it("drops a quantity or date that is not the number or date in its quote", () => {
   const text = schematicNarrative();
   const scope = cited(text, "The steel package is approximately");
-  expect(() => validateReading(envelope({
+  const wrongQuantity = validateReading(envelope({
     document_type: "schematic",
     project: { name: null, job_reference: null, location: null, owner: null, architect: null, start_date: null },
     packages: [{ label: "Structural steel", code: "steel", scope,
       quantity: { line: scope.line, quote: "approximately 2,700 short tons", value: 2600, unit: "short tons" },
       need_by: null, depends_on: null, readiness: null }],
     information_needed: [],
-  }), text.split("\n"))).toThrow(/quantity/);
+  }), text.split("\n"));
+  expect(wrongQuantity.packages[0]).toMatchObject({ code: "steel", quantity: null });
+  expect(wrongQuantity.dropped?.join(" ")).toMatch(/quantity/);
 
-  expect(() => validateReading(envelope({
+  const wrongDate = validateReading(envelope({
     document_type: "schedule",
     project: { name: null, job_reference: null, location: null, owner: null, architect: null,
       start_date: { line: cited(text, "Issued:").line, quote: "Issued: 2027-02-19", date: "2027-02-19" } },
@@ -248,13 +273,15 @@ it("refuses a quantity or date that is not the number or date in its quote", () 
       quantity: null, need_by: { line: cited(text, "Issued:").line, quote: "Issued: 2027-02-19", date: "2027-03-01" },
       depends_on: null, readiness: null }],
     information_needed: [],
-  }), text.split("\n"))).toThrow(/need-by/);
+  }), text.split("\n"));
+  expect(wrongDate.packages[0]).toMatchObject({ code: "roofing", needBy: null });
+  expect(wrongDate.dropped?.join(" ")).toMatch(/need-by/);
 });
 
-it("refuses a reading that names one package twice or invents a code it cannot key", () => {
+it("keeps the first of a package named twice and says the second was dropped", () => {
   const text = scheduleCsv();
   const scope = cited(text, "Structural steel required on site");
-  const twice = () => validateReading(envelope({
+  const twice = validateReading(envelope({
     document_type: "schedule",
     project: { name: null, job_reference: null, location: null, owner: null, architect: null, start_date: null },
     packages: [
@@ -263,7 +290,8 @@ it("refuses a reading that names one package twice or invents a code it cannot k
     ],
     information_needed: [],
   }), text.split("\n"));
-  expect(twice).toThrow(/twice/);
+  expect(twice.packages.map((item) => item.label)).toEqual(["Structural steel"]);
+  expect(twice.dropped?.join(" ")).toMatch(/steel named twice/);
   expect(packageCode("Structural steel")).toBe("structural_steel");
   expect(packageCode("26 05 19")).toBe("p_26_05_19");
   expect(packageCode("???")).toBeNull();

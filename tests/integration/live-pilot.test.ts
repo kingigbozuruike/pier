@@ -15,6 +15,7 @@ import { fixtureModel } from "../../src/server/live-pilot/offline-model";
 import { loadOfflineFixture, offlinePilot } from "../../src/server/live-pilot/offline-pilot";
 import { approveNotice, rejectNotice, pilotProjectId } from "../../src/server/live-pilot/steps";
 import { LocalFileStore } from "../../src/server/storage/object-store";
+import { AnthropicRejected } from "../../src/server/model/provider-error";
 import { avery, jordan, ORG_A } from "./helpers";
 
 /**
@@ -235,6 +236,27 @@ it("keeps a message that failed to read, and gives it one retry", async () => {
   const item = (await getPool().query<{ message_key: string }>(
     `select message_key from gc_gmail_live_inbox_items where binding_id = $1`, [bindingId])).rows[0]!;
   expect((await advancePilot(ctx, model(), { retry: item.message_key })).state).toBe("read");
+  await rm(store, { recursive: true, force: true });
+});
+
+it("does not spend the message's attempt on a response the provider refused", async () => {
+  const { ctx, store } = await scenario();
+  const refused = { enabled: true, reason: "", provider: {
+    kind: "anthropic-messages" as const, messages: async () => { throw new AnthropicRejected(400, "invalid_request_error", "stub"); } } };
+  const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const attempts = async () => (await getPool().query<{ attempts: number; outcome: string }>(
+    `select attempts, outcome from gc_live_pilot_attempts where binding_id = $1`, [bindingId])).rows[0];
+  expect((await advancePilot(ctx, refused)).state).toBe("failed");
+  expect(await attempts()).toMatchObject({ attempts: 0, outcome: "failed" });
+  const item = (await getPool().query<{ message_key: string }>(
+    `select message_key from gc_gmail_live_inbox_items where binding_id = $1`, [bindingId])).rows[0]!;
+  // Three refused retries later the message still has its retry, because none of them read anything.
+  for (let round = 0; round < 3; round += 1) {
+    expect((await advancePilot(ctx, refused, { retry: item.message_key })).state).toBe("failed");
+    expect(await attempts()).toMatchObject({ attempts: 0 });
+  }
+  expect((await advancePilot(ctx, model(), { retry: item.message_key })).state).toBe("read");
+  logged.mockRestore();
   await rm(store, { recursive: true, force: true });
 });
 

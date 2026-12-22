@@ -1,0 +1,30 @@
+{
+ "model": "claude-haiku-4-5-20251001",
+ "id": "msg_011CiFzZ77xrJToKAPoPdJUZ",
+ "type": "message",
+ "role": "assistant",
+ "content": [
+  {
+   "type": "text",
+   "text": "```json\n{\n  \"document_type\": \"schedule\",\n  \"project\": {\n    \"name\": {\n      \"line\": null,\n      \"quote\": null,\n      \"value\": null\n    },\n    \"job_reference\": null,\n    \"location\": null,\n    \"owner\": null,\n    \"architect\": null,\n    \"start_date\": {\n      \"line\": 2,\n      \"quote\": \"2027-01-04\",\n      \"date\": \"2027-01-04\"\n    }\n  },\n  \"packages\": [\n    {\n      \"label\": \"Structural steel framing\",\n      \"code\": \"steel\",\n      \"scope\": {\n        \"line\": 14,\n        \"quote\": \"Structural steel framing\",\n        \"value\": \"Structural steel framing\"\n      },\n      \"quantity\": null,\n      \"need_by\": {\n        \"line\": 14,\n        \"quote\": \"2027-11-29\",\n        \"date\": \"2027-11-29\"\n      },\n      \"release_start\": {\n        \"line\": 14,\n        \"quote\": \"16\",\n        \"week\": 16\n      },\n      \"depends_on\": null,\n      \"readiness\": null\n    },\n    {\n      \"label\": \"Roof assembly\",\n      \"code\": \"roofing\",\n      \"scope\": {\n        \"line\": 15,\n        \"quote\": \"Roof assembly\",\n        \"value\": \"Roof assembly\"\n      },\n      \"quantity\": null,\n      \"need_by\": {\n        \"line\": 15,\n        \"quote\": \"2027-12-27\",\n        \"date\": \"2027-12-27\"\n      },\n      \"release_start\": {\n        \"line\": 15,\n        \"quote\": \"30\",\n        \"week\": 30\n      },\n      \"depends_on\": {\n        \"line\": 15,\n        \"quote\": \"steel\",\n        \"code\": \"steel\"\n      },\n      \"readiness\": null\n    },\n    {\n      \"label\": \"Cooling equipment\",\n      \"code\": \"cooling\",\n      \"scope\": {\n        \"line\": 16,\n        \"quote\": \"Cooling equipment\",\n        \"value\": \"Cooling equipment\"\n      },\n      \"quantity\": null,\n      \"need_by\": {\n        \"line\": 16,\n        \"quote\": \"2028-01-10\",\n        \"date\": \"2028-01-10\"\n      },\n      \"release_start\": {\n        \"line\": 16,\n        \"quote\": \"24\",\n        \"week\": 24\n      },\n      \"depends_on\": null,\n      \"readiness\": null\n    },\n    {\n      \"label\": \"Electrical switchgear\",\n      \"code\": \"switchgear\",\n      \"scope\": {\n        \"line\": 17,\n        \"quote\": \"Electrical switchgear\",\n        \"value\": \"Electrical switchgear\"\n      },\n      \"quantity\": null,\n      \"need_by\": {\n        \"line\": 17,\n        \"quote\": \"2028-01-24\",\n        \"date\": \"2028-01-24\"\n      },\n      \"release_start\": {\n        \"line\": 17,\n        \"quote\": \"26\",\n        \"week\": 26\n      },\n      \"depends_on\": {\n        \"line\": 17,\n        \"quote\": \"cooling\",\n        \"code\": \"cooling\"\n      },\n      \"readiness\": null\n    },\n    {\n      \"label\": \"Curtain wall and glazing\",\n      \"code\": \"glazing\",\n      \"scope\": {\n        \"line\": 18,\n        \"quote\": \"Curtain wall and glazing\",\n        \"value\": \"Curtain wall and glazing\"\n      },\n      \"quantity\": null,\n      \"need_by\": {\n        \"line\": 18,\n        \"quote\": \"2028-02-07\",\n        \"date\": \"2028-02-07\"\n      },\n      \"release_start\": {\n        \"line\": 18,\n        \"quote\": \"30\",\n        \"week\": 30\n      },\n      \"depends_on\": {\n        \"line\": 18,\n        \"quote\": \"steel\",\n        \"code\": \"steel\"\n      },\n      \"readiness\": null\n    }\n  ],\n  \"information_needed\": [\n    \"Project name not stated in document\",\n    \"Project location not stated in document\",\n    \"Owner name not stated in document\",\n    \"Architect name not stated in document\",\n    \"Quantity for structural steel framing\",\n    \"Quantity for roof assembly\",\n    \"Quantity for cooling equipment\",\n    \"Quantity for electrical switchgear\",\n    \"Quantity for curtain wall and glazing\"\n  ]\n}\n```"
+  }
+ ],
+ "container": null,
+ "stop_reason": "end_turn",
+ "stop_sequence": null,
+ "stop_details": null,
+ "usage": {
+  "input_tokens": 1598,
+  "cache_creation_input_tokens": 0,
+  "cache_read_input_tokens": 0,
+  "cache_creation": {
+   "ephemeral_5m_input_tokens": 0,
+   "ephemeral_1h_input_tokens": 0
+  },
+  "output_tokens": 1170,
+  "service_tier": "standard",
+  "inference_geo": "not_available",
+  "speed": "standard"
+ },
+ "diagnostics": null
+}

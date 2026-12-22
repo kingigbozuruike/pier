@@ -12,7 +12,7 @@ import { canonicalHash } from "../sourcing/canonical";
 import type { ObjectStore } from "../storage/object-store";
 import { documentMimeType, maxProjectDocumentBytes, projectDocumentExtensions, readDocumentText } from "./documents";
 import { maxProjectDocuments, projectProfileSchema, type ProjectProfile } from "./profile";
-import { ReadingRefused, readDocumentWithModel, readingEnabled, storedReadingSchema, type DocumentReading } from "./reading";
+import { ReadingRefused, readDocumentWithModel, readingEnabled, readingOrder, storedReadingSchema, type DocumentReading } from "./reading";
 import { mergeReadings, type ProjectDocumentation } from "./register";
 
 export type { ProjectProfile } from "./profile";
@@ -254,7 +254,9 @@ export async function readProjectDocuments(actor: Actor, projectId: string, stor
   const view = await getProjectDocumentation(actor, projectId);
   // A replaced document never feeds the register, so reading it would be a paid call with no effect.
   const pending = view.documents.filter((document) => document.replacedBy === null
-    && document.reading.state === "unread");
+    && document.reading.state === "unread")
+    .sort((left, right) => readingOrder(left.filename) - readingOrder(right.filename));
+  const known = view.register.packages.map((pkg) => pkg.code);
   let read = 0;
   let unreadable = 0;
   let inFlight = 0;
@@ -270,7 +272,8 @@ export async function readProjectDocuments(actor: Actor, projectId: string, stor
         return "unreadable" as const;
       }
       try {
-        const { reading } = await readDocumentWithModel(actor, document.filename, text.text, options);
+        const { reading } = await readDocumentWithModel(actor, document.filename, text.text, { ...options, knownCodes: [...known] });
+        for (const pkg of reading.packages) if (!known.includes(pkg.code)) known.push(pkg.code);
         await withTx((tx) => recordReading(tx, actor, projectId, document.id, { state: "read", reading, textSha256: text.textSha256 }));
         return "read" as const;
       } catch (error) {

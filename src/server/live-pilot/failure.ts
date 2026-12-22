@@ -14,6 +14,7 @@ export function pilotFailure(error: unknown): string {
   }
   if (/expired|no longer stored|not retained/i.test(message)) return "That message is no longer held. Check the inbox again.";
   if (/budget|ceiling|halted/i.test(message)) return "Pier has reached its limit for reading messages this month.";
+  if (/call failed: usage unknown/i.test(message)) return "Pier lost its connection while reading that message.";
   // The retry is the button under this sentence, so the sentence does not ask for it twice.
   return "Pier could not finish reading that message.";
 }
