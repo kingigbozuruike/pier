@@ -5,6 +5,7 @@ import { requireGmailRetentionHealthy } from "../mail/gmail-pilot-retention";
 import { canonicalHash } from "../sourcing/canonical";
 import type { LiveContext } from "./gmail-live-test";
 import { longDate } from "./inquiry-draft";
+import { isMailboxBusy } from "./mailbox-busy";
 import { returnByDate } from "./reply-clock";
 import { approvedRecipient } from "./trade-directory";
 
@@ -239,6 +240,11 @@ export async function sendLiveFollowup(ctx: LiveContext, followupId: string, all
       await ctx.db.query("update gc_gmail_test_followups set status = 'approved', attempt_id = null where id = $1 and attempt_id = $2 and status = 'sending'",
         [row.id, attempt]);
       throw new Error("Follow-up send not submitted; nothing was sent. Fix the gate and run send again.");
+    }
+    if (isMailboxBusy(error)) {
+      await ctx.db.query("update gc_gmail_test_followups set status = 'approved', attempt_id = null where id = $1 and attempt_id = $2 and status = 'sending'",
+        [row.id, attempt]);
+      throw error;
     }
     await ctx.db.query("update gc_gmail_test_followups set status = 'uncertain' where id = $1 and attempt_id = $2", [row.id, attempt]);
     throw new Error("Gmail send outcome is uncertain. Do not resend; check Sent mail.");

@@ -1,7 +1,6 @@
-import { createRequire } from "node:module";
-import { dirname, join, sep } from "node:path";
 import { inflateRawSync } from "node:zlib";
 import { createHash } from "node:crypto";
+import { pdfStandardFontsUrl } from "../pdf-fonts";
 
 /**
  * Deterministic attachment text reading for the live intake. Nothing here interprets, summarises or
@@ -66,10 +65,9 @@ async function pdfParse(bytes: Buffer, onTask: (cancel: () => void) => void,
   if (bytes.length > maxPdfBytes || !bytes.subarray(0, 5).equals(Buffer.from("%PDF-")) ||
       !/%%EOF\s*$/.test(bytes.subarray(-32).toString("latin1"))) return null;
   const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
-  const pdfRoot = dirname(createRequire(import.meta.url).resolve("pdfjs-dist/package.json"));
   const task = getDocument({
     data: Uint8Array.from(bytes), stopAtErrors: true, disableFontFace: true, enableXfa: false,
-    useWorkerFetch: false, standardFontDataUrl: join(pdfRoot, "standard_fonts") + sep,
+    useWorkerFetch: false, standardFontDataUrl: pdfStandardFontsUrl(),
   });
   onTask(() => { void task.destroy().catch(() => undefined); });
   try {

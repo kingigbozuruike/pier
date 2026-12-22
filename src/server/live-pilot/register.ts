@@ -2,6 +2,7 @@ import type { LiveContext } from "../gc-intake/gmail-live-test";
 import { comparePackage } from "../gc-intake/live-comparison";
 import { clipSentences, plainCondition } from "../gc-intake/sentences";
 import { pilotCopy } from "./copy";
+import { listPilotMailbox } from "./mailbox";
 import {
   answerRows, followupRows, inquiryRows, packageSchedule, type InquiryRow, type PilotFact, type PilotReplyFact,
 } from "./work";
@@ -29,6 +30,8 @@ export interface PilotInquiryCard {
   declined: string | null;
   sentOn: Date | null;
   answeredOn: Date | null;
+  /** A reply to this request is in the mailbox and Pier has not been able to read it yet: when it arrived. */
+  replyArrivedOn: Date | null;
 }
 
 export interface PilotPrice {
@@ -50,7 +53,7 @@ export interface PilotOffer {
   scheduleState: PilotScheduleLine["state"];
   scheduleNote: string;
   /** Whether a question to this firm is asked and unanswered, or drafted and waiting for approval. */
-  question: "asked" | "prepared" | null;
+  question: "asked" | "prepared" | "unread" | null;
   /** The lead time this firm gave before its latest answer, when it has revised it. */
   previousWeeks: number | null;
   basis: string | null;
@@ -120,6 +123,8 @@ export interface PilotItem {
   state: "open" | "answered";
   askedOn: Date | null;
   answeredOn: Date | null;
+  /** The firm's reply to this question is in the mailbox and Pier has not been able to read it yet. */
+  replyArrivedOn: Date | null;
 }
 
 /** What every prepared inquiry asks, when they ask the same thing; a card states its own when it differs. */
@@ -201,6 +206,7 @@ function inquiryCard(inquiry: InquiryRow, labels: Map<string, string>): PilotInq
     declined: null,
     sentOn: inquiry.approved_at,
     answeredOn: inquiry.register_reviewed_at,
+    replyArrivedOn: null,
   };
 }
 
@@ -441,6 +447,23 @@ export async function loadPilotWork(ctx: LiveContext, projectId: string): Promis
   const labels = new Map([...packages.values()].map((pkg) => [pkg.code, pkg.label]));
   const label = (code: string | null) => labels.get(code ?? "") ?? code ?? "this package";
   const cards = inquiries.map((inquiry) => inquiryCard(inquiry, labels));
+  // A reply that is in the mailbox and not recorded has arrived: whatever the screen says about that firm, it
+  // must not say nothing came back, and an earlier answer does not hide a later reply Pier has not read.
+  const unread = new Map<string, Date[]>();
+  for (const item of (await listPilotMailbox(ctx)).items) {
+    if (item.kind === "inquiry_reply" && item.inquiryId && !item.recorded) {
+      unread.set(item.inquiryId, [...(unread.get(item.inquiryId) ?? []), item.receivedAt ?? new Date()]);
+    }
+  }
+  // A question's reply is one that arrived after the question was asked, within a minute of clock difference
+  // between Gmail and this machine; an earlier one answers the request.
+  const unreadSince = (inquiryId: string, since: Date | null) => {
+    const dates = (unread.get(inquiryId) ?? []).filter((date) => since === null || date.getTime() >= since.getTime() - 60_000);
+    return dates.length ? new Date(Math.min(...dates.map((date) => date.getTime()))) : null;
+  };
+  for (const card of cards) {
+    if (card.status !== "prepared") card.replyArrivedOn = unreadSince(card.id, null);
+  }
   const answered = inquiries.filter((inquiry) => inquiry.register_reviewed_by);
   // What each trade said later, in order, so an answer is a firm's newest word on each point.
   const { rows: said } = await ctx.db.query<{ inquiry_id: string; facts: PilotFact[] }>(
@@ -475,8 +498,8 @@ export async function loadPilotWork(ctx: LiveContext, projectId: string): Promis
     }
   }
   // Each firm's own place on the schedule, so an answer is never read against another firm's week.
-  const asked = new Set(followups.filter((followup) => followup.approved_at !== null && followup.status !== "draft" &&
-    !answers.some((row) => row.followup_id === followup.id)).map((followup) => followup.inquiry_id));
+  const asked = new Map(followups.filter((followup) => followup.approved_at !== null && followup.status !== "draft" &&
+    !answers.some((row) => row.followup_id === followup.id)).map((followup) => [followup.inquiry_id, followup.approved_at!]));
   const drafted = new Set(followups.filter((followup) => followup.status === "draft" && followup.approved_at === null &&
     followup.forecast_revision_id === (inquiries.find((row) => row.id === followup.inquiry_id) && tipOf(inquiries.find((row) => row.id === followup.inquiry_id)!)?.id))
     .map((followup) => followup.inquiry_id));
@@ -488,7 +511,9 @@ export async function loadPilotWork(ctx: LiveContext, projectId: string): Promis
       offer.exposureWeeks = line.exposureWeeks;
       offer.scheduleState = offer.declined ? "declined" : line.state;
       offer.scheduleNote = offer.declined ? pilotCopy.work.declinedNote(offer.company) : line.note;
-      offer.question = asked.has(offer.inquiryId) ? "asked" : drafted.has(offer.inquiryId) ? "prepared" : null;
+      offer.question = asked.has(offer.inquiryId)
+        ? (unreadSince(offer.inquiryId, asked.get(offer.inquiryId)!) ? "unread" : "asked")
+        : drafted.has(offer.inquiryId) ? "prepared" : null;
     }
   }
   // A draft is only on the screen while it is written against the week the record states now.
@@ -523,6 +548,7 @@ export async function loadPilotWork(ctx: LiveContext, projectId: string): Promis
       state: answer ? "answered" : "open",
       askedOn: followup.approved_at,
       answeredOn: answer?.created_at ?? null,
+      replyArrivedOn: !answer && followup.approved_at !== null ? unreadSince(followup.inquiry_id, followup.approved_at) : null,
     };
   });
   const preparedCards = cards.filter((card) => card.status === "prepared");

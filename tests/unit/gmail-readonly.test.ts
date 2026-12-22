@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
+import { googleGmailAccountTransport } from "../../src/server/mail/gmail-google-transport";
 import { GmailReadOnlyConnector, gmailRedirectUri, type GmailReadOnlyVault } from "../../src/server/mail/gmail-readonly";
 
 const binding = { orgId: "test-org", bindingId: "test-binding", subject: "fixture-subject", email: "pier@example.invalid" };
@@ -112,6 +113,22 @@ describe("Gmail read-only connector boundary", () => {
     expect(accept).not.toHaveBeenCalled();
     expect(vault.advance).not.toHaveBeenCalled();
     expect((await vault.get(binding))?.cursor).toEqual({ historyId: "100" });
+  });
+
+  it("carries the provider's status through the real transport, and nothing of the error body", async () => {
+    const { connector, request, provision } = setup();
+    await provision();
+    for (const status of [401, 403, 429, 503]) {
+      request.mockClear();
+      request.mockImplementationOnce((url, init) => googleGmailAccountTransport(
+        async () => new Response(JSON.stringify({ error: { errors: [{ reason: "rateLimitExceeded", message: "private diagnostic" }] } }), { status }),
+      )(url, init));
+      const error = await connector.poll(operator, vi.fn()).then(() => null, (thrown: unknown) => thrown as Error);
+      expect(error?.message).toBe("Gmail provider response rejected");
+      expect(error).toMatchObject({ status });
+      expect(Object.keys(error!)).toEqual(["status"]);
+      expect(JSON.stringify(error)).not.toMatch(/private|rateLimit/);
+    }
   });
 
   it("reports the grant as connected if cancellation arrives after insertion begins and that insertion commits", async () => {

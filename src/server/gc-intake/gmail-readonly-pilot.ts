@@ -1,4 +1,5 @@
 import type pg from "pg";
+import { MailboxBusyError } from "./mailbox-busy";
 import type { Db } from "../db/pool";
 import { admissionHeaders, admitGmailBatch, classifyGmailMetadata, type AdmissionPolicy } from "./gmail-admission";
 import {
@@ -48,7 +49,7 @@ export class GmailReadOnlyPilot {
     try {
       const { rows } = await client.query<{ held: boolean }>("select pg_try_advisory_lock(hashtextextended($1, 0)) as held", [lock]);
       held = rows[0]?.held === true;
-      if (!held) throw new Error("Gmail mailbox operation in progress");
+      if (!held) throw new MailboxBusyError();
       return await run();
     } finally {
       if (held) {

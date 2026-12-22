@@ -23,18 +23,21 @@ export default async function LivePilotScreen() {
     const ctx = await pilotContext(actor);
     return loadPilotView(ctx);
   })();
-  const line = view.kind === "waiting" ? pilotCopy.watching
+  const line = view.kind === "waiting" ? (view.mailboxTrouble ? pilotCopy.mailboxUnreachable : pilotCopy.watching)
     : view.kind === "reading" ? pilotCopy.reading
       : view.kind === "unavailable" ? view.unavailable
         : null;
   const project = view.kind === "project" ? view.project : null;
   return (
     <div className="mx-auto w-full max-w-6xl">
-      <PilotWatcher />
+      <PilotWatcher trouble={view.mailboxTrouble} />
       <header className={project ? "mb-4" : "mb-6"}>
         <h1 className={project ? "text-xs font-semibold tracking-widest text-muted uppercase"
           : "text-3xl font-semibold tracking-tight text-fg sm:text-4xl"}>{pilotCopy.title}</h1>
       </header>
+      {view.mailboxTrouble && view.kind !== "waiting" && view.kind !== "unavailable" ? (
+        <div className="mb-4 max-w-2xl"><Message>{pilotCopy.mailboxUnreachable}</Message></div>
+      ) : null}
       {project ? (
         <>
           {view.line ? <PendingMessage line={view.line} view={view} /> : null}
@@ -42,7 +45,11 @@ export default async function LivePilotScreen() {
         </>
       ) : (
         <div className="max-w-2xl">
-          {line ? <Message active={view.kind === "waiting" || view.kind === "reading"}>{line}</Message> : null}
+          {line ? (
+            <Message active={view.kind === "reading" || (view.kind === "waiting" && !view.mailboxTrouble)}>
+              {line}
+            </Message>
+          ) : null}
           {view.kind === "notice" && view.notice ? <Notice notice={view.notice} /> : null}
           {view.kind === "failed" || view.kind === "held" ? <PendingMessage line={view.kind} view={view} /> : null}
         </div>
@@ -99,7 +106,7 @@ function Notice({ notice }: { notice: PilotNotice }) {
       </div>
       {notice.facts.length ? (
         <ul className="list-disc space-y-2 border-t border-divider px-9 py-5 leading-relaxed wrap-anywhere marker:text-control sm:px-11">
-          {notice.facts.map((fact) => <li key={fact}>{fact}</li>)}
+          {notice.facts.map((fact, index) => <li key={`${index}:${fact}`}>{fact}</li>)}
         </ul>
       ) : null}
       <div className="border-t border-divider bg-canvas px-5 py-4 sm:px-7">
@@ -169,14 +176,14 @@ function ProjectDetails({ project }: { project: PilotProject }) {
   return (
     <ReferenceCard id="project-details" title={pilotCopy.project.details}>
       <dl className="space-y-3.5 px-4 py-4 sm:px-5">
-        {project.people.map((person) => (
-          <div key={person.role}>
+        {project.people.map((person, index) => (
+          <div key={`${index}:${person.role}`}>
             <dt className="text-xs font-medium text-muted">{person.role}</dt>
             <dd className="mt-0.5 wrap-anywhere text-fg">{person.name}</dd>
           </div>
         ))}
-        {project.dates.map((date) => (
-          <div key={date.label}>
+        {project.dates.map((date, index) => (
+          <div key={`${index}:${date.label}`}>
             <dt className="text-xs font-medium text-muted">{date.label}</dt>
             <dd className="mt-0.5 wrap-anywhere text-fg">{date.value}</dd>
           </div>
@@ -191,8 +198,8 @@ function Packages({ packages }: { packages: PilotProject["packages"] }) {
     <section aria-labelledby="packages" className="space-y-3">
       <SectionHeading id="packages">{pilotCopy.project.packages}</SectionHeading>
       <ul className="card divide-y divide-divider">
-        {packages.map((pkg) => (
-          <li key={pkg.code} className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 px-4 py-3.5 sm:px-5">
+        {packages.map((pkg, index) => (
+          <li key={`${index}:${pkg.code}`} className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 px-4 py-3.5 sm:px-5">
             <div className="min-w-0">
               <p className="font-medium wrap-anywhere text-fg">{pkg.label}</p>
               {pkg.scope && pkg.scope.toLowerCase() !== pkg.label.toLowerCase() ? (
@@ -218,8 +225,8 @@ function Missing({ items }: { items: PilotProject["missing"] }) {
   return (
     <ReferenceCard id="missing" title={pilotCopy.project.missing}>
       <ul className="divide-y divide-divider">
-        {items.map((item) => (
-          <li key={item.text} className="px-4 py-3 leading-relaxed wrap-anywhere text-fg sm:px-5">
+        {items.map((item, index) => (
+          <li key={`${index}:${item.text}`} className="px-4 py-3 leading-relaxed wrap-anywhere text-fg sm:px-5">
             {item.text}
             {item.owedBy && item.due ? (
               <span className="text-muted"> — {pilotCopy.project.owed(item.owedBy, item.due)}</span>
@@ -235,8 +242,8 @@ function Documents({ documents }: { documents: PilotProject["documents"] }) {
   return (
     <ReferenceCard id="documents" title={pilotCopy.project.documents}>
       <ul className="divide-y divide-divider">
-        {documents.map((document) => (
-          <li key={document.filename}>
+        {documents.map((document, index) => (
+          <li key={`${index}:${document.filename}`}>
             <a href={`/artifacts/${document.artifactId}`}
               className="flex min-h-11 items-start justify-between gap-3 rounded-sm px-4 py-3 text-link hover:bg-hover hover:underline sm:px-5">
               <span className="min-w-0 wrap-anywhere">{document.filename}
@@ -471,10 +478,13 @@ function InquiryLog({ inquiries, drafts }: { inquiries: PilotInquiryCard[]; draf
           <li key={inquiry.id} className="flex flex-wrap justify-between gap-x-3 gap-y-1 px-4 py-3.5 wrap-anywhere text-muted sm:px-5">
             <span className="font-medium text-fg">{inquiry.company}</span>
             <span>
-              {[inquiry.label, inquiry.status === "answered" ? pilotCopy.work.answered
-                : inquiry.status === "sent" ? pilotCopy.work.sent
-                  : inquiry.status === "unclear" ? pilotCopy.work.unclear : pilotCopy.work.prepared,
-                inquiry.sentOn ? pilotCopy.work.sentOn(inquiry.sentOn) : null].filter(Boolean).join(" · ")}
+              {[inquiry.label,
+                inquiry.status === "answered" ? pilotCopy.work.answered
+                  : inquiry.status === "unclear" ? pilotCopy.work.unclear
+                    : inquiry.status === "sent" ? null : pilotCopy.work.prepared,
+                inquiry.replyArrivedOn ? pilotCopy.work.replyArrived : null,
+                inquiry.sentOn ? pilotCopy.work.sentOn(inquiry.sentOn)
+                  : inquiry.status === "sent" ? pilotCopy.work.sent : null].filter(Boolean).join(" · ")}
             </span>
           </li>
         ))}
@@ -493,7 +503,8 @@ function OpenItems({ items }: { items: PilotItem[] }) {
           <li key={item.id} className="flex flex-wrap justify-between gap-x-3 gap-y-1 px-4 py-3.5 wrap-anywhere sm:px-5">
             <span className="text-fg">{item.text}</span>
             <span className="text-muted">
-              {item.state === "answered" ? pilotCopy.work.itemAnswered(item.answeredOn) : pilotCopy.work.itemOpen}
+              {item.state === "answered" ? pilotCopy.work.itemAnswered(item.answeredOn)
+                : item.replyArrivedOn ? pilotCopy.work.replyArrived : pilotCopy.work.itemOpen}
             </span>
           </li>
         ))}
@@ -535,12 +546,12 @@ function Research({ research }: { research: PilotResearch }) {
         <p className="px-4 py-3.5 leading-relaxed text-muted sm:px-5">{pilotCopy.project.researchNone}</p>
       ) : (
         <ul className="divide-y divide-divider">
-          {research.notes.map((note) => (
-            <li key={`${note.packageCode ?? ""}:${note.finding}`}
+          {research.notes.map((note, index) => (
+            <li key={`${index}:${note.packageCode ?? ""}:${note.finding}`}
               className="px-4 py-3.5 leading-relaxed wrap-anywhere sm:px-5">
               <p className="text-fg">{note.finding}</p>
               <p className="mt-1 flex flex-wrap gap-x-3 text-muted">
-                {note.citations.map((citation) => (
+                {[...new Map(note.citations.map((citation) => [citation.url, citation])).values()].map((citation) => (
                   <a key={citation.url} href={citation.url} target="_blank" rel="noreferrer noopener"
                     className="rounded-sm text-link hover:underline">
                     {citation.title}

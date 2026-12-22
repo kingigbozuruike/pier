@@ -8,6 +8,7 @@
 export const pilotCopy = {
   title: "Live Pilot",
   watching: "Pier is watching the inbox.",
+  mailboxUnreachable: "Pier could not reach the mailbox.",
   reading: "Reading the project email.",
   approve: "Approve",
   reject: "Not a project",
@@ -81,6 +82,8 @@ export const pilotCopy = {
     sent: "Sent",
     answered: "Answered",
     unclear: "Not confirmed — check Sent mail",
+    replyArrived: "Reply arrived, not read yet",
+    replyArrivedNote: "Their reply has arrived and Pier has not been able to read it yet.",
     gapLead: "no lead time",
     gapBasis: "no point the lead time runs from",
     gapCertainty: "not stated as an estimate or a commitment",
@@ -167,6 +170,9 @@ export const pilotCopy = {
   history: {
     sent: (company: string, label: string) => `Asked ${company} about the ${label.toLowerCase()}.`,
     answered: (company: string) => `${company} answered.`,
+    replyUnread: (company: string) => `${company}'s reply arrived and Pier could not read it yet.`,
+    questionReplyUnread: (company: string, label: string) =>
+      `${company}'s reply to the follow-up on the ${label.toLowerCase()} arrived and Pier could not read it yet.`,
     declined: (company: string) => `${company} declined to quote.`,
     questionAsked: (company: string, label: string, subject: string) =>
       `Asked ${company} a follow-up on the ${label.toLowerCase()}${subject ? `: ${subject}` : ""}.`,

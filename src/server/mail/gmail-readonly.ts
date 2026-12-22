@@ -290,7 +290,8 @@ export class GmailReadOnlyConnector {
     } catch {
       throw new Error("Gmail provider response rejected");
     }
-    throw new Error("Gmail provider response rejected");
+    // The status is kept off the message so a caller can tell an outage from a refusal; the body is never kept.
+    throw Object.assign(new Error("Gmail provider response rejected"), { status: response.status });
   }
 
   private async exchange(params: Record<string, string>, initial: boolean) {

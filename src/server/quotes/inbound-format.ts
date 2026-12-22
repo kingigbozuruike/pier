@@ -1,9 +1,8 @@
-import { createRequire } from "node:module";
-import { dirname, join, sep } from "node:path";
 import { isCalendarDate } from "../dates";
 import { compareDecimals, decimalsEqual, extend, isPlainDecimal, isPositive, negate, roundMoney, sumMoney } from "../money";
 import { CURRENCIES } from "../packages/options";
 import { ADJUSTMENTS } from "./options";
+import { pdfStandardFontsUrl } from "../pdf-fonts";
 
 export const QUOTE_PARSER_VERSION = "pier-quote-v1";
 const MAX_TEXT = 32_000;
@@ -17,10 +16,9 @@ export async function readQuotePdf(bytes: Buffer): Promise<string | null> {
   if (bytes.length > MAX_PDF_BYTES || !bytes.subarray(0, 5).equals(Buffer.from("%PDF-"))
     || !/%%EOF\s*$/.test(bytes.subarray(-32).toString("latin1"))) return null;
   const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
-  const pdfRoot = dirname(createRequire(import.meta.url).resolve("pdfjs-dist/package.json"));
   const task = getDocument({
     data: Uint8Array.from(bytes), stopAtErrors: true, disableFontFace: true, enableXfa: false, useWorkerFetch: false,
-    standardFontDataUrl: join(pdfRoot, "standard_fonts") + sep,
+    standardFontDataUrl: pdfStandardFontsUrl(),
   });
   try {
     const pdf = await task.promise;
