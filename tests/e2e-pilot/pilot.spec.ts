@@ -218,13 +218,20 @@ test("the register exports as a file and the history is one page", async ({ page
   const chunks: Buffer[] = [];
   for await (const chunk of stream) chunks.push(Buffer.from(chunk));
   const csv = Buffer.concat(chunks).toString("utf8");
-  expect(csv.split("\r\n")[0]).toContain("current_forecast_week");
-  expect(csv).toContain("steel");
+  expect(csv.split("\r\n")[0]).toBe("Package,Status,Need-by week,Lead time (weeks),Forecast week,"
+    + "Against the need,Reply asked by,Reply received,Next action,Owner,Decision,Release readiness");
+  expect(csv).toContain("Structural steel framing and steel deck");
 
   await page.goto("/");
   await page.getByRole("link", { name: "History" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "History" })).toBeVisible();
   await expect(page.getByText("Job SUM-104")).toBeVisible();
   await expect(page.getByText(/Asked Kestrel Iron Works LLC about the/).first()).toBeVisible();
+  await expect(page.getByText(/Kestrel Iron Works LLC answered\./).first()).toBeVisible();
+  // What was asked and answered carries its day: a line without a date is a line nobody can place.
+  const entries = page.locator("main li");
+  const dates = page.getByText(/^\d{1,2} [A-Z][a-z]+ \d{4}$/);
+  expect(await entries.count()).toBeGreaterThan(3);
+  expect(await dates.count()).toBe(await entries.count());
   await expectPlainLanguage(page);
 });

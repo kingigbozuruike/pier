@@ -76,7 +76,7 @@ export function InquiryActions({ inquiryId, bodyText }: { inquiryId: string; bod
         <form action={edit} className="space-y-2" onSubmit={() => setOpen(false)}>
           <input type="hidden" name="inquiryId" value={inquiryId} />
           <textarea name="bodyText" defaultValue={bodyText} rows={10} aria-label="Message"
-            className="w-full rounded-md border border-divider bg-canvas p-3 font-mono text-xs text-fg" />
+            className="w-full rounded-md border border-divider bg-canvas p-3 text-sm text-fg" />
           <div className="flex flex-wrap gap-2">
             <button type="submit" className="btn btn-primary" disabled={busy}>{pilotCopy.save}</button>
             <button type="button" className="btn btn-secondary" onClick={() => setOpen(false)}>

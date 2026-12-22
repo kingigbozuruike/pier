@@ -16,7 +16,7 @@ import {
 } from "../../src/server/live-pilot/work";
 import { readTradeDirectoryCsv } from "../../src/server/gc-intake/trade-directory";
 import { createLiveWorkspaceAdapter } from "../../src/server/gc-intake/workspace-live";
-import { exportWorkspaceRegisterCsv } from "../../src/server/gc-intake/workspace-export";
+import { exportPilotRegisterCsv } from "../../src/server/live-pilot/register-csv";
 import { loadGcWorkspace } from "../../src/server/gc-intake/workspace-read-model";
 import { LocalFileStore } from "../../src/server/storage/object-store";
 import { ORG_B, sam } from "./helpers";
@@ -230,9 +230,17 @@ it("carries one job from the prepared inquiries to the exported register", async
 
   // The register the screen links to is the register the job holds, with the week the record states.
   const workspace = await loadGcWorkspace(sam, projectId, createLiveWorkspaceAdapter({ db: getPool(), binding }));
-  const csv = exportWorkspaceRegisterCsv(workspace);
-  expect(csv.split("\r\n")[0]).toContain("current_forecast_week");
-  expect(csv).toContain("56");
+  // The download a person is offered says what the screen says, in the words a job sheet uses.
+  const labels = new Map(moved.schedule.map((line) => [line.packageCode, line.label] as const));
+  const csv = exportPilotRegisterCsv(workspace, labels);
+  const [header, ...rows] = csv.split("\r\n");
+  expect(header).toBe("Package,Status,Need-by week,Lead time (weeks),Forecast week,Against the need,"
+    + "Reply asked by,Reply received,Next action,Owner,Decision,Release readiness");
+  const steelRow = rows.find((line) => line.startsWith("Structural steel framing and steel deck"))!.split(",");
+  expect(steelRow[header!.split(",").indexOf("Forecast week")]).toBe("52");
+  expect(steelRow[header!.split(",").indexOf("Need-by week")]).toBe("48");
+  // Nothing on the download asks a person to read an id, a digest or a rule version.
+  expect(csv).not.toMatch(/package_id|approval_digest|rule_version|transport|forecast_revision_id|[0-9a-f]{32}/);
 
   await rm(store, { recursive: true, force: true });
 });

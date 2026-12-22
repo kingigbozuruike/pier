@@ -168,7 +168,7 @@ function inquiryCard(inquiry: InquiryRow, labels: Map<string, string>): PilotInq
     bodyText: inquiry.envelope.bodyText,
     attachments: (inquiry.envelope.attachments ?? []).map((item) => item.filename),
     sentOn: inquiry.approved_at,
-    answeredOn: null,
+    answeredOn: inquiry.register_reviewed_at,
   };
 }
 
@@ -314,13 +314,7 @@ export async function loadPilotWork(ctx: LiveContext, projectId: string): Promis
   ]);
   const labels = new Map([...packages.values()].map((pkg) => [pkg.code, pkg.label]));
   const label = (code: string | null) => labels.get(code ?? "") ?? code ?? "this package";
-  const answeredAt = new Map<string, Date>();
-  for (const answer of answers) {
-    const followup = followups.find((row) => row.id === answer.followup_id);
-    if (followup) answeredAt.set(followup.inquiry_id, answer.created_at);
-  }
-  const cards = inquiries.map((inquiry) => ({ ...inquiryCard(inquiry, labels),
-    answeredOn: answeredAt.get(inquiry.id) ?? null }));
+  const cards = inquiries.map((inquiry) => inquiryCard(inquiry, labels));
   const answered = inquiries.filter((inquiry) => inquiry.register_reviewed_by);
   const answersByPackage: PilotPackageAnswers[] = [...new Set(answered.map((inquiry) => inquiry.package_code ?? ""))]
     .map((code) => answersFor(code, label(code), answered.filter((inquiry) => (inquiry.package_code ?? "") === code)));

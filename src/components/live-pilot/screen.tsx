@@ -283,17 +283,15 @@ function PreparedQuestion({ question }: { question: PilotQuestion }) {
  */
 function SharedAsk({ ask, count }: { ask: PilotAsk; count: number }) {
   return (
-    <Card className="overflow-hidden">
-      <div className="space-y-1 px-5 py-4 sm:px-6">
-        <p className="text-sm text-fg">{pilotCopy.work.eachInquiryAsks(ask.asks)}</p>
-        <p className="text-sm text-muted">
-          {[`${count} ${count === 1 ? "inquiry" : "inquiries"}`,
-            ask.returnBy ? pilotCopy.work.returnBy(ask.returnBy) : null,
-            ask.attachments.length ? pilotCopy.work.withDocuments(ask.attachments) : null]
-            .filter(Boolean).join(" · ")}
-        </p>
-      </div>
-    </Card>
+    <div className="space-y-1 px-1">
+      <p className="text-sm text-muted">{pilotCopy.work.eachInquiryAsks(ask.asks)}</p>
+      <p className="text-sm text-muted">
+        {[`${count} ${count === 1 ? "inquiry" : "inquiries"}`,
+          ask.returnBy ? pilotCopy.work.returnBy(ask.returnBy) : null,
+          ask.attachments.length ? pilotCopy.work.withDocuments(ask.attachments) : null]
+          .filter(Boolean).join(" · ")}
+      </p>
+    </div>
   );
 }
 

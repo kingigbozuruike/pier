@@ -76,6 +76,7 @@ export interface InquiryRow {
   register: { messageId: string; correlatedTo: string; from?: string; proposal: { facts: PilotFact[] } } | null;
   register_sha256: string | null;
   register_reviewed_by: string | null;
+  register_reviewed_at: Date | null;
   forecast_baseline: {
     packageCode: string; reason: string;
     baseline: { requiredWeek: { value: number }; startWeek: { value: number }; originalLeadWeeks: { value: number };
@@ -106,6 +107,7 @@ export async function inquiryRows(ctx: LiveContext, projectId: string, db: pg.Po
   const { rows } = await db.query<InquiryRow>(
     `select id, project_id, package_code, contact_id, status, attempt_id, envelope, envelope_sha256, approved_at,
             provider_thread_id, rfc_message_id, register, register_sha256, register_reviewed_by,
+            register_reviewed_at,
             forecast_baseline, forecast_revisions, baseline_version, created_at, expires_at
        from gc_gmail_test_inquiries
       where (org_id,binding_id) = ($1,$2) and project_id = $3 and status <> 'rejected'
