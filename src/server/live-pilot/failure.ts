@@ -1,3 +1,5 @@
+import { isMailboxBusy } from "../gc-intake/mailbox-busy";
+
 /**
  * What a person sees when a step could not finish: one plain sentence and no diagnostic. The provider's
  * or the store's own reason goes to the server log, where it is useful, rather than onto the screen,
@@ -5,6 +7,7 @@
  */
 export function pilotFailure(error: unknown): string {
   const message = error instanceof Error ? error.message : "";
+  if (isMailboxBusy(error)) return "Pier is busy with the mailbox right now. Nothing was lost; try again in a moment.";
   console.error("Live Pilot step failed:", message, (error as { diagnostic?: unknown })?.diagnostic ?? "");
   if (/credential could not be opened|mailbox is not connected|provider unavailable|not configured|unavailable/i
     .test(message)) return "Pier could not reach the mailbox.";
@@ -17,4 +20,16 @@ export function pilotFailure(error: unknown): string {
   if (/call failed: usage unknown/i.test(message)) return "Pier lost its connection while reading that message.";
   // The retry is the button under this sentence, so the sentence does not ask for it twice.
   return "Pier could not finish reading that message.";
+}
+
+/**
+ * A failure that says nothing about the message itself: the mailbox is busy, the mailbox or the store was
+ * unavailable for a moment, the retention lease was not healthy. Before the model has been called it costs
+ * nothing, so the step is tried again on a later pass instead of being counted as an attempt.
+ */
+export function isTransientFailure(error: unknown) {
+  if (isMailboxBusy(error)) return true;
+  const message = error instanceof Error ? error.message : "";
+  return /retention is not healthy|retention sweep|credential could not be opened|mailbox is not connected|provider unavailable|unavailable|timed out|timeout|ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|fetch failed|socket hang up|rate limit|too many requests|temporar/i
+    .test(message);
 }

@@ -69,7 +69,7 @@ export function ResearchNotes({ notes, enabled, reason, canAct, projectId, run, 
             </Badge>
           </div>
           <ul className="space-y-1 text-xs">
-            {note.citations.map((citation) => <li key={citation.url} className="wrap-anywhere">
+            {[...new Map(note.citations.map((citation) => [citation.url, citation])).values()].map((citation) => <li key={citation.url} className="wrap-anywhere">
               <span className="font-medium">{citation.title}</span>{" · "}
               <a href={citation.url} target="_blank" rel="noreferrer" title={citation.url}
                 className="underline [overflow-wrap:normal]">{citationLabel(citation.url)}</a>

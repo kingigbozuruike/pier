@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { isMailboxBusy } from "./mailbox-busy";
 import type pg from "pg";
 import { z } from "zod";
 import type { Actor } from "../actor";
@@ -435,6 +436,14 @@ export async function sendLiveInquiry(ctx: LiveContext, id: string, allowlist: r
         "update gc_gmail_test_inquiries set status = 'approved', attempt_id = null where id = $1 and attempt_id = $2 and status = 'sending'",
         [row.id, attempt]);
       throw new Error("Inquiry send not submitted; nothing was sent. Fix the gate and run send again.");
+    }
+    if (isMailboxBusy(error)) {
+      // The lock was never taken, so the message was never handed to Gmail: the claim is released and the
+      // send can be asked for again. Any other failure may have reached Gmail and stays uncertain.
+      await ctx.db.query(
+        "update gc_gmail_test_inquiries set status = 'approved', attempt_id = null where id = $1 and attempt_id = $2 and status = 'sending'",
+        [row.id, attempt]);
+      throw error;
     }
     await ctx.db.query("update gc_gmail_test_inquiries set status = 'uncertain' where id = $1 and attempt_id = $2", [row.id, attempt]);
     throw new Error("Gmail send outcome is uncertain. Do not resend; check Sent mail.");

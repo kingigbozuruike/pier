@@ -52,7 +52,9 @@ vi.mock("../../src/server/gc-intake/interpretation-budget", async (importOrigina
  * each round reads the email through a binding of its own.
  */
 const bindingIds = { "round-4a": "00000000-0000-4000-d000-000000000104",
-  "round-4b": "00000000-0000-4000-d000-000000000105", "round-5": "00000000-0000-4000-d000-000000000106" } as const;
+  "round-4b": "00000000-0000-4000-d000-000000000105", "round-5": "00000000-0000-4000-d000-000000000106",
+  "busy-reads": "00000000-0000-4000-d000-000000000107", "bounded-reads": "00000000-0000-4000-d000-000000000108",
+  "busy-message": "00000000-0000-4000-d000-000000000109" } as const;
 let bindingId: string = bindingIds["round-4a"];
 let binding = { orgId: ORG_B, bindingId };
 const mailbox = "pilot-inbox@northbank.example";
@@ -250,6 +252,14 @@ it.each(rounds)("carries the real answers of %s from the project email to the st
   const firstQuestion = drafted.questions.find((item) => item.id === question.id)!.bodyText;
   expect(firstQuestion).toMatch(/^Hello \w+,\r\n\r\n/);
   expect(firstQuestion).not.toMatch(/The record has|recorded as|\.\.\.|\(gap /);
+  // A question that finds the mailbox busy was never submitted: it is not marked uncertain and goes out once asked again.
+  const releaseQuestion = await holdMailbox();
+  await expect(sendQuestion(ctx, projectId, question.id)).rejects.toThrow(/mailbox operation in progress/);
+  await releaseQuestion();
+  const notSubmitted = await ctx.db.query<{ status: string; attempt_id: string | null }>(
+    "select status, attempt_id from gc_gmail_test_followups where id = $1", [question.id]);
+  expect(notSubmitted.rows[0]!.attempt_id).toBeNull();
+  expect(["draft", "approved"]).toContain(notSubmitted.rows[0]!.status);
   await sendQuestion(ctx, projectId, question.id);
   await settle();
   // Once approved, a question is what was approved: another pass does not write it again.
@@ -361,6 +371,146 @@ it.each(rounds)("carries the real answers of %s from the project email to the st
   expect(history.filter((entry) => /^Asked Kestrel Iron Works LLC a follow-up on the structural steel/i.test(entry.line))).toHaveLength(2);
   expect(history.filter((entry) => /^Kestrel Iron Works LLC answered the follow-up on the structural steel/i.test(entry.line))).toHaveLength(2);
   expect(history.map((entry) => entry.line).join("\n")).not.toMatch(/Still open|Answered:/);
+  await cleanup();
+  await rm(store, { recursive: true, force: true });
+});
+
+/**
+ * King's third live run lost two replies: while one pass was reading, an overlapping pass (a reload, a
+ * second tab) found the mailbox busy and the reply was recorded as a failed attempt, then skipped for good.
+ * A busy mailbox is not an attempt. These hold that for the reads and for the sends, on the live round-5
+ * readings, with the mailbox's lock held the way the other pass holds it.
+ */
+async function openJob(round: "busy-reads" | "bounded-reads") {
+  bindingId = bindingIds[round];
+  binding = { orgId: ORG_B, bindingId };
+  const recorded = recordedModel("tests/fixtures/live-model/round-5");
+  const model = () => ({ enabled: true, reason: "", provider: recorded.provider });
+  const { ctx, store } = await scenario();
+  await advancePilot(ctx, model());
+  const intake = await latestIntake(ctx);
+  if (!intake) throw new Error("no intake");
+  const projectId = await approveNotice(ctx, noticeFor(intake));
+  expect(await prepareInquiries(ctx, projectId, model())).toBe(6);
+  const prepared = await loadPilotWork(ctx, projectId);
+  return { ctx, store, projectId, recorded, model, prepared };
+}
+
+/** The other pass: a second session holding the mailbox's lock until released. */
+async function holdMailbox() {
+  const client = await getPool().connect();
+  await client.query("select pg_advisory_lock(hashtextextended($1, 0))", ["piers-offline-mailbox"]);
+  return async () => {
+    await client.query("select pg_advisory_unlock(hashtextextended($1, 0))", ["piers-offline-mailbox"]);
+    client.release();
+  };
+}
+
+const attemptRows = async () => (await getPool().query<{ outcome: string }>(
+  "select outcome from gc_live_pilot_attempts where binding_id = $1 and message_key <> ''", [bindingId])).rows;
+
+it("a busy mailbox is not an attempt: no reply is lost, no send is repeated", async () => {
+  const { ctx, store, projectId, recorded, model, prepared } = await openJob("busy-reads");
+  const inquiries = prepared.inquiries;
+  // A send that finds the mailbox busy was never submitted: it is released, not marked uncertain, and goes out once asked again.
+  const release = await holdMailbox();
+  await expect(sendInquiry(ctx, projectId, inquiries[0]!.id)).rejects.toThrow(/mailbox operation in progress/);
+  const held = await getPool().query<{ status: string; attempt_id: string | null }>(
+    "select status, attempt_id from gc_gmail_test_inquiries where id = $1", [inquiries[0]!.id]);
+  expect(held.rows[0]!.attempt_id).toBeNull();
+  expect(["draft", "approved"]).toContain(held.rows[0]!.status);
+  await release();
+  for (const inquiry of inquiries) await sendInquiry(ctx, projectId, inquiry.id);
+  const sent = await getPool().query<{ status: string }>(
+    "select status from gc_gmail_test_inquiries where project_id = $1", [projectId]);
+  expect(sent.rows.map((row) => row.status)).toEqual(Array(6).fill("provider_accepted"));
+  await settle();
+  const mailboxView = await lookAtMailbox(ctx);
+
+  // With the mailbox busy every reply is deferred: nothing is recorded as an attempt, nothing is paid for.
+  const releaseAgain = await holdMailbox();
+  expect(await readReplies(ctx, projectId, model(), mailboxView)).toEqual({ recorded: 0, failed: 0 });
+  expect(await attemptRows()).toEqual([]);
+  expect(recorded.used.filter((name) => name.startsWith("replies/"))).toEqual([]);
+  // The replies are in the mailbox and unread, and no screen says nobody answered.
+  const waiting = await loadPilotWork(ctx, projectId);
+  expect(waiting.inquiries.every((card) => card.replyArrivedOn !== null)).toBe(true);
+  const rows = pilotRegisterRows(waiting);
+  expect(rows).toHaveLength(6);
+  for (const cells of rows) {
+    expect(cells[2]).toBe("Reply arrived, not read yet");
+    expect(cells[6]).toBe(pilotCopy.work.replyArrivedNote);
+  }
+  expect(pilotHistory(waiting).filter((entry) => /reply arrived and Pier could not read it yet/.test(entry.line))).toHaveLength(6);
+  expect(pilotHistory(waiting).map((entry) => entry.line).join("\n")).not.toMatch(/answered\./);
+  await releaseAgain();
+
+  // Two overlapping passes with six replies waiting: all six are recorded, each read and paid for once.
+  let total = 0;
+  for (let round = 0; round < 6 && total < 6; round += 1) {
+    const view = await lookAtMailbox(ctx);
+    const passes = await Promise.all([readReplies(ctx, projectId, model(), view), readReplies(ctx, projectId, model(), view)]);
+    total += passes.reduce((sum, pass) => sum + pass.recorded, 0);
+    expect(passes.every((pass) => pass.failed === 0)).toBe(true);
+  }
+  expect(total).toBe(6);
+  const replies = recorded.used.filter((name) => name.startsWith("replies/"));
+  expect(replies).toHaveLength(6);
+  expect(new Set(replies).size).toBe(6);
+  expect(await attemptRows()).toEqual([]);
+  const answered = await loadPilotWork(ctx, projectId);
+  expect(answered.inquiries.every((card) => card.status === "answered" && card.replyArrivedOn === null)).toBe(true);
+  await cleanup();
+  await rm(store, { recursive: true, force: true });
+});
+
+it("a failure before the model is called is tried again by itself; a failure after it has a small fixed limit", async () => {
+  const { ctx, store, projectId, recorded, model, prepared } = await openJob("bounded-reads");
+  for (const inquiry of prepared.inquiries) await sendInquiry(ctx, projectId, inquiry.id);
+  await settle();
+  const view = await lookAtMailbox(ctx);
+
+  // The mailbox could not be reached before anything was read: no attempt is kept, the next pass reads it.
+  const unreachable = { ...ctx, pilot: { ...ctx.pilot, liveTest: async () => { throw new Error("Gmail provider unavailable"); } } } as LiveContext;
+  expect(await readReplies(unreachable, projectId, model(), view)).toEqual({ recorded: 0, failed: 0 });
+  expect(await attemptRows()).toEqual([]);
+
+  // The model fails after it was called each time: every reply gets two paid tries and then is left alone.
+  let calls = 0;
+  const failing = { enabled: true, reason: "", provider: { kind: "anthropic-messages" as const,
+    messages: async () => { calls += 1; throw new Error("Anthropic call failed: usage unknown"); } } };
+  for (let pass = 0; pass < 6; pass += 1) await readReplies(ctx, projectId, failing, await lookAtMailbox(ctx));
+  expect(calls).toBe(12);
+  expect((await attemptRows()).map((row) => row.outcome)).toEqual(Array(6).fill("failed"));
+  expect(await readReplies(ctx, projectId, failing, await lookAtMailbox(ctx))).toEqual({ recorded: 0, failed: 0 });
+  expect(calls).toBe(12);
+  expect(await readReplies(ctx, projectId, model(), await lookAtMailbox(ctx))).toEqual({ recorded: 0, failed: 0 });
+  expect(recorded.used.filter((name) => name.startsWith("replies/"))).toEqual([]);
+
+  // A reply Pier could not read is not an unanswered request: every screen says it arrived.
+  const unread = await loadPilotWork(ctx, projectId);
+  expect(unread.inquiries.every((card) => card.replyArrivedOn !== null && card.status === "sent")).toBe(true);
+  expect(pilotRegisterRows(unread).every((cells) => cells[2] === "Reply arrived, not read yet")).toBe(true);
+  expect(pilotHistory(unread).filter((entry) => /could not read it yet/.test(entry.line))).toHaveLength(6);
+  await cleanup();
+  await rm(store, { recursive: true, force: true });
+});
+
+it("a project message found while the mailbox is busy is read on a later pass, with no attempt spent", async () => {
+  bindingId = bindingIds["busy-message"];
+  binding = { orgId: ORG_B, bindingId };
+  const recorded = recordedModel("tests/fixtures/live-model/round-5");
+  const model = { enabled: true, reason: "", provider: recorded.provider };
+  const { ctx, store } = await scenario();
+  await lookAtMailbox(ctx);
+  const release = await holdMailbox();
+  expect(await advancePilot(ctx, model, {})).toEqual({ state: "quiet" });
+  expect(await attemptRows()).toEqual([]);
+  expect(recorded.used).toEqual([]);
+  await release();
+  expect((await advancePilot(ctx, model)).state).toBe("read");
+  expect(await attemptRows()).toEqual([]);
+  expect(recorded.used).toContain("email/project-email");
   await cleanup();
   await rm(store, { recursive: true, force: true });
 });

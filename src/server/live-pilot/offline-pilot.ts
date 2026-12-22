@@ -1,4 +1,5 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { MailboxBusyError } from "../gc-intake/mailbox-busy";
 import path from "node:path";
 import type pg from "pg";
 import type { Db } from "../db/pool";
@@ -206,7 +207,7 @@ export function offlinePilot(db: pg.Pool,
       const { rows } = await client.query<{ held: boolean }>(
         "select pg_try_advisory_lock(hashtextextended($1, 0)) as held", ["piers-offline-mailbox"]);
       held = rows[0]?.held === true;
-      if (!held) throw new OfflinePilotError("The mailbox is being checked already.");
+      if (!held) throw new MailboxBusyError();
       return await run();
     } finally {
       if (held) await client.query("select pg_advisory_unlock(hashtextextended($1, 0))", ["piers-offline-mailbox"])
