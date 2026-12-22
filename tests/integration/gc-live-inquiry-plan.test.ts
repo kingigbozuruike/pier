@@ -7,7 +7,7 @@ import { storeArtifact } from "../../src/server/artifacts/service";
 import { getPool, withTx } from "../../src/server/db/pool";
 import type { LiveContext } from "../../src/server/gc-intake/gmail-live-test";
 import { approveLiveInquiry, sendLiveInquiry } from "../../src/server/gc-intake/gmail-live-test";
-import { loadInquiryPlan, prepareLiveInquiries, refreshDraftInquiries } from "../../src/server/gc-intake/inquiry-plan";
+import { loadInquiryPlan, prepareLiveInquiries, refreshDraftInquiries, signOffLines } from "../../src/server/gc-intake/inquiry-plan";
 import { parseTradeDirectory } from "../../src/server/gc-intake/trade-directory";
 import { canonicalHash } from "../../src/server/sourcing/canonical";
 import { LocalFileStore } from "../../src/server/storage/object-store";
@@ -66,7 +66,7 @@ async function seedProject() {
   await db.query(`insert into gc_project_documents (id,org_id,project_id,artifact_id,source,created_by)
     values ($1,$2,$3,$4,'email',$5)`, [documentId, ORG_A, projectId, artifact.id, avery.userId]);
   const proposal = reading([{ code: "steel", label: "Structural steel framing",
-    scope: "Structural steel framing for levels 1-9, first delivery at week 48" },
+    scope: "Structural steel framing for levels 1-9" },
     { code: "cooling", label: "Cooling equipment", scope: "Rooftop units and the chilled water plant" }]);
   await db.query(`insert into gc_document_readings
       (org_id,project_id,document_id,state,model,text_sha256,proposal,proposal_sha256,created_by)
@@ -98,7 +98,7 @@ it("plans a project's cited packages, prepares grounded inquiries, and sends onl
   expect(plan.project).toMatchObject({ name: "Summit Office Development", jobReference: "SUM-104" });
   expect(plan.packages.map((pkg) => pkg.code)).toEqual(["cooling", "steel"]);
   const steel = plan.packages.find((pkg) => pkg.code === "steel")!;
-  expect(steel.scope).toBe("Structural steel framing for levels 1-9, first delivery at week 48");
+  expect(steel.scope).toBe("Structural steel framing for levels 1-9");
   expect(steel.scopeSource).toContain("architect-schematic-design.pdf · line 10");
   expect(steel.needBy).toBe("week 48");
   // The same need-by as a week, so the later baseline step opens prefilled instead of asking for it.
@@ -116,10 +116,12 @@ it("plans a project's cited packages, prepares grounded inquiries, and sends onl
   expect(prepared.skipped).toEqual([]);
   expect(prepared.prepared.map((item) => item.recipient)).toEqual(["pilot+steel-a@example.invalid", "pilot+steel-b@example.invalid"]);
   const draft = prepared.prepared[0]!;
-  expect(draft.bodyText).toContain("Scope: Structural steel framing for levels 1-9, first delivery at week 48");
+  expect(draft.bodyText).toContain("Scope: Structural steel framing for levels 1-9");
   expect(draft.bodyText).toContain("Required on site: Project week 48");
   expect(draft.bodyText).toContain("Design status: schematic design");
   expect(draft.bodyText).not.toMatch(/\.pdf|line \d+|<|>/);
+  // The seeded operator is a stand-in, not a person a trade could answer, so nothing signs the message.
+  expect(draft.bodyText).not.toContain("Thank you,");
   expect(draft.attachments).toEqual(["architect-schematic-design.pdf"]);
 
   // The same package and contact is never prepared twice.
@@ -232,4 +234,21 @@ it("prepares an unapproved draft again with the current wording and leaves an ap
   const raw = Buffer.from(captured.raw!, "base64url").toString();
   expect(raw).toContain('Content-Type: application/pdf; name="architect-schematic-design.pdf"');
   expect(raw).not.toContain("application/octet-stream");
+});
+
+it("signs with the sender's own name and firm, and never with a seeded stand-in", async () => {
+  const seed = await seedProject();
+  const ctx = context(seed, {});
+  expect(await signOffLines(ctx)).toEqual([]);
+  const userId = randomUUID();
+  await getPool().query("insert into users (id, email, display_name, is_synthetic) values ($1, $2, 'Morgan Ellis', false)",
+    [userId, `morgan-${userId}@sender.example`]);
+  try {
+    const real = { ...ctx, actor: { ...ctx.actor, userId } } as LiveContext;
+    expect(await signOffLines(real)).toEqual(["Morgan Ellis", "Northbank Builders"]);
+    const prepared = await prepareLiveInquiries(real, seed.projectId, [{ packageCode: "steel", contactId: "steel-a" }], model);
+    expect(prepared.prepared[0]!.bodyText.replaceAll("\r\n", "\n")).toMatch(/not an RFQ, order or authorization to proceed\.\n\nThank you,\nMorgan Ellis\nNorthbank Builders$/);
+  } finally {
+    await getPool().query("delete from users where id = $1", [userId]);
+  }
 });

@@ -95,7 +95,17 @@ export const pilotCopy = {
       weeks === null ? `${company} gave no lead time.`
         : previousWeeks === null ? `${company} quoted ${weeks} weeks.`
           : `${company} quoted ${weeks} weeks, ${weeks > previousWeeks ? "up" : "down"} from ${previousWeeks}.`,
-    price: (amount: string, currency: string, basis: string) => `${currency} ${amount} ${basis}`,
+    price: (amount: string, currency: string, basis: string,
+      previous: { amount: string; currency: string; basis: string } | null = null) => {
+      const now = `${currency} ${amount} ${basis}`;
+      if (!previous) return now;
+      const like = previous.currency === currency && previous.basis === basis;
+      const was = Number(previous.amount);
+      const is = Number(amount);
+      return like && Number.isFinite(was) && Number.isFinite(is) && was !== is
+        ? `${now}, ${is > was ? "up" : "down"} from ${previous.amount}`
+        : `${now}, earlier ${previous.currency} ${previous.amount} ${previous.basis}`;
+    },
     basis: (basis: string | null) => basis ? `Counted from ${basis.replace(/^from\s+/i, "")}` : "",
     certainty: (value: string | null) =>
       value === "commitment" ? "Stated as a commitment" : value === "estimate" ? "Stated as an estimate" : "Not stated",

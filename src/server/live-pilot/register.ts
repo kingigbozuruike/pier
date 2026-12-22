@@ -28,6 +28,12 @@ export interface PilotInquiryCard {
   answeredOn: Date | null;
 }
 
+export interface PilotPrice {
+  amount: string; currency: string; basis: string;
+  /** The price this firm stated before its latest one, when the latest differs from it. */
+  previous: { amount: string; currency: string; basis: string } | null;
+}
+
 export interface PilotOffer {
   inquiryId: string;
   company: string;
@@ -37,7 +43,7 @@ export interface PilotOffer {
   previousWeeks: number | null;
   basis: string | null;
   certainty: string | null;
-  price: { amount: string; currency: string; basis: string } | null;
+  price: PilotPrice | null;
   exclusions: string | null;
   /** The condition the trade put on its lead time, when it gave one: the figure is then unconfirmed. */
   condition: string | null;
@@ -178,21 +184,58 @@ function inquiryCard(inquiry: InquiryRow, labels: Map<string, string>): PilotInq
   };
 }
 
+const priceFields = ["unit_price", "price_currency", "price_basis"];
+
+/**
+ * What a firm has said so far, newest word first: its first answer, then each reviewed reply to a later
+ * question. A later reply replaces a fact it states and leaves the others as they were, so a firm that
+ * revises its lead time and says nothing of its price still has the price it gave. A price is one fact in
+ * three parts and moves as a whole: a reply that states a new unit price brings its own currency and basis.
+ */
+export function currentFacts(initial: PilotFact[], later: PilotFact[][]) {
+  const merged = new Map<string, PilotFact>(initial.map((fact) => [fact.field, fact]));
+  const prices: { amount: string; currency: string; basis: string }[] = [];
+  const stated = (facts: PilotFact[]) => {
+    const amount = provisional(facts, "unit_price");
+    const currency = provisional(facts, "price_currency");
+    const basis = provisional(facts, "price_basis");
+    return amount !== null && currency !== null && basis !== null ? { amount, currency, basis } : null;
+  };
+  const first = stated(initial);
+  if (first) prices.push(first);
+  for (const facts of later) {
+    for (const fact of facts) {
+      if (fact.state !== "provisional" || priceFields.includes(fact.field)) continue;
+      merged.set(fact.field, fact);
+    }
+    const next = stated(facts);
+    if (next) {
+      for (const field of priceFields) merged.set(field, facts.find((fact) => fact.field === field)!);
+      prices.push(next);
+    }
+  }
+  const same = (left: { amount: string; currency: string; basis: string }, right: typeof left) =>
+    left.amount === right.amount && left.currency === right.currency && left.basis === right.basis;
+  const current = prices.at(-1) ?? null;
+  const previous = current ? [...prices].reverse().find((price) => !same(price, current)) ?? null : null;
+  return { facts: [...merged.values()], previousPrice: previous };
+}
+
 /**
  * One firm's answer as the trade stated it: the lead time and the week it lands in, the price with the
- * basis it was stated on, what it excludes, and the facts it did not give. A gap is listed, never
- * filled in.
+ * basis it was stated on, what it excludes, and the facts it did not give. The answer is the firm's newest
+ * word on each point, with the earlier price beside a changed one; a gap is listed, never filled in.
  */
-function offerOf(inquiry: InquiryRow): PilotOffer {
-  const facts = inquiry.register?.proposal.facts ?? [];
+function offerOf(inquiry: InquiryRow, later: PilotFact[][]): PilotOffer {
+  const { facts, previousPrice } = currentFacts(inquiry.register?.proposal.facts ?? [], later);
   const lead = provisional(facts, "lead_weeks");
-  const basis = provisional(facts, "lead_basis");
-  const certainty = provisional(facts, "certainty");
+  const tip = tipOf(inquiry);
+  const basis = (tip ? found(tip.evidence.basis) : null) ?? provisional(facts, "lead_basis");
+  const certainty = (tip ? found(tip.evidence.certainty) : null) ?? provisional(facts, "certainty");
   const exclusions = provisional(facts, "exclusions");
   const amount = provisional(facts, "unit_price");
   const currency = provisional(facts, "price_currency");
   const priceBasis = provisional(facts, "price_basis");
-  const tip = tipOf(inquiry);
   const previous = inquiry.forecast_revisions.find((item) => item.id === tip?.priorRevisionId) ?? null;
   const previousLead = previous ? found(previous.evidence.leadWeeks) : null;
   // The figure the trade stands behind now is the one the accepted revision carries, not the first answer
@@ -207,7 +250,7 @@ function offerOf(inquiry: InquiryRow): PilotOffer {
     basis,
     certainty,
     price: amount !== null && currency !== null && priceBasis !== null
-      ? { amount, currency, basis: priceBasis } : null,
+      ? { amount, currency, basis: priceBasis, previous: previousPrice } : null,
     exclusions,
     condition: conditionOf(tip?.qualifications?.leadWeeks
       ?? facts.find((item) => item.field === "lead_weeks" && item.state === "provisional")?.qualification),
@@ -222,15 +265,16 @@ function offerOf(inquiry: InquiryRow): PilotOffer {
 }
 
 /** One package's answers, compared only where the register would compare them. */
-function answersFor(packageCode: string, label: string, inquiries: InquiryRow[]): PilotPackageAnswers {
-  const offers = inquiries.map(offerOf);
+function answersFor(packageCode: string, label: string, inquiries: InquiryRow[],
+  later: Map<string, PilotFact[][]>): PilotPackageAnswers {
+  const offers = inquiries.map((inquiry) => offerOf(inquiry, later.get(inquiry.id) ?? []));
   const compared = comparePackage(inquiries.map((inquiry) => ({
     id: inquiry.id,
     counterparty: inquiry.envelope.counterparty
       ? { ...inquiry.envelope.counterparty, approved: !!inquiry.contact_id } : null,
     recipient: inquiry.envelope.to,
     reviewed: !!inquiry.register_reviewed_by,
-    facts: inquiry.register?.proposal.facts ?? [],
+    facts: currentFacts(inquiry.register?.proposal.facts ?? [], later.get(inquiry.id) ?? []).facts,
   })));
   const state = compared.state === "comparable" ? "comparable" as const
     : compared.state === "single" ? "one" as const
@@ -324,8 +368,18 @@ export async function loadPilotWork(ctx: LiveContext, projectId: string): Promis
   const label = (code: string | null) => labels.get(code ?? "") ?? code ?? "this package";
   const cards = inquiries.map((inquiry) => inquiryCard(inquiry, labels));
   const answered = inquiries.filter((inquiry) => inquiry.register_reviewed_by);
+  // What each trade said later, in order, so an answer is a firm's newest word on each point.
+  const { rows: said } = await ctx.db.query<{ inquiry_id: string; facts: PilotFact[] }>(
+    `select f.inquiry_id, v.reviewed_register->'proposal'->'facts' as facts
+       from gc_gmail_followup_replies r join gc_gmail_test_followups f on f.id = r.followup_id
+       join gc_gmail_followup_reviews v on v.reply_id = r.id
+       join gc_gmail_test_inquiries i on i.id = f.inquiry_id
+      where (f.org_id,f.binding_id) = ($1,$2) and i.project_id = $3
+      order by r.created_at, r.id`, [...bindingScope(ctx), projectId]);
+  const later = new Map<string, PilotFact[][]>();
+  for (const row of said) later.set(row.inquiry_id, [...later.get(row.inquiry_id) ?? [], row.facts]);
   const answersByPackage: PilotPackageAnswers[] = [...new Set(answered.map((inquiry) => inquiry.package_code ?? ""))]
-    .map((code) => answersFor(code, label(code), answered.filter((inquiry) => (inquiry.package_code ?? "") === code)));
+    .map((code) => answersFor(code, label(code), answered.filter((inquiry) => (inquiry.package_code ?? "") === code), later));
   const byPackage = new Map<string, PilotScheduleLine>();
   for (const inquiry of answered) {
     if (!inquiry.package_code) continue;
@@ -339,16 +393,8 @@ export async function loadPilotWork(ctx: LiveContext, projectId: string): Promis
     followup.forecast_revision_id === current.get(followup.inquiry_id));
   const prepared = new Map(liveDrafts.map((followup) => [followup.inquiry_id,
     { id: followup.id, bodyText: followup.envelope.bodyText }]));
-  // What each trade said most recently, so a card names the condition the trade itself attached.
-  const { rows: said } = await ctx.db.query<{ inquiry_id: string; facts: PilotFact[] }>(
-    `select f.inquiry_id, v.reviewed_register->'proposal'->'facts' as facts
-       from gc_gmail_followup_replies r join gc_gmail_test_followups f on f.id = r.followup_id
-       join gc_gmail_followup_reviews v on v.reply_id = r.id
-       join gc_gmail_test_inquiries i on i.id = f.inquiry_id
-      where (f.org_id,f.binding_id) = ($1,$2) and i.project_id = $3
-      order by r.created_at, r.id`, [...bindingScope(ctx), projectId]);
-  const newestFacts = new Map<string, PilotFact[]>();
-  for (const row of said) newestFacts.set(row.inquiry_id, row.facts);
+  // The newest reply is what a card names the condition from.
+  const newestFacts = new Map([...later].map(([id, replies]) => [id, replies.at(-1)!]));
   let change: PilotChange | null = null;
   for (const inquiry of inquiries) {
     const question = prepared.get(inquiry.id);

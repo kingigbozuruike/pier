@@ -113,7 +113,7 @@ the design status, the open items that name this package (one line per reference
 places is one line), what we need, and by when. It names no file or line, never says how Pier read or
 reconciled the documents, and adds no work the documents do not state. When documents word a package's
 scope differently, the wording that lists the packages still speaks first and, among wordings of the same
-standing, the one that names the package best is quoted, so a schedule note is never taken for a scope.
+standing, a wording is quoted as the scope only when it names the package in full (every word of the fullest name the documents give it) and states no requirement — a measure, a warranty term or a week — and when none does, the fullest package name is the scope ("Structural steel framing", "Curtain wall and glazing"), so a schedule remark or a program clause is never taken for a scope. The reader is told to read each package from its own table row and to leave the scope empty rather than quote a remark. A message ends with "Thank you," and the sender's name and firm only when the sending user is a real one; a seeded stand-in user is never named.
 The five questions to answer are plain-word lines (`Lead weeks:`, `Lead basis:`, `Certainty:`,
 `Exclusions:`, `Price (optional, indicative only):`) that the reply reader still matches. Attachments go
 out with the type they are: a file that arrived by email is stored as `application/octet-stream`, and

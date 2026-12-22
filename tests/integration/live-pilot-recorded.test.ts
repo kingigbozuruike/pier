@@ -10,6 +10,7 @@ import { loadOfflineFixture, offlinePilot } from "../../src/server/live-pilot/of
 import { approveNotice } from "../../src/server/live-pilot/steps";
 import { checkPilotMailbox, listPilotMailbox } from "../../src/server/live-pilot/mailbox";
 import { loadPilotWork } from "../../src/server/live-pilot/register";
+import { pilotCopy } from "../../src/server/live-pilot/copy";
 import {
   prepareInquiries, prepareQuestions, readReplies, sendInquiry, sendQuestion,
 } from "../../src/server/live-pilot/work";
@@ -232,6 +233,8 @@ it.each(rounds)("carries the real answers of %s from the project email to the st
   await settle();
   await readReplies(ctx, projectId, model(), await lookAtMailbox(ctx));
   const moved = await loadPilotWork(ctx, projectId);
+  // A reply that repeats the price and changes only the lead time and the exclusions leaves the price as it was.
+  expect(moved.answers.find((pkg) => pkg.packageCode === "steel")!.offers[0]!.price).toMatchObject({ amount: "1240", previous: null });
   expect(moved.schedule.find((line) => line.packageCode === "steel")).toMatchObject({ week: 56, exposureWeeks: 8, leadWeeks: 40 });
   expect(await prepareQuestions(ctx, projectId)).toBe(1);
   const card = (await loadPilotWork(ctx, projectId)).change;
@@ -252,7 +255,17 @@ it.each(rounds)("carries the real answers of %s from the project email to the st
   expect(kestrel.condition).toMatch(/confirm|mill|column|position/i);
   const firms = settled.answers.find((pkg) => pkg.packageCode === "steel")!.offers;
   expect(firms.map((offer) => [offer.company, offer.leadWeeks, offer.price?.amount, offer.gaps.includes("no lead time"), offer.gaps.includes("no price")]))
-    .toEqual([["Kestrel Iron Works LLC", 36, "1240", false, false], ["Ridgeline Steel Fabricators", 32, "1380", false, false]]);
+    .toEqual([["Kestrel Iron Works LLC", 36, "1325", false, false], ["Ridgeline Steel Fabricators", 32, "1380", false, false]]);
+  // The price moved with the lead time: the 36 weeks came with USD 1,325 per ton, so that is the price on
+  // the card, the earlier 1240 beside it, and the exclusions are the alternate route's own.
+  expect(kestrel.price).toEqual({ amount: "1325", currency: "USD", basis: "per ton", previous: { amount: "1240", currency: "USD", basis: "per ton" } });
+  expect(pilotCopy.work.price(kestrel.price!.amount, kestrel.price!.currency, kestrel.price!.basis, kestrel.price!.previous))
+    .toBe("USD 1325 per ton, up from 1240");
+  expect(kestrel.exclusions).toMatch(/galvanizing/);
+  expect(kestrel.exclusions).not.toMatch(/Erection labor/);
+  const ridgeline = firms.find((offer) => offer.company === "Ridgeline Steel Fabricators")!;
+  expect(ridgeline.price).toMatchObject({ amount: "1380", previous: null });
+  expect(settled.answers.find((pkg) => pkg.packageCode === "steel")!.comparison).toBe("not_like_for_like");
   // Every answer is the one stored for that read: the first replies plain, the replies to a question as follow-ups.
   expect(recorded.used).toEqual(expect.arrayContaining([
     "replies/steel-a-initial", "replies/steel-b-initial", "replies/steel-a-revised-lead.followup", "replies/steel-a-alternate-confirmed.followup"]));

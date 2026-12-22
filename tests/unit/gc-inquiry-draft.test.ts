@@ -74,6 +74,12 @@ describe("the inquiry body states each fact once, in the trade's own terms", () 
     expect(composeInquiryBody({ ...grounding, dependsOn: "steel" })).toContain("Depends on: steel being released first");
   });
 
+  it("ends with the sender's signature only when there is one", () => {
+    expect(text.trimEnd().endsWith("authorization to proceed.")).toBe(true);
+    const signed = composeInquiryBody({ ...grounding, signature: ["Morgan Ellis", "Breakwater Construction Group"] }).replaceAll("\r\n", "\n");
+    expect(signed).toMatch(/proceed\.\n\nThank you,\nMorgan Ellis\nBreakwater Construction Group$/);
+  });
+
   it("writes dates the way a person reads them", () => {
     expect(needByLabel("week 48 (2027-11-29)")).toBe("Project week 48 (29 November 2027)");
     expect(needByLabel("week 54")).toBe("Project week 54");
@@ -150,17 +156,19 @@ describe("the exact message", () => {
 });
 
 describe("the scope an inquiry quotes", () => {
-  const wording = (text: string) => ({ value: { text } });
-  it("is the wording that names the package, never a note or a remark about something else", () => {
-    const steel = { code: "steel", label: "Structural steel framing" };
-    expect(pickScope([wording("the tower above Level 1 is structural steel"), wording("Structural steel framing and steel deck")], steel)!
-      .value.text).toBe("Structural steel framing and steel deck");
-    const switchgear = { code: "switchgear", label: "Electrical switchgear" };
-    expect(pickScope([wording("The continuous bus rating waits for the utility letter"),
-      wording("Main electrical switchgear and distribution")], switchgear)!.value.text)
-      .toBe("Main electrical switchgear and distribution");
-    expect(pickScope([wording("Roof assembly"), wording("Roof assembly and roof accessories")], { code: "roofing", label: "Roof assembly" })!
-      .value.text).toBe("Roof assembly");
-    expect(pickScope([], steel)).toBeUndefined();
+  const wording = (text: string) => ({ value: { text }, evidence: [] });
+  it("is a wording that names the package in full and states no figure, else the fullest name", () => {
+    const steel = ["Structural steel", "Structural steel framing"];
+    expect(pickScope([wording("tower above Level 1"), wording("Structural steel framing and steel deck")], steel).text)
+      .toBe("Structural steel framing and steel deck");
+    expect(pickScope([wording("Mill order and fabrication follow the column sizes on the structural mill order list")], steel).text)
+      .toBe("Structural steel framing");
+    expect(pickScope([wording("The continuous bus rating waits for the utility letter")], ["Switchgear", "Electrical switchgear"]).text)
+      .toBe("Electrical switchgear");
+    expect(pickScope([wording("Roof assembly to meet a 30-year manufacturer warranty with a 20-year guarantee")], ["Roofing", "Roof assembly"]).text)
+      .toBe("Roof assembly");
+    expect(pickScope([wording("Curtain wall solar heat gain coefficient 0.28 maximum")], ["Glazing", "Curtain wall and glazing"]).text)
+      .toBe("Curtain wall and glazing");
+    expect(pickScope([], ["Cooling"]).text).toBe("Cooling");
   });
 });

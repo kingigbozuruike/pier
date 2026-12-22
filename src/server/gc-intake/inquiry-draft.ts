@@ -21,6 +21,8 @@ export interface InquiryGrounding {
   counterpart: { company: string; contactName: string; trade: string };
   documentNames: string[];
   returnBy: string;
+  /** The lines the message is signed with: the sender's own name and firm, or none when Pier holds no real ones. */
+  signature?: string[];
 }
 
 const readinessLabels: Record<string, string> = {
@@ -94,5 +96,6 @@ export function composeInquiryBody(grounding: InquiryGrounding) {
     "Price (optional, indicative only): amount, currency and per what",
     "",
     "This is a preliminary inquiry, not an RFQ, order or authorization to proceed.",
+    ...(grounding.signature?.length ? ["", "Thank you,", ...grounding.signature] : []),
   ].join("\r\n");
 }
