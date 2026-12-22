@@ -35,6 +35,16 @@ describe("a firm's current answer is its newest word on each point", () => {
     expect(previousPrice).toBeNull();
   });
 
+  it("keeps a conditional price as the current one and the condition with it", () => {
+    const conditional = [fact("unit_price", "1325"), fact("price_currency", "USD"), fact("price_basis", "per ton")]
+      .map((item) => item.field === "unit_price" ? { ...item, qualification: "Price is conditional on mill confirmation." } : item);
+    const { facts, previousPrice } = currentFacts(first, [conditional]);
+    expect(facts.find((item) => item.field === "unit_price")).toMatchObject({ evidence: [{ value: "1325" }],
+      qualification: "Price is conditional on mill confirmation." });
+    expect(previousPrice).toMatchObject({ amount: "1240" });
+    expect(pilotCopy.work.priceCondition("Price is conditional on mill confirmation.")).toBe("Price not confirmed: Price is conditional on mill confirmation.");
+  });
+
   it("says the earlier price the way the lead time says its earlier figure", () => {
     const work = pilotCopy.work;
     expect(work.price("1325", "USD", "per ton", null)).toBe("USD 1325 per ton");

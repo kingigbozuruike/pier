@@ -380,6 +380,7 @@ function Answers({ packages }: { packages: PilotPackageAnswers[] }) {
                     {offer.price ? (
                       <p className="text-muted">{pilotCopy.work.price(offer.price.amount, offer.price.currency, offer.price.basis, offer.price.previous)}</p>
                     ) : null}
+                    {offer.price?.condition ? <p className="text-muted">{pilotCopy.work.priceCondition(offer.price.condition)}</p> : null}
                     {offer.basis ? <p className="text-muted">{pilotCopy.work.basis(offer.basis)}</p> : null}
                     <p className="text-muted">
                       {[pilotCopy.work.certainty(offer.certainty), offer.exclusions ? pilotCopy.work.exclusions(offer.exclusions) : null]

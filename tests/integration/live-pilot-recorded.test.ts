@@ -258,7 +258,7 @@ it.each(rounds)("carries the real answers of %s from the project email to the st
     .toEqual([["Kestrel Iron Works LLC", 36, "1325", false, false], ["Ridgeline Steel Fabricators", 32, "1380", false, false]]);
   // The price moved with the lead time: the 36 weeks came with USD 1,325 per ton, so that is the price on
   // the card, the earlier 1240 beside it, and the exclusions are the alternate route's own.
-  expect(kestrel.price).toEqual({ amount: "1325", currency: "USD", basis: "per ton", previous: { amount: "1240", currency: "USD", basis: "per ton" } });
+  expect(kestrel.price).toEqual({ amount: "1325", currency: "USD", basis: "per ton", condition: expect.stringMatching(/mill|confirm|position/i), previous: { amount: "1240", currency: "USD", basis: "per ton" } });
   expect(pilotCopy.work.price(kestrel.price!.amount, kestrel.price!.currency, kestrel.price!.basis, kestrel.price!.previous))
     .toBe("USD 1325 per ton, up from 1240");
   expect(kestrel.exclusions).toMatch(/galvanizing/);

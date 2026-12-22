@@ -30,6 +30,8 @@ export interface PilotInquiryCard {
 
 export interface PilotPrice {
   amount: string; currency: string; basis: string;
+  /** The condition the trade put on this price, when it gave one: the figure is then unconfirmed. */
+  condition: string | null;
   /** The price this firm stated before its latest one, when the latest differs from it. */
   previous: { amount: string; currency: string; basis: string } | null;
 }
@@ -250,7 +252,8 @@ function offerOf(inquiry: InquiryRow, later: PilotFact[][]): PilotOffer {
     basis,
     certainty,
     price: amount !== null && currency !== null && priceBasis !== null
-      ? { amount, currency, basis: priceBasis, previous: previousPrice } : null,
+      ? { amount, currency, basis: priceBasis,
+        condition: conditionOf(facts.find((item) => item.field === "unit_price")?.qualification), previous: previousPrice } : null,
     exclusions,
     condition: conditionOf(tip?.qualifications?.leadWeeks
       ?? facts.find((item) => item.field === "lead_weeks" && item.state === "provisional")?.qualification),
