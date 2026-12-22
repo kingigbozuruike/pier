@@ -1,0 +1,30 @@
+{
+  "model": "claude-sonnet-4-6",
+  "id": "msg_011CiG8gRshvcMN8ySTYtuXd",
+  "type": "message",
+  "role": "assistant",
+  "content": [
+    {
+      "type": "text",
+      "text": "```json\n{\n  \"facts\": [\n    {\n      \"field\": \"lead_weeks\",\n      \"state\": \"proposed\",\n      \"value\": 40,\n      \"citations\": [\n        {\"line\": 5, \"endLine\": 6}\n      ]\n    },\n    {\n      \"field\": \"lead_basis\",\n      \"state\": \"proposed\",\n      \"value\": \"from release of approved shop drawings and mill order placement\",\n      \"citations\": [\n        {\"line\": 6}\n      ]\n    },\n    {\n      \"field\": \"certainty\",\n      \"state\": \"proposed\",\n      \"value\": \"estimate\",\n      \"citations\": [\n        {\"line\": 3},\n        {\"line\": 7}\n      ]\n    },\n    {\n      \"field\": \"unit_price\",\n      \"state\": \"proposed\",\n      \"value\": \"1240\",\n      \"citations\": [\n        {\"line\": 8}\n      ]\n    },\n    {\n      \"field\": \"price_currency\",\n      \"state\": \"proposed\",\n      \"value\": \"USD\",\n      \"citations\": [\n        {\"line\": 9}\n      ]\n    },\n    {\n      \"field\": \"price_basis\",\n      \"state\": \"proposed\",\n      \"value\": \"per ton\",\n      \"citations\": [\n        {\"line\": 10}\n      ]\n    },\n    {\n      \"field\": \"scope\",\n      \"state\": \"uncertain\",\n      \"value\": \"Alternate mill route: 36-week lead, ex-works, no shop priming, +USD 85 per ton, no galvanizing\",\n      \"qualification\": \"Only available if mill order placed within 10 business days; made real by mill confirmation, not supplier's schedule\",\n      \"citations\": [\n        {\"line\": 17, \"endLine\": 19}\n      ]\n    },\n    {\n      \"field\": \"exclusions\",\n      \"state\": \"proposed\",\n      \"value\": \"Alternate mill route excludes shop priming and galvanizing\",\n      \"citations\": [\n        {\"line\": 18, \"endLine\": 19}\n      ]\n    }\n  ]\n}\n```"
+    }
+  ],
+  "container": null,
+  "stop_reason": "end_turn",
+  "stop_sequence": null,
+  "stop_details": null,
+  "usage": {
+    "input_tokens": 961,
+    "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 0,
+    "cache_creation": {
+      "ephemeral_5m_input_tokens": 0,
+      "ephemeral_1h_input_tokens": 0
+    },
+    "output_tokens": 521,
+    "service_tier": "standard",
+    "inference_geo": "global",
+    "speed": "standard"
+  },
+  "diagnostics": null
+}

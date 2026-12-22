@@ -15,9 +15,7 @@ import {
   editInquiry, prepareInquiries, prepareQuestions, readReplies, rejectInquiry, sendInquiry, sendQuestion,
 } from "../../src/server/live-pilot/work";
 import { readTradeDirectoryCsv } from "../../src/server/gc-intake/trade-directory";
-import { createLiveWorkspaceAdapter } from "../../src/server/gc-intake/workspace-live";
 import { exportPilotRegisterCsv } from "../../src/server/live-pilot/register-csv";
-import { loadGcWorkspace } from "../../src/server/gc-intake/workspace-read-model";
 import { LocalFileStore } from "../../src/server/storage/object-store";
 import { ORG_B, sam } from "./helpers";
 
@@ -228,16 +226,12 @@ it("carries one job from the prepared inquiries to the exported register", async
   expect(settled.items.every((item) => item.state === "answered")).toBe(true);
   expect(settled.change).toBeNull();
 
-  // The register the screen links to is the register the job holds, with the week the record states.
-  const workspace = await loadGcWorkspace(sam, projectId, createLiveWorkspaceAdapter({ db: getPool(), binding }));
-  // The download a person is offered says what the screen says, in the words a job sheet uses.
-  const labels = new Map(moved.schedule.map((line) => [line.packageCode, line.label] as const));
-  const csv = exportPilotRegisterCsv(workspace, labels,
-    new Map(moved.schedule.map((line) => [line.packageCode, line] as const)));
+  // The download a person is offered says what the screen says: one row for each firm, with its own answer.
+  const csv = exportPilotRegisterCsv(moved);
   const [header, ...rows] = csv.split("\r\n");
-  expect(header).toBe("Package,Status,Need-by week,Lead time (weeks),Forecast week,Against the need,"
-    + "Reply asked by,Reply received,Next action,Owner,Decision,Release readiness");
-  const steelRow = rows.find((line) => line.startsWith("Structural steel framing and steel deck"))!.split(",");
+  expect(header).toBe("Package,Firm,Status,Need-by week,Lead time (weeks),Forecast week,Against the need,Stated as,"
+    + "Not confirmed,Reply asked by,Reply received,Next action");
+  const steelRow = rows.find((line) => line.startsWith("Structural steel framing and steel deck,Kestrel"))!.split(",");
   expect(steelRow[header!.split(",").indexOf("Need-by week")]).toBe("48");
   // The lead time beside the week is the one that week was computed from — the accepted revision, not the
   // first answer's 34 — and it is the figure the screen's Schedule states for the same package.
@@ -245,8 +239,6 @@ it("carries one job from the prepared inquiries to the exported register", async
   expect(steelRow[header!.split(",").indexOf("Lead time (weeks)")]).toBe(String(scheduleLine.leadWeeks));
   expect(steelRow[header!.split(",").indexOf("Lead time (weeks)")]).not.toBe("34");
   expect(steelRow[header!.split(",").indexOf("Forecast week")]).toBe(String(scheduleLine.week));
-  // The exposure sentence is the screen's own, quoted because it carries a comma.
-  expect(steelRow.join(",")).toContain(scheduleLine.note);
   // Nothing on the download asks a person to read an id, a digest or a rule version.
   expect(csv).not.toMatch(/package_id|approval_digest|rule_version|transport|forecast_revision_id|[0-9a-f]{32}/);
 

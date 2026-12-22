@@ -163,8 +163,9 @@ export const pilotCopy = {
     sent: (company: string, label: string) => `Asked ${company} about the ${label.toLowerCase()}.`,
     answered: (company: string) => `${company} answered.`,
     declined: (company: string) => `${company} declined to quote.`,
-    questionAnswered: (subject: string) => `Answered: ${subject}.`,
-    questionOpen: (subject: string) => `Still open: ${subject}.`,
+    questionAsked: (company: string, label: string, subject: string) =>
+      `Asked ${company} a follow-up on the ${label.toLowerCase()}${subject ? `: ${subject}` : ""}.`,
+    questionAnswered: (company: string, label: string) => `${company} answered the follow-up on the ${label.toLowerCase()}.`,
     empty: "Nothing has been asked on this job yet.",
     back: "Back to the job",
   },

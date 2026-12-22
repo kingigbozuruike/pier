@@ -2,8 +2,8 @@ import { expect, it, vi } from "vitest";
 import { pilotCopy, formatCalendarDate } from "../../src/server/live-pilot/copy";
 import { pilotOriginRefusal, pilotSignInRefusal } from "../../src/server/auth/pilot-signin";
 import { pilotFailure } from "../../src/server/live-pilot/failure";
-import { pilotRegisterHeader, pilotStatusText, plainDecisionText, plainNextAction }
-  from "../../src/server/live-pilot/register-csv";
+import { pilotRegisterHeader, pilotRegisterRows, pilotRowStatus } from "../../src/server/live-pilot/register-csv";
+import type { PilotOffer, PilotWork } from "../../src/server/live-pilot/register";
 
 /**
  * The spec's copy test: every visible word has to make sense to someone in construction, and none of
@@ -90,50 +90,35 @@ it("states an answer's lead time once and counts it from the trade's own words",
 
 it("writes every cell the pilot register download can carry in a person's words", () => {
   // The download is read in a spreadsheet, away from the screen that explains any of it, so every value it
-  // can print is held to the same list: statuses, decisions, next actions for each state of the work, and
-  // both ends of the readiness line.
-  const statuses = ["exposed", "unknown", "conditional", "on_time", "not_interpreted", "expired"] as const;
-  const decisions = [null, "draft", "approved", "stale"] as const;
-  const followups = [null, "not_sent", "awaiting_reply", "reply_matched_forecast_unreviewed", "ready_to_close",
-    "open_send_failed_or_uncertain", "closed"] as const;
-  const clocks = [null,
-    { state: "awaiting", request: "return_by", text: "awaiting reply · return by 29 December 2026" },
-    { state: "overdue", request: "return_by", text: "overdue by 3 days" },
-    { state: "received", request: "return_by", text: "reply received on the return-by date" }] as const;
+  // can print is swept for each state a firm can be in and held to the same list as the screen.
+  const offer = (over: Partial<PilotOffer>): PilotOffer => ({ inquiryId: "i", company: "Kestrel Iron Works LLC", leadWeeks: 36,
+    week: 52, exposureWeeks: 4, scheduleState: "forecast", scheduleNote: pilotCopy.work.late(52, 4, 48), question: null,
+    previousWeeks: null, basis: null, certainty: "estimate", price: null, exclusions: null, laterExclusions: null,
+    condition: null, declined: null, gaps: [], ...over });
+  const states: Partial<PilotOffer>[] = [{}, { condition: "Only holds if the mill order is placed" }, { week: 48, exposureWeeks: 0,
+    scheduleNote: pilotCopy.work.onTime(48) }, { week: null, exposureWeeks: null, scheduleState: "dependency",
+    scheduleNote: pilotCopy.work.waitingOn("Cooling") }, { week: null, exposureWeeks: null, leadWeeks: null,
+    scheduleNote: pilotCopy.work.waitingLead }, { leadWeeks: null, week: null, exposureWeeks: null, declined: { reason: "Supplier will not quote" },
+    scheduleNote: pilotCopy.work.declinedNote("Kestrel Iron Works LLC") }, { question: "asked" }, { question: "prepared" }];
   const cells = new Set<string>([pilotRegisterHeader.join(", ")]);
-  for (const status of statuses) {
-    for (const decision of decisions) {
-      for (const followup of followups) {
-        for (const clock of clocks) {
-          for (const closure of [null, "resolved", "unresolved"] as const) {
-            for (const weeksBeyondNeed of [null, 0, 4]) {
-              cells.add(plainNextAction({ status, decision, followup: followup ?? null,
-                clock: clock as never, closure, weeksBeyondNeed }));
-            }
-          }
-        }
-      }
+  for (const status of ["sent", "answered", "unclear"] as const) {
+    for (const state of states) {
+      const work = { inquiries: [{ id: "i", packageCode: "steel", label: "Structural steel", company: "Kestrel Iron Works LLC",
+        status, returnBy: "2026-12-29", answeredOn: new Date("2026-12-22T05:00:00Z") }],
+      answers: status === "answered" ? [{ offers: [offer(state)] }] : [], schedule: [{ packageCode: "steel", needByWeek: 48 }] } as unknown as PilotWork;
+      for (const row of pilotRegisterRows(work)) for (const cell of row) cells.add(String(cell));
     }
   }
-  // The status and decision columns are closed sets too, and the readiness line has a sentence per reason.
-  for (const status of statuses) cells.add(pilotStatusText[status]);
-  for (const status of ["draft", "approved", "stale"] as const) {
-    cells.add(plainDecisionText({ status }));
-  }
-  cells.add(plainDecisionText(null));
-  expect(cells.size).toBeGreaterThan(30);
-  // Every branch a reader can meet is really in the sweep, not skipped by a shape that never matches.
-  for (const wanted of ["Close it out against the reply on file", "Wait for the trade's answer",
-    "Bring the reply into the schedule", "Decide what to ask next", "Send the approved question",
-    "Settled, and still 4 weeks past the week it is needed", "Draft recorded, waiting on a person"]) {
+  for (const status of Object.values(pilotRowStatus)) cells.add(status);
+  expect(cells.size).toBeGreaterThan(15);
+  for (const wanted of ["Declined", "Late", "On time", "Waiting on another package", "No lead time given",
+    "Nothing to chase: the firm declined", "Decide what to ask next", "Ask Kestrel Iron Works LLC to confirm the condition in writing"]) {
     expect([...cells], `the sweep never reached "${wanted}"`).toContain(wanted);
   }
   for (const text of cells) {
     const lower = text.toLowerCase();
     for (const word of banned) expect(lower, `the download says "${word}" in "${text}"`).not.toContain(word);
     expect(text, `an identifier in "${text}"`).not.toMatch(/\b[0-9a-f]{8}-[0-9a-f]{4}/);
-    expect(text).not.toMatch(/[a-z]_[a-z]|_id\b|sha256|revision_id/);
+    expect(text).not.toMatch(/[a-z]_[a-z]|_id\b|sha256|revision_id|approval|baseline|not yet interpreted/i);
   }
-  // The line the design review asked for: the file does not send a reader back to a screen to understand it.
-  expect([...cells].some((text) => text.includes("Close with the matched evidence"))).toBe(false);
 });

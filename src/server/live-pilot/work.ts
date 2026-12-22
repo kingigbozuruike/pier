@@ -413,12 +413,30 @@ const inFlight = (followup: { status: string; attempt_id?: string | null }) =>
   || (followup.status === "approved" && !!followup.attempt_id);
 
 /**
+ * An answer read before the schedule could place it is placed on a later pass, from the same reviewed
+ * reply: the baseline and the first forecast are written once, so a reply already on the record gets them
+ * and one that has them is left alone.
+ */
+async function placeAnsweredInquiries(ctx: LiveContext, projectId: string) {
+  const rows = await inquiryRows(ctx, projectId);
+  const waiting = rows.filter((row) => !row.forecast_baseline && row.register_reviewed_by);
+  if (!waiting.length) return;
+  const packages = await packageSchedule(ctx, projectId);
+  for (const row of waiting) {
+    await ensureBaseline(ctx, row, packages).catch((error: unknown) => {
+      console.error("Live Pilot could not place an answer on the schedule:", error instanceof Error ? error.message : error);
+    });
+  }
+}
+
+/**
  * The one question worth asking next, prepared and not sent: after a package is forecast past the
  * week it is needed and the trade's answer is still an estimate, or after a reply states a capacity it
  * cannot yet stand behind. One open question per inquiry, at most two per request, so nobody is
  * chased twice for the same fact.
  */
 export async function prepareQuestions(ctx: LiveContext, projectId: string) {
+  await placeAnsweredInquiries(ctx, projectId);
   const inquiries = await inquiryRows(ctx, projectId);
   await withdrawStaleQuestions(ctx, projectId);
   await refreshDraftQuestions(ctx, projectId);

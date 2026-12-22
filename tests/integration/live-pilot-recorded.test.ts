@@ -10,6 +10,8 @@ import { loadOfflineFixture, offlinePilot } from "../../src/server/live-pilot/of
 import { approveNotice } from "../../src/server/live-pilot/steps";
 import { checkPilotMailbox, listPilotMailbox } from "../../src/server/live-pilot/mailbox";
 import { loadPilotWork } from "../../src/server/live-pilot/register";
+import { exportPilotRegisterCsv, pilotRegisterHeader, pilotRegisterRows } from "../../src/server/live-pilot/register-csv";
+import { pilotHistory } from "../../src/server/live-pilot/history";
 import { pilotCopy } from "../../src/server/live-pilot/copy";
 import {
   prepareInquiries, prepareQuestions, readReplies, sendInquiry, sendQuestion,
@@ -50,7 +52,7 @@ vi.mock("../../src/server/gc-intake/interpretation-budget", async (importOrigina
  * each round reads the email through a binding of its own.
  */
 const bindingIds = { "round-4a": "00000000-0000-4000-d000-000000000104",
-  "round-4b": "00000000-0000-4000-d000-000000000105" } as const;
+  "round-4b": "00000000-0000-4000-d000-000000000105", "round-5": "00000000-0000-4000-d000-000000000106" } as const;
 let bindingId: string = bindingIds["round-4a"];
 let binding = { orgId: ORG_B, bindingId };
 const mailbox = "pilot-inbox@northbank.example";
@@ -132,7 +134,7 @@ async function scenario() {
   return { ctx, store };
 }
 
-const rounds = ["round-4a", "round-4b"] as const;
+const rounds = ["round-4a", "round-4b", "round-5"] as const;
 
 /** The mailbox's own clock is throttled so a reload cannot hammer it; a test moves it on by hand. */
 async function lookAtMailbox(ctx: LiveContext) {
@@ -281,7 +283,7 @@ it.each(rounds)("carries the real answers of %s from the project email to the st
     .toEqual([["Kestrel Iron Works LLC", 36, "1325", false, false], ["Ridgeline Steel Fabricators", 32, "1380", false, false]]);
   // The price moved with the lead time: the 36 weeks came with USD 1,325 per ton, so that is the price on
   // the card, the earlier 1240 beside it, and the exclusions are the alternate route's own.
-  expect(kestrel.price).toEqual({ amount: "1325", currency: "USD", basis: "per ton", condition: expect.stringMatching(/mill|confirm|position/i), previous: { amount: "1240", currency: "USD", basis: "per ton" } });
+  expect(kestrel.price).toEqual({ amount: "1325", currency: "USD", basis: "per ton", condition: expect.stringMatching(/mill|confirm|position|route/i), previous: { amount: "1240", currency: "USD", basis: "per ton" } });
   expect(pilotCopy.work.price(kestrel.price!.amount, kestrel.price!.currency, kestrel.price!.basis, kestrel.price!.previous))
     .toBe("USD 1325 per ton, up from 1240");
   // What the firm leaves out stands; what the alternate mill route also leaves out is shown beside it.
@@ -299,6 +301,64 @@ it.each(rounds)("carries the real answers of %s from the project email to the st
   // Every answer is the one stored for that read: the first replies plain, the replies to a question as follow-ups.
   expect(recorded.used).toEqual(expect.arrayContaining([
     "replies/steel-a-initial", "replies/steel-b-initial", "replies/steel-a-revised-lead.followup", "replies/steel-a-alternate-confirmed.followup"]));
+
+  // The rest of the job, as King's live run had it: the other four firms answer too, so all six first
+  // replies and Kestrel's 40 and 36 weeks are on the record. The screen, the register download and the
+  // history then have to say the same thing about every firm.
+  for (const inquiry of prepared.inquiries.filter((item) => item.packageCode !== "steel")) await sendInquiry(ctx, projectId, inquiry.id);
+  await settle();
+  // A pass reads at most three replies, so the screen's next tick reads the last one.
+  expect(await readReplies(ctx, projectId, model(), await lookAtMailbox(ctx))).toEqual({ recorded: 3, failed: 0 });
+  expect(await readReplies(ctx, projectId, model(), await lookAtMailbox(ctx))).toEqual({ recorded: 1, failed: 0 });
+  await prepareQuestions(ctx, projectId);
+  const whole = await loadPilotWork(ctx, projectId);
+  const rows = pilotRegisterRows(whole);
+  const history = pilotHistory(whole);
+  const row = (firm: string) => {
+    const found = rows.find((cells) => cells[1] === firm);
+    expect(found, firm).toBeDefined();
+    return Object.fromEntries(pilotRegisterHeader.map((name, index) => [name, found![index]]));
+  };
+  // One row for each firm asked, none of them unread, and no one firm's answer on another's row.
+  expect(rows).toHaveLength(6);
+  expect(rows.map((cells) => cells[0])).not.toContain("Trade package (not yet interpreted)");
+  expect(row("Kestrel Iron Works LLC")).toMatchObject({ Status: "Late", "Lead time (weeks)": 36, "Forecast week": 52,
+    "Against the need": "Lands in project week 52, 4 weeks past project week 48.", "Stated as": "Estimate" });
+  expect(row("Ridgeline Steel Fabricators")).toMatchObject({ Status: "On time", "Lead time (weeks)": 32, "Forecast week": 48,
+    "Against the need": "Lands in project week 48, in time." });
+  // Switchgear gave 30 weeks and waits on cooling, which is released first.
+  expect(row("Loomis Electric and Switchgear")).toMatchObject({ Status: "Waiting on another package", "Lead time (weeks)": 30, "Forecast week": "" });
+  expect(whole.schedule.find((line) => line.packageCode === "switchgear")).toMatchObject({ leadWeeks: 30, week: null, state: "dependency" });
+  expect(row("Loomis Electric and Switchgear")["Against the need"]).toMatch(/starts this after .*cooling/i);
+  // Round 4a's first Vireo reading stored no citation at all, so nothing on the record says it declined and it
+  // reads as no lead time given; the readings that kept a condition or a cited sentence read as declined.
+  expect(row("Vireo Glazing Systems")).toMatchObject({ Status: round === "round-4a" ? "No lead time given" : "Declined",
+    "Lead time (weeks)": "", "Forecast week": "" });
+  if (round !== "round-4a") {
+    expect(whole.answers.find((pkg) => pkg.packageCode === "glazing")!.comparisonNote).toBe("The firm declined to quote this package.");
+    expect(whole.schedule.find((line) => line.packageCode === "glazing")).toMatchObject({ state: "declined" });
+    expect(history.map((entry) => entry.line)).toContain("Vireo Glazing Systems declined to quote.");
+  }
+  // The file, the screen's answers and the history agree about every firm.
+  for (const offer of whole.answers.flatMap((pkg) => pkg.offers)) {
+    const cells = row(offer.company);
+    expect(cells["Lead time (weeks)"], offer.company).toBe(offer.leadWeeks ?? "");
+    expect(cells["Forecast week"], offer.company).toBe(offer.week ?? "");
+    expect(cells["Against the need"], offer.company).toBe(offer.scheduleNote);
+    expect(history.map((entry) => entry.line), offer.company).toContain(pilotCopy.history.sent(offer.company,
+      whole.inquiries.find((card) => card.id === offer.inquiryId)!.label));
+    if (offer.week !== null) expect(cells.Status, offer.company).toBe((offer.exposureWeeks ?? 0) > 0 ? "Late" : "On time");
+  }
+  // Nothing in the file is a word the screen does not use.
+  const csv = exportPilotRegisterCsv(whole);
+  expect(csv).not.toMatch(/approval|not yet interpreted|Not read|baseline|package relationship|waits on\b.*fact/i);
+  // The history tells the same story in the same words: every firm asked, each answer, and the glazing decline.
+  expect(history.filter((entry) => /^Asked .* about the /.test(entry.line))).toHaveLength(6);
+  expect(history.map((entry) => entry.line)).toContain("Loomis Electric and Switchgear answered.");
+  // Both questions to Kestrel are in the history, asked and answered, each naming the firm and the package.
+  expect(history.filter((entry) => /^Asked Kestrel Iron Works LLC a follow-up on the structural steel/i.test(entry.line))).toHaveLength(2);
+  expect(history.filter((entry) => /^Kestrel Iron Works LLC answered the follow-up on the structural steel/i.test(entry.line))).toHaveLength(2);
+  expect(history.map((entry) => entry.line).join("\n")).not.toMatch(/Still open|Answered:/);
   await cleanup();
   await rm(store, { recursive: true, force: true });
 });

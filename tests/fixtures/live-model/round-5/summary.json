@@ -1,0 +1,1906 @@
+{
+  "summary": "24/24 accepted, 0 of 274 expectations failed; 42175 input and 17098 output tokens",
+  "outcomes": [
+    {
+      "path": "reader",
+      "name": "milestone-schedule.pdf",
+      "result": "accepted",
+      "usage": {
+        "input": 2383,
+        "output": 1289,
+        "stop": "end_turn",
+        "model": "claude-haiku-4-5-20251001"
+      },
+      "keys": [
+        "schedule; project Summit Office Development; job -; location -; owner -; architect -; start 2027-01-04",
+        "steel: need 48, release 16, depends -, readiness -, scope -",
+        "roofing: need 52, release 30, depends steel, readiness -, scope -",
+        "cooling: need 54, release 24, depends -, readiness -, scope -",
+        "switchgear: need 56, release 26, depends cooling, readiness -, scope -",
+        "glazing: need 58, release 30, depends steel, readiness -, scope -"
+      ],
+      "reasons": [
+        "dropped the job reference: a document control number, not a job reference"
+      ]
+    },
+    {
+      "path": "reader",
+      "name": "milestone-schedule.csv",
+      "result": "accepted",
+      "usage": {
+        "input": 2225,
+        "output": 2009,
+        "stop": "end_turn",
+        "model": "claude-haiku-4-5-20251001"
+      },
+      "keys": [
+        "schedule; project -; job -; location -; owner -; architect -; start 2027-01-04",
+        "steel: need 48, release 16, depends -, readiness -, scope Mill order and fabrication follow the column sizes on the s…",
+        "roofing: need 52, release 30, depends steel, readiness -, scope Podium and Level 5 terrace roofs follow steel over Levels 1…",
+        "cooling: need 54, release 24, depends -, readiness -, scope Rooftop units and the chiller module are selected once the …",
+        "switchgear: need 56, release 26, depends cooling, readiness -, scope -",
+        "glazing: need 58, release 30, depends steel, readiness -, scope Delegated design starts from the performance specification …",
+        "open: ST-02 structural mill order list -> steel",
+        "open: EL-05 utility fault current letter -> switchgear",
+        "open: GL-08 performance specification in the design narrative -> glazing"
+      ],
+      "reasons": [
+        "dropped Electrical switchgear scope: The reading's text for Electrical switchgear scope is not in its quote.",
+        "dropped open item 2: The reading's description for open item 2 is not in its quote."
+      ]
+    },
+    {
+      "path": "reader",
+      "name": "owner-program.pdf",
+      "result": "accepted",
+      "usage": {
+        "input": 3823,
+        "output": 1616,
+        "stop": "end_turn",
+        "model": "claude-haiku-4-5-20251001"
+      },
+      "keys": [
+        "program; project Summit Office Development; job -; location 1180 Kestrel Parkway, Summit Ridge, Colorado; owner Summit Ridge Development LLC; architect Halstead & Pike Architects; start 2027-01-04",
+        "steel: need 48, release -, depends -, readiness schematic, scope Structural steel framing and steel deck",
+        "roofing: need 52, release -, depends steel, readiness schematic, scope Roof assembly and roof accessories",
+        "cooling: need 54, release -, depends -, readiness schematic, scope Packaged cooling equipment and air handling",
+        "switchgear: need 56, release -, depends cooling, readiness schematic, scope Main electrical switchgear and distribution",
+        "glazing: need 58, release -, depends steel, readiness schematic, scope Unitized curtain wall and storefront glazing"
+      ],
+      "reasons": []
+    },
+    {
+      "path": "reader",
+      "name": "architect-schematic-design.pdf",
+      "result": "accepted",
+      "usage": {
+        "input": 4830,
+        "output": 2424,
+        "stop": "end_turn",
+        "model": "claude-haiku-4-5-20251001"
+      },
+      "keys": [
+        "specification; project Summit Office Development; job -; location -; owner -; architect Halstead & Pike Architects; start 2027-01-04",
+        "steel: need -, release -, depends -, readiness schematic, scope ASTM A992 wide-flange shapes, ASTM A1085 hollow structural …",
+        "roofing: need -, release -, depends -, readiness schematic, scope -",
+        "cooling: need -, release -, depends -, readiness schematic, scope -",
+        "switchgear: need -, release -, depends -, readiness schematic, scope -",
+        "glazing: need -, release -, depends -, readiness -, scope -",
+        "open: GI-01 Final geotechnical report, owed by Owner (geotech) in project week 8 -> -",
+        "open: ST-02 Column and beam sizing and mill order list, owed by Structural engineer in project week 12 -> steel",
+        "open: ST-03 Connection design criteria, owed by Structural engineer in project week 16 -> steel,roofing",
+        "open: EL-05 Utility fault current and service letter, owed by Owner (utility) in project week 18 -> switchgear",
+        "open: ME-04 Cooling load calculation and selections, owed by MEP engineer in project week 20 -> cooling,switchgear",
+        "open: EN-06 Owner acceptance of glazing SHGC and U, owed by Owner in project week 22 -> glazing,cooling",
+        "open: RO-07 Curb, dunnage and screen criteria, owed by Structural engineer in project week 22 -> roofing,cooling",
+        "open: GL-08 Curtain wall performance spec and mock-up, owed by Architect in project week 24 -> glazing",
+        "open: ME-09 Condenser water and remote cooling routing, owed by MEP engineer in project week 24 -> cooling"
+      ],
+      "reasons": [
+        "dropped Structural steel need-by: The reading's week for Structural steel need-by date is not stated as a week in its quote.",
+        "dropped Roofing scope: The reading's text for Roofing scope is not in its quote.",
+        "dropped Roofing need-by: The reading's week for Roofing need-by date is not stated as a week in its quote.",
+        "dropped Cooling scope: The reading's text for Cooling scope is not in its quote.",
+        "dropped Cooling need-by: The reading's week for Cooling need-by date is not stated as a week in its quote.",
+        "dropped Switchgear scope: The reading's text for Switchgear scope is not in its quote.",
+        "dropped Switchgear need-by: The reading's week for Switchgear need-by date is not stated as a week in its quote.",
+        "dropped Glazing scope: The reading's text for Glazing scope is not in its quote.",
+        "dropped Glazing need-by: The reading's week for Glazing need-by date is not stated as a week in its quote.",
+        "dropped Glazing readiness: state: Invalid option: expected one of \"not_started\"|\"schematic\"|\"design_development\"|\"ready_for_pricing\""
+      ]
+    },
+    {
+      "path": "email",
+      "name": "project-email",
+      "result": "accepted",
+      "usage": {
+        "input": 1261,
+        "output": 399,
+        "stop": "end_turn",
+        "model": "claude-sonnet-4-6"
+      },
+      "reasons": [
+        "dropped scope: Unsupported citation"
+      ],
+      "keys": [
+        "project_name: provisional [\"Summit Office Development\"]",
+        "job_reference: provisional [\"SUM-104\"]",
+        "location: provisional [\"1180 Kestrel Parkway, Summit Ridge, Colorado\"]",
+        "project_stage: provisional [\"Schematic design, about 60 percent complete\"]"
+      ]
+    },
+    {
+      "path": "replies",
+      "name": "glazing-decline",
+      "result": "accepted",
+      "usage": {
+        "input": 716,
+        "output": 89,
+        "stop": "end_turn",
+        "model": "claude-sonnet-4-6"
+      },
+      "reasons": [],
+      "keys": [
+        "unit_price: unknown []",
+        "lead_weeks: unknown []",
+        "certainty: uncertain [null]"
+      ]
+    },
+    {
+      "path": "replies",
+      "name": "glazing-decline.followup",
+      "result": "accepted",
+      "usage": {
+        "input": 778,
+        "output": 43,
+        "stop": "end_turn",
+        "model": "claude-sonnet-4-6"
+      },
+      "reasons": [],
+      "keys": [
+        "unit_price: unknown []",
+        "lead_weeks: unknown []"
+      ]
+    },
+    {
+      "path": "replies",
+      "name": "mechanical-design-readiness",
+      "result": "accepted",
+      "usage": {
+        "input": 986,
+        "output": 329,
+        "stop": "end_turn",
+        "model": "claude-sonnet-4-6"
+      },
+      "reasons": [
+        "dropped fact 5: Unsupported proposed value"
+      ],
+      "keys": [
+        "lead_weeks: unresolved [30]",
+        "lead_basis: unresolved [\"from receipt of approved equipment submittals and the released cooling load calculation\"]",
+        "certainty: unresolved [\"estimate\"]",
+        "exclusions: unresolved [\"rigging and crane; final piping and duct connections; controls integration by the BAS vendor; electrical power wiring; roof curbs and dunnage\"]"
+      ]
+    },
+    {
+      "path": "replies",
+      "name": "mechanical-design-readiness.followup",
+      "result": "accepted",
+      "usage": {
+        "input": 1048,
+        "output": 647,
+        "stop": "end_turn",
+        "model": "claude-sonnet-4-6"
+      },
+      "reasons": [
+        "dropped fact 6: Unsupported proposed value"
+      ],
+      "keys": [
+        "lead_weeks: uncertain [30]",
+        "lead_basis: unresolved [\"from receipt of approved equipment submittals and the released cooling load calculation\"]",
+        "certainty: unresolved [\"estimate\"]",
+        "exclusions: unresolved [\"rigging and crane; final piping and duct connections; controls integration by the BAS vendor; electrical power wiring; roof curbs and dunnage\"]",
+        "scope: unresolved [\"520 tons of cooling: four packaged rooftop units at 90 tons each for Levels 3–9, and a 160-ton air-cooled chiller with two 40-ton modules for Levels 1–2, electrical rooms, and telecom rooms\",\"520 tons of cooling: four packaged rooftop units at 90 tons each for Levels 3–9, and a 160-ton air-cooled chiller with two 40-ton modules for Levels 1–2, electrical rooms, and telecom rooms\"]"
+      ]
+    },
+    {
+      "path": "replies",
+      "name": "roofing-initial",
+      "result": "accepted",
+      "usage": {
+        "input": 780,
+        "output": 537,
+        "stop": "end_turn",
+        "model": "claude-sonnet-4-6"
+      },
+      "reasons": [],
+      "keys": [
+        "scope: unresolved [\"60-mil TPO over polyiso with tapered crickets at the podium and terrace roofs, 30-year system warranty\"]",
+        "lead_weeks: uncertain [22]",
+        "lead_basis: unresolved [\"from approved shop drawings and receipt of the curb and dunnage details\"]",
+        "certainty: unresolved [\"estimate\"]",
+        "unit_price: uncertain [\"14\"]",
+        "price_currency: unresolved [\"USD\"]",
+        "price_basis: unresolved [\"per square foot\"]",
+        "exclusions: unresolved [\"structural steel and deck; roof curbs and dunnage; roof screen; lightning protection; terrace pavers\"]"
+      ]
+    },
+    {
+      "path": "replies",
+      "name": "roofing-initial.followup",
+      "result": "accepted",
+      "usage": {
+        "input": 842,
+        "output": 570,
+        "stop": "end_turn",
+        "model": "claude-sonnet-4-6"
+      },
+      "reasons": [],
+      "keys": [
+        "lead_weeks: uncertain [22]",
+        "lead_basis: unresolved [\"from approved shop drawings and receipt of the curb and dunnage details\"]",
+        "certainty: unresolved [\"estimate\"]",
+        "unit_price: uncertain [\"14\"]",
+        "price_currency: unresolved [\"USD\"]",
+        "price_basis: unresolved [\"per square foot\"]",
+        "exclusions: unresolved [\"structural steel and deck; roof curbs and dunnage; roof screen; lightning protection; terrace pavers\"]",
+        "scope: unresolved [\"60-mil TPO over polyiso with tapered crickets at the podium and terrace roofs, 30-year system warranty\"]"
+      ]
+    },
+    {
+      "path": "replies",
+      "name": "steel-a-alternate-confirmed",
+      "result": "accepted",
+      "usage": {
+        "input": 920,
+        "output": 611,
+        "stop": "end_turn",
+        "model": "claude-sonnet-4-6"
+      },
+      "reasons": [],
+      "keys": [
+        "scope: unresolved [\"W14 columns and plate girders per current mill order list for SUM-104\",\"W14 columns and plate girders per current mill order list for SUM-104\"]",
+        "lead_weeks: uncertain [36]",
+        "lead_basis: unresolved [\"from release of approved shop drawings and mill order placement\"]",
+        "certainty: unresolved [\"estimate\"]",
+        "unit_price: uncertain [\"1325\"]",
+        "price_currency: unresolved [\"USD\"]",
+        "price_basis: unresolved [\"per ton\"]",
+        "exclusions: unresolved [\"shop priming; delivery; galvanizing; freight beyond the mill gate\",\"shop priming; delivery; galvanizing; freight beyond the mill gate\"]"
+      ]
+    },
+    {
+      "path": "replies",
+      "name": "steel-a-alternate-confirmed.followup",
+      "result": "accepted",
+      "usage": {
+        "input": 982,
+        "output": 697,
+        "stop": "end_turn",
+        "model": "claude-sonnet-4-6"
+      },
+      "reasons": [
+        "dropped fact 9: Unsupported proposed value"
+      ],
+      "keys": [
+        "scope: unresolved [\"Alternate mill position for SUM-104, covering W14 columns and plate girders on current mill order list\",\"Alternate mill position for SUM-104, covering W14 columns and plate girders on current mill order list\"]",
+        "lead_weeks: uncertain [36]",
+        "lead_basis: unresolved [\"from release of approved shop drawings and mill order placement\"]",
+        "certainty: unresolved [\"estimate\"]",
+        "unit_price: uncertain [\"1325\"]",
+        "price_currency: unresolved [\"USD\"]",
+        "price_basis: unresolved [\"per ton\"]",
+        "exclusions: unresolved [\"shop priming; delivery; galvanizing; freight beyond the mill gate\",\"shop priming; delivery; galvanizing; freight beyond the mill gate\"]"
+      ]
+    },
+    {
+      "path": "replies",
+      "name": "steel-a-alternate-mill",
+      "result": "accepted",
+      "usage": {
+        "input": 733,
+        "output": 530,
+        "stop": "end_turn",
+        "model": "claude-sonnet-4-6"
+      },
+      "reasons": [
+        "dropped unit_price: An amount that adjusts another price is not a unit price",
+        "dropped price_currency: no unit price to describe",
+        "dropped price_basis: no unit price to describe"
+      ],
+      "keys": [
+        "scope: unresolved [\"Alternate mill route for structural members not requiring galvanizing\"]",
+        "lead_weeks: uncertain [36,36]",
+        "lead_basis: unresolved [\"ex-works\"]",
+        "certainty: uncertain [null]",
+        "exclusions: unresolved [\"No shop priming; galvanizing not available at alternate mill — members requiring galvanizing sourced from primary mill on 40-week position\"]"
+      ]
+    },
+    {
+      "path": "replies",
+      "name": "steel-a-alternate-mill.followup",
+      "result": "accepted",
+      "usage": {
+        "input": 795,
+        "output": 498,
+        "stop": "end_turn",
+        "model": "claude-sonnet-4-6"
+      },
+      "reasons": [
+        "dropped unit_price: An amount that adjusts another price is not a unit price",
+        "dropped price_currency: no unit price to describe",
+        "dropped price_basis: no unit price to describe"
+      ],
+      "keys": [
+        "lead_weeks: uncertain [36,36]",
+        "lead_basis: unresolved [\"ex-works, alternate mill, non-galvanized members only\"]",
+        "certainty: uncertain [null]",
+        "exclusions: unresolved [\"Galvanizing not available at alternate mill; members requiring galvanizing come from primary mill on 40-week position\"]"
+      ]
+    },
+    {
+      "path": "replies",
+      "name": "steel-a-initial",
+      "result": "accepted",
+      "usage": {
+        "input": 878,
+        "output": 505,
+        "stop": "end_turn",
+        "model": "claude-sonnet-4-6"
+      },
+      "reasons": [],
+      "keys": [
+        "lead_weeks: unresolved [34]",
+        "lead_basis: unresolved [\"from release of approved shop drawings and mill order placement\"]",
+        "certainty: unresolved [\"estimate\"]",
+        "unit_price: uncertain [\"1240\",\"1240\"]",
+        "price_currency: unresolved [\"USD\",\"USD\"]",
+        "price_basis: unresolved [\"per ton\",\"per ton\"]",
+        "scope: unresolved [\"Shop priming, mill order management, AISC certified fabrication, delivery within 150 miles\"]",
+        "exclusions: unresolved [\"Erection labor and crane; connection design and detail drawings; fireproofing; freight beyond 150 miles of Delta yard\"]"
+      ]
+    },
+    {
+      "path": "replies",
+      "name": "steel-a-initial.followup",
+      "result": "accepted",
+      "usage": {
+        "input": 940,
+        "output": 502,
+        "stop": "end_turn",
+        "model": "claude-sonnet-4-6"
+      },
+      "reasons": [],
+      "keys": [
+        "lead_weeks: unresolved [34]",
+        "lead_basis: unresolved [\"from release of approved shop drawings and mill order placement\"]",
+        "certainty: unresolved [\"estimate\"]",
+        "unit_price: uncertain [\"1240\",\"1240\"]",
+        "price_currency: unresolved [\"USD\",\"USD\"]",
+        "price_basis: unresolved [\"per ton\",\"per ton\"]",
+        "scope: unresolved [\"Shop priming, mill order management, AISC certified fabrication, delivery within 150 miles\"]",
+        "exclusions: unresolved [\"Erection labor and crane; connection design and detail drawings; fireproofing; freight beyond 150 miles of Delta yard\"]"
+      ]
+    },
+    {
+      "path": "replies",
+      "name": "steel-a-revised-lead",
+      "result": "accepted",
+      "usage": {
+        "input": 961,
+        "output": 521,
+        "stop": "end_turn",
+        "model": "claude-sonnet-4-6"
+      },
+      "reasons": [],
+      "keys": [
+        "lead_weeks: unresolved [40]",
+        "lead_basis: unresolved [\"from release of approved shop drawings and mill order placement\"]",
+        "certainty: unresolved [\"estimate\",\"estimate\"]",
+        "unit_price: unresolved [\"1240\"]",
+        "price_currency: unresolved [\"USD\"]",
+        "price_basis: unresolved [\"per ton\"]",
+        "scope: uncertain [\"Alternate mill route: 36-week lead, ex-works, no shop priming, +USD 85 per ton, no galvanizing\"]",
+        "exclusions: unresolved [\"Alternate mill route excludes shop priming and galvanizing\"]"
+      ]
+    },
+    {
+      "path": "replies",
+      "name": "steel-a-revised-lead.followup",
+      "result": "accepted",
+      "usage": {
+        "input": 1023,
+        "output": 640,
+        "stop": "end_turn",
+        "model": "claude-sonnet-4-6"
+      },
+      "reasons": [
+        "dropped supplier_schedule_assertion: Duplicate proposed field"
+      ],
+      "keys": [
+        "scope: unresolved [\"W14 columns and plate girders, SUM-104\"]",
+        "lead_weeks: unresolved [40]",
+        "lead_basis: unresolved [\"from release of approved shop drawings and mill order placement\"]",
+        "certainty: unresolved [\"estimate\"]",
+        "exclusions: unresolved [\"Alternate mill route: no shop priming; galvanizing not available\"]",
+        "unit_price: unresolved [\"1240\"]",
+        "price_currency: unresolved [\"USD\"]",
+        "price_basis: unresolved [\"per ton\"]",
+        "supplier_schedule_assertion: unresolved [\"Alternate mill can hold a 36-week rolling position if mill order is placed within 10 business days; subject to mill confirmation\"]"
+      ]
+    },
+    {
+      "path": "replies",
+      "name": "steel-b-initial",
+      "result": "accepted",
+      "usage": {
+        "input": 866,
+        "output": 451,
+        "stop": "end_turn",
+        "model": "claude-sonnet-4-6"
+      },
+      "reasons": [],
+      "keys": [
+        "scope: unresolved [\"Erection labor and crane, connection design and detail drawings, shop priming, AISC certified fabrication\"]",
+        "lead_weeks: unresolved [32]",
+        "lead_basis: unresolved [\"from contract execution, on the rolling slot we are holding to week 20\"]",
+        "certainty: unresolved [\"estimate\"]",
+        "unit_price: unresolved [\"1380\",\"1380\"]",
+        "price_currency: unresolved [\"USD\",\"USD\"]",
+        "price_basis: unresolved [\"per ton\",\"per ton\"]",
+        "exclusions: unresolved [\"Fireproofing; freight; engineering beyond connection design; permits\"]"
+      ]
+    },
+    {
+      "path": "replies",
+      "name": "steel-b-initial.followup",
+      "result": "accepted",
+      "usage": {
+        "input": 928,
+        "output": 568,
+        "stop": "end_turn",
+        "model": "claude-sonnet-4-6"
+      },
+      "reasons": [],
+      "keys": [
+        "scope: unresolved [\"Erection labor and crane, connection design and detail drawings, shop priming, AISC certified fabrication\"]",
+        "lead_weeks: uncertain [32]",
+        "lead_basis: unresolved [\"from contract execution, on the rolling slot we are holding to week 20\"]",
+        "certainty: unresolved [\"estimate\"]",
+        "unit_price: uncertain [\"1380\",\"1380\"]",
+        "price_currency: unresolved [\"USD\",\"USD\"]",
+        "price_basis: unresolved [\"per ton\",\"per ton\"]",
+        "exclusions: unresolved [\"Fireproofing; freight; engineering beyond connection design; permits\"]",
+        "supplier_schedule_assertion: unresolved [\"Supplier states they can start connection design as soon as the structural engineer issues the criteria\"]"
+      ]
+    },
+    {
+      "path": "replies",
+      "name": "switchgear-initial",
+      "result": "accepted",
+      "usage": {
+        "input": 759,
+        "output": 375,
+        "stop": "end_turn",
+        "model": "claude-sonnet-4-6"
+      },
+      "reasons": [],
+      "keys": [
+        "lead_weeks: uncertain [30,30]",
+        "lead_basis: unresolved [\"from release of the approved single-line diagram and receipt of the utility fault current letter\"]",
+        "certainty: unresolved [\"estimate\"]",
+        "scope: unresolved [\"2 x 2,500 kVA service with a dual-ended main-tie-main lineup\"]",
+        "exclusions: unresolved [\"installation labor; conduit and wire; generator and its paralleling gear; commissioning by the electrical contractor\"]"
+      ]
+    },
+    {
+      "path": "replies",
+      "name": "switchgear-initial.followup",
+      "result": "accepted",
+      "usage": {
+        "input": 821,
+        "output": 388,
+        "stop": "end_turn",
+        "model": "claude-sonnet-4-6"
+      },
+      "reasons": [],
+      "keys": [
+        "lead_weeks: uncertain [30,30]",
+        "lead_basis: unresolved [\"from release of the approved single-line diagram and receipt of the utility fault current letter\"]",
+        "certainty: unresolved [\"estimate\"]",
+        "scope: unresolved [\"2 x 2,500 kVA service with a dual-ended main-tie-main lineup\"]",
+        "exclusions: unresolved [\"installation labor; conduit and wire; generator and its paralleling gear; commissioning by the electrical contractor\"]"
+      ]
+    },
+    {
+      "path": "research",
+      "name": "steel-lead-time",
+      "result": "accepted",
+      "usage": {
+        "input": 11897,
+        "output": 860,
+        "stop": "end_turn",
+        "model": "claude-sonnet-4-6"
+      },
+      "keys": [
+        "Published sources from late 2025 through late 2026 show wide-flange structural steel lead times spa… <www.brownstrauss.com, hoar.com, www.buildwcg.com>",
+        "gap: No source confirmed lead times specific to the Summit Office Development (SUM-104) project location or its sp…",
+        "gap: Steel deck lead times were not addressed by the search results and remain unestablished for this package scop…",
+        "gap: No fabricator-specific or distributor-confirmed lead time was available for the project's need-by Week 48 tar…"
+      ],
+      "reasons": []
+    }
+  ],
+  "expectations": [
+    {
+      "name": "register: the five packages under one set of codes",
+      "ok": true,
+      "detail": "cooling,glazing,roofing,steel,switchgear"
+    },
+    {
+      "name": "register: cooling required-on-site week",
+      "ok": true,
+      "detail": "54"
+    },
+    {
+      "name": "register: cooling release week",
+      "ok": true,
+      "detail": "24"
+    },
+    {
+      "name": "register: glazing required-on-site week",
+      "ok": true,
+      "detail": "58"
+    },
+    {
+      "name": "register: glazing release week",
+      "ok": true,
+      "detail": "30"
+    },
+    {
+      "name": "register: roofing required-on-site week",
+      "ok": true,
+      "detail": "52"
+    },
+    {
+      "name": "register: roofing release week",
+      "ok": true,
+      "detail": "30"
+    },
+    {
+      "name": "register: steel required-on-site week",
+      "ok": true,
+      "detail": "48"
+    },
+    {
+      "name": "register: steel release week",
+      "ok": true,
+      "detail": "16"
+    },
+    {
+      "name": "register: switchgear required-on-site week",
+      "ok": true,
+      "detail": "56"
+    },
+    {
+      "name": "register: switchgear release week",
+      "ok": true,
+      "detail": "26"
+    },
+    {
+      "name": "register: roofing depends on steel",
+      "ok": true,
+      "detail": "steel"
+    },
+    {
+      "name": "register: start date",
+      "ok": true,
+      "detail": "2027-01-04"
+    },
+    {
+      "name": "register: project name",
+      "ok": true,
+      "detail": "Summit Office Development"
+    },
+    {
+      "name": "register: location",
+      "ok": true,
+      "detail": "1180 Kestrel Parkway, Summit Ridge, Colorado"
+    },
+    {
+      "name": "register: owner",
+      "ok": true,
+      "detail": "Summit Ridge Development LLC"
+    },
+    {
+      "name": "register: architect",
+      "ok": true,
+      "detail": "Halstead & Pike Architects"
+    },
+    {
+      "name": "register: no document control number as the job reference",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "register: all nine open design items the documents list, each with an owner and a week",
+      "ok": true,
+      "detail": "9,9"
+    },
+    {
+      "name": "register: ST-02 owed by the structural engineer in week 12",
+      "ok": true,
+      "detail": "structural engineer,12"
+    },
+    {
+      "name": "email: project name",
+      "ok": true,
+      "detail": "Summit Office Development"
+    },
+    {
+      "name": "email: job reference",
+      "ok": true,
+      "detail": "SUM-104"
+    },
+    {
+      "name": "email: identity is source-backed",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply glazing-decline: certainty quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply glazing-decline: lead weeks",
+      "ok": true,
+      "detail": "null"
+    },
+    {
+      "name": "reply glazing-decline: certainty",
+      "ok": true,
+      "detail": "null"
+    },
+    {
+      "name": "reply glazing-decline: unit price",
+      "ok": true,
+      "detail": "null"
+    },
+    {
+      "name": "reply glazing-decline.followup: lead weeks",
+      "ok": true,
+      "detail": "null"
+    },
+    {
+      "name": "reply glazing-decline.followup: certainty",
+      "ok": true,
+      "detail": "null"
+    },
+    {
+      "name": "reply glazing-decline.followup: unit price",
+      "ok": true,
+      "detail": "null"
+    },
+    {
+      "name": "reply mechanical-design-readiness: lead_weeks quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply mechanical-design-readiness: lead_weeks 30 is in its quote",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply mechanical-design-readiness: lead_basis quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply mechanical-design-readiness: certainty quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply mechanical-design-readiness: exclusions quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply mechanical-design-readiness: lead weeks",
+      "ok": true,
+      "detail": "30"
+    },
+    {
+      "name": "reply mechanical-design-readiness: certainty",
+      "ok": true,
+      "detail": "estimate"
+    },
+    {
+      "name": "reply mechanical-design-readiness: unit price",
+      "ok": true,
+      "detail": "null"
+    },
+    {
+      "name": "reply mechanical-design-readiness: lead basis is the supplier's wording",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply mechanical-design-readiness.followup: lead_weeks quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply mechanical-design-readiness.followup: lead_weeks 30 is in its quote",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply mechanical-design-readiness.followup: lead_basis quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply mechanical-design-readiness.followup: certainty quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply mechanical-design-readiness.followup: exclusions quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply mechanical-design-readiness.followup: scope quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply mechanical-design-readiness.followup: scope quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply mechanical-design-readiness.followup: lead weeks",
+      "ok": true,
+      "detail": "30"
+    },
+    {
+      "name": "reply mechanical-design-readiness.followup: certainty",
+      "ok": true,
+      "detail": "estimate"
+    },
+    {
+      "name": "reply mechanical-design-readiness.followup: unit price",
+      "ok": true,
+      "detail": "null"
+    },
+    {
+      "name": "reply mechanical-design-readiness.followup: lead basis is the supplier's wording",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply roofing-initial: scope quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply roofing-initial: lead_weeks quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply roofing-initial: lead_weeks 22 is in its quote",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply roofing-initial: lead_basis quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply roofing-initial: certainty quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply roofing-initial: unit_price quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply roofing-initial: unit_price 14 is in its quote",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply roofing-initial: price_currency quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply roofing-initial: price_basis quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply roofing-initial: exclusions quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply roofing-initial: lead weeks",
+      "ok": true,
+      "detail": "22"
+    },
+    {
+      "name": "reply roofing-initial: certainty",
+      "ok": true,
+      "detail": "estimate"
+    },
+    {
+      "name": "reply roofing-initial: unit price",
+      "ok": true,
+      "detail": "14"
+    },
+    {
+      "name": "reply roofing-initial: currency",
+      "ok": true,
+      "detail": "USD"
+    },
+    {
+      "name": "reply roofing-initial: price basis",
+      "ok": true,
+      "detail": "per square foot"
+    },
+    {
+      "name": "reply roofing-initial.followup: lead_weeks quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply roofing-initial.followup: lead_weeks 22 is in its quote",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply roofing-initial.followup: lead_basis quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply roofing-initial.followup: certainty quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply roofing-initial.followup: unit_price quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply roofing-initial.followup: unit_price 14 is in its quote",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply roofing-initial.followup: price_currency quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply roofing-initial.followup: price_basis quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply roofing-initial.followup: exclusions quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply roofing-initial.followup: scope quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply roofing-initial.followup: lead weeks",
+      "ok": true,
+      "detail": "22"
+    },
+    {
+      "name": "reply roofing-initial.followup: certainty",
+      "ok": true,
+      "detail": "estimate"
+    },
+    {
+      "name": "reply roofing-initial.followup: unit price",
+      "ok": true,
+      "detail": "14"
+    },
+    {
+      "name": "reply roofing-initial.followup: currency",
+      "ok": true,
+      "detail": "USD"
+    },
+    {
+      "name": "reply roofing-initial.followup: price basis",
+      "ok": true,
+      "detail": "per square foot"
+    },
+    {
+      "name": "reply steel-a-alternate-confirmed: scope quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-alternate-confirmed: scope quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-alternate-confirmed: lead_weeks quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-alternate-confirmed: lead_weeks 36 is in its quote",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-alternate-confirmed: lead_basis quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-alternate-confirmed: certainty quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-alternate-confirmed: unit_price quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-alternate-confirmed: unit_price 1325 is in its quote",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-alternate-confirmed: price_currency quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-alternate-confirmed: price_basis quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-alternate-confirmed: exclusions quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-alternate-confirmed: exclusions quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-alternate-confirmed: lead weeks",
+      "ok": true,
+      "detail": "36"
+    },
+    {
+      "name": "reply steel-a-alternate-confirmed: certainty",
+      "ok": true,
+      "detail": "estimate"
+    },
+    {
+      "name": "reply steel-a-alternate-confirmed: unit price",
+      "ok": true,
+      "detail": "1325"
+    },
+    {
+      "name": "reply steel-a-alternate-confirmed: currency",
+      "ok": true,
+      "detail": "USD"
+    },
+    {
+      "name": "reply steel-a-alternate-confirmed: price basis",
+      "ok": true,
+      "detail": "per ton"
+    },
+    {
+      "name": "reply steel-a-alternate-confirmed.followup: scope quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-alternate-confirmed.followup: scope quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-alternate-confirmed.followup: lead_weeks quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-alternate-confirmed.followup: lead_weeks 36 is in its quote",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-alternate-confirmed.followup: lead_basis quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-alternate-confirmed.followup: certainty quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-alternate-confirmed.followup: unit_price quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-alternate-confirmed.followup: unit_price 1325 is in its quote",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-alternate-confirmed.followup: price_currency quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-alternate-confirmed.followup: price_basis quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-alternate-confirmed.followup: exclusions quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-alternate-confirmed.followup: exclusions quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-alternate-confirmed.followup: lead weeks",
+      "ok": true,
+      "detail": "36"
+    },
+    {
+      "name": "reply steel-a-alternate-confirmed.followup: certainty",
+      "ok": true,
+      "detail": "estimate"
+    },
+    {
+      "name": "reply steel-a-alternate-confirmed.followup: unit price",
+      "ok": true,
+      "detail": "1325"
+    },
+    {
+      "name": "reply steel-a-alternate-confirmed.followup: currency",
+      "ok": true,
+      "detail": "USD"
+    },
+    {
+      "name": "reply steel-a-alternate-confirmed.followup: price basis",
+      "ok": true,
+      "detail": "per ton"
+    },
+    {
+      "name": "reply steel-a-alternate-mill: scope quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-alternate-mill: lead_weeks quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-alternate-mill: lead_weeks 36 is in its quote",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-alternate-mill: lead_weeks quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-alternate-mill: lead_weeks 36 is in its quote",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-alternate-mill: lead_basis quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-alternate-mill: certainty quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-alternate-mill: exclusions quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-alternate-mill: lead weeks",
+      "ok": true,
+      "detail": "36"
+    },
+    {
+      "name": "reply steel-a-alternate-mill: unit price",
+      "ok": true,
+      "detail": "null"
+    },
+    {
+      "name": "reply steel-a-alternate-mill: 36 weeks is never a commitment",
+      "ok": true,
+      "detail": "false,false"
+    },
+    {
+      "name": "reply steel-a-alternate-mill: the condition on the 36 weeks is carried",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-alternate-mill: the need for the mill's written confirmation is carried",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-alternate-mill.followup: lead_weeks quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-alternate-mill.followup: lead_weeks 36 is in its quote",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-alternate-mill.followup: lead_weeks quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-alternate-mill.followup: lead_weeks 36 is in its quote",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-alternate-mill.followup: lead_basis quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-alternate-mill.followup: certainty quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-alternate-mill.followup: exclusions quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-alternate-mill.followup: lead weeks",
+      "ok": true,
+      "detail": "36"
+    },
+    {
+      "name": "reply steel-a-alternate-mill.followup: unit price",
+      "ok": true,
+      "detail": "null"
+    },
+    {
+      "name": "reply steel-a-alternate-mill.followup: certainty is never a commitment",
+      "ok": true,
+      "detail": "false"
+    },
+    {
+      "name": "reply steel-a-alternate-mill.followup: no add-on taken for a unit price",
+      "ok": true,
+      "detail": "false"
+    },
+    {
+      "name": "reply steel-a-initial: lead_weeks quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-initial: lead_weeks 34 is in its quote",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-initial: lead_basis quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-initial: certainty quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-initial: unit_price quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-initial: unit_price 1240 is in its quote",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-initial: unit_price quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-initial: unit_price 1240 is in its quote",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-initial: price_currency quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-initial: price_currency quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-initial: price_basis quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-initial: price_basis quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-initial: scope quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-initial: exclusions quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-initial: lead weeks",
+      "ok": true,
+      "detail": "34"
+    },
+    {
+      "name": "reply steel-a-initial: certainty",
+      "ok": true,
+      "detail": "estimate"
+    },
+    {
+      "name": "reply steel-a-initial: unit price",
+      "ok": true,
+      "detail": "1240"
+    },
+    {
+      "name": "reply steel-a-initial: currency",
+      "ok": true,
+      "detail": "USD"
+    },
+    {
+      "name": "reply steel-a-initial: price basis",
+      "ok": true,
+      "detail": "per ton"
+    },
+    {
+      "name": "reply steel-a-initial: lead basis is the supplier's wording",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-initial.followup: lead_weeks quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-initial.followup: lead_weeks 34 is in its quote",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-initial.followup: lead_basis quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-initial.followup: certainty quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-initial.followup: unit_price quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-initial.followup: unit_price 1240 is in its quote",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-initial.followup: unit_price quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-initial.followup: unit_price 1240 is in its quote",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-initial.followup: price_currency quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-initial.followup: price_currency quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-initial.followup: price_basis quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-initial.followup: price_basis quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-initial.followup: scope quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-initial.followup: exclusions quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-initial.followup: lead weeks",
+      "ok": true,
+      "detail": "34"
+    },
+    {
+      "name": "reply steel-a-initial.followup: certainty",
+      "ok": true,
+      "detail": "estimate"
+    },
+    {
+      "name": "reply steel-a-initial.followup: unit price",
+      "ok": true,
+      "detail": "1240"
+    },
+    {
+      "name": "reply steel-a-initial.followup: currency",
+      "ok": true,
+      "detail": "USD"
+    },
+    {
+      "name": "reply steel-a-initial.followup: price basis",
+      "ok": true,
+      "detail": "per ton"
+    },
+    {
+      "name": "reply steel-a-initial.followup: lead basis is the supplier's wording",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-revised-lead: lead_weeks quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-revised-lead: lead_weeks 40 is in its quote",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-revised-lead: lead_basis quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-revised-lead: certainty quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-revised-lead: certainty quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-revised-lead: unit_price quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-revised-lead: unit_price 1240 is in its quote",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-revised-lead: price_currency quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-revised-lead: price_basis quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-revised-lead: scope quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-revised-lead: exclusions quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-revised-lead: lead weeks",
+      "ok": true,
+      "detail": "40"
+    },
+    {
+      "name": "reply steel-a-revised-lead: certainty",
+      "ok": true,
+      "detail": "estimate"
+    },
+    {
+      "name": "reply steel-a-revised-lead: unit price",
+      "ok": true,
+      "detail": "1240"
+    },
+    {
+      "name": "reply steel-a-revised-lead: currency",
+      "ok": true,
+      "detail": "USD"
+    },
+    {
+      "name": "reply steel-a-revised-lead: price basis",
+      "ok": true,
+      "detail": "per ton"
+    },
+    {
+      "name": "reply steel-a-revised-lead.followup: scope quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-revised-lead.followup: lead_weeks quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-revised-lead.followup: lead_weeks 40 is in its quote",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-revised-lead.followup: lead_basis quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-revised-lead.followup: certainty quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-revised-lead.followup: exclusions quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-revised-lead.followup: unit_price quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-revised-lead.followup: unit_price 1240 is in its quote",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-revised-lead.followup: price_currency quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-revised-lead.followup: price_basis quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-revised-lead.followup: supplier_schedule_assertion quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-a-revised-lead.followup: lead weeks",
+      "ok": true,
+      "detail": "40"
+    },
+    {
+      "name": "reply steel-a-revised-lead.followup: certainty",
+      "ok": true,
+      "detail": "estimate"
+    },
+    {
+      "name": "reply steel-a-revised-lead.followup: unit price",
+      "ok": true,
+      "detail": "1240"
+    },
+    {
+      "name": "reply steel-a-revised-lead.followup: currency",
+      "ok": true,
+      "detail": "USD"
+    },
+    {
+      "name": "reply steel-a-revised-lead.followup: price basis",
+      "ok": true,
+      "detail": "per ton"
+    },
+    {
+      "name": "reply steel-b-initial: scope quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-b-initial: lead_weeks quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-b-initial: lead_weeks 32 is in its quote",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-b-initial: lead_basis quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-b-initial: certainty quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-b-initial: unit_price quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-b-initial: unit_price 1380 is in its quote",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-b-initial: unit_price quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-b-initial: unit_price 1380 is in its quote",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-b-initial: price_currency quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-b-initial: price_currency quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-b-initial: price_basis quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-b-initial: price_basis quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-b-initial: exclusions quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-b-initial: lead weeks",
+      "ok": true,
+      "detail": "32"
+    },
+    {
+      "name": "reply steel-b-initial: certainty",
+      "ok": true,
+      "detail": "estimate"
+    },
+    {
+      "name": "reply steel-b-initial: unit price",
+      "ok": true,
+      "detail": "1380"
+    },
+    {
+      "name": "reply steel-b-initial: currency",
+      "ok": true,
+      "detail": "USD"
+    },
+    {
+      "name": "reply steel-b-initial: price basis",
+      "ok": true,
+      "detail": "per ton"
+    },
+    {
+      "name": "reply steel-b-initial: lead basis is the supplier's wording",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-b-initial.followup: scope quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-b-initial.followup: lead_weeks quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-b-initial.followup: lead_weeks 32 is in its quote",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-b-initial.followup: lead_basis quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-b-initial.followup: certainty quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-b-initial.followup: unit_price quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-b-initial.followup: unit_price 1380 is in its quote",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-b-initial.followup: unit_price quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-b-initial.followup: unit_price 1380 is in its quote",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-b-initial.followup: price_currency quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-b-initial.followup: price_currency quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-b-initial.followup: price_basis quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-b-initial.followup: price_basis quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-b-initial.followup: exclusions quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-b-initial.followup: supplier_schedule_assertion quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply steel-b-initial.followup: lead weeks",
+      "ok": true,
+      "detail": "32"
+    },
+    {
+      "name": "reply steel-b-initial.followup: certainty",
+      "ok": true,
+      "detail": "estimate"
+    },
+    {
+      "name": "reply steel-b-initial.followup: unit price",
+      "ok": true,
+      "detail": "1380"
+    },
+    {
+      "name": "reply steel-b-initial.followup: currency",
+      "ok": true,
+      "detail": "USD"
+    },
+    {
+      "name": "reply steel-b-initial.followup: price basis",
+      "ok": true,
+      "detail": "per ton"
+    },
+    {
+      "name": "reply steel-b-initial.followup: lead basis is the supplier's wording",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply switchgear-initial: lead_weeks quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply switchgear-initial: lead_weeks 30 is in its quote",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply switchgear-initial: lead_weeks quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply switchgear-initial: lead_weeks 30 is in its quote",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply switchgear-initial: lead_basis quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply switchgear-initial: certainty quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply switchgear-initial: scope quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply switchgear-initial: exclusions quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply switchgear-initial: lead weeks",
+      "ok": true,
+      "detail": "30"
+    },
+    {
+      "name": "reply switchgear-initial: certainty",
+      "ok": true,
+      "detail": "estimate"
+    },
+    {
+      "name": "reply switchgear-initial: unit price",
+      "ok": true,
+      "detail": "null"
+    },
+    {
+      "name": "reply switchgear-initial.followup: lead_weeks quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply switchgear-initial.followup: lead_weeks 30 is in its quote",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply switchgear-initial.followup: lead_weeks quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply switchgear-initial.followup: lead_weeks 30 is in its quote",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply switchgear-initial.followup: lead_basis quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply switchgear-initial.followup: certainty quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply switchgear-initial.followup: scope quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply switchgear-initial.followup: exclusions quote is in the reply",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "reply switchgear-initial.followup: lead weeks",
+      "ok": true,
+      "detail": "30"
+    },
+    {
+      "name": "reply switchgear-initial.followup: certainty",
+      "ok": true,
+      "detail": "estimate"
+    },
+    {
+      "name": "reply switchgear-initial.followup: unit price",
+      "ok": true,
+      "detail": "null"
+    },
+    {
+      "name": "research: at least one cited note",
+      "ok": true,
+      "detail": "true"
+    }
+  ]
+}

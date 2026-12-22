@@ -123,19 +123,3 @@ describe("the follow-up question reads as a general contractor's email", () => {
     expect(followupBodyText("Hello Dale,", "2027-01-04")).toBe("Hello Dale,\r\n\r\nPlease reply by 4 January 2027, or say if you cannot respond by then.");
   });
 });
-
-describe("the register download says a firm declined", () => {
-  it("writes Declined and the plain note for a package whose firm declined, with no lead time or week", async () => {
-    const { exportPilotRegisterCsv } = await import("../../src/server/live-pilot/register-csv");
-    const pkg = { code: "glazing", name: "glazing", status: "unknown", needByWeek: 58, current: null, baseline: null,
-      clock: { state: "not_requested", returnBy: null, replyReceivedAt: null }, followup: null, decision: null, readiness: null };
-    const line = { packageCode: "glazing", label: "Curtain wall and glazing", needByWeek: 58, leadWeeks: null, company: "Vireo Glazing Systems",
-      certainty: null, conditional: false, week: null, exposureWeeks: null, state: "declined" as const,
-      note: pilotCopy.work.declinedNote("Vireo Glazing Systems") };
-    const csv = exportPilotRegisterCsv({ packages: [pkg] } as never, new Map([["glazing", line.label]]), new Map([["glazing", line]]));
-    const [, row] = csv.split("\r\n");
-    expect(row).toContain("Curtain wall and glazing,Declined,58,,,Vireo Glazing Systems declined to quote this package.");
-    expect(row).toContain("No answer to chase: the firm declined");
-    expect(row).not.toMatch(/Unknown|Waiting for a lead time/);
-  });
-});

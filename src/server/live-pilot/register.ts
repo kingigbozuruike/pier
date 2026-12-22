@@ -42,8 +42,15 @@ export interface PilotPrice {
 export interface PilotOffer {
   inquiryId: string;
   company: string;
-  receivedOn: Date | null;
   leadWeeks: number | null;
+  /** This firm's own forecast: the week its lead time lands in and the weeks past the need, when it has one. */
+  week: number | null;
+  exposureWeeks: number | null;
+  /** What this firm's answer does to the schedule, in the schedule's own words. */
+  scheduleState: PilotScheduleLine["state"];
+  scheduleNote: string;
+  /** Whether a question to this firm is asked and unanswered, or drafted and waiting for approval. */
+  question: "asked" | "prepared" | null;
   /** The lead time this firm gave before its latest answer, when it has revised it. */
   previousWeeks: number | null;
   basis: string | null;
@@ -107,6 +114,9 @@ export interface PilotItem {
   id: string;
   text: string;
   who: string;
+  /** The package it is about, and what it asks, each on its own for a line that names them in a sentence. */
+  label: string;
+  subject: string;
   state: "open" | "answered";
   askedOn: Date | null;
   answeredOn: Date | null;
@@ -283,8 +293,12 @@ function offerOf(inquiry: InquiryRow, later: PilotFact[][]): PilotOffer {
   return {
     inquiryId: inquiry.id,
     company: inquiry.envelope.counterparty?.company ?? inquiry.envelope.to,
-    receivedOn: inquiry.approved_at,
     leadWeeks,
+    week: null,
+    exposureWeeks: null,
+    scheduleState: "waiting",
+    scheduleNote: pilotCopy.work.waitingLead,
+    question: null,
     previousWeeks: previousLead !== null && previousLead !== leadWeeks ? previousLead : null,
     basis,
     certainty,
@@ -339,7 +353,10 @@ function scheduleFor(inquiry: InquiryRow, label: string, pkg: { needByWeek: numb
   const forecast = tip?.result.forecast ?? null;
   const baseline = inquiry.forecast_baseline?.baseline ?? null;
   const needByWeek = baseline?.requiredWeek.value ?? pkg?.needByWeek ?? null;
-  const lead = found(tip?.evidence.leadWeeks as PilotReplyFact<number> | undefined) ?? null;
+  // The figure the firm gave is on the line even before the plan can place it: a package that waits on
+  // another still has the lead time its trade stated.
+  const lead = found(tip?.evidence.leadWeeks as PilotReplyFact<number> | undefined)
+    ?? weeks(provisional(inquiry.register?.proposal.facts, "lead_weeks"));
   const dependencyKind = baseline?.dependency.kind ?? null;
   const dependencyLabel = pkg?.dependsOn ? labels.get(pkg.dependsOn) ?? pkg.dependsOn : null;
   const base = { packageCode: inquiry.package_code ?? "", label, needByWeek, leadWeeks: lead,
@@ -427,11 +444,13 @@ export async function loadPilotWork(ctx: LiveContext, projectId: string): Promis
   const answersByPackage: PilotPackageAnswers[] = [...new Set(answered.map((inquiry) => inquiry.package_code ?? ""))]
     .map((code) => answersFor(code, label(code), answered.filter((inquiry) => (inquiry.package_code ?? "") === code), later));
   const byPackage = new Map<string, PilotScheduleLine>();
+  const lineOf = new Map<string, PilotScheduleLine>();
   for (const inquiry of answered) {
     if (!inquiry.package_code) continue;
     const line = scheduleFor(inquiry, label(inquiry.package_code), packages.get(inquiry.package_code), labels);
+    lineOf.set(inquiry.id, line);
     const existing = byPackage.get(line.packageCode);
-    if (!existing || (existing.week === null && line.week !== null)) byPackage.set(line.packageCode, line);
+    if (!existing || (existing.week === null && line.week !== null)) byPackage.set(line.packageCode, { ...line });
   }
   // A package every answering firm declined has no schedule to wait for: say so, on the card and the line.
   const declinedBy = new Map(answersByPackage.flatMap((pkg) => pkg.offers.map((offer) => [offer.inquiryId, offer.declined] as const)));
@@ -442,6 +461,23 @@ export async function loadPilotWork(ctx: LiveContext, projectId: string): Promis
       line.state = "declined";
       line.company = pkg.offers.length === 1 ? pkg.offers[0]!.company : null;
       line.note = pilotCopy.work.declinedNote(line.company);
+    }
+  }
+  // Each firm's own place on the schedule, so an answer is never read against another firm's week.
+  const asked = new Set(followups.filter((followup) => followup.approved_at !== null && followup.status !== "draft" &&
+    !answers.some((row) => row.followup_id === followup.id)).map((followup) => followup.inquiry_id));
+  const drafted = new Set(followups.filter((followup) => followup.status === "draft" && followup.approved_at === null &&
+    followup.forecast_revision_id === (inquiries.find((row) => row.id === followup.inquiry_id) && tipOf(inquiries.find((row) => row.id === followup.inquiry_id)!)?.id))
+    .map((followup) => followup.inquiry_id));
+  for (const pkg of answersByPackage) {
+    for (const offer of pkg.offers) {
+      const line = lineOf.get(offer.inquiryId);
+      if (!line) continue;
+      offer.week = line.week;
+      offer.exposureWeeks = line.exposureWeeks;
+      offer.scheduleState = offer.declined ? "declined" : line.state;
+      offer.scheduleNote = offer.declined ? pilotCopy.work.declinedNote(offer.company) : line.note;
+      offer.question = asked.has(offer.inquiryId) ? "asked" : drafted.has(offer.inquiryId) ? "prepared" : null;
     }
   }
   // A draft is only on the screen while it is written against the week the record states now.
@@ -470,6 +506,9 @@ export async function loadPilotWork(ctx: LiveContext, projectId: string): Promis
         (first) => first === first.toUpperCase() && first !== first.toLowerCase() ? first.toLowerCase() : first)]
         .filter(Boolean).join(" · "),
       who: inquiry?.envelope.counterparty?.company ?? "",
+      label: label(inquiry?.package_code ?? null),
+      subject: oneLine(followup.envelope.selection ?? "").replace(/^./,
+        (first) => first === first.toUpperCase() && first !== first.toLowerCase() ? first.toLowerCase() : first),
       state: answer ? "answered" : "open",
       askedOn: followup.approved_at,
       answeredOn: answer?.created_at ?? null,
