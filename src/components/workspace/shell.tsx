@@ -28,9 +28,11 @@ export function WorkspaceShell({
   if (pilot) {
     return (
       <div className="flex min-h-dvh flex-col">
-        <header className="flex h-13 shrink-0 items-center justify-between gap-3 border-b border-divider px-4 sm:px-6">
-          <Brand />
-          <div className="flex items-center gap-3">{railFooter}</div>
+        <header className="shrink-0 border-b border-divider bg-panel px-4 sm:px-6">
+          <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-3">
+            <Brand />
+            <div className="flex items-center gap-3">{railFooter}</div>
+          </div>
         </header>
         <main id="main" tabIndex={-1} className="flex-1 px-4 py-8 outline-none sm:px-6 lg:py-12">
           {children}

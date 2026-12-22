@@ -1,4 +1,5 @@
 import { getSessionProvider } from "@/server/auth/session";
+import type { ReactNode } from "react";
 import { formatCalendarDate, pilotCopy } from "@/server/live-pilot/copy";
 import { loadPilotView, pilotContext, requirePilotOperator } from "@/server/live-pilot/screen";
 import type { PilotNotice, PilotProject, PilotResearch, PilotView } from "@/server/live-pilot/brief";
@@ -11,9 +12,8 @@ import { PilotWatcher } from "./watcher";
 /**
  * The Live Pilot: one screen, and the one thing that needs a person on it.
  *
- * Before a project exists the screen is a single line, then one notice to approve, then the project.
- * A finished stage collapses to a line; nothing is a tab, a panel or a step to find. The email body is
- * never rendered — a person sees who wrote, which project it is and what Pier read from it.
+ * The current decision comes first. The project and its records stay on the same page.
+ * The incoming email body is never rendered.
  */
 export default async function LivePilotScreen() {
   const actor = await getSessionProvider().getActor();
@@ -27,26 +27,35 @@ export default async function LivePilotScreen() {
     : view.kind === "reading" ? pilotCopy.reading
       : view.kind === "unavailable" ? view.unavailable
         : null;
+  const project = view.kind === "project" ? view.project : null;
   return (
-    <div className="mx-auto w-full max-w-3xl">
+    <div className="mx-auto w-full max-w-6xl">
       <PilotWatcher />
-      <header className="mb-8">
-        <h1 className="text-xl font-semibold text-fg">{pilotCopy.title}</h1>
-        {line ? <p className="mt-3 text-lg text-fg">{line}</p> : null}
+      <header className={project ? "mb-4" : "mb-6"}>
+        <h1 className={project ? "text-xs font-semibold tracking-widest text-muted uppercase"
+          : "text-3xl font-semibold tracking-tight text-fg sm:text-4xl"}>{pilotCopy.title}</h1>
       </header>
-      {view.kind === "notice" && view.notice ? <Notice notice={view.notice} /> : null}
-      {view.kind === "project" && view.line ? (
-        <PendingMessage line={view.line} view={view} />
-      ) : null}
-      {view.kind === "project" && view.project
-        ? <Project project={view.project} research={view.research} work={view.work} /> : null}
-      {view.kind === "failed" && view.failure ? (
-        <div className="space-y-4">
-          <p className="text-lg text-fg">{view.failure.message}</p>
-          {view.failure.canRetry && view.failure.ref ? <RetryReading messageRef={view.failure.ref} /> : null}
+      {project ? (
+        <>
+          {view.line ? <PendingMessage line={view.line} view={view} /> : null}
+          <Project project={project} research={view.research} work={view.work} />
+        </>
+      ) : (
+        <div className="max-w-2xl">
+          {line ? <Message active={view.kind === "waiting" || view.kind === "reading"}>{line}</Message> : null}
+          {view.kind === "notice" && view.notice ? <Notice notice={view.notice} /> : null}
+          {view.kind === "failed" || view.kind === "held" ? <PendingMessage line={view.kind} view={view} /> : null}
         </div>
-      ) : null}
-      {view.kind === "held" && view.held ? <p className="text-lg text-fg">{pilotCopy.held(view.held.sender)}</p> : null}
+      )}
+    </div>
+  );
+}
+
+function Message({ active, children }: { active?: boolean; children: ReactNode }) {
+  return (
+    <div className="card flex items-start gap-3 px-4 py-4 sm:px-6">
+      <span aria-hidden="true" className={`mt-2 size-2 shrink-0 rounded-full ${active ? "bg-primary" : "bg-control"}`} />
+      <div className="min-w-0 space-y-3 leading-relaxed wrap-anywhere text-fg">{children}</div>
     </div>
   );
 }
@@ -56,41 +65,45 @@ export default async function LivePilotScreen() {
  * the project off the screen, and it never asks for a decision the person does not owe it.
  */
 function PendingMessage({ line, view }: { line: "reading" | "failed" | "held"; view: PilotView }) {
-  if (line === "reading") return <p className="mb-6 text-sm text-muted">{pilotCopy.reading}</p>;
+  if (line === "reading") return <Message active>{pilotCopy.reading}</Message>;
   if (line === "held" && view.held) {
-    return <p className="mb-6 text-sm text-fg">{pilotCopy.held(view.held.sender)}</p>;
+    return <Message>{pilotCopy.held(view.held.sender)}</Message>;
   }
   if (!view.failure) return null;
   return (
-    <div className="mb-6 space-y-2">
-      <p className="text-sm text-fg">{view.failure.message}</p>
+    <Message>
+      <p>{view.failure.message}</p>
       {view.failure.canRetry && view.failure.ref ? <RetryReading messageRef={view.failure.ref} /> : null}
-    </div>
+    </Message>
   );
 }
 
 function Notice({ notice }: { notice: PilotNotice }) {
   return (
     <Card className="overflow-hidden">
-      <div className="space-y-4 px-5 py-5 sm:px-6">
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 className="text-xl font-semibold text-fg">{notice.projectName}</h2>
+      <div className="px-5 py-5 sm:px-7 sm:py-6">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <h2 className="text-2xl font-semibold tracking-tight wrap-anywhere text-fg">{notice.projectName}</h2>
           {notice.jobReference ? (
-            <span className="text-sm text-muted">{pilotCopy.project.job(notice.jobReference)}</span>
+            <span className="rounded-md bg-rail px-2.5 py-1 font-mono text-xs wrap-anywhere text-muted">
+              {pilotCopy.project.job(notice.jobReference)}
+            </span>
           ) : null}
         </div>
-        <p className="text-sm text-muted">
+        <p className="mt-2 leading-relaxed wrap-anywhere text-muted">
           {pilotCopy.from(notice.from)}
           {notice.receivedAt ? ` · ${new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long",
             timeZone: "UTC" }).format(notice.receivedAt)}` : null}
           {" · "}{pilotCopy.documents(notice.documentCount)}
         </p>
-        {notice.facts.length ? (
-          <ul className="space-y-1 text-sm text-fg">
-            {notice.facts.map((fact) => <li key={fact}>{fact}</li>)}
-          </ul>
-        ) : null}
-        <div className="pt-1"><NoticeActions intakeId={notice.intakeId} /></div>
+      </div>
+      {notice.facts.length ? (
+        <ul className="list-disc space-y-2 border-t border-divider px-9 py-5 leading-relaxed wrap-anywhere marker:text-control sm:px-11">
+          {notice.facts.map((fact) => <li key={fact}>{fact}</li>)}
+        </ul>
+      ) : null}
+      <div className="border-t border-divider bg-canvas px-5 py-4 sm:px-7">
+        <NoticeActions intakeId={notice.intakeId} />
       </div>
     </Card>
   );
@@ -99,113 +112,142 @@ function Notice({ notice }: { notice: PilotNotice }) {
 function Project({ project, research, work }: { project: PilotProject; research: PilotResearch;
   work: PilotWork | null }) {
   const drafts = work?.inquiries.filter((inquiry) => inquiry.status === "prepared") ?? [];
+  const openItems = work?.items.filter((item) => item.state === "open" && item.askedOn !== null) ?? [];
+  const location = [project.location, project.stage].filter(Boolean).join(" · ");
   return (
-    <div className="space-y-8">
-      <div>
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 className="text-xl font-semibold text-fg">{project.name}</h2>
+    <div className="mt-6">
+      <header className="border-b border-divider pb-6 sm:pb-7">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <h2 className="text-3xl font-semibold tracking-tight wrap-anywhere text-fg sm:text-4xl">{project.name}</h2>
           {project.jobReference ? (
-            <span className="text-sm text-muted">{pilotCopy.project.job(project.jobReference)}</span>
+            <span className="rounded-md border border-divider bg-panel px-2.5 py-1 font-mono text-xs wrap-anywhere text-muted">
+              {pilotCopy.project.job(project.jobReference)}
+            </span>
           ) : null}
         </div>
-        <p className="mt-1 text-sm text-muted">
-          {[project.location, project.stage].filter(Boolean).join(" · ")}
-        </p>
-        {project.people.length || project.dates.length ? (
-          <dl className="mt-4 grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2">
-            {project.people.map((person) => (
-              <div key={person.role} className="flex gap-2">
-                <dt className="text-muted">{person.role}</dt>
-                <dd className="text-fg">{person.name}</dd>
-              </div>
-            ))}
-            {project.dates.map((date) => (
-              <div key={date.label} className="flex gap-2">
-                <dt className="text-muted">{date.label}</dt>
-                <dd className="text-fg">{date.value}</dd>
-              </div>
-            ))}
-          </dl>
-        ) : null}
+        {location ? <p className="mt-2.5 max-w-3xl leading-relaxed text-muted">{location}</p> : null}
+      </header>
+
+      <div className="grid items-start gap-8 pt-6 lg:grid-cols-[minmax(0,2.15fr)_minmax(0,1fr)]">
+        <div className="min-w-0 space-y-6 sm:space-y-7">
+          {work ? <NeedsYou change={work.change} questions={work.questions.filter((question) =>
+            question.id !== work.change?.followupId)} drafts={drafts} ask={work.preparedAsk} /> : null}
+          {work?.schedule.length ? <Schedule lines={work.schedule} /> : null}
+          {work?.answers.length ? <Answers packages={work.answers} /> : null}
+          {work?.inquiries.length ? <InquiryLog inquiries={work.inquiries} drafts={drafts.length} /> : null}
+          {openItems.length ? <OpenItems items={openItems} /> : null}
+          {project.packages.length && !work?.schedule.length ? <Packages packages={project.packages} /> : null}
+        </div>
+
+        <aside aria-label="Project reference" className="min-w-0 space-y-4 lg:space-y-5">
+          <ProjectDetails project={project} />
+          {work ? <Records projectId={project.id} /> : null}
+          {project.documents.length ? <Documents documents={project.documents} /> : null}
+          {project.missing.length ? <Missing items={project.missing} /> : null}
+          <Research research={research} />
+        </aside>
       </div>
-
-      {work ? <NeedsYou change={work.change} questions={work.questions.filter((question) =>
-        question.id !== work.change?.followupId)} drafts={drafts} ask={work.preparedAsk} /> : null}
-      {work && work.schedule.length ? <Schedule lines={work.schedule} /> : null}
-      {work && work.answers.length ? <Answers packages={work.answers} /> : null}
-      {work && work.inquiries.length ? <InquiryLog inquiries={work.inquiries} drafts={drafts.length} /> : null}
-      {work && work.items.some((item) => item.state === "open" && item.askedOn !== null)
-        ? <OpenItems items={work.items.filter((item) => item.state === "open" && item.askedOn !== null)} /> : null}
-      {work ? <Records projectId={project.id} /> : null}
-
-      {/* The schedule is the register once a trade has answered; before that the packages are the list. */}
-      {project.packages.length && !work?.schedule.length ? (
-        <section aria-labelledby="packages">
-          <h3 id="packages" className="mb-3 text-sm font-semibold tracking-wide text-muted uppercase">
-            {pilotCopy.project.packages}
-          </h3>
-          <Card className="divide-y divide-divider">
-            {project.packages.map((pkg) => (
-              <div key={pkg.code} className="grid gap-2 px-5 py-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start">
-                <div className="min-w-0">
-                  <p className="font-medium text-fg">{pkg.label}</p>
-                  {pkg.scope && pkg.scope.toLowerCase() !== pkg.label.toLowerCase() ? (
-                    <p className="mt-0.5 text-sm text-muted">{pkg.scope}</p>
-                  ) : null}
-                </div>
-                <div className="flex flex-wrap items-center gap-2 sm:justify-end">
-                  {pkg.needByWeek !== null || pkg.needByDate ? (
-                    <Badge tone="info">{pkg.needByWeek !== null ? pilotCopy.project.week(pkg.needByWeek)
-                      : ""}{pkg.needByWeek !== null && pkg.needByDate ? " · " : ""}
-                      {pkg.needByDate ? formatCalendarDate(pkg.needByDate) : ""}</Badge>
-                  ) : null}
-                  {pkg.readiness ? <Badge>{pilotCopy.project.readiness(pkg.readiness)}</Badge> : null}
-                </div>
-              </div>
-            ))}
-          </Card>
-        </section>
-      ) : null}
-
-      {project.missing.length ? (
-        <section aria-labelledby="missing">
-          <h3 id="missing" className="mb-3 text-sm font-semibold tracking-wide text-muted uppercase">
-            {pilotCopy.project.missing}
-          </h3>
-          <ul className="space-y-2 text-sm text-fg">
-            {project.missing.map((item) => (
-              <li key={item.text}>
-                {item.text}
-                {item.owedBy && item.due ? (
-                  <span className="text-muted"> — {pilotCopy.project.owed(item.owedBy, item.due)}</span>
-                ) : null}
-              </li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
-
-      {/* PR B: inquiries, replies, comparison, schedule change and follow-through live here. */}
-      <Research research={research} />
-
-      {project.documents.length ? (
-        <section aria-labelledby="documents">
-          <h3 id="documents" className="mb-3 text-sm font-semibold tracking-wide text-muted uppercase">
-            {pilotCopy.project.documents}
-          </h3>
-          <ul className="space-y-1 text-sm text-muted">
-            {project.documents.map((document) => (
-              <li key={document.filename} className="break-words">
-                <a href={`/artifacts/${document.artifactId}`} className="rounded-sm text-link hover:underline">
-                  {document.filename}
-                </a>
-                {document.readable ? null : " · could not be read"}
-              </li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
     </div>
+  );
+}
+
+function SectionHeading({ id, children }: { id: string; children: ReactNode }) {
+  return <h3 id={id} className="text-lg font-semibold tracking-tight text-fg">{children}</h3>;
+}
+
+function ReferenceCard({ id, title, children }: { id: string; title: string; children: ReactNode }) {
+  return (
+    <section aria-labelledby={id} className="card min-w-0">
+      <h3 id={id} className="border-b border-divider px-4 py-3.5 font-semibold text-fg sm:px-5">{title}</h3>
+      {children}
+    </section>
+  );
+}
+
+function ProjectDetails({ project }: { project: PilotProject }) {
+  if (!project.people.length && !project.dates.length) return null;
+  return (
+    <ReferenceCard id="project-details" title={pilotCopy.project.details}>
+      <dl className="space-y-3.5 px-4 py-4 sm:px-5">
+        {project.people.map((person) => (
+          <div key={person.role}>
+            <dt className="text-xs font-medium text-muted">{person.role}</dt>
+            <dd className="mt-0.5 wrap-anywhere text-fg">{person.name}</dd>
+          </div>
+        ))}
+        {project.dates.map((date) => (
+          <div key={date.label}>
+            <dt className="text-xs font-medium text-muted">{date.label}</dt>
+            <dd className="mt-0.5 wrap-anywhere text-fg">{date.value}</dd>
+          </div>
+        ))}
+      </dl>
+    </ReferenceCard>
+  );
+}
+
+function Packages({ packages }: { packages: PilotProject["packages"] }) {
+  return (
+    <section aria-labelledby="packages" className="space-y-3">
+      <SectionHeading id="packages">{pilotCopy.project.packages}</SectionHeading>
+      <ul className="card divide-y divide-divider">
+        {packages.map((pkg) => (
+          <li key={pkg.code} className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 px-4 py-3.5 sm:px-5">
+            <div className="min-w-0">
+              <p className="font-medium wrap-anywhere text-fg">{pkg.label}</p>
+              {pkg.scope && pkg.scope.toLowerCase() !== pkg.label.toLowerCase() ? (
+                <p className="mt-0.5 wrap-anywhere text-muted">{pkg.scope}</p>
+              ) : null}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {pkg.needByWeek !== null || pkg.needByDate ? (
+                <Badge tone="info">{pkg.needByWeek !== null ? pilotCopy.project.week(pkg.needByWeek)
+                  : ""}{pkg.needByWeek !== null && pkg.needByDate ? " · " : ""}
+                  {pkg.needByDate ? formatCalendarDate(pkg.needByDate) : ""}</Badge>
+              ) : null}
+              {pkg.readiness ? <Badge>{pilotCopy.project.readiness(pkg.readiness)}</Badge> : null}
+            </div>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function Missing({ items }: { items: PilotProject["missing"] }) {
+  return (
+    <ReferenceCard id="missing" title={pilotCopy.project.missing}>
+      <ul className="divide-y divide-divider">
+        {items.map((item) => (
+          <li key={item.text} className="px-4 py-3 leading-relaxed wrap-anywhere text-fg sm:px-5">
+            {item.text}
+            {item.owedBy && item.due ? (
+              <span className="text-muted"> — {pilotCopy.project.owed(item.owedBy, item.due)}</span>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+    </ReferenceCard>
+  );
+}
+
+function Documents({ documents }: { documents: PilotProject["documents"] }) {
+  return (
+    <ReferenceCard id="documents" title={pilotCopy.project.documents}>
+      <ul className="divide-y divide-divider">
+        {documents.map((document) => (
+          <li key={document.filename}>
+            <a href={`/artifacts/${document.artifactId}`}
+              className="flex min-h-11 items-start justify-between gap-3 rounded-sm px-4 py-3 text-link hover:bg-hover hover:underline sm:px-5">
+              <span className="min-w-0 wrap-anywhere">{document.filename}
+                {document.readable ? null : <span className="text-muted"> · could not be read</span>}
+              </span>
+              <span aria-hidden="true" className="shrink-0">↓</span>
+            </a>
+          </li>
+        ))}
+      </ul>
+    </ReferenceCard>
   );
 }
 
@@ -217,27 +259,33 @@ function Project({ project, research, work }: { project: PilotProject; research:
 function NeedsYou({ change, questions, drafts, ask }: { change: PilotChange | null; questions: PilotQuestion[];
   drafts: PilotInquiryCard[]; ask: PilotAsk | null }) {
   if (!change && !questions.length && !drafts.length) {
-    return <p className="text-sm text-muted">{pilotCopy.work.nothingNeedsYou}</p>;
+    return <Message>{pilotCopy.work.nothingNeedsYou}</Message>;
   }
   if (change) {
     return (
-      <section aria-labelledby="needs-you">
-        <h3 id="needs-you" className="mb-3 text-sm font-semibold tracking-wide text-muted uppercase">
-          {pilotCopy.work.needsYou}
-        </h3>
+      <section aria-labelledby="needs-you" className="space-y-3">
+        <SectionHeading id="needs-you">{pilotCopy.work.needsYou}</SectionHeading>
         <Card className="overflow-hidden">
-          <div className="space-y-4 px-5 py-5 sm:px-6">
-            <h4 className="text-lg font-semibold text-fg">{pilotCopy.work.changeHeading(change.label, change.toWeek)}</h4>
-            <dl className="space-y-3 text-sm">
-              <div><dt className="text-muted">{pilotCopy.work.whatChanged}</dt><dd className="text-fg">{change.whatChanged}</dd></div>
-              <div><dt className="text-muted">{pilotCopy.work.whatItMeans}</dt><dd className="text-fg">{change.means}</dd></div>
-              <div><dt className="text-muted">{pilotCopy.work.whatIsUnknown}</dt><dd className="text-fg">{change.unknown}</dd></div>
-              <div><dt className="text-muted">{pilotCopy.work.recommendation}</dt><dd className="text-fg">{change.recommends}</dd></div>
+          <div className="border-b border-divider bg-(--pier-current) px-4 py-4 text-fg sm:px-6">
+            <h4 className="text-lg font-semibold tracking-tight wrap-anywhere">
+              {pilotCopy.work.changeHeading(change.label, change.toWeek)}
+            </h4>
+          </div>
+          <div className="space-y-5 px-4 py-5 sm:px-6">
+            <dl className="grid gap-x-6 gap-y-4 leading-relaxed wrap-anywhere sm:grid-cols-2">
+              {[
+                [pilotCopy.work.whatChanged, change.whatChanged],
+                [pilotCopy.work.whatItMeans, change.means],
+                [pilotCopy.work.whatIsUnknown, change.unknown],
+                [pilotCopy.work.recommendation, change.recommends],
+              ].map(([label, text]) => (
+                <div key={label}>
+                  <dt className="font-semibold text-fg">{label}</dt>
+                  <dd className="mt-0.5 text-muted">{text}</dd>
+                </div>
+              ))}
             </dl>
-            <div className="rounded-md border border-divider bg-surface p-3">
-              <p className="mb-1 text-sm font-medium text-fg">{pilotCopy.work.question}</p>
-              <p className="whitespace-pre-line text-sm text-muted">{change.question}</p>
-            </div>
+            <QuestionBody body={change.question} />
             <ApproveQuestion followupId={change.followupId} />
           </div>
         </Card>
@@ -245,15 +293,15 @@ function NeedsYou({ change, questions, drafts, ask }: { change: PilotChange | nu
     );
   }
   return (
-    <section aria-labelledby="needs-you">
-      <h3 id="needs-you" className="mb-3 text-sm font-semibold tracking-wide text-muted uppercase">
-        {pilotCopy.work.needsYou}
-      </h3>
-      <div className="space-y-3">
-        {questions.map((question) => <PreparedQuestion key={question.id} question={question} />)}
-        {ask ? <SharedAsk ask={ask} count={drafts.length} /> : null}
-        {drafts.map((inquiry) => <PreparedInquiry key={inquiry.id} inquiry={inquiry} shared={ask} />)}
-      </div>
+    <section aria-labelledby="needs-you" className="space-y-3">
+      <SectionHeading id="needs-you">{pilotCopy.work.needsYou}</SectionHeading>
+      {questions.map((question) => <PreparedQuestion key={question.id} question={question} />)}
+      {ask ? <SharedAsk ask={ask} count={drafts.length} /> : null}
+      {drafts.length ? (
+        <div className="grid items-start gap-3 sm:grid-cols-2">
+          {drafts.map((inquiry) => <PreparedInquiry key={inquiry.id} inquiry={inquiry} shared={ask} />)}
+        </div>
+      ) : null}
     </section>
   );
 }
@@ -267,13 +315,19 @@ function PreparedQuestion({ question }: { question: PilotQuestion }) {
           <h4 className="font-semibold text-fg">{question.who}</h4>
           <span className="text-sm text-muted">{question.label}</span>
         </div>
-        <div className="rounded-md border border-divider bg-surface p-3">
-          <p className="mb-1 text-sm font-medium text-fg">{pilotCopy.work.question}</p>
-          <p className="whitespace-pre-line text-sm text-muted">{question.bodyText}</p>
-        </div>
+        <QuestionBody body={question.bodyText} />
         <ApproveQuestion followupId={question.id} />
       </div>
     </Card>
+  );
+}
+
+function QuestionBody({ body }: { body: string }) {
+  return (
+    <div className="rounded-lg border border-divider bg-canvas px-4 py-3">
+      <p className="mb-2 font-semibold text-fg">{pilotCopy.work.question}</p>
+      <p className="leading-relaxed wrap-anywhere whitespace-pre-line text-muted">{body}</p>
+    </div>
   );
 }
 
@@ -283,9 +337,9 @@ function PreparedQuestion({ question }: { question: PilotQuestion }) {
  */
 function SharedAsk({ ask, count }: { ask: PilotAsk; count: number }) {
   return (
-    <div className="space-y-1 px-1">
-      <p className="text-sm text-muted">{pilotCopy.work.eachInquiryAsks(ask.asks)}</p>
-      <p className="text-sm text-muted">
+    <div className="space-y-1 rounded-lg border border-divider bg-rail px-4 py-3 leading-relaxed wrap-anywhere">
+      <p className="text-fg">{pilotCopy.work.eachInquiryAsks(ask.asks)}</p>
+      <p className="text-muted">
         {[`${count} ${count === 1 ? "inquiry" : "inquiries"}`,
           ask.returnBy ? pilotCopy.work.returnBy(ask.returnBy) : null,
           ask.attachments.length ? pilotCopy.work.withDocuments(ask.attachments) : null]
@@ -309,13 +363,13 @@ function PreparedInquiry({ inquiry, shared }: { inquiry: PilotInquiryCard; share
       ? [] : inquiry.attachments.length ? [pilotCopy.work.withDocuments(inquiry.attachments)] : []),
   ];
   return (
-    <Card className="overflow-hidden">
-      <div className="space-y-3 px-5 py-4 sm:px-6">
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h4 className="font-semibold text-fg">{inquiry.company}</h4>
-          <span className="text-sm text-muted">{inquiry.label}</span>
-        </div>
-        {own.length ? <p className="text-sm text-fg">{own.join(" · ")}</p> : null}
+    <Card className="min-w-0">
+      <div className="space-y-1 border-b border-divider px-4 py-3.5 wrap-anywhere">
+        <h4 className="font-semibold text-fg">{inquiry.company}</h4>
+        <p className="text-sm text-muted">{inquiry.label}</p>
+        {own.length ? <p className="text-sm leading-relaxed text-fg">{own.join(" · ")}</p> : null}
+      </div>
+      <div className="px-4 py-3.5">
         <InquiryActions inquiryId={inquiry.id} bodyText={inquiry.bodyText} />
       </div>
     </Card>
@@ -325,16 +379,15 @@ function PreparedInquiry({ inquiry, shared }: { inquiry: PilotInquiryCard; share
 /** The register: what each package needs, the lead time the trade gave, and the week it lands in. */
 function Schedule({ lines }: { lines: PilotScheduleLine[] }) {
   return (
-    <section aria-labelledby="schedule">
-      <h3 id="schedule" className="mb-3 text-sm font-semibold tracking-wide text-muted uppercase">
-        {pilotCopy.work.schedule}
-      </h3>
-      <Card className="divide-y divide-divider">
+    <section aria-labelledby="schedule" className="space-y-3">
+      <SectionHeading id="schedule">{pilotCopy.work.schedule}</SectionHeading>
+      <ul className="card divide-y divide-divider">
         {lines.map((line) => (
-          <div key={line.packageCode} className="grid gap-1 px-5 py-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-baseline">
+          <li key={line.packageCode}
+            className="grid justify-items-start gap-2 px-4 py-3.5 sm:grid-cols-[minmax(0,1fr)_minmax(0,auto)] sm:items-start sm:gap-4 sm:px-5 [&>span]:max-w-full [&>span]:rounded-md [&>span]:whitespace-normal">
             <div className="min-w-0">
-              <p className="font-medium text-fg">{line.label}</p>
-              <p className="mt-0.5 text-sm text-muted">
+              <p className="font-medium wrap-anywhere text-fg">{line.label}</p>
+              <p className="mt-0.5 leading-relaxed wrap-anywhere text-muted">
                 {[line.needByWeek !== null ? pilotCopy.work.needed(line.needByWeek) : null,
                   line.leadWeeks !== null ? pilotCopy.work.lead(line.leadWeeks, line.company) : line.note,
                   line.conditional ? pilotCopy.work.notConfirmed : null]
@@ -352,9 +405,9 @@ function Schedule({ lines }: { lines: PilotScheduleLine[] }) {
                 : line.state === "dependency" ? pilotCopy.work.waitsOnAPackage
                   : line.leadWeeks !== null ? pilotCopy.work.noWeekYetBadge : pilotCopy.work.waitingForLead}</Badge>
             )}
-          </div>
+          </li>
         ))}
-      </Card>
+      </ul>
     </section>
   );
 }
@@ -362,47 +415,43 @@ function Schedule({ lines }: { lines: PilotScheduleLine[] }) {
 /** What each trade answered, side by side only where the answers are like for like. */
 function Answers({ packages }: { packages: PilotPackageAnswers[] }) {
   return (
-    <section aria-labelledby="answers">
-      <h3 id="answers" className="mb-3 text-sm font-semibold tracking-wide text-muted uppercase">
-        {pilotCopy.work.answers}
-      </h3>
+    <section aria-labelledby="answers" className="space-y-3">
+      <SectionHeading id="answers">{pilotCopy.work.answers}</SectionHeading>
       <div className="space-y-4">
         {packages.map((pkg) => (
           <Card key={pkg.packageCode} className="overflow-hidden">
-            <div className="space-y-3 px-5 py-4 sm:px-6">
-              <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <h4 className="font-semibold text-fg">{pkg.label}</h4>
-                <span className="text-sm text-muted">{pkg.comparisonNote}</span>
-              </div>
-              <ul className="space-y-2">
-                {pkg.offers.map((offer) => (
-                  <li key={offer.inquiryId} className="text-sm">
-                    {offer.declined ? (
-                      <>
-                        <p className="text-fg">{pilotCopy.work.declined(offer.company)}</p>
-                        <p className="text-muted">{pilotCopy.work.declinedReason(offer.declined.reason)}</p>
-                      </>
-                    ) : (
-                      <>
-                        <p className="text-fg">{pilotCopy.work.offer(offer.company, offer.leadWeeks, offer.previousWeeks)}</p>
-                        {offer.condition ? <p className="text-muted">{pilotCopy.work.condition(offer.condition)}</p> : null}
-                        {offer.price ? (
-                          <p className="text-muted">{pilotCopy.work.price(offer.price.amount, offer.price.currency, offer.price.basis, offer.price.previous)}</p>
-                        ) : null}
-                        {offer.price?.condition ? <p className="text-muted">{pilotCopy.work.priceCondition(offer.price.condition)}</p> : null}
-                        {offer.basis ? <p className="text-muted">{pilotCopy.work.basis(offer.basis)}</p> : null}
-                        <p className="text-muted">
-                          {[pilotCopy.work.certainty(offer.certainty), offer.exclusions ? pilotCopy.work.exclusions(offer.exclusions) : null]
-                            .filter(Boolean).join(" · ")}
-                        </p>
-                        {offer.laterExclusions ? <p className="text-muted">{pilotCopy.work.laterExclusions(offer.laterExclusions)}</p> : null}
-                        {offer.gaps.length ? <p className="text-muted">{pilotCopy.work.gaps(offer.gaps)}</p> : null}
-                      </>
-                    )}
-                  </li>
-                ))}
-              </ul>
+            <div className="border-b border-divider bg-rail px-4 py-3.5 wrap-anywhere sm:px-5">
+              <h4 className="font-semibold text-fg">{pkg.label}</h4>
+              <p className="mt-1 leading-relaxed text-muted">{pkg.comparisonNote}</p>
             </div>
+            <ul className="divide-y divide-divider">
+              {pkg.offers.map((offer) => (
+                <li key={offer.inquiryId} className="space-y-1 px-4 py-3.5 leading-relaxed wrap-anywhere sm:px-5">
+                  {offer.declined ? (
+                    <>
+                      <p className="font-medium text-fg">{pilotCopy.work.declined(offer.company)}</p>
+                      <p className="text-muted">{pilotCopy.work.declinedReason(offer.declined.reason)}</p>
+                    </>
+                  ) : (
+                    <>
+                      <p className="font-medium text-fg">{pilotCopy.work.offer(offer.company, offer.leadWeeks, offer.previousWeeks)}</p>
+                      {offer.condition ? <p className="text-muted">{pilotCopy.work.condition(offer.condition)}</p> : null}
+                      {offer.price ? (
+                        <p className="text-muted">{pilotCopy.work.price(offer.price.amount, offer.price.currency, offer.price.basis, offer.price.previous)}</p>
+                      ) : null}
+                      {offer.price?.condition ? <p className="text-muted">{pilotCopy.work.priceCondition(offer.price.condition)}</p> : null}
+                      {offer.basis ? <p className="text-muted">{pilotCopy.work.basis(offer.basis)}</p> : null}
+                      <p className="text-muted">
+                        {[pilotCopy.work.certainty(offer.certainty), offer.exclusions ? pilotCopy.work.exclusions(offer.exclusions) : null]
+                          .filter(Boolean).join(" · ")}
+                      </p>
+                      {offer.laterExclusions ? <p className="text-muted">{pilotCopy.work.laterExclusions(offer.laterExclusions)}</p> : null}
+                      {offer.gaps.length ? <p className="text-muted">{pilotCopy.work.gaps(offer.gaps)}</p> : null}
+                    </>
+                  )}
+                </li>
+              ))}
+            </ul>
           </Card>
         ))}
       </div>
@@ -415,14 +464,12 @@ function InquiryLog({ inquiries, drafts }: { inquiries: PilotInquiryCard[]; draf
   const sent = inquiries.filter((inquiry) => inquiry.status !== "prepared");
   if (!sent.length && drafts) return null;
   return (
-    <section aria-labelledby="inquiries">
-      <h3 id="inquiries" className="mb-3 text-sm font-semibold tracking-wide text-muted uppercase">
-        {pilotCopy.work.inquiries}
-      </h3>
-      <ul className="space-y-1 text-sm">
+    <section aria-labelledby="inquiries" className="space-y-3">
+      <SectionHeading id="inquiries">{pilotCopy.work.inquiries}</SectionHeading>
+      <ul className="card divide-y divide-divider">
         {sent.map((inquiry) => (
-          <li key={inquiry.id} className="flex flex-wrap justify-between gap-2 text-muted">
-            <span className="text-fg">{inquiry.company}</span>
+          <li key={inquiry.id} className="flex flex-wrap justify-between gap-x-3 gap-y-1 px-4 py-3.5 wrap-anywhere text-muted sm:px-5">
+            <span className="font-medium text-fg">{inquiry.company}</span>
             <span>
               {[inquiry.label, inquiry.status === "answered" ? pilotCopy.work.answered
                 : inquiry.status === "sent" ? pilotCopy.work.sent
@@ -439,13 +486,11 @@ function InquiryLog({ inquiries, drafts }: { inquiries: PilotInquiryCard[]; draf
 /** What is still waiting on an answer. An item closes when the trade answers it, not when it was sent. */
 function OpenItems({ items }: { items: PilotItem[] }) {
   return (
-    <section aria-labelledby="open-items">
-      <h3 id="open-items" className="mb-3 text-sm font-semibold tracking-wide text-muted uppercase">
-        {pilotCopy.work.followThrough}
-      </h3>
-      <ul className="space-y-1 text-sm">
+    <section aria-labelledby="open-items" className="space-y-3">
+      <SectionHeading id="open-items">{pilotCopy.work.followThrough}</SectionHeading>
+      <ul className="card divide-y divide-divider">
         {items.map((item) => (
-          <li key={item.id} className="flex flex-wrap justify-between gap-2">
+          <li key={item.id} className="flex flex-wrap justify-between gap-x-3 gap-y-1 px-4 py-3.5 wrap-anywhere sm:px-5">
             <span className="text-fg">{item.text}</span>
             <span className="text-muted">
               {item.state === "answered" ? pilotCopy.work.itemAnswered(item.answeredOn) : pilotCopy.work.itemOpen}
@@ -460,31 +505,39 @@ function OpenItems({ items }: { items: PilotItem[] }) {
 /** The two records a person keeps: the register as a file, and what was asked and answered. */
 function Records({ projectId }: { projectId: string }) {
   return (
-    <p className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
-      <a className="rounded-sm text-link hover:underline" href={`/projects/${projectId}/gc/register`}>
-        {pilotCopy.work.exportRegister}
-      </a>
-      <a className="rounded-sm text-link hover:underline" href={`/projects/${projectId}/gc/history`}>
-        {pilotCopy.work.history}
-      </a>
-    </p>
+    <ReferenceCard id="records" title={pilotCopy.work.records}>
+      <ul className="divide-y divide-divider">
+        <li>
+          <a className="flex min-h-11 items-center justify-between gap-3 rounded-sm px-4 py-2 text-link hover:bg-hover hover:underline sm:px-5"
+            href={`/projects/${projectId}/gc/register`}>
+            {pilotCopy.work.exportRegister}
+            <span aria-hidden="true">↓</span>
+          </a>
+        </li>
+        <li>
+          <a className="flex min-h-11 items-center justify-between gap-3 rounded-sm px-4 py-2 text-link hover:bg-hover hover:underline sm:px-5"
+            href={`/projects/${projectId}/gc/history`}>
+            {pilotCopy.work.history}
+            <span aria-hidden="true">→</span>
+          </a>
+        </li>
+      </ul>
+    </ReferenceCard>
   );
 }
 
 function Research({ research }: { research: PilotResearch }) {
   return (
-    <section aria-labelledby="research">
-      <h3 id="research" className="mb-3 text-sm font-semibold tracking-wide text-muted uppercase">
-        {pilotCopy.project.research}
-      </h3>
+    <ReferenceCard id="research" title={pilotCopy.project.research}>
       {research.state === "running" || research.state === "idle" ? (
-        <p className="text-sm text-muted">{pilotCopy.project.researchPending}</p>
+        <p className="px-4 py-3.5 leading-relaxed text-muted sm:px-5">{pilotCopy.project.researchPending}</p>
       ) : research.notes.length === 0 ? (
-        <p className="text-sm text-muted">{pilotCopy.project.researchNone}</p>
+        <p className="px-4 py-3.5 leading-relaxed text-muted sm:px-5">{pilotCopy.project.researchNone}</p>
       ) : (
-        <ul className="space-y-3 text-sm">
+        <ul className="divide-y divide-divider">
           {research.notes.map((note) => (
-            <li key={`${note.packageCode ?? ""}:${note.finding}`}>
+            <li key={`${note.packageCode ?? ""}:${note.finding}`}
+              className="px-4 py-3.5 leading-relaxed wrap-anywhere sm:px-5">
               <p className="text-fg">{note.finding}</p>
               <p className="mt-1 flex flex-wrap gap-x-3 text-muted">
                 {note.citations.map((citation) => (
@@ -499,6 +552,6 @@ function Research({ research }: { research: PilotResearch }) {
           ))}
         </ul>
       )}
-    </section>
+    </ReferenceCard>
   );
 }

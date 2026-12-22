@@ -29,6 +29,7 @@ export const pilotCopy = {
     elsewhere: "Sign in from the pilot page on this machine.",
   },
   project: {
+    details: "Project details",
     packages: "Packages",
     documents: "Documents",
     people: "Who is on it",
@@ -149,6 +150,7 @@ export const pilotCopy = {
       `Ask ${company} what would move the lead time from an estimate to a commitment.`,
     question: "The question Pier would send",
     approveAndSend: "Approve and send",
+    viewMessage: "View message",
     edit: "Edit",
     cancel: "Cancel",
     reject: "Reject",
@@ -157,6 +159,7 @@ export const pilotCopy = {
     itemOpen: "Waiting",
     itemAnswered: (date: Date | null) => date ? `Answered ${formatCalendarDate(date.toISOString().slice(0, 10))}` : "Answered",
     exportRegister: "Export register (CSV)",
+    records: "Records",
     history: "History",
     sentOn: (date: Date) => `Sent ${formatCalendarDate(date.toISOString().slice(0, 10))}`,
     preparedFor: (company: string) => `To ${company}`,
