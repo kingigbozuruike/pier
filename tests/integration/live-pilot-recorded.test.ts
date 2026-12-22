@@ -506,6 +506,23 @@ it("a failure before the model is called is tried again by itself; a failure aft
   const unreachable = { ...ctx, pilot: { ...ctx.pilot, liveTest: async () => { throw new Error("Gmail provider unavailable"); } } } as LiveContext;
   expect(await readReplies(unreachable, projectId, model(), view)).toEqual({ recorded: 0, failed: 0 });
   expect(await attemptRows()).toEqual([]);
+  // A Gmail outage answered with a server error is the same: nothing is spent on the reply.
+  const outage = { ...ctx, pilot: { ...ctx.pilot, liveTest: async () => {
+    throw Object.assign(new Error("Gmail provider response rejected"), { status: 503 }); } } } as LiveContext;
+  expect(await readReplies(outage, projectId, model(), view)).toEqual({ recorded: 0, failed: 0 });
+  expect(await attemptRows()).toEqual([]);
+  // A rate limit, brief or not, spends nothing; a refused credential spends nothing and tells the screen the mailbox needs a person.
+  const refusing = (status: number, reason?: string) => ({ ...ctx, pilot: { ...ctx.pilot, liveTest: async () => {
+    throw Object.assign(new Error("Gmail provider response rejected"), { status, reason }); } } }) as LiveContext;
+  for (const error of [refusing(429), refusing(403, "rateLimitExceeded")]) {
+    expect(await readReplies(error, projectId, model(), view)).toEqual({ recorded: 0, failed: 0 });
+    expect(await attemptRows()).toEqual([]);
+  }
+  await getPool().query(`update gc_live_pilot_mailbox_checks set trouble_since = null, trouble_needs_person = false where binding_id = $1`, [bindingId]);
+  expect(await readReplies(refusing(401), projectId, model(), view)).toEqual({ recorded: 0, failed: 0 });
+  expect(await attemptRows()).toEqual([]);
+  expect((await listPilotMailbox(ctx)).trouble).toBe(true);
+  await lookAtMailbox(ctx);
 
   // Without the model key nothing is read and no reply spends a try.
   expect(await readReplies(ctx, projectId, { enabled: false, reason: "needs the key" }, view)).toEqual({ recorded: 0, failed: 0 });

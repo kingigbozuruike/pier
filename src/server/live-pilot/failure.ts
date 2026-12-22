@@ -9,6 +9,7 @@ import { pilotCopy } from "./copy";
 export function pilotFailure(error: unknown): string {
   const message = error instanceof Error ? error.message : "";
   if (isMailboxBusy(error)) return "Pier is busy with the mailbox right now. Nothing was lost; try again in a moment.";
+  if (mailboxNeedsAPerson(error) || providerOutage(error)) return pilotCopy.mailboxUnreachable;
   console.error("Live Pilot step failed:", message, (error as { diagnostic?: unknown })?.diagnostic ?? "");
   if (/credential could not be opened|mailbox is not connected|provider unavailable|not configured|unavailable/i
     .test(message)) return pilotCopy.mailboxUnreachable;
@@ -23,10 +24,29 @@ export function pilotFailure(error: unknown): string {
   return "Pier could not finish reading that message.";
 }
 
+const providerStatus = (error: unknown) => {
+  const { status, reason } = (error ?? {}) as { status?: unknown; reason?: unknown };
+  return { status: typeof status === "number" ? status : null, reason: typeof reason === "string" ? reason : "" };
+};
+
+/** Gmail asking the caller to slow down: a 429, or a 403 whose reason is a rate or quota limit. */
+const gmailRateLimited = (error: unknown) => {
+  const { status, reason } = providerStatus(error);
+  return status === 429 || (status === 403 && /rate|quota/i.test(reason));
+};
+
+/** Gmail itself failing or asking the caller to slow down: it passes, and costs the message nothing. */
+const providerOutage = (error: unknown) => {
+  const { status } = providerStatus(error);
+  return gmailRateLimited(error) || (status !== null && status >= 500);
+};
+
 /** The mailbox cannot be used until a person reconnects or configures it: waiting does not help. */
 export function mailboxNeedsAPerson(error: unknown) {
   const message = error instanceof Error ? error.message : "";
-  return /credential could not be opened|mailbox is not connected|not configured/i.test(message);
+  if (/credential could not be opened|mailbox is not connected|not configured/i.test(message)) return true;
+  const { status } = providerStatus(error);
+  return (status === 401 || status === 403) && !gmailRateLimited(error);
 }
 
 /**
@@ -38,6 +58,7 @@ export function mailboxNeedsAPerson(error: unknown) {
  */
 export function isTransientFailure(error: unknown) {
   if (isMailboxBusy(error) || mailboxNeedsAPerson(error)) return true;
+  if (providerOutage(error)) return true;
   const message = error instanceof Error ? error.message : "";
   return /retention is not healthy|retention sweep|provider unavailable|timed out|timeout|ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|fetch failed|socket hang up|rate limit|too many requests|temporar/i
     .test(message);

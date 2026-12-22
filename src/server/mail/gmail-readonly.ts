@@ -290,7 +290,13 @@ export class GmailReadOnlyConnector {
     } catch {
       throw new Error("Gmail provider response rejected");
     }
-    throw new Error("Gmail provider response rejected");
+    // The status, and the provider's one-word reason when it gives one, are kept off the message so a caller can
+    // tell an outage or a rate limit from a refusal. Nothing else of the body is kept.
+    const body = await response.json().catch(() => undefined) as
+      { error?: { status?: unknown; errors?: { reason?: unknown }[] } } | undefined;
+    const word = body?.error?.errors?.[0]?.reason ?? body?.error?.status;
+    const reason = typeof word === "string" && /^[A-Za-z_]{1,40}$/.test(word) ? word : undefined;
+    throw Object.assign(new Error("Gmail provider response rejected"), { status: response.status, reason });
   }
 
   private async exchange(params: Record<string, string>, initial: boolean) {

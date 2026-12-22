@@ -114,6 +114,20 @@ describe("Gmail read-only connector boundary", () => {
     expect((await vault.get(binding))?.cursor).toEqual({ historyId: "100" });
   });
 
+  it("carries the provider's status and one-word reason, and nothing else of the body", async () => {
+    const { connector, request, provision } = setup();
+    await provision();
+    for (const [status, reason, body] of [[503, undefined, "private outage diagnostic"],
+      [403, "rateLimitExceeded", JSON.stringify({ error: { errors: [{ reason: "rateLimitExceeded", message: "private diagnostic" }] } })]] as const) {
+      request.mockClear();
+      request.mockResolvedValueOnce(new Response(body, { status }));
+      const error = await connector.poll(operator, vi.fn()).then(() => null, (thrown: unknown) => thrown as Error & { status: number; reason?: string });
+      expect(error?.message).toBe("Gmail provider response rejected");
+      expect(error).toMatchObject({ status, reason });
+      expect(JSON.stringify(error)).not.toMatch(/private/);
+    }
+  });
+
   it("reports the grant as connected if cancellation arrives after insertion begins and that insertion commits", async () => {
     const { connector, request, vault, begin } = setup();
     const cancellation = new AbortController();
