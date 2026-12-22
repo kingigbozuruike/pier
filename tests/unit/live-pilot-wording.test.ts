@@ -3,6 +3,7 @@ import { followupBodyText } from "../../src/server/gc-intake/gmail-live-followup
 import { clipSentences, plainCondition } from "../../src/server/gc-intake/sentences";
 import { pilotCopy } from "../../src/server/live-pilot/copy";
 import { answersFor } from "../../src/server/live-pilot/register";
+import { pilotRegisterRows } from "../../src/server/live-pilot/register-csv";
 import { buildQuestion, type InquiryRow, type PilotFact } from "../../src/server/live-pilot/work";
 
 describe("a condition reads the way a general contractor would say it", () => {
@@ -121,5 +122,35 @@ describe("the follow-up question reads as a general contractor's email", () => {
 
   it("is signed only when there is a sender to sign it, and always says the date in words", () => {
     expect(followupBodyText("Hello Dale,", "2027-01-04")).toBe("Hello Dale,\r\n\r\nPlease reply by 4 January 2027, or say if you cannot respond by then.");
+  });
+});
+
+describe("the register download's status is the schedule's own state", () => {
+  const offer = (over: Record<string, unknown>) => ({ inquiryId: "i", company: "Loomis Electric and Switchgear", leadWeeks: 30, week: null,
+    exposureWeeks: null, scheduleState: "waiting", scheduleNote: "", question: null, certainty: "estimate", condition: null, declined: null, ...over });
+  const rowFor = (given: Record<string, unknown>) => {
+    const work = { inquiries: [{ id: "i", packageCode: "switchgear", label: "Electrical switchgear", company: "Loomis Electric and Switchgear",
+      status: "answered", returnBy: "2026-12-29", answeredOn: new Date("2026-12-22T05:00:00Z") }],
+    answers: [{ offers: [offer(given)] }], schedule: [{ packageCode: "switchgear", needByWeek: 56 }] };
+    return pilotRegisterRows(work as never)[0]!;
+  };
+
+  it("says waiting on another package only when the schedule says it waits on one", () => {
+    const waiting = rowFor({ scheduleState: "dependency", scheduleNote: pilotCopy.work.waitingOn("Cooling") });
+    expect(waiting[2]).toBe("Waiting on another package");
+    expect(waiting[6]).toMatch(/starts this after Cooling/);
+  });
+
+  it("does not call a lead time with no place on the schedule a wait on another package", () => {
+    const unplaced = rowFor({ scheduleState: "waiting", scheduleNote: pilotCopy.work.noWeekYet });
+    expect(unplaced[2]).toBe("No week yet");
+    expect(unplaced[4]).toBe(30);
+    expect(unplaced[6]).toBe(pilotCopy.work.noWeekYet);
+    expect(unplaced[11]).not.toMatch(/another package/);
+  });
+
+  it("says no lead time was given when none was", () => {
+    const none = rowFor({ leadWeeks: null, scheduleState: "waiting", scheduleNote: pilotCopy.work.waitingLead });
+    expect(none[2]).toBe("No lead time given");
   });
 });

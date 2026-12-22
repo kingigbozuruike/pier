@@ -13,7 +13,7 @@ export const pilotRegisterHeader = ["Package", "Firm", "Status", "Need-by week",
 
 export const pilotRowStatus = {
   declined: "Declined", late: "Late", onTime: "On time", waitsOnAnother: "Waiting on another package",
-  noLead: "No lead time given", waitingForAnswer: "Waiting for an answer", unclear: "Send not confirmed",
+  noWeekYet: "No week yet", noLead: "No lead time given", waitingForAnswer: "Waiting for an answer", unclear: "Send not confirmed",
 } as const;
 
 const day = (value: string | Date | null | undefined) =>
@@ -22,7 +22,9 @@ const day = (value: string | Date | null | undefined) =>
 function statusOf(offer: PilotOffer) {
   if (offer.declined) return pilotRowStatus.declined;
   if (offer.week !== null) return (offer.exposureWeeks ?? 0) > 0 ? pilotRowStatus.late : pilotRowStatus.onTime;
-  return offer.leadWeeks === null ? pilotRowStatus.noLead : pilotRowStatus.waitsOnAnother;
+  // The status is the schedule's own state for this firm, so it cannot say one thing while the sentence beside it says another.
+  return offer.scheduleState === "dependency" ? pilotRowStatus.waitsOnAnother
+    : offer.leadWeeks === null ? pilotRowStatus.noLead : pilotRowStatus.noWeekYet;
 }
 
 function nextAction(offer: PilotOffer, company: string) {
@@ -30,7 +32,8 @@ function nextAction(offer: PilotOffer, company: string) {
   if (offer.question === "asked") return `Wait for ${company}'s answer to our question`;
   if (offer.question === "prepared") return `Approve and send the question to ${company}`;
   if (offer.week === null) {
-    return offer.leadWeeks === null ? `Ask ${company} for a lead time` : "Wait: the plan starts this after another package";
+    if (offer.scheduleState === "dependency") return "Wait: the plan starts this after another package";
+    return offer.leadWeeks === null ? `Ask ${company} for a lead time` : "Wait: nothing places this on the schedule yet";
   }
   if ((offer.exposureWeeks ?? 0) === 0) return "Nothing needed now";
   return offer.condition ? `Ask ${company} to confirm the condition in writing` : "Decide what to ask next";

@@ -15,12 +15,19 @@ describe("a firm that declines is shown as having declined, from what the readin
   const none = { lead: null, price: false };
 
   it("recognises the decline in the readings that kept a condition, with the reason the firm gave", () => {
-    for (const [round, name] of [["round-4a", "glazing-decline.followup"], ["round-4b", "glazing-decline"]] as const) {
-      const declined = declineOf(stored(round, name), none);
-      expect(declined, `${round} ${name}`).not.toBeNull();
-      expect(declined!.reason).toMatch(/mock-up requirement and test standard/);
-      expect(declined!.reason).not.toMatch(/\.\.\.|\(gap /);
-    }
+    const declined = declineOf(stored("round-4a", "glazing-decline.followup"), none);
+    expect(declined).not.toBeNull();
+    expect(declined!.reason).toMatch(/mock-up requirement and test standard/);
+    expect(declined!.reason).not.toMatch(/\.\.\.|\(gap /);
+  });
+
+  it("does not take a condition for a refusal: a firm that will commit once something is named has not declined", () => {
+    expect(declineOf(stored("round-4b", "glazing-decline"), none)).toBeNull();
+    const deferred = (qualification: string): PilotFact[] =>
+      [{ field: "lead_weeks", state: "uncertain", evidence: [], qualification }];
+    expect(declineOf(deferred("We can only quote once the approved drawings arrive"), none)).toBeNull();
+    expect(declineOf(deferred("Supplier will only commit to a lead time after the mock-up requirement is named"), none)).toBeNull();
+    expect(declineOf(deferred("Supplier is declining to quote at this stage"), none)).not.toBeNull();
   });
 
   it("recognises the answer the live reader returned for the same reply", () => {

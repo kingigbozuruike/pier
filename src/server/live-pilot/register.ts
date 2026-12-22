@@ -204,7 +204,7 @@ function inquiryCard(inquiry: InquiryRow, labels: Map<string, string>): PilotInq
   };
 }
 
-const declining = /\bdeclin(?:e|es|ed|ing)\b|\b(?:will|do|does|can|could|would) (?:not|only) (?:be able to )?(?:quot(?:e|ing)|bid(?:ding)?|pric(?:e|ing)|commit)\b|\bunable to (?:quote|price|bid|commit)\b|\bno[- ]bid\b/i;
+const declining = /\bdeclin(?:e|es|ed|ing)\b|\b(?:will|do|does|can|could|would) not (?:be able to )?(?:quot(?:e|ing)|bid(?:ding)?|pric(?:e|ing)|commit)\b|\bunable to (?:quote|price|bid|commit)\b|\bno[- ]bid\b/i;
 
 /**
  * A reply that states no lead time and no price and says the firm is declining or will not quote is a
@@ -362,15 +362,14 @@ function scheduleFor(inquiry: InquiryRow, label: string, pkg: { needByWeek: numb
   const base = { packageCode: inquiry.package_code ?? "", label, needByWeek, leadWeeks: lead,
     company: inquiry.envelope.counterparty?.company ?? null, certainty: found(tip?.evidence.certainty as
       PilotReplyFact<string> | undefined) ?? null, conditional: tip?.conditionalLead === true };
-  if (!inquiry.forecast_baseline) {
-    return { ...base, week: null, exposureWeeks: null,
-      state: dependencyLabel ? "dependency" : "waiting",
-      note: dependencyLabel ? pilotCopy.work.waitingOn(dependencyLabel) : pilotCopy.work.waitingLead };
-  }
-  if (dependencyKind === "unknown" || !forecast) {
-    return { ...base, week: null, exposureWeeks: null, state: "dependency",
-      note: dependencyLabel ? pilotCopy.work.waitingOn(dependencyLabel) : pilotCopy.work.waitingLead };
-  }
+  // A package with no week is waiting on a lead time, or has one and waits on another package, or has one
+  // and nothing yet to place it on: the state and the sentence say the same one of the three.
+  const unplaced = (): PilotScheduleLine => lead === null
+    ? { ...base, week: null, exposureWeeks: null, state: "waiting", note: pilotCopy.work.waitingLead }
+    : dependencyLabel
+      ? { ...base, week: null, exposureWeeks: null, state: "dependency", note: pilotCopy.work.waitingOn(dependencyLabel) }
+      : { ...base, week: null, exposureWeeks: null, state: "waiting", note: pilotCopy.work.noWeekYet };
+  if (!inquiry.forecast_baseline || dependencyKind === "unknown" || !forecast) return unplaced();
   return { ...base, week: forecast.week, exposureWeeks: forecast.weeksBeyondNeed, state: "forecast",
     note: forecast.weeksBeyondNeed === 0 ? pilotCopy.work.onTime(forecast.week)
       : pilotCopy.work.late(forecast.week, forecast.weeksBeyondNeed, needByWeek ?? 0) };

@@ -349,7 +349,8 @@ function Schedule({ lines }: { lines: PilotScheduleLine[] }) {
               </Badge>
             ) : (
               <Badge>{line.state === "declined" ? pilotCopy.work.declinedBadge
-                : line.state === "dependency" ? pilotCopy.work.waitsOnAPackage : pilotCopy.work.waitingForLead}</Badge>
+                : line.state === "dependency" ? pilotCopy.work.waitsOnAPackage
+                  : line.leadWeeks !== null ? pilotCopy.work.noWeekYetBadge : pilotCopy.work.waitingForLead}</Badge>
             )}
           </div>
         ))}

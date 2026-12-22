@@ -66,6 +66,8 @@ export const pilotCopy = {
       `${company ? `${company} gave` : "the trade gave"} ${weeks} ${weeks === 1 ? "week" : "weeks"}`,
     waitsOnAPackage: "Waits on another package",
     waitingForLead: "Waiting for a lead time",
+    noWeekYet: "No week yet: nothing places the trade's lead time on the schedule.",
+    noWeekYetBadge: "No week yet",
     askLead: "lead time in weeks",
     askBasis: "what the lead time runs from",
     askCertainty: "whether it is an estimate or a commitment",

@@ -330,11 +330,11 @@ it.each(rounds)("carries the real answers of %s from the project email to the st
   expect(row("Loomis Electric and Switchgear")).toMatchObject({ Status: "Waiting on another package", "Lead time (weeks)": 30, "Forecast week": "" });
   expect(whole.schedule.find((line) => line.packageCode === "switchgear")).toMatchObject({ leadWeeks: 30, week: null, state: "dependency" });
   expect(row("Loomis Electric and Switchgear")["Against the need"]).toMatch(/starts this after .*cooling/i);
-  // Round 4a's first Vireo reading stored no citation at all, so nothing on the record says it declined and it
-  // reads as no lead time given; the readings that kept a condition or a cited sentence read as declined.
-  expect(row("Vireo Glazing Systems")).toMatchObject({ Status: round === "round-4a" ? "No lead time given" : "Declined",
+  // Round 4a's and 4b's Vireo readings stored no refusal (nothing at all, or a lead time promised once the
+  // mock-up is named), so they read as no lead time given; the live reading's "will not commit" reads as declined.
+  expect(row("Vireo Glazing Systems")).toMatchObject({ Status: round === "round-5" ? "Declined" : "No lead time given",
     "Lead time (weeks)": "", "Forecast week": "" });
-  if (round !== "round-4a") {
+  if (round === "round-5") {
     expect(whole.answers.find((pkg) => pkg.packageCode === "glazing")!.comparisonNote).toBe("The firm declined to quote this package.");
     expect(whole.schedule.find((line) => line.packageCode === "glazing")).toMatchObject({ state: "declined" });
     expect(history.map((entry) => entry.line)).toContain("Vireo Glazing Systems declined to quote.");
