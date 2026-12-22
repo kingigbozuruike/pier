@@ -26,6 +26,26 @@ export interface OutboundMessage {
 
 const ascii = /^[\x20-\x7e]+$/;
 
+const workbook = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+const byExtension: Record<string, string> = {
+  ".pdf": "application/pdf", ".csv": "text/csv", ".txt": "text/plain", ".md": "text/markdown",
+  ".markdown": "text/markdown", ".xlsx": workbook, ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+};
+
+/**
+ * The type a document goes out as. A file that arrived as an email attachment is stored without a type
+ * (application/octet-stream), and a mail client shows that as an unknown file; its name says what it is,
+ * and a PDF must also begin like one. A stored type that already says something is kept.
+ */
+export function documentContentType(filename: string, stored: string, bytes?: Buffer) {
+  if (stored && stored !== "application/octet-stream") return stored;
+  const dot = filename.lastIndexOf(".");
+  const type = dot < 0 ? undefined : byExtension[filename.slice(dot).toLowerCase()];
+  if (!type) return "application/octet-stream";
+  if (type === "application/pdf" && bytes && bytes.subarray(0, 5).toString("latin1") !== "%PDF-") return "application/octet-stream";
+  return type;
+}
+
 /** A filename that survives a mail header: printable ASCII, no quoting characters or separators. */
 export function safeFilename(value: string) {
   const cleaned = value.replace(/[^\x20-\x7e]/g, "_").replace(/["\\/:;,*?<>|]/g, "_").replace(/\s+/g, " ").trim();

@@ -29,6 +29,8 @@ export interface UnreadDocument { id: string; filename: string }
 export interface MergedPackage {
   code: string;
   label: string;
+  /** Every name the documents give the package, in the order the documents were read. */
+  labels: string[];
   scope: MergedValue<TextValue>;
   quantity: MergedValue<{ value: number; unit: string }>;
   needBy: MergedValue<{ date: string | null; week: number | null }>;
@@ -210,7 +212,7 @@ export function mergeReadings(documents: ReadDocument[], unreadable: UnreadableD
       ambiguities.push(`Depends on ${dependsOn.value}, which no document names.`);
     }
     packages.push({
-      code, label: members[0]!.item.label, scope, quantity, needBy, releaseStart, dependsOn, readiness,
+      code, label: members[0]!.item.label, labels: [...new Set(members.map((member) => member.item.label))], scope, quantity, needBy, releaseStart, dependsOn, readiness,
       documents: [...new Set(members.map((member) => member.document.id))], ambiguities,
     });
   }

@@ -1,6 +1,5 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { validateInquiryOpening, type InquiryGrounding } from "../../src/server/gc-intake/inquiry-draft";
 import { prepareGmailInterpretation } from "../../src/server/gc-intake/model-interpretation";
 import { researchFindings } from "../../src/server/gc-intake/web-research";
 import { documentLines, readDocumentText } from "../../src/server/project-intake/documents";
@@ -13,7 +12,7 @@ import { mergeReadings } from "../../src/server/project-intake/register";
  */
 const demo = (path: string) => readFileSync(`docs/demo/summit/${path}`, "utf8").replaceAll("\r\n", "\n");
 
-for (const round of ["tests/fixtures/live-model/round-3", "tests/fixtures/live-model/round-3b"]) {
+for (const round of ["round-3", "round-3b", "round-4a", "round-4b"].map((name) => `tests/fixtures/live-model/${name}`)) {
 const answer = (path: string) => JSON.parse(readFileSync(`${round}/${path}.json`, "utf8")) as unknown;
 
 describe(`the four documents (${round.split("/").pop()})`, () => {
@@ -50,15 +49,15 @@ describe(`the four documents (${round.split("/").pop()})`, () => {
     // The narrative lists nine rows. One answer of the model left out the first of them (GI-01): nothing
     // Pier holds can add what the model did not return, so that answer is held to the eight it did.
     const returned = ["EL-05", "EN-06", "GL-08", "ME-04", "ME-09", "RO-07", "ST-02", "ST-03"];
-    expect(merged.openItems.map((item) => item.reference).sort()).toEqual(
-      round.endsWith("3b") ? returned : [...returned, "GI-01"].sort());
+    const omitted = round.endsWith("3b");
+    expect(merged.openItems.map((item) => item.reference).sort()).toEqual(omitted ? returned : [...returned, "GI-01"].sort());
     expect(merged.openItems.every((item) => item.owner && item.week)).toBe(true);
-    if (!round.endsWith("3b")) expect(merged.openItems.find((item) => item.reference === "GI-01")).toMatchObject({ owner: "Owner (geotech)", week: 8 });
+    if (!omitted) expect(merged.openItems.find((item) => item.reference === "GI-01")).toMatchObject({ owner: "Owner (geotech)", week: 8 });
     expect(merged.openItems.find((item) => item.reference === "ST-02")).toMatchObject({ owner: "Structural engineer", week: 12 });
   });
 });
 
-describe(`the mail, research and drafts (${round.split("/").pop()})`, () => {
+describe(`the mail and research (${round.split("/").pop()})`, () => {
   it("reads the project email's identity", () => {
     const file = demo("project-email.txt");
     const { facts } = prepareGmailInterpretation("project", file.slice(file.indexOf("\n\n") + 2)).check(answer("email/project-email"));
@@ -66,9 +65,9 @@ describe(`the mail, research and drafts (${round.split("/").pop()})`, () => {
       ["project_name", "Summit Office Development"], ["job_reference", "SUM-104"]]));
   });
 
-  it("accepts all twelve replies with each quote in its reply", () => {
+  it("accepts every reply, read both ways where the check read it both ways, with each quote in its reply", () => {
     const names = readdirSync(`${round}/replies`).map((name) => name.replace(/\.json$/, "")).sort();
-    expect(names).toHaveLength(12);
+    expect(names).toHaveLength(round.includes("round-4") ? 18 : 12);
     for (const name of names) {
       const text = demo(`replies/${name.replace(/\.followup$/, "")}.txt`);
       const { facts } = prepareGmailInterpretation("reply", text, name.endsWith(".followup") ? "followup" : undefined).check(answer(`replies/${name}`));
@@ -76,21 +75,10 @@ describe(`the mail, research and drafts (${round.split("/").pop()})`, () => {
     }
   });
 
-  it("reads the research and both drafts", () => {
+  it("reads the research", () => {
     const research = researchFindings(answer("research/steel-lead-time"), []);
     expect(research.notes.length).toBeGreaterThan(0);
-    for (const name of ["steel", "cooling"]) {
-      const request = answer(`draft/${name}.request`) as { messages: [{ content: string }] };
-      const given = JSON.parse(request.messages[0].content) as { project: { name: string; jobReference: string };
-        package: { code: string; label: string; scope: string; scopeSource: string | null; requiredOnSite: string; designReadiness: string; dependsOn: string | null };
-        stillOpenInTheDocuments: string[]; documentsNamedInTheInquiry: string[]; counterpart: InquiryGrounding["counterpart"]; askedToReplyBy: string };
-      const grounding: InquiryGrounding = { projectName: given.project.name, jobReference: given.project.jobReference,
-        packageLabel: given.package.label, packageCode: given.package.code, scope: given.package.scope, scopeSource: given.package.scopeSource,
-        needBy: given.package.requiredOnSite, readiness: given.package.designReadiness, dependsOn: given.package.dependsOn,
-        informationNeeded: given.stillOpenInTheDocuments, counterpart: given.counterpart, documentNames: given.documentsNamedInTheInquiry,
-        returnBy: given.askedToReplyBy };
-      expect(validateInquiryOpening(answer(`draft/${name}`), grounding).length).toBeGreaterThan(160);
-    }
+    for (const note of research.notes) expect(note.finding).toMatch(/[.!?]$/);
   });
 });
 }

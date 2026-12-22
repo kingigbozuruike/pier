@@ -10,6 +10,7 @@ import { loadOfflineFixture, offlinePilot } from "../../src/server/live-pilot/of
 import { approveNotice } from "../../src/server/live-pilot/steps";
 import { checkPilotMailbox, listPilotMailbox } from "../../src/server/live-pilot/mailbox";
 import { loadPilotWork } from "../../src/server/live-pilot/register";
+import { pilotCopy } from "../../src/server/live-pilot/copy";
 import {
   prepareInquiries, prepareQuestions, readReplies, sendInquiry, sendQuestion,
 } from "../../src/server/live-pilot/work";
@@ -19,11 +20,13 @@ import { ORG_B, sam } from "./helpers";
 import { recordedModel } from "./recorded-model";
 
 /**
- * The pilot run on what the live model really answered. The project email, the four documents, the
- * research and the steel and cooling drafts are the provider's own stored answers from the supervised
- * check (tests/fixtures/live-model/round-3), and every reply a trade sends is read from the provider's
- * stored answer for that reply; only the drafts for the three packages the check did not draft come from
- * the hand-written transcripts. Nothing reaches a provider and nobody types a takeoff.
+ * The pilot run on what the live model really answered, twice (tests/fixtures/live-model/round-4a and
+ * round-4b, the two supervised runs of the head that went to the pilot). The project email, the four
+ * documents, every reply a trade sends are the provider's own stored answers,
+ * each reply read the way the pilot reads it: the first replies plain, the replies to a question as
+ * follow-ups. Nothing reaches a provider and nobody types a takeoff. The model marks some stated lead times
+ * and prices "uncertain" when the trade puts a condition on them; the run holds that a conditional figure
+ * still moves the forecast, is shown with its condition and is never taken for a commitment.
  */
 const ledger = vi.hoisted(() => ({ reservations: [] as number[] }));
 
@@ -42,8 +45,14 @@ vi.mock("../../src/server/gc-intake/interpretation-budget", async (importOrigina
   };
 });
 
-const bindingId = "00000000-0000-4000-d000-000000000103";
-const binding = { orgId: ORG_B, bindingId };
+/**
+ * A stored document's artifact id comes from the mailbox binding and an artifact can never be deleted, so
+ * each round reads the email through a binding of its own.
+ */
+const bindingIds = { "round-4a": "00000000-0000-4000-d000-000000000104",
+  "round-4b": "00000000-0000-4000-d000-000000000105" } as const;
+let bindingId: string = bindingIds["round-4a"];
+let binding = { orgId: ORG_B, bindingId };
 const mailbox = "pilot-inbox@northbank.example";
 const fixtureDir = "tests/fixtures/live-pilot";
 
@@ -123,8 +132,7 @@ async function scenario() {
   return { ctx, store };
 }
 
-const recorded = recordedModel("tests/fixtures/live-model/round-3", `${fixtureDir}/model`);
-const model = () => ({ enabled: true, reason: "", provider: recorded.provider });
+const rounds = ["round-4a", "round-4b"] as const;
 
 /** The mailbox's own clock is throttled so a reload cannot hammer it; a test moves it on by hand. */
 async function lookAtMailbox(ctx: LiveContext) {
@@ -137,7 +145,11 @@ async function lookAtMailbox(ctx: LiveContext) {
 /** A scripted reply is filed a second after the send, so the reading waits for it. */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 1_100));
 
-it("carries the real answers from the project email to the steel at week 52", async () => {
+it.each(rounds)("carries the real answers of %s from the project email to the steel at week 52", async (round) => {
+  bindingId = bindingIds[round];
+  binding = { orgId: ORG_B, bindingId };
+  const recorded = recordedModel(`tests/fixtures/live-model/${round}`);
+  const model = () => ({ enabled: true, reason: "", provider: recorded.provider });
   const { ctx, store } = await scenario();
   // Detect, read and notice: one pass over the mailbox reads the email and the four documents.
   await advancePilot(ctx, model());
@@ -162,10 +174,41 @@ it("carries the real answers from the project email to the steel at week 52", as
     { code: "switchgear", need: 56, release: 26, dependsOn: "cooling", source: "documents" },
   ]);
 
-  // Pier prepares the inquiries itself, from the real drafts where the check drafted one.
+  // Pier prepares the inquiries itself, from the documents' own facts.
   expect(await prepareInquiries(ctx, projectId, model())).toBe(6);
-  expect(recorded.used).toEqual(expect.arrayContaining(["draft/steel", "draft/cooling"]));
   const prepared = await loadPilotWork(ctx, projectId);
+  const scopes = { steel: "Structural steel framing and steel deck", roofing: "Roof assembly and roof accessories",
+    cooling: "Packaged cooling equipment and air handling", switchgear: "Main electrical switchgear and distribution",
+    glazing: "Unitized curtain wall and storefront glazing" } as const;
+  const needs = { steel: "week 48 (29 November 2027)", roofing: "week 52 (27 December 2027)",
+    cooling: "week 54 (10 January 2028)", switchgear: "week 56 (24 January 2028)", glazing: "week 58 (7 February 2028)" } as const;
+  expect(prepared.inquiries).toHaveLength(6);
+  for (const inquiry of prepared.inquiries) {
+    const code = inquiry.packageCode as keyof typeof scopes;
+    const text = inquiry.bodyText.replaceAll("\r\n", "\n");
+    const times = (pattern: RegExp) => (text.match(pattern) ?? []).length;
+    // Each package's own scope, as the owner program states it, and nothing added to it.
+    expect(text, code).toContain(`Scope: ${scopes[code]}\n`);
+    expect(text, code).not.toMatch(/erect|install/i);
+    expect(text, code).toContain(`Required on site: Project ${needs[code]}`);
+    // No file, line, reconciliation wording or placeholder reaches the trade.
+    expect(text, code).not.toMatch(/\.(pdf|csv)\b|\bline \d+|conflict|disagree|reconcil|[<>]|\d{4}-\d{2}-\d{2}/i);
+    // Each statement once.
+    expect(times(/RFQ/g), code).toBe(1);
+    expect(times(/preliminary lead time and an indicative budget/g), code).toBe(1);
+    expect(times(/Design status/g), code).toBeLessThanOrEqual(1);
+    const references = [...text.matchAll(/^- ([A-Z]{2}-\d+)\b/gm)].map((match) => match[1]);
+    expect(new Set(references).size, code).toBe(references.length);
+    // The questions the reply reader reads back are all there, and the card lists them in plain words.
+    for (const label of ["Lead weeks:", "Lead basis:", "Certainty:", "Exclusions:", "Price (optional, indicative only):"]) {
+      expect(text, code).toContain(`\n${label} `);
+    }
+    expect(inquiry.asked, code).toHaveLength(5);
+    expect(inquiry.attachments.length, code).toBeGreaterThan(0);
+    expect(text, code).toContain(", and the project documents are attached.");
+  }
+  const steelBody = prepared.inquiries.find((inquiry) => inquiry.packageCode === "steel")!.bodyText;
+  expect(steelBody.match(/ST-02/g)).toHaveLength(1);
   const steel = prepared.inquiries.filter((inquiry) => inquiry.packageCode === "steel");
   expect(steel.map((inquiry) => inquiry.company)).toEqual(["Kestrel Iron Works LLC", "Ridgeline Steel Fabricators"]);
   expect(prepared.answers).toEqual([]);
@@ -181,7 +224,7 @@ it("carries the real answers from the project email to the steel at week 52", as
   expect(answered.answers.find((pkg) => pkg.packageCode === "steel")!.offers.map((offer) => [offer.company, offer.leadWeeks, offer.price?.amount]))
     .toEqual([["Kestrel Iron Works LLC", 34, "1240"], ["Ridgeline Steel Fabricators", 32, "1380"]]);
   expect(answered.schedule.find((line) => line.packageCode === "steel")).toMatchObject({
-    needByWeek: 48, week: 50, exposureWeeks: 2, leadWeeks: 34 });
+    needByWeek: 48, week: 50, exposureWeeks: 2, leadWeeks: 34, conditional: false });
 
   // The steel is late and the figure an estimate: one question, approved and sent, brings the revision.
   expect(await prepareQuestions(ctx, projectId)).toBeGreaterThanOrEqual(1);
@@ -190,6 +233,8 @@ it("carries the real answers from the project email to the steel at week 52", as
   await settle();
   await readReplies(ctx, projectId, model(), await lookAtMailbox(ctx));
   const moved = await loadPilotWork(ctx, projectId);
+  // A reply that repeats the price and changes only the lead time and the exclusions leaves the price as it was.
+  expect(moved.answers.find((pkg) => pkg.packageCode === "steel")!.offers[0]!.price).toMatchObject({ amount: "1240", previous: null });
   expect(moved.schedule.find((line) => line.packageCode === "steel")).toMatchObject({ week: 56, exposureWeeks: 8, leadWeeks: 40 });
   expect(await prepareQuestions(ctx, projectId)).toBe(1);
   const card = (await loadPilotWork(ctx, projectId)).change;
@@ -202,11 +247,28 @@ it("carries the real answers from the project email to the steel at week 52", as
   await settle();
   await readReplies(ctx, projectId, model(), await lookAtMailbox(ctx));
   const settled = await loadPilotWork(ctx, projectId);
-  expect(settled.schedule.find((line) => line.packageCode === "steel")).toMatchObject({ week: 52, exposureWeeks: 4, leadWeeks: 36 });
-  // The two replies to a question are read as follow-ups, which the supervised check had not yet asked of
-  // them, so their stored plain answers stand in; every other answer is the one stored for that read.
-  expect(recorded.used.filter((name) => name.includes("plain answer"))).toEqual([
-    "steel-a-revised-lead (plain answer for a follow-up read)", "steel-a-alternate-confirmed (plain answer for a follow-up read)"]);
-  expect(recorded.used).toEqual(expect.arrayContaining(["replies/steel-a-revised-lead", "replies/steel-a-alternate-confirmed"]));
+  expect(settled.schedule.find((line) => line.packageCode === "steel")).toMatchObject({ week: 52, exposureWeeks: 4, leadWeeks: 36, conditional: true });
+  // The 36 weeks is the trade's estimate, never a commitment. Where the model marked it conditional, the
+  // condition is on the screen with it; it moved the forecast all the same and is not ignored.
+  const kestrel = settled.answers.find((pkg) => pkg.packageCode === "steel")!.offers.find((offer) => offer.company === "Kestrel Iron Works LLC")!;
+  expect([kestrel.leadWeeks, kestrel.certainty]).toEqual([36, "estimate"]);
+  expect(kestrel.condition).toMatch(/confirm|mill|column|position/i);
+  const firms = settled.answers.find((pkg) => pkg.packageCode === "steel")!.offers;
+  expect(firms.map((offer) => [offer.company, offer.leadWeeks, offer.price?.amount, offer.gaps.includes("no lead time"), offer.gaps.includes("no price")]))
+    .toEqual([["Kestrel Iron Works LLC", 36, "1325", false, false], ["Ridgeline Steel Fabricators", 32, "1380", false, false]]);
+  // The price moved with the lead time: the 36 weeks came with USD 1,325 per ton, so that is the price on
+  // the card, the earlier 1240 beside it, and the exclusions are the alternate route's own.
+  expect(kestrel.price).toEqual({ amount: "1325", currency: "USD", basis: "per ton", condition: expect.stringMatching(/mill|confirm|position/i), previous: { amount: "1240", currency: "USD", basis: "per ton" } });
+  expect(pilotCopy.work.price(kestrel.price!.amount, kestrel.price!.currency, kestrel.price!.basis, kestrel.price!.previous))
+    .toBe("USD 1325 per ton, up from 1240");
+  expect(kestrel.exclusions).toMatch(/galvanizing/);
+  expect(kestrel.exclusions).not.toMatch(/Erection labor/);
+  const ridgeline = firms.find((offer) => offer.company === "Ridgeline Steel Fabricators")!;
+  expect(ridgeline.price).toMatchObject({ amount: "1380", previous: null });
+  expect(settled.answers.find((pkg) => pkg.packageCode === "steel")!.comparison).toBe("not_like_for_like");
+  // Every answer is the one stored for that read: the first replies plain, the replies to a question as follow-ups.
+  expect(recorded.used).toEqual(expect.arrayContaining([
+    "replies/steel-a-initial", "replies/steel-b-initial", "replies/steel-a-revised-lead.followup", "replies/steel-a-alternate-confirmed.followup"]));
+  await cleanup();
   await rm(store, { recursive: true, force: true });
 });

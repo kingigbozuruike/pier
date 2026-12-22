@@ -10,7 +10,6 @@ vi.mock("../../src/server/gc-intake/interpretation-budget", () => ({
   recordInterpretationUsage: budget.usage,
 }));
 
-import { draftInquiryOpening } from "../../src/server/gc-intake/inquiry-draft";
 import { interpretGmailText } from "../../src/server/gc-intake/model-interpretation";
 import { researchFindings, researchPublicSources, researchRequest } from "../../src/server/gc-intake/web-research";
 import { anthropicMessages } from "../../src/server/model/anthropic";
@@ -87,28 +86,17 @@ it("returns the whole reservation of every call the provider refused, and halts 
   // The interpretation wraps any other failure as "no verified proposal"; a refusal must stay a refusal.
   await expect(interpretGmailText(actor, "project", { messageId: "m", text: "Project name: X" }, options, async () => undefined))
     .rejects.toBeInstanceOf(AnthropicRejected);
-  await expect(draftInquiryOpening(actor, {
-    projectName: "P", jobReference: null, packageLabel: "Steel", packageCode: "steel", scope: "steel frame", scopeSource: null,
-    needBy: null, readiness: null, dependsOn: null, informationNeeded: [],
-    counterpart: { company: "C", contactName: "N", trade: "T" }, documentNames: [], returnBy: "2027-01-01",
-  }, options)).rejects.toBeInstanceOf(AnthropicRejected);
   await expect(researchPublicSources(actor, { project: { name: "P", jobReference: null }, packages: [], risk: [],
     questions: ["What is the lead time for steel?"] }, { provider }, async () => undefined)).rejects.toBeInstanceOf(AnthropicRejected);
-  expect(budget.reserve).toHaveBeenCalledTimes(4);
-  expect(budget.refused).toHaveBeenCalledTimes(4);
+  expect(budget.reserve).toHaveBeenCalledTimes(3);
+  expect(budget.refused).toHaveBeenCalledTimes(3);
   expect(budget.refused).toHaveBeenCalledWith(actor, "reservation-1");
   expect(budget.halt).not.toHaveBeenCalled();
 });
 
-const grounding = {
-  projectName: "P", jobReference: null, packageLabel: "Steel", packageCode: "steel", scope: "steel frame", scopeSource: null,
-  needBy: null, readiness: null, dependsOn: null, informationNeeded: [],
-  counterpart: { company: "C", contactName: "N", trade: "T" }, documentNames: [], returnBy: "2027-01-01",
-};
 const everyPath = (options: { enabled: true; provider: { kind: "anthropic-messages"; messages: () => Promise<never> } }) => [
   () => readDocumentWithModel(actor, "schedule.csv", "a,b\n1,2", options),
   () => interpretGmailText(actor, "project", { messageId: "m", text: "Project name: X" }, options, async () => undefined),
-  () => draftInquiryOpening(actor, grounding, options),
   () => researchPublicSources(actor, { project: { name: "P", jobReference: null }, packages: [], risk: [],
     questions: ["What is the lead time for steel?"] }, options, async () => undefined),
 ];
@@ -118,7 +106,7 @@ it("keeps the reservation held, and stops nothing, when a call drops with no ans
     const provider = { kind: "anthropic-messages" as const, messages: async () => { throw new Error(reason); } };
     for (const call of everyPath({ enabled: true, provider })) await expect(call()).rejects.toThrow();
   }
-  expect(budget.reserve).toHaveBeenCalledTimes(8);
+  expect(budget.reserve).toHaveBeenCalledTimes(6);
   // Usage is unknown, so nothing is returned to the ledger: the worst case stays counted as spent.
   expect(budget.refused).not.toHaveBeenCalled();
   expect(budget.release).not.toHaveBeenCalled();
@@ -138,11 +126,11 @@ it("returns a refused call's reservation only for a 4xx; a 5xx may have been bil
   const fail = (status: number) => ({ kind: "anthropic-messages" as const,
     messages: async (): Promise<never> => { throw new AnthropicRejected(status, "error", "stub"); } });
   for (const call of everyPath({ enabled: true, provider: fail(529) })) await expect(call()).rejects.toBeInstanceOf(AnthropicRejected);
-  expect(budget.reserve).toHaveBeenCalledTimes(4);
+  expect(budget.reserve).toHaveBeenCalledTimes(3);
   expect(budget.refused).not.toHaveBeenCalled();
   expect(budget.halt).not.toHaveBeenCalled();
   for (const call of everyPath({ enabled: true, provider: fail(400) })) await expect(call()).rejects.toBeInstanceOf(AnthropicRejected);
-  expect(budget.refused).toHaveBeenCalledTimes(4);
+  expect(budget.refused).toHaveBeenCalledTimes(3);
   expect(budget.halt).not.toHaveBeenCalled();
 });
 

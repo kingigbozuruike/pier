@@ -17,13 +17,13 @@ audience), [participant playbook](demo/summit/participant-playbook.md) (what the
 | Stage | Real path | Spend | Final state |
 |---|---|---|---|
 | Architect's project email → live intake → provisional packages | Gmail text read, one metered interpretation, deterministic body-table scan | 1 interpretation | One `projects` row (the only canonical write) |
-| Prepare inquiries → exact approval → live send, twice | One metered drafting call per inquiry, then Gmail transport, allowlist from the approved directory | 2 drafting calls | Two `gc_gmail_test_inquiries` rows, each pinning its documents, with Sent-copy Message-IDs |
+| Prepare inquiries → exact approval → live send, twice | Body composed by code from the cited facts, then Gmail transport, allowlist from the approved directory | — | Two `gc_gmail_test_inquiries` rows, each pinning its documents, with Sent-copy Message-IDs |
 | Two steel replies recorded and reviewed | Gmail text read, one interpretation each | 2 interpretations | Two reviewed registers |
 | Comparison of the two steel offers | Deterministic over reviewed facts | — | An honest `incomparable` or `comparable` result |
 | Baseline → revision 1 → follow-up → reply → revision 2 | Deterministic forecast; one threaded send; one interpretation | 1 interpretation | Week 50 then week 56, or a named unknown |
 | Assessment, closure, CSV export, audit | Read model and one-click exports | — | Closure row, two CSVs |
 
-Six interpretations and two drafting calls maximum, all inside one $6.00 ledger.
+Six interpretations maximum, all inside one $6.00 ledger; preparing an inquiry makes no model call.
 
 ## 2. Approvals King must give before any live step
 
@@ -226,18 +226,20 @@ spent, and when to stop.
 - **Do:** on the steel card, leave **Kestrel Iron Works LLC** (`steel-a`, preferred) ticked, tick **Ridgeline
   Steel Fabricators** (`steel-b`, approved alternate) so the run has a like-for-like pair, and tick
   "I reviewed the packages, the recipients and the documents each inquiry carries" → **Prepare 2 inquiries**.
-- **Gates:** live-test, model (one drafting call per inquiry), and the protected directory. No read gate, no
+- **Gates:** live-test, model, and the protected directory. No read gate, no
   send gate: preparing writes drafts only.
 - **Expected:** `2 inquiries drafted and waiting for exact approval. Nothing was sent.` Two
   `gc_gmail_test_inquiries` rows, each naming its package, its approved contact and the documents it carries.
   The card for each draft reads the exact subject
   (`Summit Office Development (SUM-104) - Structural steel framing: preliminary lead time and budget`), the body
   it will send, and `Attached: <document names>`.
-- **What the draft says:** a model-written opening grounded in the cited scope, need-by and maturity, then the
-  facts and the five one-line questions (lead weeks, what the lead time runs from, estimate or commitment,
-  exclusions, indicative price) and the return-by date that the reply reader expects. The opening is refused
-  whole if it invents a figure the documents do not carry, carries a link, or never names the cited scope.
-- **Spend:** one drafting call per inquiry, metered against the same $6 ledger as the interpretations.
+- **What the draft says:** composed by code, each statement once: who we are and the job, the package and its
+  scope as the owner program words it, the required-on-site date as `Project week 48 (29 November 2027)`, the
+  design status, what is still open for that package (one line per reference), then the five one-line
+  questions (lead weeks, what the lead time runs from, estimate or commitment, exclusions, indicative price)
+  and the return-by date that the reply reader expects, and one line that it is not an RFQ. It names no file
+  or line and says nothing about how Pier read the documents.
+- **Spend:** none. Preparing an inquiry makes no model call.
 - **Abort if:** a package appears that the documents do not cite; a contact appears that the directory does not
   approve for that package; the recipient is not an approved address; a second inquiry for the same package and
   contact is offered (`rebar` is `pending` and must never appear as a choice).

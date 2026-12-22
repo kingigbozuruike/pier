@@ -1,0 +1,30 @@
+{
+  "model": "claude-sonnet-4-6",
+  "id": "msg_011CiG5cNqvqJ4jS2e6FMt5g",
+  "type": "message",
+  "role": "assistant",
+  "content": [
+    {
+      "type": "text",
+      "text": "```json\n{\"facts\":[{\"field\":\"unit_price\",\"state\":\"unknown\",\"citations\":[]},{\"field\":\"lead_weeks\",\"state\":\"uncertain\",\"qualification\":\"Supplier declines to commit to a lead time until the mock-up requirement and test standard are named\",\"citations\":[{\"line\":10,\"endLine\":11}]}]}\n```"
+    }
+  ],
+  "container": null,
+  "stop_reason": "end_turn",
+  "stop_sequence": null,
+  "stop_details": null,
+  "usage": {
+    "input_tokens": 778,
+    "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 0,
+    "cache_creation": {
+      "ephemeral_5m_input_tokens": 0,
+      "ephemeral_1h_input_tokens": 0
+    },
+    "output_tokens": 77,
+    "service_tier": "standard",
+    "inference_geo": "global",
+    "speed": "standard"
+  },
+  "diagnostics": null
+}

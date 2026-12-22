@@ -7,7 +7,7 @@ import { gmailPilotMessageKey } from "../mail/gmail-pilot-store";
 import type { GmailBinding, GmailHeaderPage, GmailOperator } from "../mail/gmail-readonly";
 import { readArtifactOriginal } from "../artifacts/service";
 import type { ObjectStore } from "../storage/object-store";
-import { buildMessage, type OutboundAttachment } from "./inquiry-mime";
+import { buildMessage, documentContentType, type OutboundAttachment } from "./inquiry-mime";
 import { canonicalHash } from "../sourcing/canonical";
 import { readBodyPackageTable } from "./body-packages";
 import { admissionHeaders, type AdmissionPolicy } from "./gmail-admission";
@@ -344,7 +344,8 @@ async function buildInquiryMime(ctx: LiveContext, envelope: LiveInquiryEnvelope)
       || bytes.length !== attachment.byteSize) {
       throw new Error("An attached document changed after approval, so nothing was sent");
     }
-    attachments.push({ filename: attachment.filename, contentType: attachment.contentType,
+    attachments.push({ filename: attachment.filename,
+      contentType: documentContentType(attachment.filename, attachment.contentType, bytes),
       sha256: attachment.sha256, bytes });
   }
   return buildMessage({ from: envelope.from, to: envelope.to, subject: envelope.subject,
@@ -524,6 +525,26 @@ export async function recordLiveReply(
   return { register, sha256, reviewed: false };
 }
 
+/**
+ * What reviewing a reply does to one fact. A stated value becomes provisional. A value the trade stated
+ * with a condition the model marked "uncertain" is the same kind of fact, one that still has to be read
+ * with its condition: it is provisional too, marked conditional, and its condition stays on record. Left
+ * "uncertain" it would be ignored by every later step: no lead time shown, no forecast moved. An
+ * uncertain fact with no value, no condition or two different values is left as it is, and so is a
+ * certainty of "commitment" the model itself was unsure of: a conditional figure is never promoted into a
+ * commitment.
+ */
+export function reviewedFact<T extends { field?: string; state: string; qualification?: string; evidence: { value?: string | number }[] }>(
+  fact: T, userId: string) {
+  if (fact.state === "unresolved") return { ...fact, state: "provisional" as const, reviewedBy: userId };
+  const values = new Set(fact.evidence.map((item) => item.value));
+  if (fact.state === "uncertain" && fact.qualification && fact.evidence.length > 0 && values.size === 1
+      && !values.has(undefined) && !(fact.field === "certainty" && values.has("commitment"))) {
+    return { ...fact, state: "provisional" as const, conditional: true as const, reviewedBy: userId };
+  }
+  return fact;
+}
+
 export async function reviewLiveRegister(ctx: LiveContext, id: string, sha256: string) {
   const row = await loadInquiry(ctx, id);
   if (!row.register || row.register_reviewed_by || row.register_sha256 !== z.string().regex(digest).parse(sha256) ||
@@ -533,7 +554,7 @@ export async function reviewLiveRegister(ctx: LiveContext, id: string, sha256: s
   const reviewed = {
     ...row.register,
     proposal: { ...row.register.proposal, facts: row.register.proposal.facts.map((fact) =>
-      fact.state === "unresolved" ? { ...fact, state: "provisional" as const, reviewedBy: ctx.actor.userId } : fact) },
+      reviewedFact(fact, ctx.actor.userId)) },
   };
   await requireGmailRetentionHealthy(ctx.db);
   const { rowCount } = await ctx.db.query(
@@ -664,7 +685,7 @@ export async function reviewLiveFollowupReply(ctx: LiveContext, followupId: stri
     throw new Error("Follow-up reply is not reviewable with that exact digest");
   }
   const reviewed = { ...row.reply, proposal: { ...row.reply.proposal, facts: row.reply.proposal.facts.map((fact) =>
-    fact.state === "unresolved" ? { ...fact, state: "provisional" as const, reviewedBy: ctx.actor.userId } : fact) } };
+    reviewedFact(fact, ctx.actor.userId)) } };
   const reviewedSha256 = canonicalHash(reviewed);
   const { rowCount } = await ctx.db.query(
     `insert into gc_gmail_followup_reviews (reply_id,reviewed_register,reviewed_sha256,reviewed_by)

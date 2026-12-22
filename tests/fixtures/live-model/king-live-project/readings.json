@@ -1,0 +1,722 @@
+[
+ {
+  "f": "architect-schematic-design.pdf",
+  "received_at": "2026-12-22T04:11:19.290Z",
+  "proposal": {
+   "model": "claude-haiku-4-5",
+   "dropped": [
+    "the job reference: a document control number, not a job reference",
+    "Structural steel need-by: The reading's week for Structural steel need-by date is not stated as a week in its quote.",
+    "Roofing scope: The reading's text for Roofing scope is not in its quote.",
+    "Roofing need-by: The reading's week for Roofing need-by date is not stated as a week in its quote.",
+    "Cooling scope: The reading's text for Cooling scope is not in its quote.",
+    "Cooling need-by: The reading's week for Cooling need-by date is not stated as a week in its quote.",
+    "Switchgear scope: The reading's text for Switchgear scope is not in its quote.",
+    "Switchgear need-by: The reading's week for Switchgear need-by date is not stated as a week in its quote.",
+    "Glazing scope: The reading's text for Glazing scope is not in its quote.",
+    "Glazing need-by: The reading's week for Glazing need-by date is not stated as a week in its quote."
+   ],
+   "project": {
+    "name": {
+     "line": 3,
+     "text": "Summit Office Development",
+     "quote": "Summit Office Development"
+    },
+    "owner": null,
+    "location": null,
+    "architect": {
+     "line": 9,
+     "text": "Halstead & Pike Architects",
+     "quote": "Halstead & Pike Architects prepared this narrative"
+    },
+    "startDate": {
+     "date": "2027-01-04",
+     "line": 144,
+     "text": null,
+     "quote": "project week 1 of Monday 4 January 2027"
+    },
+    "jobReference": null
+   },
+   "packages": [
+    {
+     "code": "steel",
+     "label": "Structural steel",
+     "scope": {
+      "line": 33,
+      "text": "ASTM A992 wide-flange shapes, ASTM A1085 hollow structural sections, ASTM A572 Grade 50 plate; shop primed; AISC certified fabrication",
+      "quote": "ASTM A992 wide-flange shapes, ASTM A1085 hollow structural sections, ASTM A572 Grade 50 plate; shop primed; AISC certified fabrication; erection tolerances to AISC 303"
+     },
+     "needBy": null,
+     "quantity": null,
+     "dependsOn": null,
+     "readiness": {
+      "line": 126,
+      "text": null,
+      "quote": "Structural Grid, bay, lateral system",
+      "state": "schematic"
+     },
+     "releaseStart": null
+    },
+    {
+     "code": "roofing",
+     "label": "Roofing",
+     "scope": null,
+     "needBy": null,
+     "quantity": null,
+     "dependsOn": null,
+     "readiness": {
+      "line": 129,
+      "text": null,
+      "quote": "Roofing Membrane, warranty, taper",
+      "state": "schematic"
+     },
+     "releaseStart": null
+    },
+    {
+     "code": "cooling",
+     "label": "Cooling",
+     "scope": null,
+     "needBy": null,
+     "quantity": null,
+     "dependsOn": null,
+     "readiness": {
+      "line": 127,
+      "text": null,
+      "quote": "Mechanical System type, arrangement",
+      "state": "design_development"
+     },
+     "releaseStart": null
+    },
+    {
+     "code": "switchgear",
+     "label": "Switchgear",
+     "scope": null,
+     "needBy": null,
+     "quantity": null,
+     "dependsOn": null,
+     "readiness": {
+      "line": 128,
+      "text": null,
+      "quote": "Electrical Voltage, main-tie-main",
+      "state": "design_development"
+     },
+     "releaseStart": null
+    },
+    {
+     "code": "glazing",
+     "label": "Glazing",
+     "scope": null,
+     "needBy": null,
+     "quantity": null,
+     "dependsOn": null,
+     "readiness": {
+      "line": 130,
+      "text": null,
+      "quote": "Glazing System type, IGU make-up",
+      "state": "schematic"
+     },
+     "releaseStart": null
+    }
+   ],
+   "openItems": [
+    {
+     "line": 148,
+     "text": "Final geotechnical report",
+     "week": 8,
+     "owner": "Owner (geotech)",
+     "quote": "GI-01 Final geotechnical report 8 Owner (geotech) Foundations",
+     "affects": [],
+     "reference": "GI-01"
+    },
+    {
+     "line": 149,
+     "text": "Column and beam sizing and mill order list",
+     "week": 12,
+     "owner": "Structural engineer",
+     "quote": "ST-02 Column and beam sizing and mill order list 12 Structural engineer Steel",
+     "affects": [
+      "steel"
+     ],
+     "reference": "ST-02"
+    },
+    {
+     "line": 150,
+     "text": "Connection design criteria",
+     "week": 16,
+     "owner": "Structural engineer",
+     "quote": "ST-03 Connection design criteria 16 Structural engineer Steel, roofing",
+     "affects": [
+      "steel",
+      "roofing"
+     ],
+     "reference": "ST-03"
+    },
+    {
+     "line": 151,
+     "text": "Utility fault current and service letter",
+     "week": 18,
+     "owner": "Owner (utility)",
+     "quote": "EL-05 Utility fault current and service letter 18 Owner (utility) Switchgear",
+     "affects": [
+      "switchgear"
+     ],
+     "reference": "EL-05"
+    },
+    {
+     "line": 152,
+     "text": "Cooling load calculation and selections",
+     "week": 20,
+     "owner": "MEP engineer",
+     "quote": "ME-04 Cooling load calculation and selections 20 MEP engineer Cooling, switchgear",
+     "affects": [
+      "cooling",
+      "switchgear"
+     ],
+     "reference": "ME-04"
+    },
+    {
+     "line": 153,
+     "text": "Owner acceptance of glazing SHGC and U",
+     "week": 22,
+     "owner": "Owner",
+     "quote": "EN-06 Owner acceptance of glazing SHGC and U 22 Owner Glazing, cooling",
+     "affects": [
+      "glazing",
+      "cooling"
+     ],
+     "reference": "EN-06"
+    },
+    {
+     "line": 154,
+     "text": "Curb, dunnage and screen criteria",
+     "week": 22,
+     "owner": "Structural engineer",
+     "quote": "RO-07 Curb, dunnage and screen criteria 22 Structural engineer Roofing, cooling",
+     "affects": [
+      "roofing",
+      "cooling"
+     ],
+     "reference": "RO-07"
+    },
+    {
+     "line": 155,
+     "text": "Curtain wall performance spec and mock-up",
+     "week": 24,
+     "owner": "Architect",
+     "quote": "GL-08 Curtain wall performance spec and mock-up 24 Architect Glazing",
+     "affects": [
+      "glazing"
+     ],
+     "reference": "GL-08"
+    },
+    {
+     "line": 156,
+     "text": "Condenser water and remote cooling routing",
+     "week": 24,
+     "owner": "MEP engineer",
+     "quote": "ME-09 Condenser water and remote cooling routing 24 MEP engineer Cooling",
+     "affects": [
+      "cooling"
+     ],
+     "reference": "ME-09"
+    }
+   ],
+   "documentType": "specification",
+   "informationNeeded": [
+    "GI-01 Final geotechnical report, owed by Owner (geotech) in project week 8",
+    "ST-02 Column and beam sizing and mill order list, owed by Structural engineer in project week 12",
+    "ST-03 Connection design criteria, owed by Structural engineer in project week 16",
+    "EL-05 Utility fault current and service letter, owed by Owner (utility) in project week 18",
+    "ME-04 Cooling load calculation and selections, owed by MEP engineer in project week 20",
+    "EN-06 Owner acceptance of glazing SHGC and U, owed by Owner in project week 22",
+    "RO-07 Curb, dunnage and screen criteria, owed by Structural engineer in project week 22",
+    "GL-08 Curtain wall performance spec and mock-up, owed by Architect in project week 24",
+    "ME-09 Condenser water and remote cooling routing, owed by MEP engineer in project week 24"
+   ]
+  }
+ },
+ {
+  "f": "milestone-schedule.csv",
+  "received_at": "2026-12-22T04:11:19.290Z",
+  "proposal": {
+   "model": "claude-haiku-4-5",
+   "dropped": [
+    "open item 2: The reading's description for open item 2 is not in its quote."
+   ],
+   "project": {
+    "name": null,
+    "owner": null,
+    "location": null,
+    "architect": null,
+    "startDate": {
+     "date": "2027-01-04",
+     "line": 2,
+     "text": null,
+     "quote": "Notice to proceed; base building construction start,Preconstruction,1,2027-01-04"
+    },
+    "jobReference": null
+   },
+   "packages": [
+    {
+     "code": "steel",
+     "label": "Structural steel framing",
+     "scope": {
+      "line": 14,
+      "text": "Mill order and fabrication follow the column sizes on the structural mill order list",
+      "quote": "Structural steel framing,Phase 1-2,,,16,2027-04-19,48,2027-11-29,62,,After subcontract execution and approved shop drawings,Mill order and fabrication follow the column sizes on the structural mill order list (gap ST-02)"
+     },
+     "needBy": {
+      "date": "2027-11-29",
+      "line": 14,
+      "text": null,
+      "week": 48,
+      "quote": "48,2027-11-29",
+      "ambiguous": false
+     },
+     "quantity": null,
+     "dependsOn": null,
+     "readiness": null,
+     "releaseStart": {
+      "date": "2027-04-19",
+      "line": 14,
+      "text": null,
+      "week": 16,
+      "quote": "16,2027-04-19",
+      "ambiguous": false
+     }
+    },
+    {
+     "code": "roofing",
+     "label": "Roof assembly",
+     "scope": {
+      "line": 15,
+      "text": "Podium and Level 5 terrace roofs follow steel over Levels 1-5; main roof follows topping out",
+      "quote": "Roof assembly,Phase 1-2,,,30,2027-07-26,52,2027-12-27,66,steel,After approved shop drawings and curb and dunnage details,Podium and Level 5 terrace roofs follow steel over Levels 1-5; main roof follows topping out"
+     },
+     "needBy": {
+      "date": "2027-12-27",
+      "line": 15,
+      "text": null,
+      "week": 52,
+      "quote": "52,2027-12-27",
+      "ambiguous": false
+     },
+     "quantity": null,
+     "dependsOn": {
+      "code": "steel",
+      "line": 15,
+      "text": null,
+      "quote": "steel"
+     },
+     "readiness": null,
+     "releaseStart": {
+      "date": "2027-07-26",
+      "line": 15,
+      "text": null,
+      "week": 30,
+      "quote": "30,2027-07-26",
+      "ambiguous": false
+     }
+    },
+    {
+     "code": "cooling",
+     "label": "Cooling equipment",
+     "scope": {
+      "line": 16,
+      "text": "Rooftop units and the chiller module are selected once the cooling load is released",
+      "quote": "Cooling equipment,Phase 2,,,24,2027-06-14,54,2028-01-10,68,,After approved equipment submittals and a released load calculation,Rooftop units and the chiller module are selected once the cooling load is released (gap ME-04)"
+     },
+     "needBy": {
+      "date": "2028-01-10",
+      "line": 16,
+      "text": null,
+      "week": 54,
+      "quote": "54,2028-01-10",
+      "ambiguous": false
+     },
+     "quantity": null,
+     "dependsOn": null,
+     "readiness": null,
+     "releaseStart": {
+      "date": "2027-06-14",
+      "line": 16,
+      "text": null,
+      "week": 24,
+      "quote": "24,2027-06-14",
+      "ambiguous": false
+     }
+    },
+    {
+     "code": "switchgear",
+     "label": "Electrical switchgear",
+     "scope": {
+      "line": 17,
+      "text": "The continuous bus rating waits for the utility letter",
+      "quote": "Electrical switchgear,Phase 1,,,26,2027-06-28,56,2028-01-24,60,cooling,After the approved single-line diagram and the utility fault current letter,The continuous bus rating waits for the utility letter (EL-05) and the mec"
+     },
+     "needBy": {
+      "date": "2028-01-24",
+      "line": 17,
+      "text": null,
+      "week": 56,
+      "quote": "56,2028-01-24",
+      "ambiguous": false
+     },
+     "quantity": null,
+     "dependsOn": {
+      "code": "cooling",
+      "line": 17,
+      "text": null,
+      "quote": "cooling"
+     },
+     "readiness": null,
+     "releaseStart": {
+      "date": "2027-06-28",
+      "line": 17,
+      "text": null,
+      "week": 26,
+      "quote": "26,2027-06-28",
+      "ambiguous": false
+     }
+    },
+    {
+     "code": "glazing",
+     "label": "Curtain wall and glazing",
+     "scope": {
+      "line": 18,
+      "text": "Delegated design starts from the performance specification in the design narrative",
+      "quote": "Curtain wall and glazing,Phase 2,,,30,2027-07-26,58,2028-02-07,78,steel,After delegated design approval and a successful mock-up,Delegated design starts from the performance specification in the design narrative (gap GL-08)"
+     },
+     "needBy": {
+      "date": "2028-02-07",
+      "line": 18,
+      "text": null,
+      "week": 58,
+      "quote": "58,2028-02-07",
+      "ambiguous": false
+     },
+     "quantity": null,
+     "dependsOn": {
+      "code": "steel",
+      "line": 18,
+      "text": null,
+      "quote": "steel"
+     },
+     "readiness": null,
+     "releaseStart": {
+      "date": "2027-07-26",
+      "line": 18,
+      "text": null,
+      "week": 30,
+      "quote": "30,2027-07-26",
+      "ambiguous": false
+     }
+    }
+   ],
+   "openItems": [
+    {
+     "line": 14,
+     "text": "Column sizes on the structural mill order list",
+     "week": null,
+     "owner": null,
+     "quote": "Mill order and fabrication follow the column sizes on the structural mill order list (gap ST-02)",
+     "affects": [
+      "steel"
+     ],
+     "reference": "ST-02"
+    },
+    {
+     "line": 17,
+     "text": "Utility fault current letter",
+     "week": null,
+     "owner": null,
+     "quote": "The continuous bus rating waits for the utility letter (EL-05) and the mec",
+     "affects": [
+      "switchgear"
+     ],
+     "reference": "EL-05"
+    },
+    {
+     "line": 18,
+     "text": "Performance specification in the design narrative",
+     "week": null,
+     "owner": null,
+     "quote": "Delegated design starts from the performance specification in the design narrative (gap GL-08)",
+     "affects": [
+      "glazing"
+     ],
+     "reference": "GL-08"
+    }
+   ],
+   "documentType": "schedule",
+   "informationNeeded": [
+    "ST-02 Column sizes on the structural mill order list",
+    "EL-05 Utility fault current letter",
+    "GL-08 Performance specification in the design narrative"
+   ]
+  }
+ },
+ {
+  "f": "milestone-schedule.pdf",
+  "received_at": "2026-12-22T04:11:19.290Z",
+  "proposal": {
+   "model": "claude-haiku-4-5",
+   "dropped": [
+    "the job reference: value: Invalid input: expected object, received string"
+   ],
+   "project": {
+    "name": {
+     "line": 5,
+     "text": "Summit Office Development",
+     "quote": "Summit Office Development: Base Building Shell and Core"
+    },
+    "owner": null,
+    "location": null,
+    "architect": null,
+    "startDate": {
+     "date": "2027-01-04",
+     "line": 11,
+     "text": null,
+     "quote": "Project week 1 is the week of Monday 4 January 2027, the owner's notice to proceed."
+    },
+    "jobReference": null
+   },
+   "packages": [
+    {
+     "code": "steel",
+     "label": "Structural steel",
+     "scope": null,
+     "needBy": {
+      "date": "2027-11-29",
+      "line": 41,
+      "text": null,
+      "week": 48,
+      "quote": "steel 48 2027-11-29 16 34 2028-03-06 -",
+      "ambiguous": false
+     },
+     "quantity": null,
+     "dependsOn": null,
+     "readiness": null,
+     "releaseStart": {
+      "date": null,
+      "line": 41,
+      "text": null,
+      "week": 16,
+      "quote": "steel 48 2027-11-29 16 34 2028-03-06 -",
+      "ambiguous": true
+     }
+    },
+    {
+     "code": "roofing",
+     "label": "Roofing",
+     "scope": null,
+     "needBy": {
+      "date": "2027-12-27",
+      "line": 42,
+      "text": null,
+      "week": 52,
+      "quote": "roofing 52 2027-12-27 30 22 2028-04-03 steel",
+      "ambiguous": false
+     },
+     "quantity": null,
+     "dependsOn": {
+      "code": "steel",
+      "line": 42,
+      "text": null,
+      "quote": "roofing 52 2027-12-27 30 22 2028-04-03 steel"
+     },
+     "readiness": null,
+     "releaseStart": {
+      "date": null,
+      "line": 42,
+      "text": null,
+      "week": 30,
+      "quote": "roofing 52 2027-12-27 30 22 2028-04-03 steel",
+      "ambiguous": true
+     }
+    },
+    {
+     "code": "cooling",
+     "label": "Cooling",
+     "scope": null,
+     "needBy": {
+      "date": "2028-01-10",
+      "line": 43,
+      "text": null,
+      "week": 54,
+      "quote": "cooling 54 2028-01-10 24 30 2028-04-17 -",
+      "ambiguous": false
+     },
+     "quantity": null,
+     "dependsOn": null,
+     "readiness": null,
+     "releaseStart": {
+      "date": null,
+      "line": 43,
+      "text": null,
+      "week": 24,
+      "quote": "cooling 54 2028-01-10 24 30 2028-04-17 -",
+      "ambiguous": true
+     }
+    },
+    {
+     "code": "switchgear",
+     "label": "Switchgear",
+     "scope": null,
+     "needBy": {
+      "date": "2028-01-24",
+      "line": 44,
+      "text": null,
+      "week": 56,
+      "quote": "switchgear 56 2028-01-24 26 30 2028-02-21 cooling",
+      "ambiguous": false
+     },
+     "quantity": null,
+     "dependsOn": {
+      "code": "cooling",
+      "line": 44,
+      "text": null,
+      "quote": "switchgear 56 2028-01-24 26 30 2028-02-21 cooling"
+     },
+     "readiness": null,
+     "releaseStart": {
+      "date": null,
+      "line": 44,
+      "text": null,
+      "week": 26,
+      "quote": "switchgear 56 2028-01-24 26 30 2028-02-21 cooling",
+      "ambiguous": true
+     }
+    },
+    {
+     "code": "glazing",
+     "label": "Glazing",
+     "scope": null,
+     "needBy": {
+      "date": "2028-02-07",
+      "line": 45,
+      "text": null,
+      "week": 58,
+      "quote": "glazing 58 2028-02-07 30 28 2028-06-26 steel",
+      "ambiguous": false
+     },
+     "quantity": null,
+     "dependsOn": {
+      "code": "steel",
+      "line": 45,
+      "text": null,
+      "quote": "glazing 58 2028-02-07 30 28 2028-06-26 steel"
+     },
+     "readiness": null,
+     "releaseStart": {
+      "date": null,
+      "line": 45,
+      "text": null,
+      "week": 30,
+      "quote": "glazing 58 2028-02-07 30 28 2028-06-26 steel",
+      "ambiguous": true
+     }
+    }
+   ],
+   "openItems": [],
+   "documentType": "schedule",
+   "informationNeeded": []
+  }
+ },
+ {
+  "f": "owner-program.pdf",
+  "received_at": "2026-12-22T04:11:19.290Z",
+  "proposal": {
+   "model": "claude-haiku-4-5",
+   "dropped": [
+    "Cooling scope: The reading's text for Cooling scope is not in its quote."
+   ],
+   "project": {
+    "name": {
+     "line": 3,
+     "text": "Summit Office Development",
+     "quote": "Summit Office Development"
+    },
+    "owner": {
+     "line": 18,
+     "text": "Summit Ridge Development LLC",
+     "quote": "Summit Ridge Development LLC, 440 Alder Street, Suite 900, Summit Ridge, Colorado"
+    },
+    "location": {
+     "line": 24,
+     "text": "1180 Kestrel Parkway, Summit Ridge, Colorado",
+     "quote": "1180 Kestrel Parkway, Summit Ridge, Colorado"
+    },
+    "architect": {
+     "line": 20,
+     "text": "Halstead & Pike Architects",
+     "quote": "Halstead & Pike Architects"
+    },
+    "startDate": {
+     "date": "2027-01-04",
+     "line": 65,
+     "text": null,
+     "quote": "Notice to proceed 2027-01-04 Project week 1"
+    },
+    "jobReference": null
+   },
+   "packages": [
+    {
+     "code": "steel",
+     "label": "Structural steel",
+     "scope": {
+      "line": 110,
+      "text": "tower above Level 1",
+      "quote": "the tower above Level 1 is structural steel"
+     },
+     "needBy": null,
+     "quantity": null,
+     "dependsOn": null,
+     "readiness": null,
+     "releaseStart": null
+    },
+    {
+     "code": "roofing",
+     "label": "Roofing",
+     "scope": {
+      "line": 106,
+      "text": "Roof assembly to meet a 30-year manufacturer warranty with a 20-year labor and material guarantee",
+      "quote": "Roof assembly to meet a 30-year manufacturer warranty with a 20-year labor and material guarantee"
+     },
+     "needBy": null,
+     "quantity": null,
+     "dependsOn": null,
+     "readiness": null,
+     "releaseStart": null
+    },
+    {
+     "code": "cooling",
+     "label": "Cooling",
+     "scope": null,
+     "needBy": null,
+     "quantity": null,
+     "dependsOn": null,
+     "readiness": null,
+     "releaseStart": null
+    },
+    {
+     "code": "glazing",
+     "label": "Glazing",
+     "scope": {
+      "line": 104,
+      "text": "Curtain wall solar heat gain coefficient 0.28 maximum and U value 0.32 maximum",
+      "quote": "Curtain wall solar heat gain coefficient 0.28 maximum and U value 0.32 maximum, subject to the owner's acceptance under section 7"
+     },
+     "needBy": null,
+     "quantity": null,
+     "dependsOn": null,
+     "readiness": null,
+     "releaseStart": null
+    }
+   ],
+   "openItems": [],
+   "documentType": "program",
+   "informationNeeded": []
+  }
+ }
+]

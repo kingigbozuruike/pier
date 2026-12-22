@@ -53,15 +53,6 @@ function documentName(content: string) {
   }
 }
 
-function packageCode(content: string) {
-  try {
-    const parsed = JSON.parse(content) as { package?: { code?: unknown } };
-    return typeof parsed.package?.code === "string" ? parsed.package.code : "";
-  } catch {
-    return "";
-  }
-}
-
 export function fixtureModel(dir: string, options: FixtureModelOptions = {}): AnthropicMessages {
   return {
     kind: "anthropic-messages",
@@ -84,10 +75,6 @@ export function fixtureModel(dir: string, options: FixtureModelOptions = {}): An
         }
         console.error("offline model: no transcript for", file);
         throw new Error("Anthropic request rejected");
-      }
-      if (request.system.includes("Write the opening of a preliminary trade inquiry")) {
-        return envelope(request.model, await answer(`inquiry-${packageCode(content)}.json`), inputBound,
-          request.max_tokens);
       }
       if (request.system.includes("You research public facts")) {
         // A research answer is a search result block plus the cited notes; the URLs the model cites

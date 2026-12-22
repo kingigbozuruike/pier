@@ -336,7 +336,8 @@ function Schedule({ lines }: { lines: PilotScheduleLine[] }) {
               <p className="font-medium text-fg">{line.label}</p>
               <p className="mt-0.5 text-sm text-muted">
                 {[line.needByWeek !== null ? pilotCopy.work.needed(line.needByWeek) : null,
-                  line.leadWeeks !== null ? pilotCopy.work.lead(line.leadWeeks, line.company) : line.note]
+                  line.leadWeeks !== null ? pilotCopy.work.lead(line.leadWeeks, line.company) : line.note,
+                  line.conditional ? pilotCopy.work.notConfirmed : null]
                   .filter(Boolean).join(" · ")}
               </p>
             </div>
@@ -375,9 +376,11 @@ function Answers({ packages }: { packages: PilotPackageAnswers[] }) {
                 {pkg.offers.map((offer) => (
                   <li key={offer.inquiryId} className="text-sm">
                     <p className="text-fg">{pilotCopy.work.offer(offer.company, offer.leadWeeks, offer.previousWeeks)}</p>
+                    {offer.condition ? <p className="text-muted">{pilotCopy.work.condition(offer.condition)}</p> : null}
                     {offer.price ? (
-                      <p className="text-muted">{pilotCopy.work.price(offer.price.amount, offer.price.currency, offer.price.basis)}</p>
+                      <p className="text-muted">{pilotCopy.work.price(offer.price.amount, offer.price.currency, offer.price.basis, offer.price.previous)}</p>
                     ) : null}
+                    {offer.price?.condition ? <p className="text-muted">{pilotCopy.work.priceCondition(offer.price.condition)}</p> : null}
                     {offer.basis ? <p className="text-muted">{pilotCopy.work.basis(offer.basis)}</p> : null}
                     <p className="text-muted">
                       {[pilotCopy.work.certainty(offer.certainty), offer.exclusions ? pilotCopy.work.exclusions(offer.exclusions) : null]

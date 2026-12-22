@@ -46,7 +46,7 @@ Not built, and therefore not in this run: any comparison across packages (the co
 | `PIER_GMAIL_SEND_ENABLE=1` **and** `PIER_GMAIL_POLICY_FILE` naming the approved directory | any send, and only to an approved directory contact's address | 5, 10 |
 | `PIER_GMAIL_RETENTION_ENABLE=1` | the expiry sweep | the whole run |
 
-**Ledger.** One durable $6.00 cap (`interpretationCapMicros`) covers every metered call in this run: the intake, one drafting call per prepared inquiry (the steel package's two trades are two drafts), the reply, and the follow-up reply. Each call reserves its worst case before the provider call and refuses rather than overspending, so check the remaining balance in the intake card's ledger line before starting and expect eight charges: the intake, two inquiry drafts, two replies, the follow-up reply and the follow-up drafting call.
+**Ledger.** One durable $6.00 cap (`interpretationCapMicros`) covers every metered call in this run: the intake, the reply, and the follow-up reply. Each call reserves its worst case before the provider call and refuses rather than overspending, so check the remaining balance in the intake card's ledger line before starting and expect five charges: the intake, two replies, the follow-up reply and the follow-up drafting call; preparing an inquiry makes no model call.
 
 **The approved directory.** Before the run, the operator's protected policy file names the projects and the directory artifact — `{"projects": [...], "directoryFile": "docs/demo/summit/trade-directory.csv"}`. The [directory](demo/summit/trade-directory.csv) is the one the GC imported: seven firms keyed by `trade_code`, six `approved` and one `pending`, each on a plus-addressed alias of the founder-controlled inbox, so two approved steel firms (`steel-a` Kestrel Iron Works, `steel-b` Ridgeline Steel) can answer the same package from one real mailbox. `status` is the eligibility rule and the approved addresses are the whole send allowlist. Because Gmail cannot send from a `+` alias, a reply from `kingparamount101@gmail.com` on the thread of an inquiry sent to `kingparamount101+steel-a@gmail.com` is that contact's reply — the thread, the references and the attested Sent-copy Message-ID still decide, and a reply from any other tag, mailbox or domain is quarantined. Both the CLI and the browser read that one policy and artifact; see [the live test doc](gc-gmail-live-test.md#counterparties-and-the-approved-trade-directory).
 
@@ -92,10 +92,10 @@ open. Beside each package are the approved directory contacts that may be invite
 the recommended one already ticked. On steel both approved firms are offered — `steel-a` preferred and `steel-b`
 the alternate — because two independent answers are what makes a like-for-like comparison possible; `rebar` is
 `pending` and never appears as a choice. Ticking contacts and pressing **Prepare inquiries** drafts one inquiry
-per contact: a model-written opening grounded in the cited scope, need-by and maturity, the facts it rests on,
+per contact: a short body composed by code from the cited scope, need-by and maturity and the open items for that package,
 the five one-line questions and the return-by date. Nothing is sent, and each draft still needs its own approval.
 
-- **Gates:** live-test, model (one drafting call per inquiry), the protected directory.
+- **Gates:** live-test, model, the protected directory.
 - **Expected:** one draft per ticked contact, each naming its package, its contact and the documents it carries,
   with a subject like `Summit Office Development (SUM-104) - Structural steel framing: preliminary lead time and
   budget`. The workspace then shows each draft with **Review exact inquiry**.
@@ -104,7 +104,7 @@ the five one-line questions and the return-by date. Nothing is sent, and each dr
 - **Abort if:** a package appears that the documents do not cite, a contact appears that the directory does not
   approve for that package, the draft invented a figure, or the page shows a stale digest — approving a stale
   digest is refused by design and is a stop signal, not a retry.
-- **Live.** One metered drafting call per inquiry against the same $6 cap.
+- **Live.** No model call: the body is composed by code.
 
 - **Recovery path:** the CLI writes the same draft from the message's own body table instead of the register —
   `npm run gc-gmail:local -- propose <messageId> <projectId> <packageCode> <contactId> <bodySha256>` — for a run

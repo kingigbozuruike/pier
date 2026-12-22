@@ -95,11 +95,24 @@ export const pilotCopy = {
       weeks === null ? `${company} gave no lead time.`
         : previousWeeks === null ? `${company} quoted ${weeks} weeks.`
           : `${company} quoted ${weeks} weeks, ${weeks > previousWeeks ? "up" : "down"} from ${previousWeeks}.`,
-    price: (amount: string, currency: string, basis: string) => `${currency} ${amount} ${basis}`,
+    price: (amount: string, currency: string, basis: string,
+      previous: { amount: string; currency: string; basis: string } | null = null) => {
+      const now = `${currency} ${amount} ${basis}`;
+      if (!previous) return now;
+      const like = previous.currency === currency && previous.basis === basis;
+      const was = Number(previous.amount);
+      const is = Number(amount);
+      return like && Number.isFinite(was) && Number.isFinite(is) && was !== is
+        ? `${now}, ${is > was ? "up" : "down"} from ${previous.amount}`
+        : `${now}, earlier ${previous.currency} ${previous.amount} ${previous.basis}`;
+    },
     basis: (basis: string | null) => basis ? `Counted from ${basis.replace(/^from\s+/i, "")}` : "",
     certainty: (value: string | null) =>
       value === "commitment" ? "Stated as a commitment" : value === "estimate" ? "Stated as an estimate" : "Not stated",
     exclusions: (value: string | null) => value ? `Leaves out: ${value}` : "",
+    notConfirmed: "not confirmed",
+    priceCondition: (text: string) => `Price not confirmed: ${text.replace(/[.\s]+$/, "")}.`,
+    condition: (text: string) => `Not confirmed: ${text.replace(/[.\s]+$/, "")}.`,
     needBy: (week: number) => `Project week ${week}`,
     onTime: (week: number) => `Lands in project week ${week}, in time.`,
     late: (week: number, exposure: number, needBy: number) =>

@@ -68,7 +68,28 @@ const httpsUrl = z.string().max(2048).refine((value) => {
   }
 }, "Every citation needs a public https URL");
 
-const clip = (text: string, limit: number) => (text.length > limit ? `${text.slice(0, limit - 3).trimEnd()}...` : text);
+/** A title is cut at a whole word, never in the middle of one. */
+const clip = (text: string, limit: number) => {
+  if (text.length <= limit) return text;
+  const room = text.slice(0, limit - 3);
+  const word = room.lastIndexOf(" ");
+  return `${(word > limit / 2 ? room.slice(0, word) : room).trimEnd()}...`;
+};
+
+const sentenceEnd = /[.!?]["')\]]*(?=\s+[A-Z"'(\d]|\s*$)/g;
+
+/**
+ * A finding or question is commentary, so a long one is shortened to the whole sentences that fit. When
+ * not even the first sentence fits, it is cut after the last complete clause that does and ended with a
+ * full stop; only a text with no clause break to cut at is cut, and then at a whole word.
+ */
+const clipSentences = (text: string, limit: number) => {
+  if (text.length <= limit) return text;
+  const fitting = [...text.matchAll(sentenceEnd)].map((match) => match.index + match[0].length).filter((end) => end <= limit).at(-1);
+  if (fitting) return text.slice(0, fitting).trimEnd();
+  const clause = text.slice(0, limit - 1).search(/[,;:][^,;:]*$/);
+  return clause > limit / 2 ? `${text.slice(0, clause).trimEnd()}.` : clip(text, limit);
+};
 
 /** A citation as the model wrote it. Its quote is evidence, so one that is too long is dropped, never cut. */
 const citation = z.object({
@@ -174,7 +195,7 @@ export function validateResearch(raw: unknown, allowedUrls: Set<string>, sources
   citedText: Map<string, string> = new Map()) {
   const shape = z.object({ notes: z.array(z.unknown()).max(20).default([]),
     gaps: z.array(z.unknown()).default([]) }).parse(raw);
-  const gaps = shape.gaps.flatMap((gap) => (typeof gap === "string" && gap.trim() ? [clip(gap.trim(), maxNoteChars)] : [])).slice(0, 10);
+  const gaps = shape.gaps.flatMap((gap) => (typeof gap === "string" && gap.trim() ? [clipSentences(gap.trim(), maxNoteChars)] : [])).slice(0, 10);
   const notes: ResearchNote[] = [];
   let dropped = 0;
   for (const item of shape.notes) {
@@ -197,8 +218,8 @@ export function validateResearch(raw: unknown, allowedUrls: Set<string>, sources
     }).filter((entry) => entry.grounded !== false);
     const kept = citations.slice(0, 3);
     if (!kept.length) { dropped += 1; continue; }
-    notes.push({ packageCode: value.packageCode ?? null, question: clip(value.question, maxNoteChars),
-      finding: clip(value.finding, maxNoteChars),
+    notes.push({ packageCode: value.packageCode ?? null, question: clipSentences(value.question, maxNoteChars),
+      finding: clipSentences(value.finding, maxNoteChars),
       state: "unverified", citations: kept.map(({ grounded, ...rest }) => (void grounded, rest)) });
   }
   return { notes, gaps, dropped };

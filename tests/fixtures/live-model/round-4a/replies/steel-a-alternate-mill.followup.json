@@ -1,0 +1,30 @@
+{
+  "model": "claude-sonnet-4-6",
+  "id": "msg_011CiG5gFF9DXB45nKqi66nc",
+  "type": "message",
+  "role": "assistant",
+  "content": [
+    {
+      "type": "text",
+      "text": "```json\n{\n  \"facts\": [\n    {\n      \"field\": \"lead_weeks\",\n      \"state\": \"uncertain\",\n      \"value\": 36,\n      \"qualification\": \"Only holds if mill order is placed within 10 business days of today, and cannot be called a commitment until the mill confirms it in writing\",\n      \"citations\": [\n        {\"line\": 5, \"endLine\": 6},\n        {\"line\": 10, \"endLine\": 11}\n      ]\n    },\n    {\n      \"field\": \"lead_basis\",\n      \"state\": \"proposed\",\n      \"value\": \"ex-works, alternate mill, rolling position\",\n      \"citations\": [\n        {\"line\": 5, \"endLine\": 6}\n      ]\n    },\n    {\n      \"field\": \"certainty\",\n      \"state\": \"uncertain\",\n      \"qualification\": \"Supplier explicitly states the 36-week position cannot be called a commitment until the mill confirms in writing\",\n      \"citations\": [\n        {\"line\": 10, \"endLine\": 11}\n      ]\n    },\n    {\n      \"field\": \"exclusions\",\n      \"state\": \"proposed\",\n      \"value\": \"No shop priming; galvanizing not available at alternate mill — members requiring galvanizing come from primary mill on 40-week position\",\n      \"citations\": [\n        {\"line\": 6, \"endLine\": 8}\n      ]\n    },\n    {\n      \"field\": \"unit_price\",\n      \"state\": \"uncertain\",\n      \"value\": \"85\",\n      \"qualification\": \"Described as an addition ('adds') to an unstated base price, not a standalone unit price; applies only to alternate mill route\",\n      \"citations\": [\n        {\"line\": 6}\n      ]\n    },\n    {\n      \"field\": \"price_currency\",\n      \"state\": \"proposed\",\n      \"value\": \"USD\",\n      \"citations\": [\n        {\"line\": 6}\n      ]\n    },\n    {\n      \"field\": \"price_basis\",\n      \"state\": \"proposed\",\n      \"value\": \"per ton\",\n      \"citations\": [\n        {\"line\": 6}\n      ]\n    }\n  ]\n}\n```"
+    }
+  ],
+  "container": null,
+  "stop_reason": "end_turn",
+  "stop_sequence": null,
+  "stop_details": null,
+  "usage": {
+    "input_tokens": 795,
+    "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 0,
+    "cache_creation": {
+      "ephemeral_5m_input_tokens": 0,
+      "ephemeral_1h_input_tokens": 0
+    },
+    "output_tokens": 531,
+    "service_tier": "standard",
+    "inference_geo": "global",
+    "speed": "standard"
+  },
+  "diagnostics": null
+}

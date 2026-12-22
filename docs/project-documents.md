@@ -105,6 +105,25 @@ a stated week disagrees with the week its own date computes to, the package is f
 Project weeks are computed only from a cited start date: week 1 begins on that date and a date before it
 has no week. No document start date means need-by dates stay calendar dates and the ambiguity is listed.
 
+## What a trade inquiry says
+
+An inquiry is composed by code from the register, with no model call, and says each thing once: who we are
+and the job, the package and its scope, the required-on-site date as `Project week 48 (29 November 2027)`,
+the design status, the open items that name this package (one line per reference, so an item listed in two
+places is one line), what we need, and by when. It names no file or line, never says how Pier read or
+reconciled the documents, and adds no work the documents do not state. When documents word a package's
+scope differently, the wording that lists the packages still speaks first and, among wordings of the same
+standing, a wording is quoted as the scope only when it names the package in full (every word of the fullest name the documents give it) and states no requirement — a measure, a warranty term or a week — and when none does, the fullest package name is the scope ("Structural steel framing", "Curtain wall and glazing"), so a schedule remark or a program clause is never taken for a scope. The reader is told to read each package from its own table row and to leave the scope empty rather than quote a remark. A message ends with "Thank you," and the sender's name and firm only when the sending user is a real one; a seeded stand-in user is never named.
+The five questions to answer are plain-word lines (`Lead weeks:`, `Lead basis:`, `Certainty:`,
+`Exclusions:`, `Price (optional, indicative only):`) that the reply reader still matches. Attachments go
+out with the type they are: a file that arrived by email is stored as `application/octet-stream`, and
+`documentContentType` reads a PDF or CSV from its name (and a PDF from its first bytes) at preparation and
+again at send, so an approved draft written earlier is sent typed correctly without changing what was
+approved. A draft nobody has approved, claimed or sent is prepared again from the current register by the
+pilot's own pass (`refreshDraftInquiries`): its recipient, return-by date and message identity are kept, the
+change is an `inquiry_draft_prepared_again` audit event naming the replaced and the new digest, and
+nothing is deleted or touched once an inquiry is approved.
+
 ## Gates and spend
 
 Reading is off unless all three hold in the environment:

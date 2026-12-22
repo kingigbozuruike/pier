@@ -25,7 +25,7 @@ const baselineInput = z.strictObject({
 const digest = z.string().regex(/^[0-9a-f]{64}$/);
 
 type RegisterFact = {
-  field: string; state: string; qualification?: string;
+  field: string; state: string; qualification?: string; conditional?: boolean;
   evidence: { value?: string | number; quote: string; source: Omit<SourcePointer, "location"> & { location: string } }[];
 };
 interface Row {
@@ -39,7 +39,7 @@ interface StoredBaseline { packageCode: PackageCode; baseline: ProcurementBaseli
 interface Revision {
   id: string; priorRevisionId: string | null; registerSha256: string; replyMessageId: string; evidence: ReplyPackageFacts;
   supplierAssertions?: RegisterFact[];
-  qualifications: Record<string, string>; result: ReturnType<typeof deriveProcurementForecast>; reason: string;
+  qualifications: Record<string, string>; conditionalLead?: boolean; result: ReturnType<typeof deriveProcurementForecast>; reason: string;
   acceptedBy: string; acceptedAt: string;
   /** The baseline version this revision was computed against; absent on revisions written before one advanced. */
   baselineVersion?: number;
@@ -96,15 +96,19 @@ export function liveReplyFacts(packageCode: PackageCode, messageId: string, fact
   const weeks = (value: unknown) => typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 156 ? value : null;
   const words = (value: unknown) => typeof value === "string" && value.trim() && value.length <= 200 ? value.trim() : null;
   const certainty = (value: unknown) => value === "estimate" || value === "commitment" ? value : null;
+  // A lead time the trade stated with a condition is at most an estimate, whatever else the reply says.
+  const conditional = facts.get("lead_weeks")?.conditional === true;
+  const stated = mapFact(facts.get("certainty"), messageId, certainty);
   const evidence: ReplyPackageFacts = { code: packageCode,
     leadWeeks: mapFact(facts.get("lead_weeks"), messageId, weeks), basis: mapFact(facts.get("lead_basis"), messageId, words),
-    certainty: mapFact(facts.get("certainty"), messageId, certainty), exclusions: mapFact(facts.get("exclusions"), messageId, words) };
+    certainty: conditional && stated.state === "found" && stated.value === "commitment" ? { ...stated, value: "estimate" } : stated,
+    exclusions: mapFact(facts.get("exclusions"), messageId, words) };
   const qualifications = Object.fromEntries([["lead_weeks", "leadWeeks"], ["lead_basis", "basis"], ["certainty", "certainty"],
     ["exclusions", "exclusions"]].flatMap(([field, key]) => {
     const note = facts.get(field!)?.qualification;
     return note ? [[key!, note]] : [];
   }));
-  return { evidence, qualifications };
+  return { evidence, qualifications, conditional };
 }
 
 export async function createLiveForecastBaseline(ctx: LiveContext, id: string, registerSha256: string, input: z.input<typeof baselineInput>) {
@@ -154,10 +158,10 @@ export async function acceptLiveForecastRevision(ctx: LiveContext, id: string, i
     if ((tip?.id ?? null) !== prior) throw new Error("Forecast revision is stale");
     if (revisions.some((item) => item.registerSha256 === sha)) throw new Error("Evidence was already accepted");
     const { facts, messageId } = reviewedFacts(row, sha);
-    const { evidence, qualifications } = liveReplyFacts(row.forecast_baseline.packageCode, messageId, facts);
+    const { evidence, qualifications, conditional } = liveReplyFacts(row.forecast_baseline.packageCode, messageId, facts);
     const result = deriveProcurementForecast({ baseline: row.forecast_baseline.baseline, current: evidence, previous: tip?.evidence });
     const revision: Revision = { id: randomUUID(), priorRevisionId: prior, registerSha256: sha, replyMessageId: messageId, evidence,
-      qualifications, result, reason, baselineVersion: version, acceptedBy: ctx.actor.userId,
+      qualifications, ...(conditional ? { conditionalLead: true } : {}), result, reason, baselineVersion: version, acceptedBy: ctx.actor.userId,
       acceptedAt: new Date().toISOString() };
     await client.query("update gc_gmail_test_inquiries set forecast_revisions = forecast_revisions || $2::jsonb where id = $1",
       [row.id, JSON.stringify([revision])]);
@@ -232,10 +236,10 @@ export async function acceptLiveFollowupForecast(ctx: LiveContext, followupId: s
       throw new Error("Follow-up evidence is not newly reviewed with that exact digest");
     }
     const facts = new Map(review.reviewed_register.proposal.facts.map((fact) => [fact.field, fact]));
-    const { evidence, qualifications } = liveReplyFacts(row.forecast_baseline.packageCode, review.reviewed_register.messageId, facts);
+    const { evidence, qualifications, conditional } = liveReplyFacts(row.forecast_baseline.packageCode, review.reviewed_register.messageId, facts);
     const result = deriveProcurementForecast({ baseline: row.forecast_baseline.baseline, current: evidence, previous: tip.evidence });
     const revision: Revision = { id: randomUUID(), priorRevisionId: prior, registerSha256: sha,
-      replyMessageId: review.reviewed_register.messageId, evidence, qualifications, result, reason,
+      replyMessageId: review.reviewed_register.messageId, evidence, qualifications, ...(conditional ? { conditionalLead: true } : {}), result, reason,
       baselineVersion: version,
       supplierAssertions: review.reviewed_register.proposal.facts.filter((fact) =>
         ["supplier_schedule_assertion", "supplier_capacity_assertion"].includes(fact.field) &&

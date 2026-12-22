@@ -1,14 +1,16 @@
 import { createHash, randomUUID } from "node:crypto";
 import type pg from "pg";
 import { requireProject } from "../access";
+import { recordAudit } from "../audit";
 import { canonicalHash } from "../sourcing/canonical";
 import { getProjectDocumentation } from "../project-intake/service";
 import { describeOpenItem } from "../project-intake/reading";
+import type { Evidence, MergedPackage, ProjectDocumentation } from "../project-intake/register";
 import { returnByDate } from "./reply-clock";
-import { composeInquiryBody, draftInquiryOpening, readinessLabel, type InquiryGrounding } from "./inquiry-draft";
+import { composeInquiryBody, distinctOpenItems, readinessLabel } from "./inquiry-draft";
+import { documentContentType } from "./inquiry-mime";
 import { contactsForPackage, type TradeDirectoryContact } from "./trade-directory";
 import type { LiveContext } from "./gmail-live-test";
-import type { AnthropicMessages } from "./model-interpretation";
 
 /**
  * The inquiry plan: which of the project's own cited packages can be taken to market, which approved
@@ -45,6 +47,8 @@ export interface InquiryPlanPackage {
   readiness: string | null;
   dependsOn: string | null;
   informationNeeded: string[];
+  /** What the documents still leave open for this package alone, one line per reference, as the trade is told. */
+  openItems: string[];
   /** The project documents that cite this package; they are what an inquiry may carry. */
   documents: InquiryPlanDocument[];
   attachments: InquiryPlanDocument[];
@@ -100,43 +104,72 @@ const needByText = (needBy: { date: string | null; week: number | null } | null)
   !needBy ? null : needBy.week !== null && needBy.date !== null ? `week ${needBy.week} (${needBy.date})`
     : needBy.week !== null ? `week ${needBy.week}` : needBy.date;
 
+/** The fullest name the documents give a package: the one with most words, then the longest. */
+export function fullestName(labels: string[]) {
+  const words = (label: string) => label.trim().split(/\s+/).length;
+  return [...labels].filter((label) => label.trim()).sort((left, right) =>
+    words(right) - words(left) || right.length - left.length)[0] ?? "";
+}
+
+/** A wording that states a measure, a term or a week is a requirement or a date, not the work itself. */
+const requirement = /\d+\.\d+|\d[\d,]*[- ]*(?:year|yr|week|month|day|percent|%|mil\b|ft\b|sf\b|psf|kbtu)|\bweeks? \d|\b(?:maximum|minimum|warranty|guarantee|coefficient)\b/i;
+
+/**
+ * The scope an inquiry quotes for a package. A wording counts as a scope when it names the package in
+ * full — every word of the fullest name the documents give it — and states no requirement, because a
+ * measure, a warranty term or a week makes it a remark about the work (and the week is stated once, as
+ * the required-on-site line) rather than the work. Among
+ * those the register's order stands: the document that lists packages speaks first. When no document
+ * words a proper one, the fullest package name is the scope, so a schedule remark is never quoted as one
+ * and nothing is said that the documents do not.
+ */
+export function pickScope<T extends { value: { text: string }; evidence: Evidence[] }>(wordings: T[], labels: string[]) {
+  const name = fullestName(labels);
+  const words = [...new Set(name.toLowerCase().match(/[a-z]{4,}/g) ?? [])];
+  const proper = words.length ? wordings.find((item) => !requirement.test(item.value.text)
+    && words.every((word) => item.value.text.toLowerCase().includes(word))) : undefined;
+  return proper ? { text: proper.value.text, evidence: proper.evidence[0] ?? null } : { text: name, evidence: null };
+}
+
+/** What the register says about one package, in the shape an inquiry and the plan screen both read. */
+export function citePackage(pkg: MergedPackage, register: ProjectDocumentation) {
+  // Two documents may describe one package's scope differently. The one that lists the packages
+  // speaks first, a wording must name the package in full and state no figure to count as a scope, and
+  // when none does the fullest package name stands in; a schedule remark or a program clause about a
+  // warranty is never quoted as the scope. The disagreement still travels as an open item.
+  const chosen = pickScope(pkg.scope.state === "supported" ? [{ value: pkg.scope.value, evidence: pkg.scope.evidence }]
+    : pkg.scope.state === "conflicting" ? pkg.scope.alternatives : [], pkg.labels.length ? pkg.labels : [pkg.label]);
+  const needBy = pkg.needBy.state === "supported" ? pkg.needBy.value : null;
+  const label = pkg.label;
+  const allOwed = new Set(register.openItems.map(describeOpenItem));
+  // An open item belongs to the packages its own row names, not to whichever label shares a word with it.
+  const owedForPackage = distinctOpenItems(register.openItems
+    .filter((item) => item.affects.includes(pkg.code)).map(describeOpenItem));
+  return {
+    code: pkg.code, label, scope: chosen.text ? oneLine(chosen.text) : null,
+    scopeSource: chosen.evidence ? `${chosen.evidence.document} · line ${chosen.evidence.line}` : null,
+    needBy: needByText(needBy), needByWeek: needBy?.week ?? null,
+    readiness: pkg.readiness.state === "supported" ? pkg.readiness.value : null,
+    dependsOn: pkg.dependsOn.state === "supported" ? pkg.dependsOn.value : null,
+    // What the documents leave open for this package: their own missing-input lines plus any
+    // disagreement the register flagged, named with the package so the screen reads plainly.
+    informationNeeded: [...owedForPackage,
+      ...register.informationNeeded
+        .filter((item) => !allOwed.has(item.text) && item.text.toLowerCase().includes(label.toLowerCase().split(" ")[0] ?? ""))
+        .map((item) => item.text), ...pkg.ambiguities.map((text) => `${label}: ${text}`)].slice(0, 4),
+    openItems: owedForPackage,
+  };
+}
+
 /** The packages a project carries from its own documents, or from the package table of the message it was opened from. */
 async function planPackages(ctx: LiveContext, projectId: string) {
   const documents = await projectDocuments(ctx.db, ctx.binding.orgId, projectId);
   const documentation = await getProjectDocumentation(ctx.actor, projectId, ctx.db);
-  const cited: { code: string; label: string; scope: string | null; scopeSource: string | null;
-    needBy: string | null; needByWeek: number | null; readiness: string | null; dependsOn: string | null;
-    informationNeeded: string[]; documents: InquiryPlanDocument[]; source: "documents" }[] = [];
-  const allOwed = new Set(documentation.register.openItems.map(describeOpenItem));
-  for (const pkg of documentation.register.packages) {
-    // Two documents may describe one package's scope differently. The one that lists the packages
-    // speaks first — the same choice the project screen makes — and the disagreement travels with the
-    // package as an open item, so an inquiry asks about a stated scope and never hides the other one.
-    const scope = pkg.scope.state === "supported" ? pkg.scope.value.text
-      : pkg.scope.state === "conflicting" ? pkg.scope.alternatives[0]?.value.text ?? null : null;
-    const evidence = pkg.scope.state === "supported" ? pkg.scope.evidence[0] ?? null
-      : pkg.scope.state === "conflicting" ? pkg.scope.alternatives[0]?.evidence[0] ?? null : null;
-    const needBy = pkg.needBy.state === "supported" ? pkg.needBy.value : null;
-    const readiness = pkg.readiness.state === "supported" ? pkg.readiness.value : null;
-    const dependsOn = pkg.dependsOn.state === "supported" ? pkg.dependsOn.value : null;
-    const label = pkg.label;
-    // An open item belongs to the packages its own row names, not to whichever label shares a word with it.
-    const owedForPackage = documentation.register.openItems.filter((item) => item.affects.includes(pkg.code))
-      .map(describeOpenItem);
-    cited.push({
-      code: pkg.code, label, scope: scope ? oneLine(scope) : null,
-      scopeSource: evidence ? `${evidence.document} · line ${evidence.line}` : null,
-      needBy: needByText(needBy), needByWeek: needBy?.week ?? null, readiness, dependsOn,
-      // What the documents leave open for this package: their own missing-input lines plus any
-      // disagreement the register flagged, named with the package so the screen reads plainly.
-      informationNeeded: [...owedForPackage,
-        ...documentation.register.informationNeeded
-          .filter((item) => !allOwed.has(item.text) && item.text.toLowerCase().includes(label.toLowerCase().split(" ")[0] ?? ""))
-          .map((item) => item.text), ...pkg.ambiguities.map((text) => `${label}: ${text}`)].slice(0, 4),
-      documents: documents.filter((item) => pkg.documents.includes(item.id)),
-      source: "documents",
-    });
-  }
+  const cited = documentation.register.packages.map((pkg) => ({
+    ...citePackage(pkg, documentation.register),
+    documents: documents.filter((item) => pkg.documents.includes(item.id)),
+    source: "documents" as const,
+  }));
   if (cited.length) return cited;
   // Fallback: a project whose message carried an explicit package table but no readable documents.
   const { rows } = await ctx.db.query<{ packages: { state: string; packages?: { code: string; scope: string | null;
@@ -152,7 +185,7 @@ async function planPackages(ctx: LiveContext, projectId: string) {
     code: row.code, label: row.code, scope: row.scope ? oneLine(row.scope) : null,
     scopeSource: row.location, needBy: row.needByWeek === null ? null : `week ${row.needByWeek}`,
     needByWeek: row.needByWeek,
-    readiness: null, dependsOn: row.dependsOn, informationNeeded: [],
+    readiness: null, dependsOn: row.dependsOn, informationNeeded: [], openItems: [],
     documents: [], source: "message" as const,
   }));
 }
@@ -206,6 +239,63 @@ export async function loadInquiryPlan(ctx: LiveContext, projectId: string, optio
   };
 }
 
+/**
+ * The lines an inquiry is signed with: the sender's own name and firm. A seeded stand-in is not a person
+ * a trade could answer, so a user marked synthetic is never named; with no real name the message ends
+ * without a signature rather than with an invented one.
+ */
+export async function signOffLines(ctx: Pick<LiveContext, "db" | "actor">) {
+  const { rows } = await ctx.db.query<{ name: string; org: string; synthetic: boolean }>(
+    `select u.display_name as name, o.name as org, u.is_synthetic as synthetic
+       from users u join orgs o on o.id = $2 where u.id = $1`, [ctx.actor.userId, ctx.actor.orgId]);
+  const row = rows[0];
+  if (!row || row.synthetic) return [];
+  return [row.name, row.org].map((line) => oneLine(line)).filter((line) => /^[\x20-\x7e]+$/.test(line));
+}
+
+const sendable = /^[\x20-\x7e]+$/;
+
+/**
+ * The exact message one package and one approved contact become: the body, the subject, the documents
+ * it carries and the digest-pinned facts it rests on. Preparing and re-preparing an unapproved draft
+ * both build it here, so the same plan always gives the same envelope.
+ */
+function inquiryEnvelope(ctx: LiveContext, project: InquiryPlan["project"], projectId: string, pkg: InquiryPlanPackage,
+  contact: InquiryPlanContact, fixed: { returnBy: string; rfcMessageId: string; signature: string[] }) {
+  if (!pkg.scope) throw new Error("The documents give this package no scope line");
+  const bodyText = composeInquiryBody({
+    projectName: project.name, jobReference: project.jobReference,
+    packageLabel: pkg.label, packageCode: pkg.code, scope: pkg.scope,
+    needBy: pkg.needBy, readiness: pkg.readiness, dependsOn: pkg.dependsOn,
+    informationNeeded: pkg.openItems, counterpart: { company: contact.company,
+      contactName: contact.name, trade: contact.trade },
+    documentNames: pkg.attachments.map((item) => item.filename), returnBy: fixed.returnBy, signature: fixed.signature,
+  });
+  const subject = oneLine(`${project.name}${project.jobReference ? ` (${project.jobReference})` : ""}`
+    + ` - ${pkg.label}: preliminary lead time and budget`).slice(0, 180);
+  // A header is ASCII; a name that is not cannot be folded into one without changing it.
+  if (!sendable.test(subject)) {
+    throw new Error("The project name or package label has characters a mail subject cannot carry, so no inquiry was prepared");
+  }
+  return {
+    purpose: "pier_gmail_test_inquiry" as const,
+    from: ctx.binding.email.trim().toLowerCase(),
+    to: contact.address.trim().toLowerCase(),
+    subject, bodyText, returnBy: fixed.returnBy, rfcMessageId: fixed.rfcMessageId,
+    projectId,
+    package: { code: pkg.code, scope: pkg.scope, needByWeek: pkg.needByWeek },
+    counterparty: { id: contact.id, trade: contact.trade, company: contact.company, address: contact.address },
+    source: { kind: "documents" as const, projectId, packageCode: pkg.code,
+      planSha256: canonicalHash({ code: pkg.code, scope: pkg.scope, scopeSource: pkg.scopeSource,
+        needBy: pkg.needBy, readiness: pkg.readiness, dependsOn: pkg.dependsOn }),
+      documents: pkg.attachments.map((item) => item.id) },
+    attachments: pkg.attachments.map((item) => ({ documentId: item.id, artifactId: item.artifactId,
+      filename: item.filename, contentType: documentContentType(item.filename, item.contentType),
+      sha256: item.sha256, byteSize: item.byteSize })),
+    readiness: readinessLabel(pkg.readiness),
+  };
+}
+
 const packageToken = (value: string) => /^[a-z][a-z0-9_]{0,63}$/.test(value);
 const contactToken = (value: string) => /^[a-z][a-z0-9_-]{2,63}$/.test(value);
 
@@ -220,13 +310,13 @@ export interface PrepareResult {
 }
 
 /**
- * Draft the inquiries the operator selected. Each one is grounded in the register row the plan read,
+ * Prepare the inquiries the operator selected. Each one is grounded in the register row the plan read,
  * addressed to the exact approved directory contact, and pinned by digest with the documents it
  * carries; preparing is not sending, and every draft still needs its own approval before a send.
  */
 export async function prepareLiveInquiries(ctx: LiveContext, projectId: string, selections: {
   packageCode: string; contactId: string;
-}[], options: { enabled: boolean; provider?: AnthropicMessages }): Promise<PrepareResult> {
+}[], options: { enabled: boolean }): Promise<PrepareResult> {
   const parsed = selections.map((selection) => {
     if (!packageToken(selection.packageCode) || !contactToken(selection.contactId)) {
       throw new Error("That package or contact is not one this project's plan names");
@@ -242,6 +332,7 @@ export async function prepareLiveInquiries(ctx: LiveContext, projectId: string, 
   const prepared: PreparedInquiry[] = [];
   const skipped: PrepareResult["skipped"] = [];
   const returnBy = returnByDate(new Date());
+  const signature = await signOffLines(ctx);
   for (const selection of unique) {
     const pkg = plan.packages.find((item) => item.code === selection.packageCode);
     const contact = pkg?.contacts.find((item) => item.id === selection.contactId);
@@ -257,39 +348,9 @@ export async function prepareLiveInquiries(ctx: LiveContext, projectId: string, 
       skipped.push({ ...selection, reason: pkg.blocked ?? "The documents give this package no scope line." });
       continue;
     }
-    const grounding: InquiryGrounding = {
-      projectName: plan.project.name, jobReference: plan.project.jobReference,
-      packageLabel: pkg.label, packageCode: pkg.code, scope: pkg.scope, scopeSource: pkg.scopeSource,
-      needBy: pkg.needBy, readiness: pkg.readiness, dependsOn: pkg.dependsOn,
-      informationNeeded: pkg.informationNeeded, counterpart: { company: contact.company,
-        contactName: contact.name, trade: contact.trade },
-      documentNames: pkg.attachments.map((item) => item.filename), returnBy,
-    };
-    const { opening } = await draftInquiryOpening(ctx.actor, grounding, options);
-    const bodyText = composeInquiryBody(opening, grounding);
+    const envelope = inquiryEnvelope(ctx, plan.project, projectId, pkg, contact, { returnBy, rfcMessageId: `<pier-${randomUUID()}@pier.local>`, signature });
+    const { subject, bodyText } = envelope;
     const sourceKey = await projectSourceKey(ctx, projectId);
-    const subject = oneLine(`${plan.project.name}${plan.project.jobReference ? ` (${plan.project.jobReference})` : ""}`
-      + ` - ${pkg.label}: preliminary lead time and budget`).slice(0, 180);
-    // A header is ASCII; a name that is not cannot be folded into one without changing it.
-    if (!/^[\x20-\x7e]+$/.test(subject)) {
-      throw new Error("The project name or package label has characters a mail subject cannot carry, so no inquiry was prepared");
-    }
-    const envelope = {
-      purpose: "pier_gmail_test_inquiry" as const,
-      from: ctx.binding.email.trim().toLowerCase(),
-      to: contact.address.trim().toLowerCase(),
-      subject, bodyText, returnBy, rfcMessageId: `<pier-${randomUUID()}@pier.local>`,
-      projectId,
-      package: { code: pkg.code, scope: pkg.scope, needByWeek: pkg.needByWeek },
-      counterparty: { id: contact.id, trade: contact.trade, company: contact.company, address: contact.address },
-      source: { kind: "documents" as const, projectId, packageCode: pkg.code,
-        planSha256: canonicalHash({ code: pkg.code, scope: pkg.scope, scopeSource: pkg.scopeSource,
-          needBy: pkg.needBy, readiness: pkg.readiness, dependsOn: pkg.dependsOn }),
-        documents: pkg.attachments.map((item) => item.id) },
-      attachments: pkg.attachments.map((item) => ({ documentId: item.id, artifactId: item.artifactId,
-        filename: item.filename, contentType: item.contentType, sha256: item.sha256, byteSize: item.byteSize })),
-      readiness: readinessLabel(pkg.readiness),
-    };
     const sha256 = canonicalHash(envelope);
     const { rows } = await ctx.db.query<{ id: string }>(
       `insert into gc_gmail_test_inquiries
@@ -307,6 +368,47 @@ export async function prepareLiveInquiries(ctx: LiveContext, projectId: string, 
       subject, bodyText, sha256, attachments: pkg.attachments.map((item) => item.filename) });
   }
   return { prepared, skipped };
+}
+
+/**
+ * Prepare an unapproved draft again from the plan as it reads today, so a draft written under older
+ * wording or an older document type is never what a person is asked to approve. Only a draft nobody has
+ * approved, claimed or sent is touched; its recipient, return-by date and message identity stay as they
+ * were, an approved or sent inquiry is never changed, and each rewrite leaves an audit line carrying the
+ * digest it replaced and the digest that replaced it. A draft whose wording is already current is left alone.
+ */
+export async function refreshDraftInquiries(ctx: LiveContext, projectId: string) {
+  const { rows } = await ctx.db.query<{ id: string; package_code: string; contact_id: string; envelope_sha256: string;
+    envelope: { returnBy: string; rfcMessageId: string } }>(
+    `select id, package_code, contact_id, envelope_sha256, envelope from gc_gmail_test_inquiries
+      where (org_id,binding_id) = ($1,$2) and project_id = $3 and status = 'draft' and approved_at is null
+        and attempt_id is null and expires_at > clock_timestamp()
+      order by created_at, id`,
+    [ctx.binding.orgId, ctx.binding.bindingId, projectId]);
+  if (!rows.length) return 0;
+  const plan = await loadInquiryPlan(ctx, projectId, { modelReady: true, modelReason: "" });
+  const signature = await signOffLines(ctx);
+  let rewritten = 0;
+  for (const row of rows) {
+    const pkg = plan.packages.find((item) => item.code === row.package_code);
+    const contact = pkg?.contacts.find((item) => item.id === row.contact_id);
+    if (!pkg || !contact || !pkg.scope) continue;
+    const envelope = inquiryEnvelope(ctx, plan.project, projectId, pkg, contact,
+      { returnBy: row.envelope.returnBy, rfcMessageId: row.envelope.rfcMessageId, signature });
+    const sha256 = canonicalHash(envelope);
+    if (sha256 === row.envelope_sha256) continue;
+    const { rowCount } = await ctx.db.query(
+      `update gc_gmail_test_inquiries set envelope = $2, envelope_sha256 = $3,
+              proposal = jsonb_set(proposal, '{scope}', to_jsonb($4::text))
+        where id = $1 and status = 'draft' and approved_at is null and attempt_id is null and envelope_sha256 = $5`,
+      [row.id, envelope, sha256, pkg.scope, row.envelope_sha256]);
+    if (rowCount !== 1) continue;
+    await recordAudit(ctx.db, ctx.actor, { eventType: "inquiry_draft_prepared_again", entityType: "gc_gmail_test_inquiry",
+      entityId: row.id, projectId, metadata: { packageCode: row.package_code, contactId: row.contact_id,
+        replacedSha256: row.envelope_sha256, envelopeSha256: sha256 } });
+    rewritten += 1;
+  }
+  return rewritten;
 }
 
 /**
