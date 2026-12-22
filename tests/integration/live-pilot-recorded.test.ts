@@ -191,7 +191,7 @@ it.each(rounds)("carries the real answers of %s from the project email to the st
   expect(answered.answers.find((pkg) => pkg.packageCode === "steel")!.offers.map((offer) => [offer.company, offer.leadWeeks, offer.price?.amount]))
     .toEqual([["Kestrel Iron Works LLC", 34, "1240"], ["Ridgeline Steel Fabricators", 32, "1380"]]);
   expect(answered.schedule.find((line) => line.packageCode === "steel")).toMatchObject({
-    needByWeek: 48, week: 50, exposureWeeks: 2, leadWeeks: 34 });
+    needByWeek: 48, week: 50, exposureWeeks: 2, leadWeeks: 34, conditional: false });
 
   // The steel is late and the figure an estimate: one question, approved and sent, brings the revision.
   expect(await prepareQuestions(ctx, projectId)).toBeGreaterThanOrEqual(1);
@@ -212,7 +212,7 @@ it.each(rounds)("carries the real answers of %s from the project email to the st
   await settle();
   await readReplies(ctx, projectId, model(), await lookAtMailbox(ctx));
   const settled = await loadPilotWork(ctx, projectId);
-  expect(settled.schedule.find((line) => line.packageCode === "steel")).toMatchObject({ week: 52, exposureWeeks: 4, leadWeeks: 36 });
+  expect(settled.schedule.find((line) => line.packageCode === "steel")).toMatchObject({ week: 52, exposureWeeks: 4, leadWeeks: 36, conditional: true });
   // The 36 weeks is the trade's estimate, never a commitment. Where the model marked it conditional, the
   // condition is on the screen with it; it moved the forecast all the same and is not ignored.
   const kestrel = settled.answers.find((pkg) => pkg.packageCode === "steel")!.offers.find((offer) => offer.company === "Kestrel Iron Works LLC")!;

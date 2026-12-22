@@ -336,7 +336,8 @@ function Schedule({ lines }: { lines: PilotScheduleLine[] }) {
               <p className="font-medium text-fg">{line.label}</p>
               <p className="mt-0.5 text-sm text-muted">
                 {[line.needByWeek !== null ? pilotCopy.work.needed(line.needByWeek) : null,
-                  line.leadWeeks !== null ? pilotCopy.work.lead(line.leadWeeks, line.company) : line.note]
+                  line.leadWeeks !== null ? pilotCopy.work.lead(line.leadWeeks, line.company) : line.note,
+                  line.conditional ? pilotCopy.work.notConfirmed : null]
                   .filter(Boolean).join(" · ")}
               </p>
             </div>

@@ -100,6 +100,7 @@ export const pilotCopy = {
     certainty: (value: string | null) =>
       value === "commitment" ? "Stated as a commitment" : value === "estimate" ? "Stated as an estimate" : "Not stated",
     exclusions: (value: string | null) => value ? `Leaves out: ${value}` : "",
+    notConfirmed: "not confirmed",
     condition: (text: string) => `Not confirmed: ${text.replace(/[.\s]+$/, "")}.`,
     needBy: (week: number) => `Project week ${week}`,
     onTime: (week: number) => `Lands in project week ${week}, in time.`,

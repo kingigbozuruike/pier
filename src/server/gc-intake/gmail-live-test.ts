@@ -529,14 +529,16 @@ export async function recordLiveReply(
  * with a condition the model marked "uncertain" is the same kind of fact, one that still has to be read
  * with its condition: it is provisional too, marked conditional, and its condition stays on record. Left
  * "uncertain" it would be ignored by every later step: no lead time shown, no forecast moved. An
- * uncertain fact with no value, no condition or two different values is left as it is.
+ * uncertain fact with no value, no condition or two different values is left as it is, and so is a
+ * certainty of "commitment" the model itself was unsure of: a conditional figure is never promoted into a
+ * commitment.
  */
-export function reviewedFact<T extends { state: string; qualification?: string; evidence: { value?: string | number }[] }>(
+export function reviewedFact<T extends { field?: string; state: string; qualification?: string; evidence: { value?: string | number }[] }>(
   fact: T, userId: string) {
   if (fact.state === "unresolved") return { ...fact, state: "provisional" as const, reviewedBy: userId };
   const values = new Set(fact.evidence.map((item) => item.value));
   if (fact.state === "uncertain" && fact.qualification && fact.evidence.length > 0 && values.size === 1
-      && !values.has(undefined)) {
+      && !values.has(undefined) && !(fact.field === "certainty" && values.has("commitment"))) {
     return { ...fact, state: "provisional" as const, conditional: true as const, reviewedBy: userId };
   }
   return fact;

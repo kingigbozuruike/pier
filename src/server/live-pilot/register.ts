@@ -63,6 +63,8 @@ export interface PilotScheduleLine {
   certainty: string | null;
   state: "forecast" | "waiting" | "dependency";
   note: string;
+  /** The lead time behind this week was stated with a condition, so the week is not firm. */
+  conditional: boolean;
 }
 
 export interface PilotChange {
@@ -252,7 +254,7 @@ function scheduleFor(inquiry: InquiryRow, label: string, pkg: { needByWeek: numb
   const dependencyLabel = pkg?.dependsOn ? labels.get(pkg.dependsOn) ?? pkg.dependsOn : null;
   const base = { packageCode: inquiry.package_code ?? "", label, needByWeek, leadWeeks: lead,
     company: inquiry.envelope.counterparty?.company ?? null, certainty: found(tip?.evidence.certainty as
-      PilotReplyFact<string> | undefined) ?? null };
+      PilotReplyFact<string> | undefined) ?? null, conditional: tip?.conditionalLead === true };
   if (!inquiry.forecast_baseline) {
     return { ...base, week: null, exposureWeeks: null,
       state: dependencyLabel ? "dependency" : "waiting",
