@@ -1,8 +1,6 @@
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
-import { inquiryDraftRequest, validateInquiryOpening, composeInquiryBody, type InquiryGrounding }
-  from "../src/server/gc-intake/inquiry-draft";
 import { prepareGmailInterpretation, type AnthropicMessages, type AnthropicMessagesRequest }
   from "../src/server/gc-intake/model-interpretation";
 import { researchFindings, researchRequest, type ResearchContext } from "../src/server/gc-intake/web-research";
@@ -23,11 +21,11 @@ import { loadLocalEnv } from "./env";
  * learns is printed and written under the output directory so a run can be handed back as raw answers.
  * The model key is read from ANTHROPIC_API_KEY and is never printed or written.
  *
- *   npm run live-model:check -- --live [--only reader,email,replies,research,draft] [--out DIR]
+ *   npm run live-model:check -- --live [--only reader,email,replies,research] [--out DIR]
  */
-const usage = "usage: npm run live-model:check -- --live [--only reader,email,replies,research,draft] [--out DIR]";
+const usage = "usage: npm run live-model:check -- --live [--only reader,email,replies,research] [--out DIR]";
 const summit = path.resolve("docs/demo/summit");
-const allPaths = ["reader", "email", "replies", "research", "draft"] as const;
+const allPaths = ["reader", "email", "replies", "research"] as const;
 type PathName = (typeof allPaths)[number];
 
 interface Outcome {
@@ -301,47 +299,6 @@ async function research(provider: AnthropicMessages, out: string) {
   }
 }
 
-function groundingFor(code: string, register: ProjectDocumentation | null): InquiryGrounding {
-  const directory = readFileSync(path.join(summit, "trade-directory.csv"), "utf8").split("\n").slice(1)
-    .find((line) => line.split(",")[2] === code);
-  const cells = (directory ?? "").split(",");
-  const pkg = register?.packages.find((item) => item.code === code);
-  const needBy = pkg?.needBy.state === "supported" ? pkg.needBy.value : null;
-  const scope = pkg?.scope.state === "supported" ? pkg.scope.value.text : null;
-  const owed = (register?.openItems ?? []).filter((item) => item.affects.includes(code)).map(describeOpenItem);
-  const fallback: Record<string, string> = { steel: "Structural steel framing and steel deck", cooling: "Packaged cooling equipment and air handling",
-    roofing: "Roof assembly and roof accessories", switchgear: "Main electrical switchgear and distribution",
-    glazing: "Unitized curtain wall and storefront glazing" };
-  return {
-    projectName: "Summit Office Development", jobReference: "SUM-104",
-    packageLabel: pkg?.label ?? code, packageCode: code,
-    scope: scope ?? fallback[code] ?? code, scopeSource: null,
-    needBy: needBy ? `week ${needBy.week} (${needBy.date})` : null,
-    readiness: pkg?.readiness.state === "supported" ? pkg.readiness.value : null,
-    dependsOn: pkg?.dependsOn.state === "supported" ? pkg.dependsOn.value : null,
-    informationNeeded: owed.slice(0, 4),
-    counterpart: { company: cells[3] ?? "Counterpart", contactName: cells[4] ?? "Contact", trade: cells[1] ?? code },
-    documentNames: ["owner-program.pdf", "milestone-schedule.pdf"], returnBy: new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10),
-  };
-}
-
-async function draft(provider: AnthropicMessages, out: string, register: ProjectDocumentation | null) {
-  console.log("\nInquiry drafting (claude-sonnet-4-6)");
-  for (const code of ["steel", "roofing", "cooling", "switchgear", "glazing"]) {
-    const grounding = groundingFor(code, register);
-    const raw = await send(provider, out, "draft", code, inquiryDraftRequest(grounding));
-    if (raw === null) continue;
-    try {
-      const opening = validateInquiryOpening(raw, grounding);
-      record({ path: "draft", name: code, result: "accepted", usage: usageOf(raw),
-        keys: [clip(opening.replaceAll("\n", " "), 200), `body ${composeInquiryBody(opening, grounding).length} characters`], reasons: [] });
-    } catch (error) {
-      record({ path: "draft", name: code, result: "refused", usage: usageOf(raw), keys: [],
-        reasons: [error instanceof Error ? clip(error.message, 300) : "refused"] });
-    }
-  }
-}
-
 async function main() {
   loadLocalEnv();
   const { only, out } = args();
@@ -353,12 +310,10 @@ async function main() {
   const provider = anthropicMessages(key);
   mkdirSync(out, { recursive: true });
   console.log(`Live model check. Raw answers are written to ${out}`);
-  let register: ProjectDocumentation | null = null;
-  if (only.includes("reader")) register = await reader(provider, out);
+  if (only.includes("reader")) await reader(provider, out);
   if (only.includes("email")) await email(provider, out);
   if (only.includes("replies")) await replies(provider, out);
   if (only.includes("research")) await research(provider, out);
-  if (only.includes("draft")) await draft(provider, out, register);
 
   console.log("\nExpectations");
   for (const item of expectations) console.log(`  ${item.ok ? "PASS" : "FAIL"}  ${item.name}${item.ok ? "" : ` - ${item.detail}`}`);

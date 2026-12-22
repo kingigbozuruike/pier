@@ -1,7 +1,6 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { prepareGmailInterpretation } from "../../src/server/gc-intake/model-interpretation";
-import { validateInquiryOpening, type InquiryGrounding } from "../../src/server/gc-intake/inquiry-draft";
 import { researchFindings } from "../../src/server/gc-intake/web-research";
 import { documentLines, readDocumentText } from "../../src/server/project-intake/documents";
 import { readingOrder, validateReading, type DocumentReading } from "../../src/server/project-intake/reading";
@@ -168,6 +167,8 @@ describe("public-source research", () => {
     expect(result.dropped).toBe(0);
     expect(result.notes).toHaveLength(1);
     expect(result.notes[0]!.finding.length).toBeLessThanOrEqual(240);
+    expect(result.notes[0]!.finding).toMatch(/[a-z0-9)]\.$/);
+    expect(result.notes[0]!.finding).not.toContain("...");
     expect(result.notes[0]!.citations.map((item) => item.quote)).toEqual([
       "Structural steel fabrication and delivery from U.S. mills is typically running 14 to 20 weeks in many U.S. markets",
       "For W24 and larger, we're getting estimates of 50-to-52-week lead times",
@@ -176,28 +177,6 @@ describe("public-source research", () => {
     expect(result.gaps.every((gap) => gap.length <= 240)).toBe(true);
     expect(result.gaps[1]).toBe("Lead times specific to the Summit Office Development project location or its identified fabricators/suppliers could not be established from public sources.");
   });
-});
-
-describe("inquiry drafts", () => {
-  for (const name of ["steel", "cooling"]) {
-    it(`accepts the ${name} opening the model wrote at its natural length`, () => {
-      const request = answer(`draft/${name}.request`) as { messages: [{ content: string }] };
-      const given = JSON.parse(request.messages[0].content) as {
-        project: { name: string; jobReference: string }; package: { code: string; label: string; scope: string; scopeSource: string | null;
-          requiredOnSite: string; designReadiness: string; dependsOn: string | null };
-        stillOpenInTheDocuments: string[]; documentsNamedInTheInquiry: string[];
-        counterpart: InquiryGrounding["counterpart"]; askedToReplyBy: string };
-      const grounding: InquiryGrounding = { projectName: given.project.name, jobReference: given.project.jobReference,
-        packageLabel: given.package.label, packageCode: given.package.code, scope: given.package.scope, scopeSource: given.package.scopeSource,
-        needBy: given.package.requiredOnSite, readiness: given.package.designReadiness, dependsOn: given.package.dependsOn,
-        informationNeeded: given.stillOpenInTheDocuments, counterpart: given.counterpart, documentNames: given.documentsNamedInTheInquiry,
-        returnBy: given.askedToReplyBy };
-      const opening = validateInquiryOpening(answer(`draft/${name}`), grounding);
-      expect(opening.length).toBeGreaterThan(1_100);
-      expect(opening).toContain("SUM-104");
-      expect(() => validateInquiryOpening(answer(`draft/${name}`), { ...grounding, informationNeeded: [] , returnBy: "2026-12-31" })).toThrow(/figure/);
-    });
-  }
 });
 
 describe("the open items of the four documents", () => {

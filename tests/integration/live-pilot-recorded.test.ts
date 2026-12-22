@@ -21,7 +21,7 @@ import { recordedModel } from "./recorded-model";
 /**
  * The pilot run on what the live model really answered, twice (tests/fixtures/live-model/round-4a and
  * round-4b, the two supervised runs of the head that went to the pilot). The project email, the four
- * documents, every drafted opening and every reply a trade sends are the provider's own stored answers,
+ * documents, every reply a trade sends are the provider's own stored answers,
  * each reply read the way the pilot reads it: the first replies plain, the replies to a question as
  * follow-ups. Nothing reaches a provider and nobody types a takeoff. The model marks some stated lead times
  * and prices "uncertain" when the trade puts a condition on them; the run holds that a conditional figure
@@ -173,9 +173,41 @@ it.each(rounds)("carries the real answers of %s from the project email to the st
     { code: "switchgear", need: 56, release: 26, dependsOn: "cooling", source: "documents" },
   ]);
 
-  // Pier prepares the inquiries itself, from the real drafts where the check drafted one.
+  // Pier prepares the inquiries itself, from the documents' own facts.
   expect(await prepareInquiries(ctx, projectId, model())).toBe(6);
-    const prepared = await loadPilotWork(ctx, projectId);
+  const prepared = await loadPilotWork(ctx, projectId);
+  const scopes = { steel: "Structural steel framing and steel deck", roofing: "Roof assembly and roof accessories",
+    cooling: "Packaged cooling equipment and air handling", switchgear: "Main electrical switchgear and distribution",
+    glazing: "Unitized curtain wall and storefront glazing" } as const;
+  const needs = { steel: "week 48 (29 November 2027)", roofing: "week 52 (27 December 2027)",
+    cooling: "week 54 (10 January 2028)", switchgear: "week 56 (24 January 2028)", glazing: "week 58 (7 February 2028)" } as const;
+  expect(prepared.inquiries).toHaveLength(6);
+  for (const inquiry of prepared.inquiries) {
+    const code = inquiry.packageCode as keyof typeof scopes;
+    const text = inquiry.bodyText.replaceAll("\r\n", "\n");
+    const times = (pattern: RegExp) => (text.match(pattern) ?? []).length;
+    // Each package's own scope, as the owner program states it, and nothing added to it.
+    expect(text, code).toContain(`Scope: ${scopes[code]}\n`);
+    expect(text, code).not.toMatch(/erect|install/i);
+    expect(text, code).toContain(`Required on site: Project ${needs[code]}`);
+    // No file, line, reconciliation wording or placeholder reaches the trade.
+    expect(text, code).not.toMatch(/\.(pdf|csv)\b|\bline \d+|conflict|disagree|reconcil|[<>]|\d{4}-\d{2}-\d{2}/i);
+    // Each statement once.
+    expect(times(/RFQ/g), code).toBe(1);
+    expect(times(/preliminary lead time and an indicative budget/g), code).toBe(1);
+    expect(times(/Design status/g), code).toBeLessThanOrEqual(1);
+    const references = [...text.matchAll(/^- ([A-Z]{2}-\d+)\b/gm)].map((match) => match[1]);
+    expect(new Set(references).size, code).toBe(references.length);
+    // The questions the reply reader reads back are all there, and the card lists them in plain words.
+    for (const label of ["Lead weeks:", "Lead basis:", "Certainty:", "Exclusions:", "Price (optional, indicative only):"]) {
+      expect(text, code).toContain(`\n${label} `);
+    }
+    expect(inquiry.asked, code).toHaveLength(5);
+    expect(inquiry.attachments.length, code).toBeGreaterThan(0);
+    expect(text, code).toContain(", and the project documents are attached.");
+  }
+  const steelBody = prepared.inquiries.find((inquiry) => inquiry.packageCode === "steel")!.bodyText;
+  expect(steelBody.match(/ST-02/g)).toHaveLength(1);
   const steel = prepared.inquiries.filter((inquiry) => inquiry.packageCode === "steel");
   expect(steel.map((inquiry) => inquiry.company)).toEqual(["Kestrel Iron Works LLC", "Ridgeline Steel Fabricators"]);
   expect(prepared.answers).toEqual([]);
@@ -224,8 +256,6 @@ it.each(rounds)("carries the real answers of %s from the project email to the st
   // Every answer is the one stored for that read: the first replies plain, the replies to a question as follow-ups.
   expect(recorded.used).toEqual(expect.arrayContaining([
     "replies/steel-a-initial", "replies/steel-b-initial", "replies/steel-a-revised-lead.followup", "replies/steel-a-alternate-confirmed.followup"]));
-  expect(recorded.used.filter((name) => name.startsWith("draft/")).sort()).toEqual([
-    "draft/cooling", "draft/glazing", "draft/roofing", "draft/steel", "draft/steel", "draft/switchgear"]);
   await cleanup();
   await rm(store, { recursive: true, force: true });
 });

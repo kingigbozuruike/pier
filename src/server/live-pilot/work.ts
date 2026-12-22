@@ -8,7 +8,7 @@ import {
   approveLiveInquiry, inspectLiveMessage, recordLiveFollowupReply, recordLiveReply, reviewLiveFollowupReply,
   reviewLiveRegister, sendLiveInquiry, type LiveContext,
 } from "../gc-intake/gmail-live-test";
-import { loadInquiryPlan, prepareLiveInquiries } from "../gc-intake/inquiry-plan";
+import { loadInquiryPlan, prepareLiveInquiries, refreshDraftInquiries } from "../gc-intake/inquiry-plan";
 import { inboxScope, replyTargetFor, resolveInboxItem, singleMessageId } from "../gc-intake/live-inbox";
 import type { PilotModel } from "./model";
 import { pilotFailure } from "./failure";
@@ -122,12 +122,22 @@ export async function inquiryRows(ctx: LiveContext, projectId: string, db: pg.Po
  * Prepare the inquiries the project's own packages and the approved directory already name: one per
  * approved firm that covers a package, preferred relationships first, and only while the package has
  * a scope line and something to attach. It runs once per project; a firm a person declined is never
- * prepared again, because the decline is a stored row rather than a deleted draft.
+ * prepared again, because the decline is a stored row rather than a deleted draft. A draft nobody has
+ * approved is first prepared again from the plan as it reads now, so wording written earlier never waits
+ * for an approval; the count includes those.
  */
 export async function prepareInquiries(ctx: LiveContext, projectId: string, model: PilotModel) {
+  const again = await refreshDraftInquiries(ctx, projectId).catch((error: unknown) => {
+    console.error("Live Pilot draft refresh failed:", error instanceof Error ? error.message : error);
+    return 0;
+  });
+  return again + await prepareNewInquiries(ctx, projectId, model);
+}
+
+async function prepareNewInquiries(ctx: LiveContext, projectId: string, model: PilotModel) {
   const step = await stepRow(ctx, projectId, "inquiries");
   if (step && (step.state === "done" || step.state === "running")) return 0;
-  if (!model.enabled || !model.provider) return 0;
+  if (!model.enabled) return 0;
   const plan = await loadInquiryPlan(ctx, projectId, { modelReady: model.enabled, modelReason: model.reason });
   if (!plan.packages.length) return 0;
   await markStep(ctx, projectId, "inquiries", "running");
@@ -144,7 +154,7 @@ export async function prepareInquiries(ctx: LiveContext, projectId: string, mode
         .map((contact) => ({ packageCode: pkg.code, contactId: contact.id })))
       .slice(0, 8);
     if (selections.length) {
-      await prepareLiveInquiries(ctx, projectId, selections, { enabled: true, provider: model.provider });
+      await prepareLiveInquiries(ctx, projectId, selections, { enabled: true });
     }
     await markStep(ctx, projectId, "inquiries", "done");
     return selections.length;

@@ -7,7 +7,7 @@ import { gmailPilotMessageKey } from "../mail/gmail-pilot-store";
 import type { GmailBinding, GmailHeaderPage, GmailOperator } from "../mail/gmail-readonly";
 import { readArtifactOriginal } from "../artifacts/service";
 import type { ObjectStore } from "../storage/object-store";
-import { buildMessage, type OutboundAttachment } from "./inquiry-mime";
+import { buildMessage, documentContentType, type OutboundAttachment } from "./inquiry-mime";
 import { canonicalHash } from "../sourcing/canonical";
 import { readBodyPackageTable } from "./body-packages";
 import { admissionHeaders, type AdmissionPolicy } from "./gmail-admission";
@@ -344,7 +344,8 @@ async function buildInquiryMime(ctx: LiveContext, envelope: LiveInquiryEnvelope)
       || bytes.length !== attachment.byteSize) {
       throw new Error("An attached document changed after approval, so nothing was sent");
     }
-    attachments.push({ filename: attachment.filename, contentType: attachment.contentType,
+    attachments.push({ filename: attachment.filename,
+      contentType: documentContentType(attachment.filename, attachment.contentType, bytes),
       sha256: attachment.sha256, bytes });
   }
   return buildMessage({ from: envelope.from, to: envelope.to, subject: envelope.subject,

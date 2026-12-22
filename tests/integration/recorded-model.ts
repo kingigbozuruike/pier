@@ -6,31 +6,13 @@ import { prepareGmailInterpretation } from "../../src/server/gc-intake/model-int
 /**
  * A model that answers with what the provider really returned, stored by the supervised live check.
  * Each request is matched to the stored answer for the same document, the same reply read the same way
- * (plain or as a follow-up), the same package or the same message; a request nothing was recorded for is
+ * (plain or as a follow-up) or the same message; a request nothing was recorded for is
  * refused, as the provider would refuse nothing it was never asked. Nothing is validated or corrected
  * here: the answer reaches the production validators exactly as the provider wrote it.
  */
 export function recordedModel(recorded: string, replyDir = "docs/demo/summit/replies") {
   const used: string[] = [];
   const raw = async (name: string) => JSON.parse(await readFile(path.join(recorded, `${name}.json`), "utf8")) as unknown;
-  const exists = (name: string) => readFile(path.join(recorded, `${name}.json`)).then(() => true, () => false);
-  /**
-   * A drafted opening repeats the date it was asked to reply by, and Pier asks for a reply a week from the
-   * day it prepares the inquiry. The stored draft was written for the day of the live check, so the one
-   * thing changed is that date, in its two prose forms; every other word is the provider's.
-   */
-  const onThisDate = async (answered: unknown, code: string, content: string) => {
-    const was = (await raw(`draft/${code}.request`) as { messages: [{ content: string }] }).messages[0].content;
-    const prose = (iso: string) => {
-      const [year, month, day] = iso.split("-").map(Number) as [number, number, number];
-      const name = new Date(Date.UTC(year, month - 1, day)).toLocaleString("en-US", { month: "long", timeZone: "UTC" });
-      return [`${name} ${day}, ${year}`, `${day} ${name} ${year}`];
-    };
-    const [from, to] = [(JSON.parse(was) as { askedToReplyBy: string }).askedToReplyBy, (JSON.parse(content) as { askedToReplyBy: string }).askedToReplyBy];
-    const text = JSON.stringify(answered);
-    const shifted = prose(from).reduce((result, form, index) => result.replaceAll(form, prose(to)[index]!), text);
-    return JSON.parse(shifted) as unknown;
-  };
   const replyNames = async () => (await import("node:fs/promises")).readdir(path.join(recorded, "replies"))
     .then((names) => names.filter((name) => name.endsWith(".json")).map((name) => name.replace(/\.json$/, "")));
   const provider: AnthropicMessages = {
@@ -41,12 +23,6 @@ export function recordedModel(recorded: string, replyDir = "docs/demo/summit/rep
       if (request.system.includes("Read one numbered project document")) {
         const filename = (JSON.parse(content) as { document: { filename: string } }).document.filename;
         return answer(`reader/${filename}`);
-      }
-      if (request.system.includes("Write the opening of a preliminary trade inquiry")) {
-        const code = (JSON.parse(content) as { package: { code: string } }).package.code;
-        if (await exists(`draft/${code}`)) return onThisDate(await answer(`draft/${code}`), code, content);
-        console.error("recorded model: no recorded draft for this package");
-        throw new Error("Anthropic request rejected");
       }
       if (request.system.includes("You research public facts")) return answer("research/steel-lead-time");
       if (request.system.includes("Interpret the complete numbered")) {

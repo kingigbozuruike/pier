@@ -1,6 +1,5 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { validateInquiryOpening, type InquiryGrounding } from "../../src/server/gc-intake/inquiry-draft";
 import { prepareGmailInterpretation } from "../../src/server/gc-intake/model-interpretation";
 import { researchFindings } from "../../src/server/gc-intake/web-research";
 import { documentLines, readDocumentText } from "../../src/server/project-intake/documents";
@@ -58,7 +57,7 @@ describe(`the four documents (${round.split("/").pop()})`, () => {
   });
 });
 
-describe(`the mail, research and drafts (${round.split("/").pop()})`, () => {
+describe(`the mail and research (${round.split("/").pop()})`, () => {
   it("reads the project email's identity", () => {
     const file = demo("project-email.txt");
     const { facts } = prepareGmailInterpretation("project", file.slice(file.indexOf("\n\n") + 2)).check(answer("email/project-email"));
@@ -76,21 +75,10 @@ describe(`the mail, research and drafts (${round.split("/").pop()})`, () => {
     }
   });
 
-  it("reads the research and both drafts", () => {
+  it("reads the research", () => {
     const research = researchFindings(answer("research/steel-lead-time"), []);
     expect(research.notes.length).toBeGreaterThan(0);
-    for (const name of ["steel", "cooling"]) {
-      const request = answer(`draft/${name}.request`) as { messages: [{ content: string }] };
-      const given = JSON.parse(request.messages[0].content) as { project: { name: string; jobReference: string };
-        package: { code: string; label: string; scope: string; scopeSource: string | null; requiredOnSite: string; designReadiness: string; dependsOn: string | null };
-        stillOpenInTheDocuments: string[]; documentsNamedInTheInquiry: string[]; counterpart: InquiryGrounding["counterpart"]; askedToReplyBy: string };
-      const grounding: InquiryGrounding = { projectName: given.project.name, jobReference: given.project.jobReference,
-        packageLabel: given.package.label, packageCode: given.package.code, scope: given.package.scope, scopeSource: given.package.scopeSource,
-        needBy: given.package.requiredOnSite, readiness: given.package.designReadiness, dependsOn: given.package.dependsOn,
-        informationNeeded: given.stillOpenInTheDocuments, counterpart: given.counterpart, documentNames: given.documentsNamedInTheInquiry,
-        returnBy: given.askedToReplyBy };
-      expect(validateInquiryOpening(answer(`draft/${name}`), grounding).length).toBeGreaterThan(160);
-    }
+    for (const note of research.notes) expect(note.finding).toMatch(/[.!?]$/);
   });
 });
 }

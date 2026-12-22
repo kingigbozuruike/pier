@@ -2,26 +2,16 @@ import { randomUUID } from "node:crypto";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it } from "vitest";
 import { storeArtifact } from "../../src/server/artifacts/service";
 import { getPool, withTx } from "../../src/server/db/pool";
 import type { LiveContext } from "../../src/server/gc-intake/gmail-live-test";
 import { approveLiveInquiry, sendLiveInquiry } from "../../src/server/gc-intake/gmail-live-test";
-import { loadInquiryPlan, prepareLiveInquiries } from "../../src/server/gc-intake/inquiry-plan";
+import { loadInquiryPlan, prepareLiveInquiries, refreshDraftInquiries } from "../../src/server/gc-intake/inquiry-plan";
 import { parseTradeDirectory } from "../../src/server/gc-intake/trade-directory";
 import { canonicalHash } from "../../src/server/sourcing/canonical";
 import { LocalFileStore } from "../../src/server/storage/object-store";
 
-// Drafting is one metered model call per inquiry; the ledger itself is covered by its own suite, so
-// this file records nothing into it and leaves the shared budget exactly as it found it.
-const reservations = vi.hoisted(() => [] as number[]);
-vi.mock("../../src/server/gc-intake/interpretation-budget", async (original) => ({
-  ...await original<typeof import("../../src/server/gc-intake/interpretation-budget")>(),
-  reserveInterpretationBudget: async (_actor: unknown, micros: number) => { reservations.push(micros); return "reserved"; },
-  releaseInterpretationBudget: async () => undefined,
-  recordInterpretationUsage: async () => undefined,
-  haltInterpretationBudget: async () => undefined,
-}));
 import { avery, ORG_A } from "./helpers";
 
 afterEach(async () => {
@@ -99,14 +89,7 @@ function context(seed: Awaited<ReturnType<typeof seedProject>>, captured: { raw?
   } as unknown as LiveContext;
 }
 
-const answer = (opening: string) => ({ stop_reason: "end_turn" as const,
-  content: [{ type: "text" as const, text: JSON.stringify({ opening }) }] });
-const model = { enabled: true, provider: { kind: "anthropic-messages" as const,
-  messages: async () => ({ ...answer("Thank you for looking at the structural steel framing for Summit Office Development. "
-    + "The drawings are at schematic stage, so this is a preliminary conversation about lead time and budget, not a bid. "
-    + "We expect the package to follow the mill order list once the columns are released."),
-    id: "msg_draft_1", model: "claude-sonnet-4-6", usage: { input_tokens: 900, output_tokens: 120,
-      cache_creation_input_tokens: 0, cache_read_input_tokens: 0 } }) } };
+const model = { enabled: true };
 
 it("plans a project's cited packages, prepares grounded inquiries, and sends only the documents it pinned", async () => {
   const seed = await seedProject();
@@ -133,12 +116,11 @@ it("plans a project's cited packages, prepares grounded inquiries, and sends onl
   expect(prepared.skipped).toEqual([]);
   expect(prepared.prepared.map((item) => item.recipient)).toEqual(["pilot+steel-a@example.invalid", "pilot+steel-b@example.invalid"]);
   const draft = prepared.prepared[0]!;
-  expect(draft.bodyText).toContain("Scope per the documents: Structural steel framing for levels 1-9");
-  expect(draft.bodyText).toContain("Design maturity: schematic design");
+  expect(draft.bodyText).toContain("Scope: Structural steel framing for levels 1-9, first delivery at week 48");
+  expect(draft.bodyText).toContain("Required on site: Project week 48");
+  expect(draft.bodyText).toContain("Design status: schematic design");
+  expect(draft.bodyText).not.toMatch(/\.pdf|line \d+|<|>/);
   expect(draft.attachments).toEqual(["architect-schematic-design.pdf"]);
-  // One metered reservation per draft, priced before the call.
-  expect(reservations).toHaveLength(2);
-  expect(reservations.every((micros) => micros > 0)).toBe(true);
 
   // The same package and contact is never prepared twice.
   const again = await prepareLiveInquiries(ctx, seed.projectId, [{ packageCode: "steel", contactId: "steel-a" }], model);
@@ -160,7 +142,7 @@ it("plans a project's cited packages, prepares grounded inquiries, and sends onl
   expect(raw).toContain("Content-Type: multipart/mixed; boundary=\"pier-");
   expect(raw).toContain("Content-Disposition: attachment; filename=\"architect-schematic-design.pdf\"");
   expect(raw).toContain(seed.bytes.toString("base64"));
-  expect(raw).toContain("Lead weeks: <number>");
+  expect(raw).toContain("Lead weeks: the number of weeks");
 });
 
 it("refuses to send a document that changed after approval", async () => {
@@ -192,4 +174,62 @@ it("refuses to send a document that changed after approval", async () => {
   const { rows: [after] } = await getPool().query<{ status: string }>(
     "select status from gc_gmail_test_inquiries where id = $1", [row!.id]);
   expect(after!.status).toBe("approved");
+});
+
+it("prepares an unapproved draft again with the current wording and leaves an approved one alone", async () => {
+  const seed = await seedProject();
+  const ctx = context(seed, {});
+  await prepareLiveInquiries(ctx, seed.projectId,
+    [{ packageCode: "steel", contactId: "steel-a" }, { packageCode: "steel", contactId: "steel-b" }], model);
+  const pool = getPool();
+  const read = async () => (await pool.query<{ id: string; contact_id: string; status: string; envelope_sha256: string;
+    envelope: { bodyText: string; rfcMessageId: string; returnBy: string; to: string;
+      attachments: { contentType: string; filename: string }[] } }>(
+    "select id, contact_id, status, envelope_sha256, envelope from gc_gmail_test_inquiries where project_id = $1 order by contact_id",
+    [seed.projectId])).rows;
+  const [first, second] = await read();
+  expect(first!.envelope.attachments[0]!.contentType).toBe("application/pdf");
+
+  // Both rows are put back to what an earlier build wrote: the old wording, and an attachment with no type.
+  const was = new Map<string, string>();
+  for (const row of [first!, second!]) {
+    const old = { ...row.envelope, bodyText: ["Opening written by a model, with a source line.",
+      "", "What we have on Structural steel framing:", "Scope per the documents: tower above Level 1",
+      "Lead weeks: <number>"].join("\r\n"),
+      attachments: row.envelope.attachments.map((item) => ({ ...item, contentType: "application/octet-stream" })) };
+    const digest = canonicalHash(old);
+    was.set(row.id, digest);
+    await pool.query("update gc_gmail_test_inquiries set envelope = $2, envelope_sha256 = $3 where id = $1", [row.id, old, digest]);
+  }
+  // One of them has been approved before the upgrade; it is the person's decision and stays exactly as it was.
+  await approveLiveInquiry(ctx, second!.id, was.get(second!.id)!);
+
+  expect(await refreshDraftInquiries(ctx, seed.projectId)).toBe(1);
+  const [after, approved] = await read();
+  expect(after!.envelope.bodyText).toContain("Scope: Structural steel framing for levels 1-9");
+  expect(after!.envelope.attachments[0]!.contentType).toBe("application/pdf");
+  expect(after!.envelope_sha256).toBe(canonicalHash(after!.envelope));
+  expect(after!.envelope_sha256).not.toBe(was.get(first!.id));
+  // Its recipient, return-by date and message identity are the ones it already had.
+  expect([after!.envelope.to, after!.envelope.returnBy, after!.envelope.rfcMessageId])
+    .toEqual([first!.envelope.to, first!.envelope.returnBy, first!.envelope.rfcMessageId]);
+  expect(approved).toMatchObject({ status: "approved", envelope_sha256: was.get(second!.id) });
+  expect(approved!.envelope.bodyText).toContain("Scope per the documents: tower above Level 1");
+
+  // The change is on the audit trail with both digests, and nothing was removed.
+  const { rows: audit } = await pool.query<{ metadata: { replacedSha256: string; envelopeSha256: string } }>(
+    "select metadata from audit_events where entity_id = $1 and event_type = 'inquiry_draft_prepared_again'", [first!.id]);
+  expect(audit).toHaveLength(1);
+  expect(audit[0]!.metadata).toEqual({ packageCode: "steel", contactId: "steel-a",
+    replacedSha256: was.get(first!.id), envelopeSha256: after!.envelope_sha256 });
+  expect((await read())).toHaveLength(2);
+  // Preparing again changes nothing once the wording is current.
+  expect(await refreshDraftInquiries(ctx, seed.projectId)).toBe(0);
+
+  // The old approved message still goes out with its documents typed by what they are.
+  const captured: { raw?: string } = {};
+  await sendLiveInquiry(context(seed, captured), second!.id, directory.map((contact) => contact.address));
+  const raw = Buffer.from(captured.raw!, "base64url").toString();
+  expect(raw).toContain('Content-Type: application/pdf; name="architect-schematic-design.pdf"');
+  expect(raw).not.toContain("application/octet-stream");
 });

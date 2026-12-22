@@ -42,6 +42,23 @@ it("drops an invented URL, an uncited note, a paraphrase and a forbidden claim",
     .notes).toHaveLength(0);
 });
 
+it("shortens a long finding to whole sentences and never cuts a word", () => {
+  const allowed = new Set(["https://example.gov/notice"]);
+  const first = "A public notice reports a six-week pause in rolling at two U.S. mills.";
+  const second = "Fabricators quote jumbo sections, meaning heavy wide-flange shapes, on a separate and longer queue than the standard shapes.";
+  const third = "The notice gives no date for the restart of either mill and says the schedule will be reviewed monthly.";
+  const result = validateResearch({ notes: [note({ finding: `${first} ${second} ${third}` })] }, allowed, []);
+  expect(result.notes[0]!.finding).toBe(`${first} ${second}`);
+  expect(result.notes[0]!.finding.length).toBeLessThanOrEqual(240);
+  const one = `${"A public notice reports a pause in rolling that affects every jumbo section order placed this quarter, ".repeat(3)}and nothing else.`;
+  const single = validateResearch({ notes: [note({ finding: one })] }, allowed, []).notes[0]!.finding;
+  expect(single.length).toBeLessThanOrEqual(240);
+  expect(single).toMatch(/rolling that affects every jumbo section order placed this quarter\.$/);
+  const gap = validateResearch({ notes: [], gaps: [`${first} ${second} ${third}`] }, allowed, []).gaps[0]!;
+  expect(gap.endsWith(".")).toBe(true);
+  expect(gap).not.toContain("...");
+});
+
 it("refuses a claim that is not marked unverified", () => {
   const result = validateResearch({ notes: [note({ state: "confirmed" })] }, new Set(["https://example.gov/notice"]), []);
   expect(result.notes).toHaveLength(0);
