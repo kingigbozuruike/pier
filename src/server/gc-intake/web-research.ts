@@ -4,7 +4,7 @@ import type { Actor } from "../actor";
 import type { Db } from "../db/pool";
 import { withTx } from "../db/pool";
 import { modelParameters } from "../model/parameters";
-import { isProviderRejection } from "../model/provider-error";
+import { isUnbilledRejection } from "../model/provider-error";
 import { recordInterpretationUsage, releaseInterpretationBudget, releaseRefusedReservation,
   reserveInterpretationBudget } from "./interpretation-budget";
 import { anthropicPricing, type AnthropicMessages, type AnthropicMessagesRequest } from "./model-interpretation";
@@ -285,7 +285,7 @@ export async function researchPublicSources(
   } catch (error) {
     // A refused call was never billed. The reservation stays when the outcome is unknown, exactly as
     // the other interpretations behave.
-    if (isProviderRejection(error)) await releaseRefusedReservation(actor, reservationId);
+    if (isUnbilledRejection(error)) await releaseRefusedReservation(actor, reservationId);
     throw error;
   }
   const validated = researchFindings(raw, sources);

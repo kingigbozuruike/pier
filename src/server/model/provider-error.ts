@@ -11,6 +11,15 @@ export class AnthropicRejected extends Error {
   }
 }
 
+/**
+ * A rejection the provider will not bill: a request it refused (4xx). A server error (5xx), a timeout or a
+ * dropped connection may have been billed in part, so none of those is unbilled and their reservation stays
+ * held as spent. The plain-message form is the offline stand-in's refusal.
+ */
+export const isUnbilledRejection = (error: unknown) =>
+  error instanceof AnthropicRejected ? error.status >= 400 && error.status < 500
+    : error instanceof Error && error.message === "Anthropic request rejected";
+
 export const isProviderRejection = (error: unknown) =>
   error instanceof AnthropicRejected || (error instanceof Error && error.message === "Anthropic request rejected");
 

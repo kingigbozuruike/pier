@@ -238,9 +238,9 @@ it("runs Gmail candidate text, model proposal, exact approval, Gmail send and an
   await expect(recordLiveReply(replyCtx, draft.id, "reply1", { ...attested, bodySha256: sha("edited") }, options))
     .rejects.toThrow("Reply quarantined: counterpart_unattested");
   expect(model).toHaveBeenCalledTimes(proposalCalls);
-  await expect(recordLiveReply(replyCtx, draft.id, "reply1", attested, options)).rejects.toThrow("Interpretation budget halted: usage unknown");
+  await expect(recordLiveReply(replyCtx, draft.id, "reply1", attested, options)).rejects.toThrow("Interpretation call failed: usage unknown");
   await expect(recordLiveReply(replyCtx, draft.id, "reply1", attested, options)).rejects.toThrow("Interpretation budget halted: usage mismatch");
-  expect(halts).toHaveLength(2);
+  expect(halts).toHaveLength(1);
   await expect(recordLiveReply(replyCtx, draft.id, "reply1", attested, options))
     .rejects.toMatchObject({ diagnostic: "output_validation: Unsupported citation" });
   let dropLease = true;

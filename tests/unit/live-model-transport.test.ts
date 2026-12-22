@@ -100,10 +100,58 @@ it("returns the whole reservation of every call the provider refused, and halts 
   expect(budget.halt).not.toHaveBeenCalled();
 });
 
-it("still halts the ledger when a call fails with no answer at all", async () => {
+const grounding = {
+  projectName: "P", jobReference: null, packageLabel: "Steel", packageCode: "steel", scope: "steel frame", scopeSource: null,
+  needBy: null, readiness: null, dependsOn: null, informationNeeded: [],
+  counterpart: { company: "C", contactName: "N", trade: "T" }, documentNames: [], returnBy: "2027-01-01",
+};
+const everyPath = (options: { enabled: true; provider: { kind: "anthropic-messages"; messages: () => Promise<never> } }) => [
+  () => readDocumentWithModel(actor, "schedule.csv", "a,b\n1,2", options),
+  () => interpretGmailText(actor, "project", { messageId: "m", text: "Project name: X" }, options, async () => undefined),
+  () => draftInquiryOpening(actor, grounding, options),
+  () => researchPublicSources(actor, { project: { name: "P", jobReference: null }, packages: [], risk: [],
+    questions: ["What is the lead time for steel?"] }, options, async () => undefined),
+];
+
+it("keeps the reservation held, and stops nothing, when a call drops with no answer at all", async () => {
+  for (const reason of ["socket hang up", "The operation was aborted due to timeout"]) {
+    const provider = { kind: "anthropic-messages" as const, messages: async () => { throw new Error(reason); } };
+    for (const call of everyPath({ enabled: true, provider })) await expect(call()).rejects.toThrow();
+  }
+  expect(budget.reserve).toHaveBeenCalledTimes(8);
+  // Usage is unknown, so nothing is returned to the ledger: the worst case stays counted as spent.
+  expect(budget.refused).not.toHaveBeenCalled();
+  expect(budget.release).not.toHaveBeenCalled();
+  // And the next call is not refused for it.
+  expect(budget.halt).not.toHaveBeenCalled();
+});
+
+it("names a dropped call plainly and does not let the diagnostic leave the server", async () => {
   const provider = { kind: "anthropic-messages" as const, messages: async () => { throw new Error("socket hang up"); } };
   await expect(readDocumentWithModel(actor, "schedule.csv", "a,b\n1,2", { enabled: true, provider }))
-    .rejects.toThrow("Reading budget halted: usage unknown");
+    .rejects.toThrow("Reading call failed: usage unknown");
+  await expect(interpretGmailText(actor, "project", { messageId: "m", text: "Project name: X" },
+    { enabled: true, provider }, async () => undefined)).rejects.toThrow("Interpretation call failed: usage unknown");
+});
+
+it("returns a refused call's reservation only for a 4xx; a 5xx may have been billed and stays held", async () => {
+  const fail = (status: number) => ({ kind: "anthropic-messages" as const,
+    messages: async (): Promise<never> => { throw new AnthropicRejected(status, "error", "stub"); } });
+  for (const call of everyPath({ enabled: true, provider: fail(529) })) await expect(call()).rejects.toBeInstanceOf(AnthropicRejected);
+  expect(budget.reserve).toHaveBeenCalledTimes(4);
+  expect(budget.refused).not.toHaveBeenCalled();
+  expect(budget.halt).not.toHaveBeenCalled();
+  for (const call of everyPath({ enabled: true, provider: fail(400) })) await expect(call()).rejects.toBeInstanceOf(AnthropicRejected);
+  expect(budget.refused).toHaveBeenCalledTimes(4);
+  expect(budget.halt).not.toHaveBeenCalled();
+});
+
+it("still halts the ledger for an answer whose usage contradicts its reservation", async () => {
+  const answer = { id: "msg_1", model: readingModel, stop_reason: "end_turn", content: [{ type: "text", text: "{}" }],
+    usage: { input_tokens: 5_000_000, output_tokens: 10 } };
+  const provider = { kind: "anthropic-messages" as const, messages: async () => answer };
+  await expect(readDocumentWithModel(actor, "schedule.csv", "a,b\n1,2", { enabled: true, provider }))
+    .rejects.toThrow("Reading budget halted: usage mismatch");
   expect(budget.halt).toHaveBeenCalledTimes(1);
   expect(budget.refused).not.toHaveBeenCalled();
 });

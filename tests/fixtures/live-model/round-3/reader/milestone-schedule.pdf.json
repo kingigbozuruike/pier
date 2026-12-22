@@ -1,0 +1,30 @@
+{
+  "model": "claude-haiku-4-5-20251001",
+  "id": "msg_011CiG3uHD6V7Donuc1LyihZ",
+  "type": "message",
+  "role": "assistant",
+  "content": [
+    {
+      "type": "text",
+      "text": "```json\n{\n  \"document_type\": \"schedule\",\n  \"project\": {\n    \"name\": {\n      \"line\": 5,\n      \"quote\": \"Summit Office Development: Base Building Shell and Core\",\n      \"text\": \"Summit Office Development\"\n    },\n    \"job_reference\": {\n      \"line\": 7,\n      \"quote\": \"SRD-2614-SCH-001\",\n      \"text\": \"SRD-2614-SCH-001\"\n    },\n    \"location\": null,\n    \"owner\": null,\n    \"architect\": null,\n    \"start_date\": {\n      \"line\": 11,\n      \"quote\": \"Project week 1 is the week of Monday 4 January 2027, the owner's notice to proceed.\",\n      \"date\": \"2027-01-04\"\n    }\n  },\n  \"packages\": [\n    {\n      \"label\": \"Structural steel\",\n      \"code\": \"steel\",\n      \"scope\": null,\n      \"quantity\": null,\n      \"need_by\": {\n        \"line\": 41,\n        \"quote\": \"steel 48 2027-11-29 16 34 2028-03-06 -\",\n        \"date\": \"2027-11-29\",\n        \"week\": 48\n      },\n      \"release_start\": {\n        \"line\": 41,\n        \"quote\": \"steel 48 2027-11-29 16 34 2028-03-06 -\",\n        \"week\": 16\n      },\n      \"depends_on\": null,\n      \"readiness\": null\n    },\n    {\n      \"label\": \"Roofing\",\n      \"code\": \"roofing\",\n      \"scope\": null,\n      \"quantity\": null,\n      \"need_by\": {\n        \"line\": 42,\n        \"quote\": \"roofing 52 2027-12-27 30 22 2028-04-03 steel\",\n        \"date\": \"2027-12-27\",\n        \"week\": 52\n      },\n      \"release_start\": {\n        \"line\": 42,\n        \"quote\": \"roofing 52 2027-12-27 30 22 2028-04-03 steel\",\n        \"week\": 30\n      },\n      \"depends_on\": {\n        \"line\": 42,\n        \"quote\": \"roofing 52 2027-12-27 30 22 2028-04-03 steel\",\n        \"code\": \"steel\"\n      },\n      \"readiness\": null\n    },\n    {\n      \"label\": \"Cooling\",\n      \"code\": \"cooling\",\n      \"scope\": null,\n      \"quantity\": null,\n      \"need_by\": {\n        \"line\": 43,\n        \"quote\": \"cooling 54 2028-01-10 24 30 2028-04-17 -\",\n        \"date\": \"2028-01-10\",\n        \"week\": 54\n      },\n      \"release_start\": {\n        \"line\": 43,\n        \"quote\": \"cooling 54 2028-01-10 24 30 2028-04-17 -\",\n        \"week\": 24\n      },\n      \"depends_on\": null,\n      \"readiness\": null\n    },\n    {\n      \"label\": \"Switchgear\",\n      \"code\": \"switchgear\",\n      \"scope\": null,\n      \"quantity\": null,\n      \"need_by\": {\n        \"line\": 44,\n        \"quote\": \"switchgear 56 2028-01-24 26 30 2028-02-21 cooling\",\n        \"date\": \"2028-01-24\",\n        \"week\": 56\n      },\n      \"release_start\": {\n        \"line\": 44,\n        \"quote\": \"switchgear 56 2028-01-24 26 30 2028-02-21 cooling\",\n        \"week\": 26\n      },\n      \"depends_on\": {\n        \"line\": 44,\n        \"quote\": \"switchgear 56 2028-01-24 26 30 2028-02-21 cooling\",\n        \"code\": \"cooling\"\n      },\n      \"readiness\": null\n    },\n    {\n      \"label\": \"Glazing\",\n      \"code\": \"glazing\",\n      \"scope\": null,\n      \"quantity\": null,\n      \"need_by\": {\n        \"line\": 45,\n        \"quote\": \"glazing 58 2028-02-07 30 28 2028-06-26 steel\",\n        \"date\": \"2028-02-07\",\n        \"week\": 58\n      },\n      \"release_start\": {\n        \"line\": 45,\n        \"quote\": \"glazing 58 2028-02-07 30 28 2028-06-26 steel\",\n        \"week\": 30\n      },\n      \"depends_on\": {\n        \"line\": 45,\n        \"quote\": \"glazing 58 2028-02-07 30 28 2028-06-26 steel\",\n        \"code\": \"steel\"\n      },\n      \"readiness\": null\n    }\n  ],\n  \"open_items\": []\n}\n```"
+    }
+  ],
+  "container": null,
+  "stop_reason": "end_turn",
+  "stop_sequence": null,
+  "stop_details": null,
+  "usage": {
+    "input_tokens": 2359,
+    "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 0,
+    "cache_creation": {
+      "ephemeral_5m_input_tokens": 0,
+      "ephemeral_1h_input_tokens": 0
+    },
+    "output_tokens": 1289,
+    "service_tier": "standard",
+    "inference_geo": "not_available",
+    "speed": "standard"
+  },
+  "diagnostics": null
+}

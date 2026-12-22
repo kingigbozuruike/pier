@@ -92,6 +92,8 @@ The reader is the same deterministic reader the live attachment intake uses
   Required on site, Depends on` and a schedule with `row_type, id, name, …, required_on_site_week,
   required_on_site_date, depends_on` both reach the same register.
 
+A bare number beside a required-on-site date is read as that package's week only when the document says its required-on-site figures are weeks (a column such as `required_on_site_week`, or a sentence calling the figure a week); a release week and the same week with its date, stated by two documents, are one fact.
+
 Dates are read from the quote, not from the model's formatting: `2028-09-01`, `1 September 2028`,
 `Sept 1, 2028` and a stated `week 48` all parse, and a model value that contradicts its own quote is
 refused. When the model gives no date and the quote carries several, the words decide: a required-on-site

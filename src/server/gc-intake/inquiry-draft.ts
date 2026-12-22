@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { Actor } from "../actor";
 import { modelParameters } from "../model/parameters";
-import { isProviderRejection } from "../model/provider-error";
+import { isProviderRejection, isUnbilledRejection } from "../model/provider-error";
 import {
   haltInterpretationBudget, recordInterpretationUsage, releaseInterpretationBudget, releaseRefusedReservation,
   reserveInterpretationBudget,
@@ -174,11 +174,10 @@ export async function draftInquiryOpening(actor: Actor, grounding: InquiryGround
     });
   } catch (error) {
     if (isProviderRejection(error)) {
-      await releaseRefusedReservation(actor, reservationId);
+      if (isUnbilledRejection(error)) await releaseRefusedReservation(actor, reservationId);
       throw error;
     }
-    await haltInterpretationBudget(actor);
-    throw new Error("Inquiry drafting budget halted: usage unknown");
+    throw new Error("Inquiry drafting call failed: usage unknown");
   }
   let usage: ReturnType<typeof actualMicros>;
   try {

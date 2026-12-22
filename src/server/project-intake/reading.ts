@@ -5,7 +5,7 @@ import { isPackageCode } from "../gc-intake/proposal";
 import { haltInterpretationBudget, recordInterpretationUsage, releaseInterpretationBudget, releaseRefusedReservation,
   reserveInterpretationBudget } from "../gc-intake/interpretation-budget";
 import { modelParameters } from "../model/parameters";
-import { isProviderRejection } from "../model/provider-error";
+import { isProviderRejection, isUnbilledRejection } from "../model/provider-error";
 import type { AnthropicMessages } from "../gc-intake/model-interpretation";
 import { documentLines, readDocumentText } from "./documents";
 import { releaseNotBefore } from "./schedule";
@@ -205,7 +205,7 @@ export const readingSystem = `Read one numbered project document from a general 
   `release_start is the week or date procurement for that package may start, only where the document labels one (a procurement start, start or order-by column); never the required-on-site week or date repeated, and null when the document states none. ` +
   `readiness is one of not_started, schematic, design_development, ready_for_pricing, only when the document says so. ` +
   `job_reference is the project's own job or project number as the owner or contractor refers to it; a document's control number (a number with a revision, a page, a drawing or sheet number such as SRD-2614-PGM-003 Rev 3) is not a job reference. Use null when the document states no job number. ` +
-  `open_items lists each design or information item the document itself lists as open, one object per row: "reference" the item's own id (ST-02) or null, "item" its description, "owner" who the document says is responsible, "week" the project week the document says it is needed by, "affects" the package codes the row names, and the line and verbatim quote of that row. Include only items the document lists with an owner or a week; do not list missing quantities or missing facts you notice yourself.`;
+  `open_items lists each design or information item the document itself lists as open, one object per row: "reference" the item's own id (ST-02) or null, "item" its description, "owner" who the document says is responsible, "week" the project week the document says it is needed by, "affects" the package codes the row names, and the line and verbatim quote of that row. A table of open items gives one object for every one of its rows, the first row and the last row included. Include only items the document lists with an owner or a week; do not list missing quantities or missing facts you notice yourself.`;
 
 export function readingEnabled(env: Record<string, string | undefined> = process.env) {
   const on = env.PIER_DOCUMENT_MODEL_ENABLE === "1";
@@ -249,9 +249,19 @@ function citeDate(value: { line: number; quote: string; date?: string | null } |
 }
 
 /**
+ * A bare number beside a required-on-site date is a week only when the document says its required-on-site
+ * figures are weeks: a column named for it ("required_on_site_week") or a sentence that calls it a week.
+ */
+function declaresNeedWeek(lines: string[]) {
+  return lines.some((line) => /(?:required|need(?:ed)?)[\s_-]*(?:on[\s_-]*site)?[^.\n]{0,40}\bweeks?\b|\bweeks?\b[^.\n]{0,40}(?:required|need(?:ed)?)[\s_-]*(?:on[\s_-]*site)?/i
+    .test(line.replace(/_/g, " ")));
+}
+
+/**
  * A required-on-site date, a stated project week, or both, each only where the quote supports it. A
- * week is the document's own when its quote says "week N"; a bare number counts only for a start week,
- * which a schedule table prints in a column of its own.
+ * week is the document's own when its quote says "week N"; a bare number counts for a start week, which a
+ * schedule table prints in a column of its own, and for a required week only where the document says
+ * its required-on-site figures are weeks.
  */
 function citeNeedBy(value: { line: number; quote: string; date?: string | null; week?: number | null;
   ambiguous?: boolean | null } | null | undefined,
@@ -264,7 +274,7 @@ function citeNeedBy(value: { line: number; quote: string; date?: string | null; 
     if (written.length) {
       if (!written.includes(value.week)) throw new ReadingRefused(`The reading's week for ${label} is not the week in its quote.`);
       week = value.week;
-    } else if ((bareWeek || date.date) && numberInQuote(date.quote, value.week)) {
+    } else if ((bareWeek || (date.date && declaresNeedWeek(lines))) && numberInQuote(date.quote, value.week)) {
       week = value.week;
     } else if (!date.date) {
       throw new ReadingRefused(`The reading's week for ${label} is not stated as a week in its quote.`);
@@ -570,11 +580,12 @@ export async function readDocumentWithModel(actor: Actor, filename: string, text
     raw = await provider.messages(request);
   } catch (error) {
     if (isProviderRejection(error)) {
-      await releaseRefusedReservation(actor, reservationId);
+      if (isUnbilledRejection(error)) await releaseRefusedReservation(actor, reservationId);
       throw error;
     }
-    await haltInterpretationBudget(actor);
-    throw new Error("Reading budget halted: usage unknown");
+    // A timeout or a dropped connection may have been billed: the reservation stays held at its worst
+    // case, which keeps the cap true without stopping the calls that follow.
+    throw new Error("Reading call failed: usage unknown");
   }
   let usage: ReturnType<typeof actualMicros>;
   try {

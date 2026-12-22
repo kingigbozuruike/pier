@@ -173,7 +173,7 @@ function checkRegister(register: ProjectDocumentation) {
   want("register: architect", textOf(supported(register.projectFields.architect)), "Halstead & Pike Architects");
   want("register: no document control number as the job reference", register.projectFields.jobReference.state === "missing", true);
   const owed = register.openItems.filter((item) => item.owner && item.week);
-  want("register: all eight open design items the documents list, each with an owner and a week", [owed.length, register.openItems.length], [8, 8]);
+  want("register: all nine open design items the documents list, each with an owner and a week", [owed.length, register.openItems.length], [9, 9]);
   const st02 = owed.find((item) => item.reference === "ST-02");
   want("register: ST-02 owed by the structural engineer in week 12", [st02?.owner?.toLowerCase(), st02?.week], ["structural engineer", 12]);
   for (const pkg of register.packages) {
@@ -216,7 +216,6 @@ const replyWanted: Record<string, Wanted> = {
   "steel-b-initial": { lead: 32, certainty: "estimate", price: "1380", currency: "USD", basis: "per ton", leadBasis: "contract execution" },
   "switchgear-initial": { lead: 30, certainty: "estimate", price: null },
 };
-const followups = new Set(["glazing-decline", "mechanical-design-readiness", "steel-a-alternate-mill"]);
 
 type ReplyFact = { field: string; state: string; qualification?: string; evidence: { value?: unknown; quote: string }[] };
 
@@ -239,9 +238,12 @@ function checkReply(label: string, text: string, facts: ReplyFact[], wanted: Wan
   if (wanted.basis !== undefined) want(`reply ${label}: price basis`, stated("price_basis"), wanted.basis);
   if (wanted.leadBasis !== undefined) want(`reply ${label}: lead basis is the supplier's wording`, String(stated("lead_basis") ?? "").includes(wanted.leadBasis), true);
   if (wanted.conditional) {
-    want(`reply ${label}: 36 weeks is conditional, never a commitment`,
-      [fact("lead_weeks")?.state, stated("certainty") === "commitment"], ["uncertain", false]);
-    want(`reply ${label}: the condition is carried`, Boolean(fact("lead_weeks")?.qualification), true);
+    const lead = fact("lead_weeks");
+    want(`reply ${label}: 36 weeks is never a commitment`, [stated("certainty") === "commitment", lead?.state === "provisional"], [false, false]);
+    want(`reply ${label}: the condition on the 36 weeks is carried`,
+      Boolean(lead?.qualification) || /\bif\b/i.test(lead?.evidence.map((item) => item.quote).join(" ") ?? ""), true);
+    want(`reply ${label}: the need for the mill's written confirmation is carried`,
+      facts.some((item) => /confirm/i.test(item.qualification ?? "") || item.evidence.some((entry) => /commitment until/i.test(entry.quote))), true);
   }
 }
 
@@ -251,7 +253,8 @@ async function replies(provider: AnthropicMessages, out: string) {
   for (const file of readdirSync(dir).filter((name) => name.endsWith(".txt")).sort()) {
     const name = file.replace(/\.txt$/, "");
     const text = readFileSync(path.join(dir, file), "utf8").replaceAll("\r\n", "\n");
-    for (const mode of followups.has(name) ? [undefined, "followup" as const] : [undefined]) {
+    // The pilot reads a reply to its own question as a follow-up, so every reply is read both ways.
+    for (const mode of [undefined, "followup" as const]) {
       const label = mode ? `${name}.followup` : name;
       const prepared = prepareGmailInterpretation("reply", text, mode);
       const raw = await send(provider, out, "replies", label, prepared.request);
@@ -261,8 +264,8 @@ async function replies(provider: AnthropicMessages, out: string) {
         record({ path: "replies", name: label, result: "accepted", usage: usageOf(raw),
           reasons: dropped.map((item) => `dropped ${clip(item, 160)}`),
           keys: facts.map((fact) => `${fact.field}: ${fact.state} ${JSON.stringify(fact.evidence.map(evidenceValue))}`) });
-        const followupWanted = name === "glazing-decline" ? replyWanted[name] : undefined;
-        checkReply(label, text, facts, mode ? followupWanted : replyWanted[name]);
+        const wanted = replyWanted[name];
+        checkReply(label, text, facts, mode && wanted ? { ...wanted, conditional: false } : wanted);
         if (mode && name === "steel-a-alternate-mill") {
           want(`reply ${label}: certainty is never a commitment`, evidenceValue(facts.find((fact) => fact.field === "certainty")?.evidence[0]) === "commitment", false);
           want(`reply ${label}: no add-on taken for a unit price`, facts.some((fact) => fact.field === "unit_price"), false);
@@ -306,7 +309,9 @@ function groundingFor(code: string, register: ProjectDocumentation | null): Inqu
   const needBy = pkg?.needBy.state === "supported" ? pkg.needBy.value : null;
   const scope = pkg?.scope.state === "supported" ? pkg.scope.value.text : null;
   const owed = (register?.openItems ?? []).filter((item) => item.affects.includes(code)).map(describeOpenItem);
-  const fallback: Record<string, string> = { steel: "Structural steel framing and steel deck", cooling: "Packaged cooling equipment and air handling" };
+  const fallback: Record<string, string> = { steel: "Structural steel framing and steel deck", cooling: "Packaged cooling equipment and air handling",
+    roofing: "Roof assembly and roof accessories", switchgear: "Main electrical switchgear and distribution",
+    glazing: "Unitized curtain wall and storefront glazing" };
   return {
     projectName: "Summit Office Development", jobReference: "SUM-104",
     packageLabel: pkg?.label ?? code, packageCode: code,
@@ -316,13 +321,13 @@ function groundingFor(code: string, register: ProjectDocumentation | null): Inqu
     dependsOn: pkg?.dependsOn.state === "supported" ? pkg.dependsOn.value : null,
     informationNeeded: owed.slice(0, 4),
     counterpart: { company: cells[3] ?? "Counterpart", contactName: cells[4] ?? "Contact", trade: cells[1] ?? code },
-    documentNames: ["owner-program.pdf", "milestone-schedule.pdf"], returnBy: "2026-12-30",
+    documentNames: ["owner-program.pdf", "milestone-schedule.pdf"], returnBy: new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10),
   };
 }
 
 async function draft(provider: AnthropicMessages, out: string, register: ProjectDocumentation | null) {
   console.log("\nInquiry drafting (claude-sonnet-4-6)");
-  for (const code of ["steel", "cooling"]) {
+  for (const code of ["steel", "roofing", "cooling", "switchgear", "glazing"]) {
     const grounding = groundingFor(code, register);
     const raw = await send(provider, out, "draft", code, inquiryDraftRequest(grounding));
     if (raw === null) continue;

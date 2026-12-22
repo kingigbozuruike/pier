@@ -1,0 +1,212 @@
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterAll, expect, it, vi } from "vitest";
+import type { LiveContext } from "../../src/server/gc-intake/gmail-live-test";
+import { closePool, getPool } from "../../src/server/db/pool";
+import { latestIntake, noticeFor } from "../../src/server/live-pilot/brief";
+import { advancePilot } from "../../src/server/live-pilot/advance";
+import { loadOfflineFixture, offlinePilot } from "../../src/server/live-pilot/offline-pilot";
+import { approveNotice } from "../../src/server/live-pilot/steps";
+import { checkPilotMailbox, listPilotMailbox } from "../../src/server/live-pilot/mailbox";
+import { loadPilotWork } from "../../src/server/live-pilot/register";
+import {
+  prepareInquiries, prepareQuestions, readReplies, sendInquiry, sendQuestion,
+} from "../../src/server/live-pilot/work";
+import { readTradeDirectoryCsv } from "../../src/server/gc-intake/trade-directory";
+import { LocalFileStore } from "../../src/server/storage/object-store";
+import { ORG_B, sam } from "./helpers";
+import { recordedModel } from "./recorded-model";
+
+/**
+ * The pilot run on what the live model really answered. The project email, the four documents, the
+ * research and the steel and cooling drafts are the provider's own stored answers from the supervised
+ * check (tests/fixtures/live-model/round-3), and every reply a trade sends is read from the provider's
+ * stored answer for that reply; only the drafts for the three packages the check did not draft come from
+ * the hand-written transcripts. Nothing reaches a provider and nobody types a takeoff.
+ */
+const ledger = vi.hoisted(() => ({ reservations: [] as number[] }));
+
+vi.mock("../../src/server/gc-intake/interpretation-budget", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../src/server/gc-intake/interpretation-budget")>();
+  // The ceiling is one deployment-wide ledger and another file halts it, so this file counts its own
+  // reservations instead of spending them.
+  return {
+    ...actual,
+    reserveInterpretationBudget: async (_actor: unknown, worstCaseMicros: number) => {
+      ledger.reservations.push(worstCaseMicros);
+      return "00000000-0000-4000-9000-00000000c0df";
+    },
+    releaseInterpretationBudget: async () => undefined,
+    haltInterpretationBudget: async () => undefined,
+  };
+});
+
+const bindingId = "00000000-0000-4000-d000-000000000103";
+const binding = { orgId: ORG_B, bindingId };
+const mailbox = "pilot-inbox@northbank.example";
+const fixtureDir = "tests/fixtures/live-pilot";
+
+const created: string[] = [];
+
+/** The projects another file of this run left for the same email, so this run can approve it again. */
+async function earlierProjects() {
+  const { rows } = await getPool().query<{ id: string }>(
+    `select id from projects where org_id = $1 and (job_reference = 'SUM-104' or name = 'Summit Office Development')`, [ORG_B]);
+  created.push(...rows.map((row) => row.id));
+}
+
+async function cleanup() {
+  const db = getPool();
+  const tables = ["gc_gmail_live_inbox_items", "gc_live_pilot_mailbox_checks", "gc_live_pilot_attempts",
+    "gc_gmail_live_intake_attachments", "gc_gmail_live_intakes", "gc_gmail_test_inquiries"];
+  const intakes = await db.query<{ project_id: string | null }>(
+    `select project_id from gc_gmail_live_intakes where binding_id = $1`, [bindingId]).catch(() => ({ rows: [] }));
+  for (const row of intakes.rows) {
+    if (!row.project_id) continue;
+    created.push(row.project_id);
+    await db.query(`delete from gc_live_pilot_steps where project_id = $1`, [row.project_id]).catch(() => undefined);
+    await db.query(`delete from gc_research_notes where project_id = $1`, [row.project_id]).catch(() => undefined);
+  }
+  for (const table of tables) await db.query(`delete from ${table} where binding_id = $1`, [bindingId]).catch(() => undefined);
+  await db.query(`delete from gc_gmail_readonly_accounts where binding_id = $1`, [bindingId]).catch(() => undefined);
+  await db.query(`delete from gc_gmail_retention_health where singleton`).catch(() => undefined);
+  // A project is never deleted, and a second one with the same name or job reference is refused by design,
+  // so the project this run made is set aside, and its documents go, for the next file that approves the
+  // same email.
+  if (created.length) {
+    await db.query(`update projects set name = name || ' (recorded run)', job_reference = null
+      where org_id = $1 and id = any($2::uuid[])`, [ORG_B, created]).catch(() => undefined);
+    const documents = await db.query<{ artifact_id: string }>(
+      `select artifact_id from gc_project_documents where org_id = $1 and project_id = any($2::uuid[])`,
+      [ORG_B, created]).catch(() => ({ rows: [] }));
+    await db.query(`delete from gc_document_readings where org_id = $1 and project_id = any($2::uuid[])`, [ORG_B, created]).catch(() => undefined);
+    await db.query(`delete from gc_project_documents where org_id = $1 and project_id = any($2::uuid[])`, [ORG_B, created]).catch(() => undefined);
+    const artifacts = documents.rows.map((row) => row.artifact_id);
+    if (artifacts.length) await db.query(`delete from artifacts where org_id = $1 and id = any($2::uuid[])`, [ORG_B, artifacts]).catch(() => undefined);
+    created.length = 0;
+  }
+}
+
+afterAll(async () => {
+  await cleanup();
+  await closePool();
+});
+
+async function scenario() {
+  const db = getPool();
+  await earlierProjects();
+  await cleanup();
+  ledger.reservations = [];
+  await db.query(`delete from gc_gmail_live_inbox_items where binding_id = $1`, [bindingId]).catch(() => undefined);
+  await db.query(`delete from gc_gmail_test_inquiries where binding_id = $1`, [bindingId]).catch(() => undefined);
+  await db.query(
+    `insert into gc_gmail_readonly_accounts (org_id,binding_id,user_id,provider_subject,mailbox_address,sealed_refresh_token,history_id)
+     values ($1,$2,$3,'sub',$4,$5,'1') on conflict do nothing`, [ORG_B, bindingId, sam.userId, mailbox, "x".repeat(64)]);
+  await db.query(
+    `insert into gc_gmail_retention_health (singleton, worker_id, healthy_at) values (true,$1,clock_timestamp())
+     on conflict (singleton) do update set worker_id = excluded.worker_id, healthy_at = excluded.healthy_at`,
+    ["00000000-0000-4000-e000-000000000003"]);
+  const fixture = await loadOfflineFixture(fixtureDir);
+  const store = await mkdtemp(path.join(tmpdir(), "pier-pilot-work-"));
+  const ctx: LiveContext = {
+    db, actor: sam, operator: { userId: sam.userId, sessionId: "pilot" },
+    binding: { orgId: ORG_B, bindingId, email: mailbox },
+    pilot: offlinePilot(db, { dir: store, fixture, mailboxAddress: mailbox, binding }),
+    policy: { mailboxAddress: mailbox, knownThreads: [], excludedLabels: ["SPAM", "TRASH", "DRAFT", "SENT"],
+      projects: [{ projectId: "00000000-0000-4000-8000-000000000001", jobIds: ["SUM-104"], expectedSenders: [],
+        subjectPhrases: ["Summit Office Development"] }] },
+    ready: async () => undefined,
+    directory: readTradeDirectoryCsv(await readFile("docs/demo/summit/trade-directory.csv")),
+    store: await new LocalFileStore(path.join(store, "artifacts")), attachments: true, documents: true,
+  };
+  return { ctx, store };
+}
+
+const recorded = recordedModel("tests/fixtures/live-model/round-3", `${fixtureDir}/model`);
+const model = () => ({ enabled: true, reason: "", provider: recorded.provider });
+
+/** The mailbox's own clock is throttled so a reload cannot hammer it; a test moves it on by hand. */
+async function lookAtMailbox(ctx: LiveContext) {
+  await getPool().query(`update gc_live_pilot_mailbox_checks set checked_at = now() - interval '2 minutes'
+    where binding_id = $1`, [bindingId]);
+  await checkPilotMailbox(ctx);
+  return listPilotMailbox(ctx);
+}
+
+/** A scripted reply is filed a second after the send, so the reading waits for it. */
+const settle = () => new Promise((resolve) => setTimeout(resolve, 1_100));
+
+it("carries the real answers from the project email to the steel at week 52", async () => {
+  const { ctx, store } = await scenario();
+  // Detect, read and notice: one pass over the mailbox reads the email and the four documents.
+  await advancePilot(ctx, model());
+  expect(recorded.used.filter((name) => name.startsWith("reader/")).sort()).toEqual([
+    "reader/architect-schematic-design.pdf", "reader/milestone-schedule.csv", "reader/milestone-schedule.pdf", "reader/owner-program.pdf"]);
+  expect(recorded.used).toContain("email/project-email");
+  const intake = await latestIntake(ctx);
+  if (!intake) throw new Error("no intake");
+  const notice = noticeFor(intake);
+  expect(notice).toMatchObject({ projectName: "Summit Office Development", jobReference: "SUM-104", documentCount: 4 });
+
+  // One approval makes the project; its packages, weeks and open items are the documents', not typed.
+  const projectId = await approveNotice(ctx, notice);
+  const register = await getPool().query<{ code: string; need: number; release: number; dependsOn: string | null; source: string }>(
+    `select package_code as code, need_by_week as need, release_week as release, depends_on as "dependsOn", source
+       from gc_package_register where project_id = $1 order by package_code`, [projectId]);
+  expect(register.rows).toEqual([
+    { code: "cooling", need: 54, release: 24, dependsOn: null, source: "documents" },
+    { code: "glazing", need: 58, release: 30, dependsOn: "steel", source: "documents" },
+    { code: "roofing", need: 52, release: 30, dependsOn: "steel", source: "documents" },
+    { code: "steel", need: 48, release: 16, dependsOn: null, source: "documents" },
+    { code: "switchgear", need: 56, release: 26, dependsOn: "cooling", source: "documents" },
+  ]);
+
+  // Pier prepares the inquiries itself, from the real drafts where the check drafted one.
+  expect(await prepareInquiries(ctx, projectId, model())).toBe(6);
+  expect(recorded.used).toEqual(expect.arrayContaining(["draft/steel", "draft/cooling"]));
+  const prepared = await loadPilotWork(ctx, projectId);
+  const steel = prepared.inquiries.filter((inquiry) => inquiry.packageCode === "steel");
+  expect(steel.map((inquiry) => inquiry.company)).toEqual(["Kestrel Iron Works LLC", "Ridgeline Steel Fabricators"]);
+  expect(prepared.answers).toEqual([]);
+  await sendInquiry(ctx, projectId, steel[0]!.id);
+  await sendInquiry(ctx, projectId, steel[1]!.id);
+  await settle();
+  const mailboxView = await lookAtMailbox(ctx);
+  expect(await readReplies(ctx, projectId, model(), mailboxView)).toEqual({ recorded: 2, failed: 0 });
+  expect(recorded.used).toEqual(expect.arrayContaining(["replies/steel-a-initial", "replies/steel-b-initial"]));
+
+  // The first answer: 34 weeks from a week-16 release lands in week 50, against a need in week 48.
+  const answered = await loadPilotWork(ctx, projectId);
+  expect(answered.answers.find((pkg) => pkg.packageCode === "steel")!.offers.map((offer) => [offer.company, offer.leadWeeks, offer.price?.amount]))
+    .toEqual([["Kestrel Iron Works LLC", 34, "1240"], ["Ridgeline Steel Fabricators", 32, "1380"]]);
+  expect(answered.schedule.find((line) => line.packageCode === "steel")).toMatchObject({
+    needByWeek: 48, week: 50, exposureWeeks: 2, leadWeeks: 34 });
+
+  // The steel is late and the figure an estimate: one question, approved and sent, brings the revision.
+  expect(await prepareQuestions(ctx, projectId)).toBeGreaterThanOrEqual(1);
+  const question = (await loadPilotWork(ctx, projectId)).items.find((item) => item.state === "open")!;
+  await sendQuestion(ctx, projectId, question.id);
+  await settle();
+  await readReplies(ctx, projectId, model(), await lookAtMailbox(ctx));
+  const moved = await loadPilotWork(ctx, projectId);
+  expect(moved.schedule.find((line) => line.packageCode === "steel")).toMatchObject({ week: 56, exposureWeeks: 8, leadWeeks: 40 });
+  expect(await prepareQuestions(ctx, projectId)).toBe(1);
+  const card = (await loadPilotWork(ctx, projectId)).change;
+  expect(card).not.toBeNull();
+  expect(card!.whatChanged).toBe("Kestrel Iron Works LLC moved from 34 to 40 weeks: project week 50 becomes project week 56.");
+  expect(card!.means).toContain("project week 56, 8 weeks after it is needed in project week 48");
+
+  // The question about the alternate mill brings the 36-week position: week 52, still 4 weeks late.
+  await sendQuestion(ctx, projectId, card!.followupId);
+  await settle();
+  await readReplies(ctx, projectId, model(), await lookAtMailbox(ctx));
+  const settled = await loadPilotWork(ctx, projectId);
+  expect(settled.schedule.find((line) => line.packageCode === "steel")).toMatchObject({ week: 52, exposureWeeks: 4, leadWeeks: 36 });
+  // The two replies to a question are read as follow-ups, which the supervised check had not yet asked of
+  // them, so their stored plain answers stand in; every other answer is the one stored for that read.
+  expect(recorded.used.filter((name) => name.includes("plain answer"))).toEqual([
+    "steel-a-revised-lead (plain answer for a follow-up read)", "steel-a-alternate-confirmed (plain answer for a follow-up read)"]);
+  expect(recorded.used).toEqual(expect.arrayContaining(["replies/steel-a-revised-lead", "replies/steel-a-alternate-confirmed"]));
+  await rm(store, { recursive: true, force: true });
+});

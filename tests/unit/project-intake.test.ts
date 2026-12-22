@@ -106,12 +106,13 @@ it("takes a prose or week-only need-by from its quote and refuses a contradictin
 
 it("accepts the date the model means when its quoted row carries more than one date", () => {
   const row = "package,steel,Structural steel framing,Phase 1-2,,,16,2027-04-19,48,2027-11-29,62,,After approved shop drawings";
-  const text = [row].join("\n");
+  const header = "row_type,id,name,phase,project_week,date,procurement_start_week,procurement_start_date,required_on_site_week,required_on_site_date,install_complete_week,depends_on,lead_basis";
+  const text = [header, row].join("\n");
   const read = validateReading(envelope({
     document_type: "schedule",
     project: { name: null, job_reference: null, location: null, owner: null, architect: null, start_date: null },
     packages: [{ label: "Structural steel", code: "steel", scope: null, quantity: null,
-      need_by: { line: 1, quote: row, date: "2027-11-29", week: 48 }, depends_on: null, readiness: null }],
+      need_by: { line: 2, quote: row, date: "2027-11-29", week: 48 }, depends_on: null, readiness: null }],
     information_needed: [],
   }), text.split("\n"));
   expect(read.packages[0]!.needBy).toMatchObject({ date: "2027-11-29", week: 48 });
@@ -119,11 +120,20 @@ it("accepts the date the model means when its quoted row carries more than one d
     document_type: "schedule",
     project: { name: null, job_reference: null, location: null, owner: null, architect: null, start_date: null },
     packages: [{ label: "Structural steel", code: "steel", scope: null, quantity: null,
-      need_by: { line: 1, quote: row, date: "2027-12-01", week: 48 }, depends_on: null, readiness: null }],
+      need_by: { line: 2, quote: row, date: "2027-12-01", week: 48 }, depends_on: null, readiness: null }],
     information_needed: [],
   }), text.split("\n"));
   expect(wrongDate.packages[0]!.needBy).toBeNull();
   expect(wrongDate.dropped?.join(" ")).toMatch(/not the date in its quote/);
+  // Without a header or a sentence that calls the required-on-site figure a week, a bare 48 is only a number.
+  const bare = validateReading(envelope({
+    document_type: "schedule",
+    project: { name: null, job_reference: null, location: null, owner: null, architect: null, start_date: null },
+    packages: [{ label: "Structural steel", code: "steel", scope: null, quantity: null,
+      need_by: { line: 1, quote: row, date: "2027-11-29", week: 48 }, depends_on: null, readiness: null }],
+    information_needed: [],
+  }), [row]);
+  expect(bare.packages[0]!.needBy).toMatchObject({ date: "2027-11-29", week: null });
 });
 
 it("resolves several dates by what the words say, and flags what it cannot resolve", () => {
