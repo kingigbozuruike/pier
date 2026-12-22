@@ -65,7 +65,7 @@ export function InquiryActions({ inquiryId, bodyText }: { inquiryId: string; bod
   const [open, setOpen] = useState(false);
   const busy = sending || rejecting || editing;
   return (
-    <div className="space-y-2">
+    <div className="space-y-3">
       {state.message ? (
         <p role={state.ok ? "status" : "alert"} className={state.ok ? "text-sm text-muted" : "text-sm font-medium text-danger"}>
           {state.message}
@@ -75,8 +75,7 @@ export function InquiryActions({ inquiryId, bodyText }: { inquiryId: string; bod
       {open ? (
         <form action={edit} className="space-y-2" onSubmit={() => setOpen(false)}>
           <input type="hidden" name="inquiryId" value={inquiryId} />
-          <textarea name="bodyText" defaultValue={bodyText} rows={10} aria-label="Message"
-            className="w-full rounded-md border border-divider bg-canvas p-3 text-sm text-fg" />
+          <textarea name="bodyText" defaultValue={bodyText} rows={10} aria-label="Message" className="input p-3" />
           <div className="flex flex-wrap gap-2">
             <button type="submit" className="btn btn-primary" disabled={busy}>{pilotCopy.save}</button>
             <button type="button" className="btn btn-secondary" onClick={() => setOpen(false)}>
@@ -85,21 +84,31 @@ export function InquiryActions({ inquiryId, bodyText }: { inquiryId: string; bod
           </div>
         </form>
       ) : (
-        <div className="flex flex-wrap gap-2">
-          <form action={send}>
-            <input type="hidden" name="inquiryId" value={inquiryId} />
-            <button type="submit" className="btn btn-primary" disabled={busy}>
-              {sending ? pilotCopy.work.sending : pilotCopy.work.approveAndSend}
+        <>
+          <details className="rounded-md border border-divider bg-canvas">
+            <summary className="min-h-9 cursor-pointer rounded-md px-3 py-2 font-medium text-fg hover:bg-hover pointer-coarse:min-h-11">
+              {pilotCopy.work.viewMessage}
+            </summary>
+            <p className="border-t border-divider px-3 py-3 leading-relaxed wrap-anywhere whitespace-pre-line text-muted">
+              {bodyText}
+            </p>
+          </details>
+          <div className="flex flex-wrap gap-2">
+            <form action={send}>
+              <input type="hidden" name="inquiryId" value={inquiryId} />
+              <button type="submit" className="btn btn-primary" disabled={busy}>
+                {sending ? pilotCopy.work.sending : pilotCopy.work.approveAndSend}
+              </button>
+            </form>
+            <button type="button" className="btn btn-secondary" onClick={() => setOpen(true)} disabled={busy}>
+              {pilotCopy.work.edit}
             </button>
-          </form>
-          <button type="button" className="btn btn-secondary" onClick={() => setOpen(true)} disabled={busy}>
-            {pilotCopy.work.edit}
-          </button>
-          <form action={reject}>
-            <input type="hidden" name="inquiryId" value={inquiryId} />
-            <button type="submit" className="btn btn-secondary" disabled={busy}>{pilotCopy.work.reject}</button>
-          </form>
-        </div>
+            <form action={reject}>
+              <input type="hidden" name="inquiryId" value={inquiryId} />
+              <button type="submit" className="btn btn-ghost" disabled={busy}>{pilotCopy.work.reject}</button>
+            </form>
+          </div>
+        </>
       )}
     </div>
   );

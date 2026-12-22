@@ -153,6 +153,17 @@ test("prepares an inquiry for every approved firm, with what it asks and when it
   await expect(needsYou(page).getByRole("button", { name: "Approve and send" }).first()).toBeVisible();
   await expect(needsYou(page).getByRole("button", { name: "Edit" }).first()).toBeVisible();
   await expect(needsYou(page).getByRole("button", { name: "Reject" }).first()).toBeVisible();
+  // The prepared email can be reviewed without opening the editor or sending it.
+  const inquiry = cardFor(page, "Kestrel Iron Works LLC");
+  const preview = inquiry.locator("details");
+  await preview.getByText("View message").click();
+  const message = preview.locator("p");
+  await expect(message).toBeVisible();
+  const draft = await message.textContent();
+  expect(draft?.trim()).toBeTruthy();
+  await inquiry.getByRole("button", { name: "Edit" }).click();
+  await expect(inquiry.getByRole("textbox", { name: "Message" })).toHaveValue(draft!);
+  await inquiry.getByRole("button", { name: "Cancel" }).click();
   // The email body is never on this screen, and neither is anything about the machinery behind it.
   await expect(page.getByText("Cordelia asked us to get it to you")).toHaveCount(0);
   await expectPlainLanguage(page);
