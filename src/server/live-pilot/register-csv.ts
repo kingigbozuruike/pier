@@ -23,6 +23,16 @@ const againstTheNeed = (pkg: GcPackageView) => {
   return `${forecast.weeksBeyondNeed} ${forecast.weeksBeyondNeed === 1 ? "week" : "weeks"} past the week needed`;
 };
 
+/**
+ * The decision column says what the record holds, in the same terms as the readiness line beside it, so a
+ * stale approval does not read as one that is ready to act on.
+ */
+const decisionText = (pkg: GcPackageView) =>
+  !pkg.decision ? "None recorded"
+    : pkg.decision.status === "approved" ? "Approved"
+      : pkg.decision.status === "stale" ? "Approval no longer covers the current evidence"
+        : "Draft recorded, waiting on a person";
+
 const day = (value: string | Date | null | undefined) =>
   value ? new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" })
     .format(new Date(value)) : "";
@@ -39,7 +49,7 @@ function row(pkg: GcPackageView, labels: Map<string, string>) {
     day(pkg.clock.replyReceivedAt),
     pkg.nextAction,
     pkg.decision?.payload.ownerName ?? "",
-    pkg.decision ? (pkg.decision.status === "approved" ? "Approved" : "Ready for a decision") : "",
+    decisionText(pkg),
     releaseReadinessLine(pkg.readiness),
   ].map(csvCell).join(",");
 }
