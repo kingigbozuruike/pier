@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { pilotTick } from "@/app/live-pilot/actions";
 
@@ -11,8 +11,10 @@ import { pilotTick } from "@/app/live-pilot/actions";
  */
 const intervalMs = 15_000;
 
-export function PilotWatcher() {
+export function PilotWatcher({ trouble }: { trouble: boolean }) {
   const router = useRouter();
+  const shown = useRef(trouble);
+  useEffect(() => { shown.current = trouble; }, [trouble]);
   useEffect(() => {
     let live = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -20,7 +22,10 @@ export function PilotWatcher() {
       if (document.visibilityState === "visible") {
         try {
           const result = await pilotTick();
-          if (live && result.changed) router.refresh();
+          // The line about the mailbox is not a step the tick took: the page is redrawn when what it says is out of date.
+          const troubleChanged = result.trouble !== null && result.trouble !== shown.current;
+          if (troubleChanged) shown.current = result.trouble!;
+          if (live && (result.changed || troubleChanged)) router.refresh();
         } catch {
           // A tick that cannot run leaves the screen as it is; the next one tries again.
         }

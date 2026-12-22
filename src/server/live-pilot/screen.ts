@@ -156,3 +156,10 @@ export async function tickPilot(actor: Actor, options: { retry?: string | null }
 }
 
 export const pilotScreenCopy = pilotCopy;
+
+/** Whether the screen should be saying the mailbox cannot be reached, so an open page can tell when that changes. */
+export async function mailboxTrouble(actor: Actor): Promise<boolean> {
+  const ctx = await pilotContext(actor);
+  if (ctx.policyError || !(await livePagePolicy()).approve) return false;
+  return (await listPilotMailbox(ctx)).trouble;
+}

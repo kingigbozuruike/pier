@@ -531,6 +531,15 @@ it("a failure before the model is called is tried again by itself; a failure aft
   expect(await troubled()).toBe(true);
   await lookAtMailbox(ctx);
   expect(await troubled()).toBe(false);
+  // Gmail no longer accepts the saved place in the mailbox: that is not a good check.
+  await age();
+  expect(await checkPilotMailbox({ ...ctx, pilot: { ...ctx.pilot, pollRetained: async () => "rebaseline_required" } } as unknown as LiveContext))
+    .toEqual({ checked: true, added: 0 });
+  expect(await troubled()).toBe(true);
+  await lookAtMailbox(ctx);
+  expect(await troubled()).toBe(false);
+  // A mailbox that was never connected is said from the account itself.
+  expect((await listPilotMailbox({ ...ctx, operator: { ...ctx.operator, userId: "00000000-0000-4000-8000-0000000000aa" } } as LiveContext)).trouble).toBe(true);
 
   // The model fails after it was called each time: every reply gets two paid tries and then is left alone.
   let calls = 0;

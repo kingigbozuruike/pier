@@ -29,7 +29,7 @@ export default async function LivePilotScreen() {
         : null;
   return (
     <div className="mx-auto w-full max-w-3xl">
-      <PilotWatcher />
+      <PilotWatcher trouble={view.mailboxTrouble} />
       <header className="mb-8">
         <h1 className="text-xl font-semibold text-fg">{pilotCopy.title}</h1>
         {line ? <p className="mt-3 text-lg text-fg">{line}</p> : null}

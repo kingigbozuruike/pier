@@ -39,6 +39,6 @@ export function mailboxNeedsAPerson(error: unknown) {
 export function isTransientFailure(error: unknown) {
   if (isMailboxBusy(error) || mailboxNeedsAPerson(error)) return true;
   const message = error instanceof Error ? error.message : "";
-  return /retention is not healthy|retention sweep|provider unavailable|unavailable|timed out|timeout|ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|fetch failed|socket hang up|rate limit|too many requests|temporar/i
+  return /retention is not healthy|retention sweep|provider unavailable|timed out|timeout|ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|fetch failed|socket hang up|rate limit|too many requests|temporar/i
     .test(message);
 }

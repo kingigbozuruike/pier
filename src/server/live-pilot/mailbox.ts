@@ -87,8 +87,9 @@ export async function checkPilotMailbox(ctx: LiveContext): Promise<{ checked: bo
   if (checkedAt && (Date.now() - checkedAt.getTime()) / 1000 < minimumCheckSeconds) return { checked: false, added: 0 };
   const before = (await listPilotMailbox(ctx)).items.length;
   const policy = await pilotAdmissionPolicy(ctx);
+  let polled: Awaited<ReturnType<typeof ctx.pilot.pollRetained>>;
   try {
-    await ctx.pilot.pollRetained(ctx.operator, {
+    polled = await ctx.pilot.pollRetained(ctx.operator, {
       record: (db, page, parts) => recordInboxPage(db, { binding: ctx.binding, ownerUserId: ctx.operator.userId },
         page, ctx.attachments ? parts : new Map([...parts.keys()].map((key) => [key, { listed: false, files: [] }])),
         policy),
@@ -96,6 +97,12 @@ export async function checkPilotMailbox(ctx: LiveContext): Promise<{ checked: bo
   } catch (error) {
     await recordMailboxTrouble(ctx, error);
     throw error;
+  }
+  // Gmail no longer accepts the saved place in the mailbox: nothing more will be seen until a person
+  // reconnects, so this is not a good check and the screen says so.
+  if (polled === "rebaseline_required") {
+    await recordMailboxTrouble(ctx, new Error("history expired"), true);
+    return { checked: true, added: 0 };
   }
   await ctx.db.query(
     `insert into gc_live_pilot_mailbox_checks (org_id, binding_id, checked_at) values ($1,$2,now())
@@ -112,7 +119,7 @@ export async function checkPilotMailbox(ctx: LiveContext): Promise<{ checked: bo
  * retention lease are not the mailbox failing and are not recorded; a mailbox only a person can fix is
  * recorded as such, and any other failure counts toward the minutes it has been failing.
  */
-export async function recordMailboxTrouble(ctx: LiveContext, error: unknown): Promise<void> {
+export async function recordMailboxTrouble(ctx: LiveContext, error: unknown, needsPerson = mailboxNeedsAPerson(error)): Promise<void> {
   const message = error instanceof Error ? error.message : "";
   if (isMailboxBusy(error) || /retention is not healthy|retention sweep/i.test(message)) return;
   await ctx.db.query(
@@ -121,7 +128,7 @@ export async function recordMailboxTrouble(ctx: LiveContext, error: unknown): Pr
      on conflict (org_id,binding_id) do update
        set trouble_since = coalesce(gc_live_pilot_mailbox_checks.trouble_since, now()),
            trouble_needs_person = excluded.trouble_needs_person`,
-    [...scope(ctx), mailboxNeedsAPerson(error)]).catch(() => undefined);
+    [...scope(ctx), needsPerson]).catch(() => undefined);
 }
 
 /** What the screen lists, newest first, from the rows the checks wrote. */
@@ -131,8 +138,12 @@ export async function listPilotMailbox(ctx: LiveContext): Promise<PilotMailboxVi
             extract(epoch from (clock_timestamp() - trouble_since)) / 60 as failing_minutes
        from gc_live_pilot_mailbox_checks where (org_id,binding_id) = ($1,$2)`, [...scope(ctx)]);
   const checkedAt = clock[0]?.checked_at ?? null;
-  const trouble = clock[0] !== undefined && (clock[0].needs_person
-    || (clock[0].failing_minutes !== null && Number(clock[0].failing_minutes) >= pilotTroubleAfterMinutes));
+  // A mailbox that was never connected has no row to keep a trouble on, so it is said from the account itself.
+  const { rowCount: connected } = await ctx.db.query(
+    "select 1 from gc_gmail_readonly_accounts where (org_id,binding_id) = ($1,$2) and user_id = $3",
+    [...scope(ctx), inboxScope(ctx).ownerUserId]);
+  const trouble = connected === 0 || (clock[0] !== undefined && (clock[0].needs_person
+    || (clock[0].failing_minutes !== null && Number(clock[0].failing_minutes) >= pilotTroubleAfterMinutes)));
   const nextCheckInSeconds = checkedAt
     ? Math.max(0, Math.ceil(minimumCheckSeconds - (Date.now() - checkedAt.getTime()) / 1000)) : 0;
   const scopeRows: InboxScope = inboxScope(ctx);
