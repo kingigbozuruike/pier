@@ -512,9 +512,9 @@ it("a failure before the model is called is tried again by itself; a failure aft
   expect(await readReplies(outage, projectId, model(), view)).toEqual({ recorded: 0, failed: 0 });
   expect(await attemptRows()).toEqual([]);
   // A rate limit, brief or not, spends nothing; a refused credential spends nothing and tells the screen the mailbox needs a person.
-  const refusing = (status: number, reason?: string) => ({ ...ctx, pilot: { ...ctx.pilot, liveTest: async () => {
-    throw Object.assign(new Error("Gmail provider response rejected"), { status, reason }); } } }) as LiveContext;
-  for (const error of [refusing(429), refusing(403, "rateLimitExceeded")]) {
+  const refusing = (status: number) => ({ ...ctx, pilot: { ...ctx.pilot, liveTest: async () => {
+    throw Object.assign(new Error("Gmail provider response rejected"), { status }); } } }) as LiveContext;
+  for (const error of [refusing(429), refusing(403)]) {
     expect(await readReplies(error, projectId, model(), view)).toEqual({ recorded: 0, failed: 0 });
     expect(await attemptRows()).toEqual([]);
   }

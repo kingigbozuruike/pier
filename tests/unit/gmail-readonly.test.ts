@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
+import { googleGmailAccountTransport } from "../../src/server/mail/gmail-google-transport";
 import { GmailReadOnlyConnector, gmailRedirectUri, type GmailReadOnlyVault } from "../../src/server/mail/gmail-readonly";
 
 const binding = { orgId: "test-org", bindingId: "test-binding", subject: "fixture-subject", email: "pier@example.invalid" };
@@ -114,17 +115,19 @@ describe("Gmail read-only connector boundary", () => {
     expect((await vault.get(binding))?.cursor).toEqual({ historyId: "100" });
   });
 
-  it("carries the provider's status and one-word reason, and nothing else of the body", async () => {
+  it("carries the provider's status through the real transport, and nothing of the error body", async () => {
     const { connector, request, provision } = setup();
     await provision();
-    for (const [status, reason, body] of [[503, undefined, "private outage diagnostic"],
-      [403, "rateLimitExceeded", JSON.stringify({ error: { errors: [{ reason: "rateLimitExceeded", message: "private diagnostic" }] } })]] as const) {
+    for (const status of [401, 403, 429, 503]) {
       request.mockClear();
-      request.mockResolvedValueOnce(new Response(body, { status }));
-      const error = await connector.poll(operator, vi.fn()).then(() => null, (thrown: unknown) => thrown as Error & { status: number; reason?: string });
+      request.mockImplementationOnce((url, init) => googleGmailAccountTransport(
+        async () => new Response(JSON.stringify({ error: { errors: [{ reason: "rateLimitExceeded", message: "private diagnostic" }] } }), { status }),
+      )(url, init));
+      const error = await connector.poll(operator, vi.fn()).then(() => null, (thrown: unknown) => thrown as Error);
       expect(error?.message).toBe("Gmail provider response rejected");
-      expect(error).toMatchObject({ status, reason });
-      expect(JSON.stringify(error)).not.toMatch(/private/);
+      expect(error).toMatchObject({ status });
+      expect(Object.keys(error!)).toEqual(["status"]);
+      expect(JSON.stringify(error)).not.toMatch(/private|rateLimit/);
     }
   });
 
