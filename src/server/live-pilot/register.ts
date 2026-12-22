@@ -39,6 +39,8 @@ export interface PilotOffer {
   certainty: string | null;
   price: { amount: string; currency: string; basis: string } | null;
   exclusions: string | null;
+  /** The condition the trade put on its lead time, when it gave one: the figure is then unconfirmed. */
+  condition: string | null;
   gaps: string[];
 }
 
@@ -123,6 +125,8 @@ const provisional = (facts: PilotFact[] | null | undefined, field: string) => {
   return value === undefined || value === null ? null : String(value);
 };
 
+const conditionOf = (note: string | undefined) => (note?.trim() ? oneLine(note) : null);
+
 const weeks = (value: string | null) => (value !== null && /^\d{1,3}$/.test(value) ? Number(value) : null);
 
 const oneLine = (value: string) => value.replace(/\s+/g, " ").trim();
@@ -203,6 +207,8 @@ function offerOf(inquiry: InquiryRow): PilotOffer {
     price: amount !== null && currency !== null && priceBasis !== null
       ? { amount, currency, basis: priceBasis } : null,
     exclusions,
+    condition: conditionOf(tip?.qualifications?.leadWeeks
+      ?? facts.find((item) => item.field === "lead_weeks" && item.state === "provisional")?.qualification),
     gaps: [
       ...(leadWeeks === null ? [pilotCopy.work.gapLead] : []),
       ...(basis === null ? [pilotCopy.work.gapBasis] : []),

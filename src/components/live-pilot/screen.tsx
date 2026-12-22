@@ -375,6 +375,7 @@ function Answers({ packages }: { packages: PilotPackageAnswers[] }) {
                 {pkg.offers.map((offer) => (
                   <li key={offer.inquiryId} className="text-sm">
                     <p className="text-fg">{pilotCopy.work.offer(offer.company, offer.leadWeeks, offer.previousWeeks)}</p>
+                    {offer.condition ? <p className="text-muted">{pilotCopy.work.condition(offer.condition)}</p> : null}
                     {offer.price ? (
                       <p className="text-muted">{pilotCopy.work.price(offer.price.amount, offer.price.currency, offer.price.basis)}</p>
                     ) : null}

@@ -85,6 +85,7 @@ export interface InquiryRow {
   forecast_revisions: {
     id: string; priorRevisionId: string | null; registerSha256: string; acceptedAt: string;
     evidence: { leadWeeks: PilotReplyFact<number>; basis: PilotReplyFact<string>; certainty: PilotReplyFact<string> };
+    qualifications?: Record<string, string>;
     result: { forecast: { week: number; weeksBeyondNeed: number; exposure: string } | null; unknowns: string[];
       changeFromPreviousWeeks: number | null; baselineWeek: number | null };
   }[];
@@ -94,7 +95,7 @@ export interface InquiryRow {
 }
 
 export interface PilotFact {
-  field: string; state: string; qualification?: string;
+  field: string; state: string; qualification?: string; conditional?: boolean;
   evidence: { value?: string | number; quote?: string }[];
 }
 

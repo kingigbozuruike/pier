@@ -524,6 +524,24 @@ export async function recordLiveReply(
   return { register, sha256, reviewed: false };
 }
 
+/**
+ * What reviewing a reply does to one fact. A stated value becomes provisional. A value the trade stated
+ * with a condition the model marked "uncertain" is the same kind of fact, one that still has to be read
+ * with its condition: it is provisional too, marked conditional, and its condition stays on record. Left
+ * "uncertain" it would be ignored by every later step: no lead time shown, no forecast moved. An
+ * uncertain fact with no value, no condition or two different values is left as it is.
+ */
+export function reviewedFact<T extends { state: string; qualification?: string; evidence: { value?: string | number }[] }>(
+  fact: T, userId: string) {
+  if (fact.state === "unresolved") return { ...fact, state: "provisional" as const, reviewedBy: userId };
+  const values = new Set(fact.evidence.map((item) => item.value));
+  if (fact.state === "uncertain" && fact.qualification && fact.evidence.length > 0 && values.size === 1
+      && !values.has(undefined)) {
+    return { ...fact, state: "provisional" as const, conditional: true as const, reviewedBy: userId };
+  }
+  return fact;
+}
+
 export async function reviewLiveRegister(ctx: LiveContext, id: string, sha256: string) {
   const row = await loadInquiry(ctx, id);
   if (!row.register || row.register_reviewed_by || row.register_sha256 !== z.string().regex(digest).parse(sha256) ||
@@ -533,7 +551,7 @@ export async function reviewLiveRegister(ctx: LiveContext, id: string, sha256: s
   const reviewed = {
     ...row.register,
     proposal: { ...row.register.proposal, facts: row.register.proposal.facts.map((fact) =>
-      fact.state === "unresolved" ? { ...fact, state: "provisional" as const, reviewedBy: ctx.actor.userId } : fact) },
+      reviewedFact(fact, ctx.actor.userId)) },
   };
   await requireGmailRetentionHealthy(ctx.db);
   const { rowCount } = await ctx.db.query(
@@ -664,7 +682,7 @@ export async function reviewLiveFollowupReply(ctx: LiveContext, followupId: stri
     throw new Error("Follow-up reply is not reviewable with that exact digest");
   }
   const reviewed = { ...row.reply, proposal: { ...row.reply.proposal, facts: row.reply.proposal.facts.map((fact) =>
-    fact.state === "unresolved" ? { ...fact, state: "provisional" as const, reviewedBy: ctx.actor.userId } : fact) } };
+    reviewedFact(fact, ctx.actor.userId)) } };
   const reviewedSha256 = canonicalHash(reviewed);
   const { rowCount } = await ctx.db.query(
     `insert into gc_gmail_followup_reviews (reply_id,reviewed_register,reviewed_sha256,reviewed_by)

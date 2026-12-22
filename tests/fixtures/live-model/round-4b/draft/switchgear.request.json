@@ -1,0 +1,13 @@
+{
+  "model": "claude-sonnet-4-6",
+  "max_tokens": 600,
+  "system": "Write the opening of a preliminary trade inquiry for a general contractor's preconstruction lead to one approved subcontractor or supplier. Return only {\"opening\":\"...\"}. Use two short paragraphs of plain ASCII text, no more than 1000 characters in all, no greeting line, no sign-off, no lists, no headings, no placeholders, no URLs, no phone numbers, no prices, no dates and no quantities beyond the facts supplied. Ground every statement in the facts: quote the package scope the documents give, name the project, say where the design currently stands, and ask for a preliminary lead time and an indicative budget appropriate to that design maturity. Never state or imply a final quantity, a commitment, a schedule you are not given, or that the design is approved. The message is not an RFQ, an invitation to bid or an authorization to proceed. Do not mention tests, simulations or drafts.",
+  "messages": [
+    {
+      "role": "user",
+      "content": "{\"project\":{\"name\":\"Summit Office Development\",\"jobReference\":\"SUM-104\"},\"package\":{\"code\":\"switchgear\",\"label\":\"Main electrical switchgear and distribution\",\"scope\":\"Main electrical switchgear and distribution\",\"scopeSource\":null,\"requiredOnSite\":\"week 56 (2028-01-24)\",\"designReadiness\":\"schematic\",\"dependsOn\":\"cooling\"},\"stillOpenInTheDocuments\":[\"EL-05 Utility fault current and service letter, owed by Owner (utility) in project week 18\",\"ME-04 Cooling load calculation and selections, owed by MEP engineer in project week 20\"],\"documentsNamedInTheInquiry\":[\"owner-program.pdf\",\"milestone-schedule.pdf\"],\"counterpart\":{\"company\":\"Loomis Electric and Switchgear\",\"contactName\":\"Greta Sollen\",\"trade\":\"Electrical and switchgear\"},\"askedToReplyBy\":\"2026-12-29\"}"
+    }
+  ],
+  "service_tier": "standard_only",
+  "inference_geo": "global"
+}

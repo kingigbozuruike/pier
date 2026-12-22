@@ -1,0 +1,30 @@
+{
+  "model": "claude-haiku-4-5-20251001",
+  "id": "msg_011CiG5ZctSv32fzb77sdcgc",
+  "type": "message",
+  "role": "assistant",
+  "content": [
+    {
+      "type": "text",
+      "text": "```json\n{\n  \"document_type\": \"program\",\n  \"project\": {\n    \"name\": {\n      \"line\": 3,\n      \"quote\": \"Summit Office Development\",\n      \"text\": \"Summit Office Development\"\n    },\n    \"job_reference\": null,\n    \"location\": {\n      \"line\": 24,\n      \"quote\": \"1180 Kestrel Parkway, Summit Ridge, Colorado\",\n      \"text\": \"1180 Kestrel Parkway, Summit Ridge, Colorado\"\n    },\n    \"owner\": {\n      \"line\": 18,\n      \"quote\": \"Summit Ridge Development LLC, 440 Alder Street, Suite 900, Summit Ridge, Colorado\",\n      \"text\": \"Summit Ridge Development LLC\"\n    },\n    \"architect\": {\n      \"line\": 20,\n      \"quote\": \"Halstead & Pike Architects\",\n      \"text\": \"Halstead & Pike Architects\"\n    },\n    \"start_date\": {\n      \"line\": 65,\n      \"quote\": \"Notice to proceed 2027-01-04 Project week 1\",\n      \"date\": \"2027-01-04\"\n    }\n  },\n  \"packages\": [\n    {\n      \"label\": \"Structural steel\",\n      \"code\": \"steel\",\n      \"scope\": {\n        \"line\": 83,\n        \"quote\": \"steel Structural steel framing and steel deck week 48 (2027-11-29) -\",\n        \"text\": \"Structural steel framing and steel deck\"\n      },\n      \"quantity\": null,\n      \"need_by\": {\n        \"line\": 83,\n        \"quote\": \"steel Structural steel framing and steel deck week 48 (2027-11-29) -\",\n        \"date\": \"2027-11-29\",\n        \"week\": 48\n      },\n      \"release_start\": null,\n      \"depends_on\": null,\n      \"readiness\": {\n        \"line\": 100,\n        \"quote\": \"Schematic design is approximately 60 percent complete at the date of this program\",\n        \"state\": \"schematic\"\n      }\n    },\n    {\n      \"label\": \"Roofing\",\n      \"code\": \"roofing\",\n      \"scope\": {\n        \"line\": 84,\n        \"quote\": \"roofing Roof assembly and roof accessories week 52 (2027-12-27) steel\",\n        \"text\": \"Roof assembly and roof accessories\"\n      },\n      \"quantity\": null,\n      \"need_by\": {\n        \"line\": 84,\n        \"quote\": \"roofing Roof assembly and roof accessories week 52 (2027-12-27) steel\",\n        \"date\": \"2027-12-27\",\n        \"week\": 52\n      },\n      \"release_start\": null,\n      \"depends_on\": {\n        \"line\": 84,\n        \"quote\": \"roofing Roof assembly and roof accessories week 52 (2027-12-27) steel\",\n        \"code\": \"steel\"\n      },\n      \"readiness\": {\n        \"line\": 100,\n        \"quote\": \"Schematic design is approximately 60 percent complete at the date of this program\",\n        \"state\": \"schematic\"\n      }\n    },\n    {\n      \"label\": \"Cooling\",\n      \"code\": \"cooling\",\n      \"scope\": {\n        \"line\": 85,\n        \"quote\": \"cooling Packaged cooling equipment and air handling week 54 (2028-01-10) -\",\n        \"text\": \"Packaged cooling equipment and air handling\"\n      },\n      \"quantity\": null,\n      \"need_by\": {\n        \"line\": 85,\n        \"quote\": \"cooling Packaged cooling equipment and air handling week 54 (2028-01-10) -\",\n        \"date\": \"2028-01-10\",\n        \"week\": 54\n      },\n      \"release_start\": null,\n      \"depends_on\": null,\n      \"readiness\": {\n        \"line\": 100,\n        \"quote\": \"Schematic design is approximately 60 percent complete at the date of this program\",\n        \"state\": \"schematic\"\n      }\n    },\n    {\n      \"label\": \"Switchgear\",\n      \"code\": \"switchgear\",\n      \"scope\": {\n        \"line\": 86,\n        \"quote\": \"switchgear Main electrical switchgear and distribution week 56 (2028-01-24) cooling\",\n        \"text\": \"Main electrical switchgear and distribution\"\n      },\n      \"quantity\": null,\n      \"need_by\": {\n        \"line\": 86,\n        \"quote\": \"switchgear Main electrical switchgear and distribution week 56 (2028-01-24) cooling\",\n        \"date\": \"2028-01-24\",\n        \"week\": 56\n      },\n      \"release_start\": null,\n      \"depends_on\": {\n        \"line\": 86,\n        \"quote\": \"switchgear Main electrical switchgear and distribution week 56 (2028-01-24) cooling\",\n        \"code\": \"cooling\"\n      },\n      \"readiness\": {\n        \"line\": 100,\n        \"quote\": \"Schematic design is approximately 60 percent complete at the date of this program\",\n        \"state\": \"schematic\"\n      }\n    },\n    {\n      \"label\": \"Glazing\",\n      \"code\": \"glazing\",\n      \"scope\": {\n        \"line\": 87,\n        \"quote\": \"glazing Unitized curtain wall and storefront glazing week 58 (2028-02-07) steel\",\n        \"text\": \"Unitized curtain wall and storefront glazing\"\n      },\n      \"quantity\": null,\n      \"need_by\": {\n        \"line\": 87,\n        \"quote\": \"glazing Unitized curtain wall and storefront glazing week 58 (2028-02-07) steel\",\n        \"date\": \"2028-02-07\",\n        \"week\": 58\n      },\n      \"release_start\": null,\n      \"depends_on\": {\n        \"line\": 87,\n        \"quote\": \"glazing Unitized curtain wall and storefront glazing week 58 (2028-02-07) steel\",\n        \"code\": \"steel\"\n      },\n      \"readiness\": {\n        \"line\": 100,\n        \"quote\": \"Schematic design is approximately 60 percent complete at the date of this program\",\n        \"state\": \"schematic\"\n      }\n    }\n  ],\n  \"open_items\": []\n}\n```"
+    }
+  ],
+  "container": null,
+  "stop_reason": "end_turn",
+  "stop_sequence": null,
+  "stop_details": null,
+  "usage": {
+    "input_tokens": 3823,
+    "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 0,
+    "cache_creation": {
+      "ephemeral_5m_input_tokens": 0,
+      "ephemeral_1h_input_tokens": 0
+    },
+    "output_tokens": 1616,
+    "service_tier": "standard",
+    "inference_geo": "not_available",
+    "speed": "standard"
+  },
+  "diagnostics": null
+}

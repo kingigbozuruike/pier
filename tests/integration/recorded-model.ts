@@ -2,17 +2,15 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { AnthropicMessages } from "../../src/server/gc-intake/model-interpretation";
 import { prepareGmailInterpretation } from "../../src/server/gc-intake/model-interpretation";
-import { fixtureModel } from "../../src/server/live-pilot/offline-model";
 
 /**
  * A model that answers with what the provider really returned, stored by the supervised live check.
- * Each request is matched to the stored answer for the same document, reply, package or message, and a
- * request nothing was recorded for falls back to the hand-written transcripts, so a run says which
- * answers were the provider's. Nothing is validated or corrected here: the answer reaches the production
- * validators exactly as the provider wrote it.
+ * Each request is matched to the stored answer for the same document, the same reply read the same way
+ * (plain or as a follow-up), the same package or the same message; a request nothing was recorded for is
+ * refused, as the provider would refuse nothing it was never asked. Nothing is validated or corrected
+ * here: the answer reaches the production validators exactly as the provider wrote it.
  */
-export function recordedModel(recorded: string, fallbackDir: string, replyDir = "docs/demo/summit/replies") {
-  const fallback = fixtureModel(fallbackDir);
+export function recordedModel(recorded: string, replyDir = "docs/demo/summit/replies") {
   const used: string[] = [];
   const raw = async (name: string) => JSON.parse(await readFile(path.join(recorded, `${name}.json`), "utf8")) as unknown;
   const exists = (name: string) => readFile(path.join(recorded, `${name}.json`)).then(() => true, () => false);
@@ -46,28 +44,21 @@ export function recordedModel(recorded: string, fallbackDir: string, replyDir = 
       }
       if (request.system.includes("Write the opening of a preliminary trade inquiry")) {
         const code = (JSON.parse(content) as { package: { code: string } }).package.code;
-        return (await exists(`draft/${code}`)) ? onThisDate(await answer(`draft/${code}`), code, content) : fallback.messages(request);
+        if (await exists(`draft/${code}`)) return onThisDate(await answer(`draft/${code}`), code, content);
+        console.error("recorded model: no recorded draft for this package");
+        throw new Error("Anthropic request rejected");
       }
       if (request.system.includes("You research public facts")) return answer("research/steel-lead-time");
       if (request.system.includes("Interpret the complete numbered")) {
         const followup = request.system.includes("qualitative claims");
         const body = JSON.stringify((JSON.parse(content) as { body: unknown }).body);
-        const candidates: { name: string; plain: boolean }[] = [];
         for (const name of await replyNames()) {
-          const base = name.replace(/\.followup$/, "");
-          const text = (await readFile(path.join(replyDir, `${base}.txt`), "utf8")).replaceAll("\r\n", "\n");
-          const prepared = prepareGmailInterpretation("reply", text, name.endsWith(".followup") ? "followup" : undefined);
-          if (JSON.stringify((JSON.parse(prepared.request.messages[0].content) as { body: unknown }).body) !== body) continue;
-          candidates.push({ name, plain: followup && !name.endsWith(".followup") });
-        }
-        // The check read this reply in the way it was asked about; a reply the pilot reads as the answer to a
-        // question was not asked that way by the check, so its plain answer stands in and is named as such.
-        const exact = candidates.find((item) => !item.plain && item.name.endsWith(".followup") === followup);
-        const chosen = exact ?? candidates.find((item) => item.plain);
-        if (chosen) {
-          const answered = await answer(`replies/${chosen.name}`);
-          if (!exact) used.push(`${chosen.name} (plain answer for a follow-up read)`);
-          return answered;
+          if (name.endsWith(".followup") !== followup) continue;
+          const text = (await readFile(path.join(replyDir, `${name.replace(/\.followup$/, "")}.txt`), "utf8")).replaceAll("\r\n", "\n");
+          const prepared = prepareGmailInterpretation("reply", text, followup ? "followup" : undefined);
+          if (JSON.stringify((JSON.parse(prepared.request.messages[0].content) as { body: unknown }).body) === body) {
+            return answer(`replies/${name}`);
+          }
         }
         console.error("recorded model: no recorded answer for this reply");
         throw new Error("Anthropic request rejected");

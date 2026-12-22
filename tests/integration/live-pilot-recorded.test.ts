@@ -19,11 +19,13 @@ import { ORG_B, sam } from "./helpers";
 import { recordedModel } from "./recorded-model";
 
 /**
- * The pilot run on what the live model really answered. The project email, the four documents, the
- * research and the steel and cooling drafts are the provider's own stored answers from the supervised
- * check (tests/fixtures/live-model/round-3), and every reply a trade sends is read from the provider's
- * stored answer for that reply; only the drafts for the three packages the check did not draft come from
- * the hand-written transcripts. Nothing reaches a provider and nobody types a takeoff.
+ * The pilot run on what the live model really answered, twice (tests/fixtures/live-model/round-4a and
+ * round-4b, the two supervised runs of the head that went to the pilot). The project email, the four
+ * documents, every drafted opening and every reply a trade sends are the provider's own stored answers,
+ * each reply read the way the pilot reads it: the first replies plain, the replies to a question as
+ * follow-ups. Nothing reaches a provider and nobody types a takeoff. The model marks some stated lead times
+ * and prices "uncertain" when the trade puts a condition on them; the run holds that a conditional figure
+ * still moves the forecast, is shown with its condition and is never taken for a commitment.
  */
 const ledger = vi.hoisted(() => ({ reservations: [] as number[] }));
 
@@ -42,8 +44,14 @@ vi.mock("../../src/server/gc-intake/interpretation-budget", async (importOrigina
   };
 });
 
-const bindingId = "00000000-0000-4000-d000-000000000103";
-const binding = { orgId: ORG_B, bindingId };
+/**
+ * A stored document's artifact id comes from the mailbox binding and an artifact can never be deleted, so
+ * each round reads the email through a binding of its own.
+ */
+const bindingIds = { "round-4a": "00000000-0000-4000-d000-000000000104",
+  "round-4b": "00000000-0000-4000-d000-000000000105" } as const;
+let bindingId: string = bindingIds["round-4a"];
+let binding = { orgId: ORG_B, bindingId };
 const mailbox = "pilot-inbox@northbank.example";
 const fixtureDir = "tests/fixtures/live-pilot";
 
@@ -123,8 +131,7 @@ async function scenario() {
   return { ctx, store };
 }
 
-const recorded = recordedModel("tests/fixtures/live-model/round-3", `${fixtureDir}/model`);
-const model = () => ({ enabled: true, reason: "", provider: recorded.provider });
+const rounds = ["round-4a", "round-4b"] as const;
 
 /** The mailbox's own clock is throttled so a reload cannot hammer it; a test moves it on by hand. */
 async function lookAtMailbox(ctx: LiveContext) {
@@ -137,7 +144,11 @@ async function lookAtMailbox(ctx: LiveContext) {
 /** A scripted reply is filed a second after the send, so the reading waits for it. */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 1_100));
 
-it("carries the real answers from the project email to the steel at week 52", async () => {
+it.each(rounds)("carries the real answers of %s from the project email to the steel at week 52", async (round) => {
+  bindingId = bindingIds[round];
+  binding = { orgId: ORG_B, bindingId };
+  const recorded = recordedModel(`tests/fixtures/live-model/${round}`);
+  const model = () => ({ enabled: true, reason: "", provider: recorded.provider });
   const { ctx, store } = await scenario();
   // Detect, read and notice: one pass over the mailbox reads the email and the four documents.
   await advancePilot(ctx, model());
@@ -164,8 +175,7 @@ it("carries the real answers from the project email to the steel at week 52", as
 
   // Pier prepares the inquiries itself, from the real drafts where the check drafted one.
   expect(await prepareInquiries(ctx, projectId, model())).toBe(6);
-  expect(recorded.used).toEqual(expect.arrayContaining(["draft/steel", "draft/cooling"]));
-  const prepared = await loadPilotWork(ctx, projectId);
+    const prepared = await loadPilotWork(ctx, projectId);
   const steel = prepared.inquiries.filter((inquiry) => inquiry.packageCode === "steel");
   expect(steel.map((inquiry) => inquiry.company)).toEqual(["Kestrel Iron Works LLC", "Ridgeline Steel Fabricators"]);
   expect(prepared.answers).toEqual([]);
@@ -203,10 +213,19 @@ it("carries the real answers from the project email to the steel at week 52", as
   await readReplies(ctx, projectId, model(), await lookAtMailbox(ctx));
   const settled = await loadPilotWork(ctx, projectId);
   expect(settled.schedule.find((line) => line.packageCode === "steel")).toMatchObject({ week: 52, exposureWeeks: 4, leadWeeks: 36 });
-  // The two replies to a question are read as follow-ups, which the supervised check had not yet asked of
-  // them, so their stored plain answers stand in; every other answer is the one stored for that read.
-  expect(recorded.used.filter((name) => name.includes("plain answer"))).toEqual([
-    "steel-a-revised-lead (plain answer for a follow-up read)", "steel-a-alternate-confirmed (plain answer for a follow-up read)"]);
-  expect(recorded.used).toEqual(expect.arrayContaining(["replies/steel-a-revised-lead", "replies/steel-a-alternate-confirmed"]));
+  // The 36 weeks is the trade's estimate, never a commitment. Where the model marked it conditional, the
+  // condition is on the screen with it; it moved the forecast all the same and is not ignored.
+  const kestrel = settled.answers.find((pkg) => pkg.packageCode === "steel")!.offers.find((offer) => offer.company === "Kestrel Iron Works LLC")!;
+  expect([kestrel.leadWeeks, kestrel.certainty]).toEqual([36, "estimate"]);
+  expect(kestrel.condition).toMatch(/confirm|mill|column|position/i);
+  const firms = settled.answers.find((pkg) => pkg.packageCode === "steel")!.offers;
+  expect(firms.map((offer) => [offer.company, offer.leadWeeks, offer.price?.amount, offer.gaps.includes("no lead time"), offer.gaps.includes("no price")]))
+    .toEqual([["Kestrel Iron Works LLC", 36, "1240", false, false], ["Ridgeline Steel Fabricators", 32, "1380", false, false]]);
+  // Every answer is the one stored for that read: the first replies plain, the replies to a question as follow-ups.
+  expect(recorded.used).toEqual(expect.arrayContaining([
+    "replies/steel-a-initial", "replies/steel-b-initial", "replies/steel-a-revised-lead.followup", "replies/steel-a-alternate-confirmed.followup"]));
+  expect(recorded.used.filter((name) => name.startsWith("draft/")).sort()).toEqual([
+    "draft/cooling", "draft/glazing", "draft/roofing", "draft/steel", "draft/steel", "draft/switchgear"]);
+  await cleanup();
   await rm(store, { recursive: true, force: true });
 });
