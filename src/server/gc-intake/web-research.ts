@@ -7,6 +7,7 @@ import { modelParameters } from "../model/parameters";
 import { isUnbilledRejection } from "../model/provider-error";
 import { recordInterpretationUsage, releaseInterpretationBudget, releaseRefusedReservation,
   reserveInterpretationBudget } from "./interpretation-budget";
+import { clipSentences, clipWord } from "./sentences";
 import { anthropicPricing, type AnthropicMessages, type AnthropicMessagesRequest } from "./model-interpretation";
 
 /**
@@ -68,33 +69,10 @@ const httpsUrl = z.string().max(2048).refine((value) => {
   }
 }, "Every citation needs a public https URL");
 
-/** A title is cut at a whole word, never in the middle of one. */
-const clip = (text: string, limit: number) => {
-  if (text.length <= limit) return text;
-  const room = text.slice(0, limit - 3);
-  const word = room.lastIndexOf(" ");
-  return `${(word > limit / 2 ? room.slice(0, word) : room).trimEnd()}...`;
-};
-
-const sentenceEnd = /[.!?]["')\]]*(?=\s+[A-Z"'(\d]|\s*$)/g;
-
-/**
- * A finding or question is commentary, so a long one is shortened to the whole sentences that fit. When
- * not even the first sentence fits, it is cut after the last complete clause that does and ended with a
- * full stop; only a text with no clause break to cut at is cut, and then at a whole word.
- */
-const clipSentences = (text: string, limit: number) => {
-  if (text.length <= limit) return text;
-  const fitting = [...text.matchAll(sentenceEnd)].map((match) => match.index + match[0].length).filter((end) => end <= limit).at(-1);
-  if (fitting) return text.slice(0, fitting).trimEnd();
-  const clause = text.slice(0, limit - 1).search(/[,;:][^,;:]*$/);
-  return clause > limit / 2 ? `${text.slice(0, clause).trimEnd()}.` : clip(text, limit);
-};
-
 /** A citation as the model wrote it. Its quote is evidence, so one that is too long is dropped, never cut. */
 const citation = z.object({
   url: httpsUrl,
-  title: z.string().trim().min(1).transform((title) => clip(title, 200)),
+  title: z.string().trim().min(1).transform((title) => clipWord(title, 200)),
   quote: z.string().min(8).max(maxNoteChars),
   publishedOrUpdated: z.string().nullish().transform((date) => (date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : null)),
 });

@@ -93,7 +93,7 @@ function row(pkg: GcPackageView, labels: Map<string, string>,
   const line = scheduleCell(pkg, schedule);
   return [
     labels.get(pkg.code ?? "") ?? pkg.name,
-    pilotStatusText[pkg.status],
+    line?.state === "declined" ? "Declined" : pilotStatusText[pkg.status],
     pkg.needByWeek ?? "",
     // The lead the week beside it was computed from: the accepted answer, and the baseline only when
     // nothing has been accepted yet. A baseline figure printed next to a revised week cannot be reconciled.
@@ -103,7 +103,7 @@ function row(pkg: GcPackageView, labels: Map<string, string>,
     line ? line.note : againstTheNeed(pkg),
     day(pkg.clock.returnBy),
     day(pkg.clock.replyReceivedAt),
-    plainNextAction({ status: pkg.status, decision: pkg.decision?.status ?? null,
+    line?.state === "declined" ? "No answer to chase: the firm declined" : plainNextAction({ status: pkg.status, decision: pkg.decision?.status ?? null,
       followup: pkg.followup?.state ?? null, clock: pkg.clock,
       closure: pkg.followup?.closure?.resolution ?? null,
       weeksBeyondNeed: pkg.current?.result.forecast?.weeksBeyondNeed ?? null }),

@@ -4,6 +4,7 @@ import { z } from "zod";
 import { requireGmailRetentionHealthy } from "../mail/gmail-pilot-retention";
 import { canonicalHash } from "../sourcing/canonical";
 import type { LiveContext } from "./gmail-live-test";
+import { longDate } from "./inquiry-draft";
 import { returnByDate } from "./reply-clock";
 import { approvedRecipient } from "./trade-directory";
 
@@ -91,10 +92,18 @@ export async function liveKnownThreads(db: pg.Pool, orgId: string, bindingId: st
     referenceIds: row.reference_ids }));
 }
 
+/** The question, the date it is needed by written out, and the sender's sign-off when there is one. */
+export function followupBodyText(question: string, returnBy: string, signOff: string[] = []) {
+  return `${question.replace(/\r?\n/g, "\r\n")}\r\n\r\n`
+    + `Please reply by ${longDate(returnBy)}, or say if you cannot respond by then.`
+    + (signOff.length ? `\r\n\r\nThank you,\r\n${signOff.join("\r\n")}` : "");
+}
+
 export async function draftLiveFollowup(ctx: LiveContext, inquiryId: string, input: {
-  forecastRevisionId: string; objective: string; selection: string; bodyText: string;
+  forecastRevisionId: string; objective: string; selection: string; bodyText: string; signOff?: string[];
 }) {
-  const parsed = z.strictObject({ forecastRevisionId: z.uuid(), objective: line, selection: line, bodyText: body }).parse(input);
+  const parsed = z.strictObject({ forecastRevisionId: z.uuid(), objective: line, selection: line, bodyText: body,
+    signOff: z.array(line).max(3).default([]) }).parse(input);
   await requireGmailRetentionHealthy(ctx.db);
   const client = await ctx.db.connect();
   try {
@@ -107,8 +116,7 @@ export async function draftLiveFollowup(ctx: LiveContext, inquiryId: string, inp
     }
     if (tip.id !== parsed.forecastRevisionId) throw new Error("Forecast revision is stale");
     const returnBy = returnByDate(new Date());
-    const bodyText = `${parsed.bodyText.replace(/\r?\n/g, "\r\n")}\r\n\r\n`
-      + `Please reply by ${returnBy}, or say if you cannot respond by then.`;
+    const bodyText = followupBodyText(parsed.bodyText, returnBy, parsed.signOff);
     if (bodyText.length > 2200) throw new Error("Follow-up body is too long to carry a return-by date");
     const envelope: LiveFollowupEnvelope = {
       purpose: "pier_gmail_test_followup", from: inquiry.envelope.from, to: inquiry.envelope.to,

@@ -134,8 +134,8 @@ function Project({ project, research, work }: { project: PilotProject; research:
       {work && work.schedule.length ? <Schedule lines={work.schedule} /> : null}
       {work && work.answers.length ? <Answers packages={work.answers} /> : null}
       {work && work.inquiries.length ? <InquiryLog inquiries={work.inquiries} drafts={drafts.length} /> : null}
-      {work && work.items.some((item) => item.state === "open")
-        ? <OpenItems items={work.items.filter((item) => item.state === "open")} /> : null}
+      {work && work.items.some((item) => item.state === "open" && item.askedOn !== null)
+        ? <OpenItems items={work.items.filter((item) => item.state === "open" && item.askedOn !== null)} /> : null}
       {work ? <Records projectId={project.id} /> : null}
 
       {/* The schedule is the register once a trade has answered; before that the packages are the list. */}
@@ -348,7 +348,8 @@ function Schedule({ lines }: { lines: PilotScheduleLine[] }) {
                   : pilotCopy.work.onTime(line.week)}
               </Badge>
             ) : (
-              <Badge>{line.state === "dependency" ? pilotCopy.work.waitsOnAPackage : pilotCopy.work.waitingForLead}</Badge>
+              <Badge>{line.state === "declined" ? pilotCopy.work.declinedBadge
+                : line.state === "dependency" ? pilotCopy.work.waitsOnAPackage : pilotCopy.work.waitingForLead}</Badge>
             )}
           </div>
         ))}
@@ -370,23 +371,33 @@ function Answers({ packages }: { packages: PilotPackageAnswers[] }) {
             <div className="space-y-3 px-5 py-4 sm:px-6">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
                 <h4 className="font-semibold text-fg">{pkg.label}</h4>
-                <span className="text-sm text-muted">{pilotCopy.work.comparison[pkg.comparison]}</span>
+                <span className="text-sm text-muted">{pkg.comparisonNote}</span>
               </div>
               <ul className="space-y-2">
                 {pkg.offers.map((offer) => (
                   <li key={offer.inquiryId} className="text-sm">
-                    <p className="text-fg">{pilotCopy.work.offer(offer.company, offer.leadWeeks, offer.previousWeeks)}</p>
-                    {offer.condition ? <p className="text-muted">{pilotCopy.work.condition(offer.condition)}</p> : null}
-                    {offer.price ? (
-                      <p className="text-muted">{pilotCopy.work.price(offer.price.amount, offer.price.currency, offer.price.basis, offer.price.previous)}</p>
-                    ) : null}
-                    {offer.price?.condition ? <p className="text-muted">{pilotCopy.work.priceCondition(offer.price.condition)}</p> : null}
-                    {offer.basis ? <p className="text-muted">{pilotCopy.work.basis(offer.basis)}</p> : null}
-                    <p className="text-muted">
-                      {[pilotCopy.work.certainty(offer.certainty), offer.exclusions ? pilotCopy.work.exclusions(offer.exclusions) : null]
-                        .filter(Boolean).join(" · ")}
-                    </p>
-                    {offer.gaps.length ? <p className="text-muted">{pilotCopy.work.gaps(offer.gaps)}</p> : null}
+                    {offer.declined ? (
+                      <>
+                        <p className="text-fg">{pilotCopy.work.declined(offer.company)}</p>
+                        <p className="text-muted">{pilotCopy.work.declinedReason(offer.declined.reason)}</p>
+                      </>
+                    ) : (
+                      <>
+                        <p className="text-fg">{pilotCopy.work.offer(offer.company, offer.leadWeeks, offer.previousWeeks)}</p>
+                        {offer.condition ? <p className="text-muted">{pilotCopy.work.condition(offer.condition)}</p> : null}
+                        {offer.price ? (
+                          <p className="text-muted">{pilotCopy.work.price(offer.price.amount, offer.price.currency, offer.price.basis, offer.price.previous)}</p>
+                        ) : null}
+                        {offer.price?.condition ? <p className="text-muted">{pilotCopy.work.priceCondition(offer.price.condition)}</p> : null}
+                        {offer.basis ? <p className="text-muted">{pilotCopy.work.basis(offer.basis)}</p> : null}
+                        <p className="text-muted">
+                          {[pilotCopy.work.certainty(offer.certainty), offer.exclusions ? pilotCopy.work.exclusions(offer.exclusions) : null]
+                            .filter(Boolean).join(" · ")}
+                        </p>
+                        {offer.laterExclusions ? <p className="text-muted">{pilotCopy.work.laterExclusions(offer.laterExclusions)}</p> : null}
+                        {offer.gaps.length ? <p className="text-muted">{pilotCopy.work.gaps(offer.gaps)}</p> : null}
+                      </>
+                    )}
                   </li>
                 ))}
               </ul>

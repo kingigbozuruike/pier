@@ -228,9 +228,32 @@ it.each(rounds)("carries the real answers of %s from the project email to the st
 
   // The steel is late and the figure an estimate: one question, approved and sent, brings the revision.
   expect(await prepareQuestions(ctx, projectId)).toBeGreaterThanOrEqual(1);
-  const question = (await loadPilotWork(ctx, projectId)).items.find((item) => item.state === "open")!;
+  let drafted = await loadPilotWork(ctx, projectId);
+  // A draft written in the old wording is written again while nobody has approved it, and only then.
+  const stale = drafted.items.find((item) => item.state === "open")!;
+  await ctx.db.query("alter table gc_gmail_test_followups disable trigger gc_gmail_followup_guard");
+  await ctx.db.query(`update gc_gmail_test_followups set envelope = jsonb_set(envelope, '{bodyText}',
+    to_jsonb('Following your last message, the steel is forecast late. The record has 34 weeks, recorded as estimate.'::text)) where id = $1`, [stale.id]);
+  await ctx.db.query("alter table gc_gmail_test_followups enable trigger gc_gmail_followup_guard");
+  expect(await prepareQuestions(ctx, projectId)).toBe(1);
+  drafted = await loadPilotWork(ctx, projectId);
+  expect(drafted.items.filter((item) => item.state === "open")).toHaveLength(1);
+  expect(drafted.items.some((item) => item.id === stale.id)).toBe(false);
+  expect((await ctx.db.query("select 1 from audit_events where event_type = 'followup_draft_prepared_again' and entity_id = $1", [stale.id])).rowCount).toBe(1);
+  // Preparing again changes nothing once the wording is current.
+  expect(await prepareQuestions(ctx, projectId)).toBe(0);
+  const question = drafted.items.find((item) => item.state === "open")!;
+  // A draft nobody approved has asked nothing: it has no date it was asked and is not shown as waiting.
+  expect(question.askedOn).toBeNull();
+  const firstQuestion = drafted.questions.find((item) => item.id === question.id)!.bodyText;
+  expect(firstQuestion).toMatch(/^Hello \w+,\r\n\r\n/);
+  expect(firstQuestion).not.toMatch(/The record has|recorded as|\.\.\.|\(gap /);
   await sendQuestion(ctx, projectId, question.id);
   await settle();
+  // Once approved, a question is what was approved: another pass does not write it again.
+  expect(await prepareQuestions(ctx, projectId)).toBe(0);
+  const sent = await ctx.db.query<{ bodyText: string }>("select envelope->>'bodyText' as \"bodyText\" from gc_gmail_test_followups where id = $1", [question.id]);
+  expect(sent.rows[0]!.bodyText).toBe(firstQuestion);
   await readReplies(ctx, projectId, model(), await lookAtMailbox(ctx));
   const moved = await loadPilotWork(ctx, projectId);
   // A reply that repeats the price and changes only the lead time and the exclusions leaves the price as it was.
@@ -261,8 +284,15 @@ it.each(rounds)("carries the real answers of %s from the project email to the st
   expect(kestrel.price).toEqual({ amount: "1325", currency: "USD", basis: "per ton", condition: expect.stringMatching(/mill|confirm|position/i), previous: { amount: "1240", currency: "USD", basis: "per ton" } });
   expect(pilotCopy.work.price(kestrel.price!.amount, kestrel.price!.currency, kestrel.price!.basis, kestrel.price!.previous))
     .toBe("USD 1325 per ton, up from 1240");
-  expect(kestrel.exclusions).toMatch(/galvanizing/);
-  expect(kestrel.exclusions).not.toMatch(/Erection labor/);
+  // What the firm leaves out stands; what the alternate mill route also leaves out is shown beside it.
+  expect(kestrel.exclusions).toMatch(/erection labor/i);
+  expect(kestrel.exclusions).toMatch(/fireproofing/i);
+  expect(kestrel.exclusions).not.toMatch(/galvanizing/);
+  expect(kestrel.laterExclusions).toMatch(/galvanizing/i);
+  expect(kestrel.condition).not.toMatch(/\.\.\.|\(gap |\u2026/);
+  expect(settled.answers.find((pkg) => pkg.packageCode === "steel")!.comparisonNote).not.toMatch(/^Nobody has answered/);
+  expect(settled.items.find((item) => item.id === question.id)).toMatchObject({ state: "answered" });
+  expect(settled.items.find((item) => item.id === question.id)!.askedOn).not.toBeNull();
   const ridgeline = firms.find((offer) => offer.company === "Ridgeline Steel Fabricators")!;
   expect(ridgeline.price).toMatchObject({ amount: "1380", previous: null });
   expect(settled.answers.find((pkg) => pkg.packageCode === "steel")!.comparison).toBe("not_like_for_like");

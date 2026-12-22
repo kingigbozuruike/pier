@@ -1,5 +1,6 @@
 import type { LiveContext } from "../gc-intake/gmail-live-test";
 import { comparePackage } from "../gc-intake/live-comparison";
+import { clipSentences, plainCondition } from "../gc-intake/sentences";
 import { pilotCopy } from "./copy";
 import {
   answerRows, followupRows, inquiryRows, packageSchedule, type InquiryRow, type PilotFact, type PilotReplyFact,
@@ -24,6 +25,8 @@ export interface PilotInquiryCard {
   status: "prepared" | "sent" | "answered" | "unclear";
   bodyText: string;
   attachments: string[];
+  /** The reason the firm gave for declining, when its answer is a decline. */
+  declined: string | null;
   sentOn: Date | null;
   answeredOn: Date | null;
 }
@@ -47,8 +50,12 @@ export interface PilotOffer {
   certainty: string | null;
   price: PilotPrice | null;
   exclusions: string | null;
+  /** What a later answer leaves out that the standing list does not say, such as the alternate route's. */
+  laterExclusions: string | null;
   /** The condition the trade put on its lead time, when it gave one: the figure is then unconfirmed. */
   condition: string | null;
+  /** The firm declined to quote: the reason it gave, in short. A decline has no lead time or price to ask for. */
+  declined: { reason: string } | null;
   gaps: string[];
 }
 
@@ -56,7 +63,7 @@ export interface PilotPackageAnswers {
   packageCode: string;
   label: string;
   offers: PilotOffer[];
-  comparison: "none" | "one" | "comparable" | "not_like_for_like";
+  comparison: "none" | "unpriced" | "declined" | "one" | "comparable" | "not_like_for_like";
   comparisonNote: string;
 }
 
@@ -69,7 +76,7 @@ export interface PilotScheduleLine {
   exposureWeeks: number | null;
   company: string | null;
   certainty: string | null;
-  state: "forecast" | "waiting" | "dependency";
+  state: "forecast" | "waiting" | "dependency" | "declined";
   note: string;
   /** The lead time behind this week was stated with a condition, so the week is not firm. */
   conditional: boolean;
@@ -135,7 +142,7 @@ const provisional = (facts: PilotFact[] | null | undefined, field: string) => {
   return value === undefined || value === null ? null : String(value);
 };
 
-const conditionOf = (note: string | undefined) => (note?.trim() ? oneLine(note) : null);
+const conditionOf = (note: string | undefined) => (note?.trim() ? plainCondition(note) || null : null);
 
 const weeks = (value: string | null) => (value !== null && /^\d{1,3}$/.test(value) ? Number(value) : null);
 
@@ -181,9 +188,28 @@ function inquiryCard(inquiry: InquiryRow, labels: Map<string, string>): PilotInq
     status: statusOf(inquiry),
     bodyText: inquiry.envelope.bodyText,
     attachments: (inquiry.envelope.attachments ?? []).map((item) => item.filename),
+    declined: null,
     sentOn: inquiry.approved_at,
     answeredOn: inquiry.register_reviewed_at,
   };
+}
+
+const declining = /\bdeclin(?:e|es|ed|ing)\b|\b(?:will|do|does|can|could|would) (?:not|only) (?:be able to )?(?:quot(?:e|ing)|bid(?:ding)?|pric(?:e|ing)|commit)\b|\bunable to (?:quote|price|bid|commit)\b|\bno[- ]bid\b/i;
+
+/**
+ * A reply that states no lead time and no price and says the firm is declining or will not quote is a
+ * decline, whatever else the model made of it. The words come from what the reading stored — the
+ * qualification it attached to a fact and the sentence it cited — so an answer read before this rule
+ * existed is recognised without reading it again.
+ */
+export function declineOf(facts: PilotFact[], offered: { lead: number | null; price: boolean }) {
+  if (offered.lead !== null || offered.price) return null;
+  for (const fact of facts) {
+    const note = [fact.qualification, ...fact.evidence.map((item) => item.quote)]
+      .find((text): text is string => typeof text === "string" && declining.test(text));
+    if (note) return { reason: clipSentences(plainCondition(note), 160) };
+  }
+  return null;
 }
 
 const priceFields = ["unit_price", "price_currency", "price_basis"];
@@ -205,9 +231,18 @@ export function currentFacts(initial: PilotFact[], later: PilotFact[][]) {
   };
   const first = stated(initial);
   if (first) prices.push(first);
+  let laterExclusions: string | null = null;
   for (const facts of later) {
     for (const fact of facts) {
       if (fact.state !== "provisional" || priceFields.includes(fact.field)) continue;
+      // What a firm leaves out stands: a later reply may state what a different route leaves out (the
+      // alternate mill's), and that is added beside the standing list, never in place of it.
+      if (fact.field === "exclusions" && merged.get("exclusions")?.state === "provisional") {
+        const said = String(fact.evidence[0]?.value ?? "").trim();
+        const standing = String(merged.get("exclusions")!.evidence[0]?.value ?? "").trim();
+        if (said && said.toLowerCase() !== standing.toLowerCase()) laterExclusions = said;
+        continue;
+      }
       merged.set(fact.field, fact);
     }
     const next = stated(facts);
@@ -220,7 +255,7 @@ export function currentFacts(initial: PilotFact[], later: PilotFact[][]) {
     left.amount === right.amount && left.currency === right.currency && left.basis === right.basis;
   const current = prices.at(-1) ?? null;
   const previous = current ? [...prices].reverse().find((price) => !same(price, current)) ?? null : null;
-  return { facts: [...merged.values()], previousPrice: previous };
+  return { facts: [...merged.values()], previousPrice: previous, laterExclusions };
 }
 
 /**
@@ -229,7 +264,7 @@ export function currentFacts(initial: PilotFact[], later: PilotFact[][]) {
  * word on each point, with the earlier price beside a changed one; a gap is listed, never filled in.
  */
 function offerOf(inquiry: InquiryRow, later: PilotFact[][]): PilotOffer {
-  const { facts, previousPrice } = currentFacts(inquiry.register?.proposal.facts ?? [], later);
+  const { facts, previousPrice, laterExclusions } = currentFacts(inquiry.register?.proposal.facts ?? [], later);
   const lead = provisional(facts, "lead_weeks");
   const tip = tipOf(inquiry);
   const basis = (tip ? found(tip.evidence.basis) : null) ?? provisional(facts, "lead_basis");
@@ -240,6 +275,8 @@ function offerOf(inquiry: InquiryRow, later: PilotFact[][]): PilotOffer {
   const priceBasis = provisional(facts, "price_basis");
   const previous = inquiry.forecast_revisions.find((item) => item.id === tip?.priorRevisionId) ?? null;
   const previousLead = previous ? found(previous.evidence.leadWeeks) : null;
+  const declined = declineOf(facts, { lead: (tip ? found(tip.evidence.leadWeeks) : null) ?? weeks(lead),
+    price: amount !== null && currency !== null && priceBasis !== null });
   // The figure the trade stands behind now is the one the accepted revision carries, not the first answer
   // the register was written from: otherwise this line states one lead time and the schedule another.
   const leadWeeks = (tip ? found(tip.evidence.leadWeeks) : null) ?? weeks(lead);
@@ -255,9 +292,11 @@ function offerOf(inquiry: InquiryRow, later: PilotFact[][]): PilotOffer {
       ? { amount, currency, basis: priceBasis,
         condition: conditionOf(facts.find((item) => item.field === "unit_price")?.qualification), previous: previousPrice } : null,
     exclusions,
+    laterExclusions,
     condition: conditionOf(tip?.qualifications?.leadWeeks
       ?? facts.find((item) => item.field === "lead_weeks" && item.state === "provisional")?.qualification),
-    gaps: [
+    declined,
+    gaps: declined ? [] : [
       ...(leadWeeks === null ? [pilotCopy.work.gapLead] : []),
       ...(basis === null ? [pilotCopy.work.gapBasis] : []),
       ...(certainty === null ? [pilotCopy.work.gapCertainty] : []),
@@ -268,7 +307,7 @@ function offerOf(inquiry: InquiryRow, later: PilotFact[][]): PilotOffer {
 }
 
 /** One package's answers, compared only where the register would compare them. */
-function answersFor(packageCode: string, label: string, inquiries: InquiryRow[],
+export function answersFor(packageCode: string, label: string, inquiries: InquiryRow[],
   later: Map<string, PilotFact[][]>): PilotPackageAnswers {
   const offers = inquiries.map((inquiry) => offerOf(inquiry, later.get(inquiry.id) ?? []));
   const compared = comparePackage(inquiries.map((inquiry) => ({
@@ -279,10 +318,14 @@ function answersFor(packageCode: string, label: string, inquiries: InquiryRow[],
     reviewed: !!inquiry.register_reviewed_by,
     facts: currentFacts(inquiry.register?.proposal.facts ?? [], later.get(inquiry.id) ?? []).facts,
   })));
+  // "none" from the comparison means no firm stated a price. Nobody has answered only when nobody has.
   const state = compared.state === "comparable" ? "comparable" as const
     : compared.state === "single" ? "one" as const
-      : compared.state === "incomparable" ? "not_like_for_like" as const : "none" as const;
-  return { packageCode, label, offers, comparison: state, comparisonNote: pilotCopy.work.comparison[state] };
+      : compared.state === "incomparable" ? "not_like_for_like" as const
+        : !offers.length ? "none" as const
+          : offers.every((offer) => offer.declined) ? "declined" as const : "unpriced" as const;
+  return { packageCode, label, offers, comparison: state,
+    comparisonNote: state === "declined" ? pilotCopy.work.allDeclined(offers.length) : pilotCopy.work.comparison[state] };
 }
 
 /**
@@ -390,6 +433,17 @@ export async function loadPilotWork(ctx: LiveContext, projectId: string): Promis
     const existing = byPackage.get(line.packageCode);
     if (!existing || (existing.week === null && line.week !== null)) byPackage.set(line.packageCode, line);
   }
+  // A package every answering firm declined has no schedule to wait for: say so, on the card and the line.
+  const declinedBy = new Map(answersByPackage.flatMap((pkg) => pkg.offers.map((offer) => [offer.inquiryId, offer.declined] as const)));
+  for (const card of cards) card.declined = declinedBy.get(card.id)?.reason ?? null;
+  for (const pkg of answersByPackage) {
+    const line = byPackage.get(pkg.packageCode);
+    if (line && pkg.offers.length && pkg.offers.every((offer) => offer.declined)) {
+      line.state = "declined";
+      line.company = pkg.offers.length === 1 ? pkg.offers[0]!.company : null;
+      line.note = pilotCopy.work.declinedNote(line.company);
+    }
+  }
   // A draft is only on the screen while it is written against the week the record states now.
   const current = new Map(inquiries.map((inquiry) => [inquiry.id, tipOf(inquiry)?.id ?? null]));
   const liveDrafts = followups.filter((followup) => followup.status === "draft" &&
@@ -406,6 +460,7 @@ export async function loadPilotWork(ctx: LiveContext, projectId: string): Promis
       newestFacts.get(inquiry.id) ?? inquiry.register?.proposal.facts ?? []);
     if (candidate && (!change || (candidate.toWeek ?? 0) > (change.toWeek ?? 0))) change = candidate;
   }
+  // A draft nobody approved has asked nothing yet, so it has no date it was asked and is not waiting on anyone.
   const items = followups.map((followup): PilotItem => {
     const inquiry = inquiries.find((row) => row.id === followup.inquiry_id);
     const answer = answers.find((row) => row.followup_id === followup.id) ?? null;
@@ -416,7 +471,7 @@ export async function loadPilotWork(ctx: LiveContext, projectId: string): Promis
         .filter(Boolean).join(" · "),
       who: inquiry?.envelope.counterparty?.company ?? "",
       state: answer ? "answered" : "open",
-      askedOn: followup.approved_at ?? followup.created_at,
+      askedOn: followup.approved_at,
       answeredOn: answer?.created_at ?? null,
     };
   });

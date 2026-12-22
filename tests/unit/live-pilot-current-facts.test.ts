@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { pilotCopy } from "../../src/server/live-pilot/copy";
 import { currentFacts } from "../../src/server/live-pilot/register";
-import type { PilotFact } from "../../src/server/live-pilot/work";
+import { provisional as provisionalValue, type PilotFact } from "../../src/server/live-pilot/work";
 
 const fact = (field: string, value: string | number, state = "provisional"): PilotFact =>
   ({ field, state, evidence: [{ value }] });
@@ -15,9 +15,16 @@ describe("a firm's current answer is its newest word on each point", () => {
   it("takes the later price, currency and basis together and keeps the earlier price beside it", () => {
     const { facts, previousPrice } = currentFacts(first, [[fact("lead_weeks", 36), ...price("1325"), fact("exclusions", "galvanizing")]]);
     expect(valueOf(facts, "unit_price")).toBe("1325");
-    expect(valueOf(facts, "exclusions")).toBe("galvanizing");
     expect(valueOf(facts, "lead_weeks")).toBe(36);
     expect(previousPrice).toEqual({ amount: "1240", currency: "USD", basis: "per ton" });
+  });
+
+  it("keeps the standing exclusions and shows what a later answer adds beside them, not in their place", () => {
+    const { facts, laterExclusions } = currentFacts(first, [[fact("lead_weeks", 36), fact("exclusions", "galvanizing")]]);
+    expect(valueOf(facts, "exclusions")).toBe("erection labor");
+    expect(laterExclusions).toBe("galvanizing");
+    expect(currentFacts(first, [[fact("exclusions", "Erection Labor")]]).laterExclusions).toBeNull();
+    expect(currentFacts(first, [[fact("lead_weeks", 40)]]).laterExclusions).toBeNull();
   });
 
   it("keeps what a later reply does not state", () => {
@@ -51,5 +58,21 @@ describe("a firm's current answer is its newest word on each point", () => {
     expect(work.price("1325", "USD", "per ton", { amount: "1240", currency: "USD", basis: "per ton" })).toBe("USD 1325 per ton, up from 1240");
     expect(work.price("1100", "USD", "per ton", { amount: "1240", currency: "USD", basis: "per ton" })).toBe("USD 1100 per ton, down from 1240");
     expect(work.price("90", "USD", "per foot", { amount: "1240", currency: "USD", basis: "per ton" })).toBe("USD 90 per foot, earlier USD 1240 per ton");
+  });
+});
+
+describe("the one value a reviewed fact states", () => {
+  const stated = (values: (string | number)[], state = "provisional"): PilotFact[] =>
+    [{ field: "lead_weeks", state, evidence: values.map((value) => ({ value })) }];
+
+  it("counts a figure cited twice, on its labelled line and in the prose, as one figure", () => {
+    expect(provisionalValue(stated([30, 30]), "lead_weeks")).toBe(30);
+    expect(provisionalValue(stated([22]), "lead_weeks")).toBe(22);
+  });
+
+  it("gives no value for two different figures, an unreviewed fact or a fact with no evidence", () => {
+    expect(provisionalValue(stated([30, 32]), "lead_weeks")).toBeNull();
+    expect(provisionalValue(stated([30], "proposed"), "lead_weeks")).toBeNull();
+    expect(provisionalValue(stated([]), "lead_weeks")).toBeNull();
   });
 });
