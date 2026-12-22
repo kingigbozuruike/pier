@@ -68,10 +68,13 @@ export async function loadPilotView(ctx: LiveContext): Promise<PilotView> {
   if (scene.kind === "notice" && intake) {
     return { ...base, kind: "notice", checkedAt: mailbox.checkedAt, notice: noticeFor(intake) };
   }
-  if (projectId && (scene.kind === "project" || scene.line)) {
+  if (projectId) {
+    // The project is on screen whether or not a message is being read beside it, and the work Pier has
+    // done for it is read in the same pass, so a reload can never show a project with its inquiries missing.
     const project = await loadPilotProject(ctx.actor, ctx, projectId);
     return { ...base, kind: "project", line: scene.kind === "project" ? scene.line : null,
       checkedAt: mailbox.checkedAt, project,
+      work: await loadPilotWork(ctx, projectId),
       failure: message?.state === "failed" ? message.failure : null,
       held: message?.state === "held" ? message.held : null,
       research: await researchView(ctx.db, ctx.binding.orgId, projectId, await researchState(ctx, projectId)) };
@@ -83,12 +86,6 @@ export async function loadPilotView(ctx: LiveContext): Promise<PilotView> {
     return { ...base, kind: "held", checkedAt: mailbox.checkedAt, held: message.held };
   }
   if (message?.state === "reading") return { ...base, kind: "reading", checkedAt: mailbox.checkedAt };
-  if (projectId) {
-    const project = await loadPilotProject(ctx.actor, ctx, projectId);
-    return { ...base, kind: "project", checkedAt: mailbox.checkedAt, project,
-      work: await loadPilotWork(ctx, projectId),
-      research: await researchView(ctx.db, ctx.binding.orgId, projectId, await researchState(ctx, projectId)) };
-  }
   return { ...base, checkedAt: mailbox.checkedAt };
 }
 
