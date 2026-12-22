@@ -204,7 +204,7 @@ function inquiryCard(inquiry: InquiryRow, labels: Map<string, string>): PilotInq
   };
 }
 
-const declining = /\bdeclin(?:e|es|ed|ing)\b|\b(?:will|do|does|can|could|would) not (?:be able to )?(?:quot(?:e|ing)|bid(?:ding)?|pric(?:e|ing)|commit)\b|\bunable to (?:quote|price|bid|commit)\b|\bno[- ]bid\b/i;
+const declining = /\bdeclin(?:e|es|ed|ing)\b|\b(?:(?:will|do|does|can|could|would) not|cannot) (?:be able to )?(?:quot(?:e|ing)|bid(?:ding)?|pric(?:e|ing)|commit)\b|\bunable to (?:quote|price|bid|commit)\b|\bno[- ]bid\b/i;
 
 /**
  * A reply that states no lead time and no price and says the firm is declining or will not quote is a
@@ -220,6 +220,16 @@ export function declineOf(facts: PilotFact[], offered: { lead: number | null; pr
     if (note) return { reason: clipSentences(plainCondition(note), 160) };
   }
   return null;
+}
+
+/**
+ * What a firm said about why it has given no figure and has not refused: the condition the reading stored on
+ * its lead time or certainty first, then on any other fact. It is the part of the answer a person can act on.
+ */
+function statedReason(facts: PilotFact[]) {
+  const noted = facts.filter((fact) => fact.state !== "unknown" && fact.qualification?.trim());
+  return (noted.find((fact) => fact.field === "lead_weeks") ?? noted.find((fact) => fact.field === "certainty") ?? noted[0])
+    ?.qualification;
 }
 
 const priceFields = ["unit_price", "price_currency", "price_basis"];
@@ -308,7 +318,9 @@ function offerOf(inquiry: InquiryRow, later: PilotFact[][]): PilotOffer {
     exclusions,
     laterExclusions,
     condition: conditionOf(tip?.qualifications?.leadWeeks
-      ?? facts.find((item) => item.field === "lead_weeks" && item.state === "provisional")?.qualification),
+      ?? facts.find((item) => item.field === "lead_weeks" && item.state === "provisional")?.qualification
+      ?? (leadWeeks === null && !declined && !(amount !== null && currency !== null && priceBasis !== null)
+        ? statedReason(facts) : undefined)),
     declined,
     gaps: declined ? [] : [
       ...(leadWeeks === null ? [pilotCopy.work.gapLead] : []),

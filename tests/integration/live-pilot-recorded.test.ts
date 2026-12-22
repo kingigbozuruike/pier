@@ -334,6 +334,8 @@ it.each(rounds)("carries the real answers of %s from the project email to the st
   // mock-up is named), so they read as no lead time given; the live reading's "will not commit" reads as declined.
   expect(row("Vireo Glazing Systems")).toMatchObject({ Status: round === "round-5" ? "Declined" : "No lead time given",
     "Lead time (weeks)": "", "Forecast week": "" });
+  // A reading that kept the firm's own condition shows it, so "gave no lead time" is never all a person is told.
+  if (round === "round-4b") expect(row("Vireo Glazing Systems")["Not confirmed"]).toMatch(/commit to a lead time after the mock-up requirement/);
   if (round === "round-5") {
     expect(whole.answers.find((pkg) => pkg.packageCode === "glazing")!.comparisonNote).toBe("The firm declined to quote this package.");
     expect(whole.schedule.find((line) => line.packageCode === "glazing")).toMatchObject({ state: "declined" });
