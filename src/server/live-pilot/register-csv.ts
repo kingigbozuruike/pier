@@ -1,17 +1,19 @@
 import { csvCell } from "../gc-intake/register-export";
 import { releaseReadinessLine } from "../gc-intake/release-readiness";
 import type { GcPackageView, GcWorkspace } from "../gc-intake/workspace-read-model";
+import type { GcPackageStatus } from "../gc-intake/workspace-summary";
+import type { ReplyClock } from "../gc-intake/reply-clock";
 
 /**
  * The register as a person keeps it: one row per package, in the words the screen uses, with the week the
  * plan puts it on site and the exposure against the need. Ids, digests, rule versions and the transport are
  * a separate technical record; nobody opening this in a spreadsheet is asked to read them.
  */
-const columns = ["Package", "Status", "Need-by week", "Lead time (weeks)", "Forecast week",
+export const pilotRegisterHeader = ["Package", "Status", "Need-by week", "Lead time (weeks)", "Forecast week",
   "Against the need", "Reply asked by", "Reply received", "Next action", "Owner", "Decision",
   "Release readiness"] as const;
 
-const statusText = {
+export const pilotStatusText = {
   exposed: "Late", unknown: "Unknown", conditional: "Conditional", on_time: "On time",
   not_interpreted: "Not read", expired: "Expired",
 } as const;
@@ -27,11 +29,51 @@ const againstTheNeed = (pkg: GcPackageView) => {
  * The decision column says what the record holds, in the same terms as the readiness line beside it, so a
  * stale approval does not read as one that is ready to act on.
  */
-const decisionText = (pkg: GcPackageView) =>
-  !pkg.decision ? "None recorded"
-    : pkg.decision.status === "approved" ? "Approved"
-      : pkg.decision.status === "stale" ? "Approval no longer covers the current evidence"
+export const plainDecisionText = (decision: { status: string } | null) =>
+  !decision ? "None recorded"
+    : decision.status === "approved" ? "Approved"
+      : decision.status === "stale" ? "Approval no longer covers the current evidence"
         : "Draft recorded, waiting on a person";
+
+/**
+ * The next action in the words the download's reader uses. The operator workspace names the same step for
+ * its own screen ("Close with the matched evidence"); this is the file's own wording, so the export never
+ * asks a person to open a screen to understand a cell.
+ */
+export function plainNextAction(input: {
+  status: GcPackageStatus;
+  decision: "draft" | "approved" | "stale" | null;
+  followup: string | null;
+  clock?: ReplyClock | null;
+  closure?: "resolved" | "unresolved" | null;
+  weeksBeyondNeed?: number | null;
+}) {
+  const clock = input.clock && input.clock.state !== "not_requested" ? input.clock : null;
+  const overdue = clock?.state === "overdue" ? clock.text : null;
+  const withOverdue = (text: string) => overdue && !text.includes(overdue) ? `${text} — ${overdue}` : text;
+  const { status, decision, followup } = input;
+  if (status === "expired") return "The documents behind this package are out of date";
+  if (status === "not_interpreted") return "Open the document this package came from";
+  if (followup === "closed") {
+    if (input.closure === "unresolved") return withOverdue("Still open: the trade has not settled it");
+    if (input.weeksBeyondNeed && input.weeksBeyondNeed > 0) {
+      return `Settled, and still ${input.weeksBeyondNeed} ${input.weeksBeyondNeed === 1 ? "week" : "weeks"} `
+        + "past the week it is needed";
+    }
+    return status === "on_time" ? "Settled, on or before the week needed" : "Settled";
+  }
+  if (followup === "ready_to_close") return "Close it out against the reply on file";
+  if (followup === "awaiting_reply") {
+    return overdue ? withOverdue("Chase the trade for an answer") : "Wait for the trade's answer";
+  }
+  if (followup === "open_send_failed_or_uncertain") return withOverdue("Find out whether that message went");
+  if (followup === "reply_matched_forecast_unreviewed") return "Bring the reply into the schedule";
+  if (followup === "not_sent" && decision === "approved") return withOverdue("Send the approved question");
+  if (decision === "draft") return withOverdue("Approve or change the decision");
+  if (decision === "stale") return withOverdue("Write the decision again against the latest answer");
+  if (decision === "approved") return withOverdue("Send the approved question");
+  return withOverdue(status === "unknown" ? "Get the fact this package waits on" : "Decide what to ask next");
+}
 
 const day = (value: string | Date | null | undefined) =>
   value ? new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" })
@@ -40,16 +82,19 @@ const day = (value: string | Date | null | undefined) =>
 function row(pkg: GcPackageView, labels: Map<string, string>) {
   return [
     labels.get(pkg.code ?? "") ?? pkg.name,
-    statusText[pkg.status],
+    pilotStatusText[pkg.status],
     pkg.needByWeek ?? "",
     pkg.baseline?.baseline.originalLeadWeeks.value ?? "",
     pkg.current?.result.forecast?.week ?? "",
     againstTheNeed(pkg),
     day(pkg.clock.returnBy),
     day(pkg.clock.replyReceivedAt),
-    pkg.nextAction,
+    plainNextAction({ status: pkg.status, decision: pkg.decision?.status ?? null,
+      followup: pkg.followup?.state ?? null, clock: pkg.clock,
+      closure: pkg.followup?.closure?.resolution ?? null,
+      weeksBeyondNeed: pkg.current?.result.forecast?.weeksBeyondNeed ?? null }),
     pkg.decision?.payload.ownerName ?? "",
-    decisionText(pkg),
+    plainDecisionText(pkg.decision),
     releaseReadinessLine(pkg.readiness),
   ].map(csvCell).join(",");
 }
@@ -60,5 +105,5 @@ function row(pkg: GcPackageView, labels: Map<string, string>) {
  * workspace still calls a package by its code.
  */
 export function exportPilotRegisterCsv(workspace: GcWorkspace, labels: Map<string, string> = new Map()) {
-  return [columns.join(","), ...workspace.packages.map((pkg) => row(pkg, labels))].join("\r\n") + "\r\n";
+  return [pilotRegisterHeader.join(","), ...workspace.packages.map((pkg) => row(pkg, labels))].join("\r\n") + "\r\n";
 }
