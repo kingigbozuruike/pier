@@ -16,7 +16,6 @@ import { inboxScope, replyTargetFor, resolveInboxItem, singleMessageId } from ".
 import { countModelCalls, type PilotModel } from "./model";
 import { isTransientFailure, pilotFailure } from "./failure";
 import { recordMailboxTrouble } from "./mailbox";
-import { isMailboxBusy } from "../gc-intake/mailbox-busy";
 
 /**
  * What Pier does by itself once a project exists, and the four things a person approves.
@@ -409,13 +408,12 @@ export async function readReplies(ctx: LiveContext, projectId: string, model: Pi
       pass.recorded += 1;
     } catch (error) {
       // A busy mailbox, or any trouble reaching it before the model was called, is nothing the reply did:
-      // no attempt is recorded and it is read on a later pass. A busy mailbox holds every other reply too, so
-      // the pass ends; any other trouble leaves the next reply its turn.
+      // no attempt is recorded and it is read on a later pass. The pass ends here, so a firm's older reply is
+      // never recorded ahead of a newer one that could not be reached.
       if (!counted.called() && isTransientFailure(error)) {
         console.error("Live Pilot reply not read yet:", error instanceof Error ? error.message : error);
         await recordMailboxTrouble(ctx, error);
-        if (isMailboxBusy(error)) return pass;
-        continue;
+        return pass;
       }
       pass.failed += 1;
       // After a paid call the reply has used one of its tries; a refusal before the model (a reply that is

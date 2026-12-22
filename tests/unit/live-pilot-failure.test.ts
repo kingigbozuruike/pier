@@ -33,6 +33,13 @@ describe("what a failure means for the mailbox", () => {
     }
   });
 
+  it("does not read another provider's status as the mailbox's", () => {
+    const model = Object.assign(new Error("Anthropic request refused"), { status: 401 });
+    expect(mailboxNeedsAPerson(model)).toBe(false);
+    expect(isTransientFailure(model)).toBe(false);
+    expect(pilotFailure(model)).not.toBe("Pier could not reach the mailbox.");
+  });
+
   it("recognises a busy mailbox by its name as well as its class", () => {
     expect(isMailboxBusy(new MailboxBusyError())).toBe(true);
     expect(isMailboxBusy(Object.assign(new Error("x"), { name: "MailboxBusyError" }))).toBe(true);

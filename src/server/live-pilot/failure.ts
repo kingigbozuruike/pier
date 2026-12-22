@@ -25,9 +25,10 @@ export function pilotFailure(error: unknown): string {
   return "Pier could not finish reading that message.";
 }
 
+/** The status of a refused Gmail request; another provider's status, such as the model's, says nothing about the mailbox. */
 const providerStatus = (error: unknown) => {
   const status = (error as { status?: unknown } | null)?.status;
-  return typeof status === "number" ? status : null;
+  return error instanceof Error && error.message === "Gmail provider response rejected" && typeof status === "number" ? status : null;
 };
 
 /**
