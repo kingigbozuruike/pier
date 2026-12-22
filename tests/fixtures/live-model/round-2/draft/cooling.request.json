@@ -1,0 +1,13 @@
+{
+  "model": "claude-sonnet-4-6",
+  "max_tokens": 600,
+  "system": "Write the opening of a preliminary trade inquiry for a general contractor's preconstruction lead to one approved subcontractor or supplier. Return only {\"opening\":\"...\"}. Use two short paragraphs of plain ASCII text, no greeting line, no sign-off, no lists, no headings, no placeholders, no URLs, no phone numbers, no prices, no dates and no quantities beyond the facts supplied. Ground every statement in the facts: quote the package scope the documents give, name the project, say where the design currently stands, and ask for a preliminary lead time and an indicative budget appropriate to that design maturity. Never state or imply a final quantity, a commitment, a schedule you are not given, or that the design is approved. The message is not an RFQ, an invitation to bid or an authorization to proceed. Do not mention tests, simulations or drafts.",
+  "messages": [
+    {
+      "role": "user",
+      "content": "{\"project\":{\"name\":\"Summit Office Development\",\"jobReference\":\"SUM-104\"},\"package\":{\"code\":\"cooling\",\"label\":\"Packaged cooling equipment and air handling\",\"scope\":\"Packaged cooling equipment and air handling\",\"scopeSource\":null,\"requiredOnSite\":\"week 54 (2028-01-10)\",\"designReadiness\":\"design_development\",\"dependsOn\":null},\"stillOpenInTheDocuments\":[\"ME-04 Cooling load calculation and selections, owed by MEP engineer in project week 20\",\"EN-06 Owner acceptance of glazing SHGC and U, owed by Owner in project week 22\",\"RO-07 Curb, dunnage and screen criteria, owed by Structural engineer in project week 22\",\"ME-09 Condenser water and remote cooling routing, owed by MEP engineer in project week 24\"],\"documentsNamedInTheInquiry\":[\"owner-program.pdf\",\"milestone-schedule.pdf\"],\"counterpart\":{\"company\":\"Coldwater Mechanical Systems\",\"contactName\":\"Tomas Reyes\",\"trade\":\"Mechanical and cooling equipment\"},\"askedToReplyBy\":\"2026-12-30\"}"
+    }
+  ],
+  "service_tier": "standard_only",
+  "inference_geo": "global"
+}

@@ -18,7 +18,7 @@ import type { AnthropicMessages } from "./model-interpretation";
 const model = "claude-sonnet-4-6";
 const maxOutputTokens = 600;
 const minOpeningChars = 160;
-const maxOpeningChars = 1_100;
+const maxOpeningChars = 1_700;
 const printable = /^[\x20-\x7e\n]+$/;
 
 /**
@@ -51,7 +51,7 @@ export interface InquiryGrounding {
   returnBy: string;
 }
 
-const system = `Write the opening of a preliminary trade inquiry for a general contractor's preconstruction lead to one approved subcontractor or supplier. Return only {"opening":"..."}. Use two short paragraphs of plain ASCII text, no greeting line, no sign-off, no lists, no headings, no placeholders, no URLs, no phone numbers, no prices, no dates and no quantities beyond the facts supplied. Ground every statement in the facts: quote the package scope the documents give, name the project, say where the design currently stands, and ask for a preliminary lead time and an indicative budget appropriate to that design maturity. Never state or imply a final quantity, a commitment, a schedule you are not given, or that the design is approved. The message is not an RFQ, an invitation to bid or an authorization to proceed. Do not mention tests, simulations or drafts.`;
+const system = `Write the opening of a preliminary trade inquiry for a general contractor's preconstruction lead to one approved subcontractor or supplier. Return only {"opening":"..."}. Use two short paragraphs of plain ASCII text, no more than 1000 characters in all, no greeting line, no sign-off, no lists, no headings, no placeholders, no URLs, no phone numbers, no prices, no dates and no quantities beyond the facts supplied. Ground every statement in the facts: quote the package scope the documents give, name the project, say where the design currently stands, and ask for a preliminary lead time and an indicative budget appropriate to that design maturity. Never state or imply a final quantity, a commitment, a schedule you are not given, or that the design is approved. The message is not an RFQ, an invitation to bid or an authorization to proceed. Do not mention tests, simulations or drafts.`;
 
 const usageEnvelope = z.object({
   id: z.string().regex(/^msg_[A-Za-z0-9_-]{1,128}$/),

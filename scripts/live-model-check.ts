@@ -173,7 +173,7 @@ function checkRegister(register: ProjectDocumentation) {
   want("register: architect", textOf(supported(register.projectFields.architect)), "Halstead & Pike Architects");
   want("register: no document control number as the job reference", register.projectFields.jobReference.state === "missing", true);
   const owed = register.openItems.filter((item) => item.owner && item.week);
-  want("register: nine open design items with an owner and a week", owed.length, 9);
+  want("register: all eight open design items the documents list, each with an owner and a week", [owed.length, register.openItems.length], [8, 8]);
   const st02 = owed.find((item) => item.reference === "ST-02");
   want("register: ST-02 owed by the structural engineer in week 12", [st02?.owner?.toLowerCase(), st02?.week], ["structural engineer", 12]);
   for (const pkg of register.packages) {
@@ -190,8 +190,8 @@ async function email(provider: AnthropicMessages, out: string) {
   const raw = await send(provider, out, "email", "project-email", prepared.request);
   if (raw === null) return;
   try {
-    const facts = prepared.check(raw);
-    record({ path: "email", name: "project-email", result: "accepted", usage: usageOf(raw), reasons: [],
+    const { facts, dropped } = prepared.check(raw);
+    record({ path: "email", name: "project-email", result: "accepted", usage: usageOf(raw), reasons: dropped.map((item) => `dropped ${clip(item, 160)}`),
       keys: facts.map((fact) => `${fact.field}: ${fact.state} ${JSON.stringify(fact.evidence.map(evidenceValue))}`) });
     const value = (field: string) => evidenceValue(facts.find((fact) => fact.field === field)?.evidence[0]);
     want("email: project name", value("project_name"), "Summit Office Development");
@@ -203,11 +203,47 @@ async function email(provider: AnthropicMessages, out: string) {
   }
 }
 
-const replyLead: Record<string, number> = {
-  "steel-a-initial": 34, "steel-a-revised-lead": 40, "steel-a-alternate-confirmed": 36, "steel-b-initial": 32,
-  "roofing-initial": 22, "switchgear-initial": 30, "mechanical-design-readiness": 30,
+type Wanted = { lead?: number | null; certainty?: string | null; price?: string | null; currency?: string | null; basis?: string | null;
+  leadBasis?: string; conditional?: boolean };
+const replyWanted: Record<string, Wanted> = {
+  "glazing-decline": { lead: null, price: null, certainty: null },
+  "mechanical-design-readiness": { lead: 30, certainty: "estimate", price: null, leadBasis: "approved equipment submittals" },
+  "roofing-initial": { lead: 22, certainty: "estimate", price: "14", currency: "USD", basis: "per square foot" },
+  "steel-a-initial": { lead: 34, certainty: "estimate", price: "1240", currency: "USD", basis: "per ton", leadBasis: "approved shop drawings" },
+  "steel-a-revised-lead": { lead: 40, certainty: "estimate", price: "1240", currency: "USD", basis: "per ton" },
+  "steel-a-alternate-mill": { lead: 36, price: null, conditional: true },
+  "steel-a-alternate-confirmed": { lead: 36, certainty: "estimate", price: "1325", currency: "USD", basis: "per ton" },
+  "steel-b-initial": { lead: 32, certainty: "estimate", price: "1380", currency: "USD", basis: "per ton", leadBasis: "contract execution" },
+  "switchgear-initial": { lead: 30, certainty: "estimate", price: null },
 };
 const followups = new Set(["glazing-decline", "mechanical-design-readiness", "steel-a-alternate-mill"]);
+
+type ReplyFact = { field: string; state: string; qualification?: string; evidence: { value?: unknown; quote: string }[] };
+
+function checkReply(label: string, text: string, facts: ReplyFact[], wanted: Wanted | undefined) {
+  for (const fact of facts) {
+    for (const { quote, value } of fact.evidence) {
+      want(`reply ${label}: ${fact.field} quote is in the reply`, text.includes(quote), true);
+      if (fact.field === "unit_price" || typeof value === "number") {
+        want(`reply ${label}: ${fact.field} ${String(value)} is in its quote`, quote.replace(/,(?=\d{3})/g, "").includes(String(value)), true);
+      }
+    }
+  }
+  if (!wanted) return;
+  const fact = (field: string) => facts.find((item) => item.field === field);
+  const stated = (field: string) => { const found = fact(field); return found && found.state !== "unknown" ? evidenceValue(found.evidence[0]) ?? null : null; };
+  if (wanted.lead !== undefined) want(`reply ${label}: lead weeks`, stated("lead_weeks"), wanted.lead);
+  if (wanted.certainty !== undefined) want(`reply ${label}: certainty`, stated("certainty"), wanted.certainty);
+  if (wanted.price !== undefined) want(`reply ${label}: unit price`, stated("unit_price"), wanted.price);
+  if (wanted.currency !== undefined) want(`reply ${label}: currency`, stated("price_currency"), wanted.currency);
+  if (wanted.basis !== undefined) want(`reply ${label}: price basis`, stated("price_basis"), wanted.basis);
+  if (wanted.leadBasis !== undefined) want(`reply ${label}: lead basis is the supplier's wording`, String(stated("lead_basis") ?? "").includes(wanted.leadBasis), true);
+  if (wanted.conditional) {
+    want(`reply ${label}: 36 weeks is conditional, never a commitment`,
+      [fact("lead_weeks")?.state, stated("certainty") === "commitment"], ["uncertain", false]);
+    want(`reply ${label}: the condition is carried`, Boolean(fact("lead_weeks")?.qualification), true);
+  }
+}
 
 async function replies(provider: AnthropicMessages, out: string) {
   console.log("\nTrade replies (claude-sonnet-4-6)");
@@ -221,11 +257,15 @@ async function replies(provider: AnthropicMessages, out: string) {
       const raw = await send(provider, out, "replies", label, prepared.request);
       if (raw === null) continue;
       try {
-        const facts = prepared.check(raw);
-        record({ path: "replies", name: label, result: "accepted", usage: usageOf(raw), reasons: [],
+        const { facts, dropped } = prepared.check(raw);
+        record({ path: "replies", name: label, result: "accepted", usage: usageOf(raw),
+          reasons: dropped.map((item) => `dropped ${clip(item, 160)}`),
           keys: facts.map((fact) => `${fact.field}: ${fact.state} ${JSON.stringify(fact.evidence.map(evidenceValue))}`) });
-        if (!mode && replyLead[name] !== undefined) {
-          want(`reply ${name}: lead weeks`, evidenceValue(facts.find((fact) => fact.field === "lead_weeks")?.evidence[0]), replyLead[name]);
+        const followupWanted = name === "glazing-decline" ? replyWanted[name] : undefined;
+        checkReply(label, text, facts, mode ? followupWanted : replyWanted[name]);
+        if (mode && name === "steel-a-alternate-mill") {
+          want(`reply ${label}: certainty is never a commitment`, evidenceValue(facts.find((fact) => fact.field === "certainty")?.evidence[0]) === "commitment", false);
+          want(`reply ${label}: no add-on taken for a unit price`, facts.some((fact) => fact.field === "unit_price"), false);
         }
       } catch (error) {
         record({ path: "replies", name: label, result: "refused", usage: usageOf(raw), keys: [],

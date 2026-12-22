@@ -68,19 +68,23 @@ const httpsUrl = z.string().max(2048).refine((value) => {
   }
 }, "Every citation needs a public https URL");
 
-const citation = z.strictObject({
+const clip = (text: string, limit: number) => (text.length > limit ? `${text.slice(0, limit - 3).trimEnd()}...` : text);
+
+/** A citation as the model wrote it. Its quote is evidence, so one that is too long is dropped, never cut. */
+const citation = z.object({
   url: httpsUrl,
-  title: z.string().min(1).max(200),
+  title: z.string().trim().min(1).transform((title) => clip(title, 200)),
   quote: z.string().min(8).max(maxNoteChars),
-  publishedOrUpdated: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullish(),
+  publishedOrUpdated: z.string().nullish().transform((date) => (date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : null)),
 });
 
-const candidate = z.strictObject({
+/** A note as the model wrote it. Its question and finding are commentary, so over-long ones are trimmed. */
+const candidate = z.object({
   packageCode: z.string().regex(/^[a-z][a-z0-9_]{0,63}$/).nullish(),
-  question: z.string().min(8).max(maxNoteChars),
-  finding: z.string().min(8).max(maxNoteChars),
+  question: z.string().trim().min(8),
+  finding: z.string().trim().min(8),
   state: z.literal("unverified"),
-  citations: z.array(citation).min(1).max(3),
+  citations: z.array(z.unknown()).max(12),
 });
 
 const envelope = z.object({
@@ -169,7 +173,8 @@ function parseJson(text: string) {
 export function validateResearch(raw: unknown, allowedUrls: Set<string>, sources: PastedSource[],
   citedText: Map<string, string> = new Map()) {
   const shape = z.object({ notes: z.array(z.unknown()).max(20).default([]),
-    gaps: z.array(z.string().min(1).max(maxNoteChars)).max(10).default([]) }).parse(raw);
+    gaps: z.array(z.unknown()).default([]) }).parse(raw);
+  const gaps = shape.gaps.flatMap((gap) => (typeof gap === "string" && gap.trim() ? [clip(gap.trim(), maxNoteChars)] : [])).slice(0, 10);
   const notes: ResearchNote[] = [];
   let dropped = 0;
   for (const item of shape.notes) {
@@ -178,7 +183,10 @@ export function validateResearch(raw: unknown, allowedUrls: Set<string>, sources
     const value = parsed.data;
     const text = `${value.finding} ${value.question}`;
     if (forbidden.test(text) || money.test(text)) { dropped += 1; continue; }
-    const citations = value.citations.filter((entry) => allowedUrls.has(entry.url)).map((entry) => {
+    const citations = value.citations.flatMap((entry) => {
+      const parsedCitation = citation.safeParse(entry);
+      return parsedCitation.success && allowedUrls.has(parsedCitation.data.url) ? [parsedCitation.data] : [];
+    }).map((entry) => {
       const source = sources.find((item) => item.url === entry.url);
       const provider = citedText.get(entry.url);
       // grounded is null when nothing lets Pier check the quote, which is only the tool-mode case.
@@ -189,10 +197,11 @@ export function validateResearch(raw: unknown, allowedUrls: Set<string>, sources
     }).filter((entry) => entry.grounded !== false);
     const kept = citations.slice(0, 3);
     if (!kept.length) { dropped += 1; continue; }
-    notes.push({ packageCode: value.packageCode ?? null, question: value.question, finding: value.finding,
+    notes.push({ packageCode: value.packageCode ?? null, question: clip(value.question, maxNoteChars),
+      finding: clip(value.finding, maxNoteChars),
       state: "unverified", citations: kept.map(({ grounded, ...rest }) => (void grounded, rest)) });
   }
-  return { notes, gaps: shape.gaps, dropped };
+  return { notes, gaps, dropped };
 }
 
 /**

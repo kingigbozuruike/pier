@@ -1,0 +1,30 @@
+{
+  "model": "claude-sonnet-4-6",
+  "id": "msg_011CiG2L9etGCUA1soh7rHFS",
+  "type": "message",
+  "role": "assistant",
+  "content": [
+    {
+      "type": "text",
+      "text": "```json\n{\n  \"facts\": [\n    {\n      \"field\": \"scope\",\n      \"state\": \"proposed\",\n      \"value\": \"W14 columns and plate girders for SUM-104\",\n      \"citations\": [{\"line\": 11, \"endLine\": 12}]\n    },\n    {\n      \"field\": \"lead_weeks\",\n      \"state\": \"proposed\",\n      \"value\": 40,\n      \"citations\": [{\"line\": 5}, {\"line\": 6}, {\"line\": 7}]\n    },\n    {\n      \"field\": \"lead_basis\",\n      \"state\": \"proposed\",\n      \"value\": \"from release of approved shop drawings and mill order placement\",\n      \"citations\": [{\"line\": 6}]\n    },\n    {\n      \"field\": \"certainty\",\n      \"state\": \"proposed\",\n      \"value\": \"estimate\",\n      \"citations\": [{\"line\": 3}, {\"line\": 7}]\n    },\n    {\n      \"field\": \"unit_price\",\n      \"state\": \"proposed\",\n      \"value\": \"1240\",\n      \"citations\": [{\"line\": 8}]\n    },\n    {\n      \"field\": \"price_currency\",\n      \"state\": \"proposed\",\n      \"value\": \"USD\",\n      \"citations\": [{\"line\": 9}]\n    },\n    {\n      \"field\": \"price_basis\",\n      \"state\": \"proposed\",\n      \"value\": \"per ton\",\n      \"citations\": [{\"line\": 10}]\n    },\n    {\n      \"field\": \"exclusions\",\n      \"state\": \"proposed\",\n      \"value\": \"Shop priming and galvanizing excluded on alternate mill route\",\n      \"citations\": [{\"line\": 18, \"endLine\": 19}]\n    }\n  ]\n}\n```"
+    }
+  ],
+  "container": null,
+  "stop_reason": "end_turn",
+  "stop_sequence": null,
+  "stop_details": null,
+  "usage": {
+    "input_tokens": 913,
+    "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 0,
+    "cache_creation": {
+      "ephemeral_5m_input_tokens": 0,
+      "ephemeral_1h_input_tokens": 0
+    },
+    "output_tokens": 442,
+    "service_tier": "standard",
+    "inference_geo": "global",
+    "speed": "standard"
+  },
+  "diagnostics": null
+}

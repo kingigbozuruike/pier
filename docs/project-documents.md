@@ -86,7 +86,8 @@ The reader is the same deterministic reader the live attachment intake uses
   package codes it affects, each read from its own row, so the project screen and the inquiries use the
   fields and never match a sentence. Documents that list packages (schedule, program, package list) are read
   first, and the codes they settle are passed to the narratives, which describe known packages and do not add
-  their own components as packages.
+  their own components as packages. When two documents name the same open item, the entry that states
+  who owes it and by which week is the one kept, whichever document was read first.
 - Column names are the GC's own: a workbook with `Package, Description, Estimated quantity, Unit,
   Required on site, Depends on` and a schedule with `row_type, id, name, …, required_on_site_week,
   required_on_site_date, depends_on` both reach the same register.

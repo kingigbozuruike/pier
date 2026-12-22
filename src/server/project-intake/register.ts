@@ -221,12 +221,18 @@ export function mergeReadings(documents: ReadDocument[], unreadable: UnreadableD
     }
   }
 
-  const seen = new Set<string>();
-  const openItems = documents.flatMap((document) => (document.reading.openItems ?? []).map((item) => ({ ...item,
-    document: document.filename }))).filter((item) => {
-    const key = (item.reference ?? item.text).toLowerCase();
-    return seen.has(key) ? false : (seen.add(key), true);
-  }).slice(0, 24);
+  // The same item is often named by two documents. The entry that says who owes it and by when is the
+  // one worth showing, whichever document was read first; otherwise the first one stands.
+  const owed = (item: { owner: string | null; week: number | null }) => (item.owner ? 1 : 0) + (item.week !== null ? 1 : 0);
+  const merged = new Map<string, OpenItem & { document: string }>();
+  for (const document of documents) {
+    for (const item of document.reading.openItems ?? []) {
+      const key = (item.reference ?? item.text).toLowerCase();
+      const held = merged.get(key);
+      if (!held || owed(item) > owed(held)) merged.set(key, { ...item, document: document.filename });
+    }
+  }
+  const openItems = [...merged.values()].slice(0, 24);
 
   const ambiguities: string[] = [];
   if (startDate.state === "missing" && packages.some((pkg) => pkg.needBy.state !== "missing")) {
